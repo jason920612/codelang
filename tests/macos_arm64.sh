@@ -79,20 +79,32 @@ break_body() {
     test ! -e "$work/invalid"
 }
 
+check_section machine/storage
+break_body macPacket '256+value' '257+value' 'proof-required MacPacket'
+break_body macPut 'packet%256' 'packet%255' 'update-value cell'
+break_body macPut 'cursorCell\[0\]+1' 'cursorCell[0]+2' 'update-value cursorCell'
+
 check_section machine/bindings
 break_body mDefine ' = binding;' ' = binding-1;' 'update-value cell'
 break_body mFresh 'id+1' 'id+2' 'update-value nextLabel'
 
 check_section machine/bindings machine/symbols
 break_body macLiteral 'start+n+1' 'start+n' 'update-value cursorCell'
-break_body macMark '4\*position+1' '4*position+2' 'update-value cell'
-break_body macBss '4\*offset+2' '4*offset+1' 'update-value cell'
+break_body macDefine '4\*position\[0\]+1' '4*position[0]+2' 'update-value cell'
+break_body macDefine '4\*offset+2' '4*offset+1' 'update-value cell'
 
 check_section macos/assembler
 break_body mInit 80000 80001 'update-value nextLabel'
+break_body a64Displacement 'binding/4-p' 'binding/4-p+4' 'proof-required A64Displacement'
+break_body a64Branch condition+1 condition+2 'proof-required A64Branch'
 break_body a64Register 65536 65535 'proof-required A64Register'
 break_body a64Relocation '128+kind' '127+kind' 'proof-required A64Relocation'
-break_body a64Commit 'total\[0\]+1' 'total[0]+2' 'update-value total'
+break_body a64Commit 'position\[1\]+1' 'position[1]+2' 'update-value position'
+break_body a64Commit '17\*far' '16*far' 'precondition A64Relocation'
+break_body a64Page 536870912 536870911 'proof-required A64Page'
+break_body a64Bits '-1-value' '0' 'proof-required A64Bits'
+break_body a64Wide 'bits\*32' 'bits*31' 'proof-required A64Wide'
+break_body armHexNext '==6' '==7' 'proof-required ArmHexNext'
 break_body a64Base 17 16 'proof-required A64Base'
 break_body a64PageUse 1024 1023 'proof-required A64PageUse'
 break_body a64Test 65568 65567 'proof-required A64Test'
@@ -110,12 +122,17 @@ break_body armNodeStore 1024 1023 'proof-required ArmNodeStore'
 check_section macos/entry
 break_body armLoad 1024 1023 'proof-required ArmLoad'
 break_body armStore 1024 1023 'proof-required ArmStore'
-break_body armIncoming 1024 1023 'output-range armIncoming'
+break_body armArguments a01f40f9 a01b40f9 'proof-required ArmArguments'
+break_body armLimit b.lt b.gt 'proof-required ArmLimit'
+break_body armIncoming a00b41f9 a00341f9 'postcondition ArmIncoming'
 break_body armOverlap 420001ab 420000ab 'proof-required ArmOverlap'
 break_body armDrop 16384 16383 'output-range armDrop'
 break_body armFrame fd7bbfa9 fd7bbfa8 'postcondition ArmFrame'
+break_body armFrame a01f00f9 a01b00f9 'proof-required ArmFrame'
 break_body armReturn store1 store0 'proof-required ArmReturn'
 break_body armCapacity 4096 4095 'proof-required ArmCapacity'
+break_body armHeader e003002a f003002a 'postcondition ArmHeader'
+break_body armAppend f702168b f702168a 'postcondition ArmAppend'
 break_body armAppend io_string io_decimal 'proof-required ArmAppend'
 break_body armPack a1ffff54 81ffff54 'postcondition ArmPack'
 break_body armInput io_integer io_string 'postcondition ArmInput'
@@ -136,9 +153,16 @@ break_body armPool "b.hi pool_invalid" "b.lo pool_invalid" 'postcondition ArmPoo
 break_body armJoin 'b.hi bad' 'b.hs bad' 'postcondition ArmJoin'
 break_body armConsole 'b sys_exit' 'b bad' 'postcondition ArmConsole'
 
+break_body armCommandRuntime 'armInteger()+armOutput()' 'armOutput()+armInteger()' 'postcondition ArmCommandRuntime'
+break_body armSystemRuntime 'label sys_init' 'label sys_read' 'postcondition ArmSystemRuntime'
+break_body armSystemRuntime 'interactive==0' 'interactive==1' 'postcondition ArmSystemRuntime'
+break_body armInputRuntime 'label intern' 'label insert' 'postcondition ArmInputRuntime'
+break_body armOutputRuntime 'label stream_write' 'label stream_raw' 'postcondition ArmOutputRuntime'
+
 check_section macos/session
-break_body armProofGet proof_copy proof_get 'postcondition ArmProofGet'
-break_body armRestart proof_wipe proof_line 'postcondition ArmRestart'
+break_body armSession proof_copy proof_get 'proof-required ArmSession'
+break_body armSession rt_cacheGet rt_cachePut 'proof-required ArmSession'
+break_body armSession proof_wipe proof_line 'proof-required ArmSession'
 
 check_section macos/images
 break_body macSignatureBytes 2097152 2097151 'proof-required MacSignatureBytes'
@@ -154,7 +178,10 @@ break_body macInitialState 1779033703 1779033702 'update-value words'
 break_body macXor 134217728 134217727 'proof-required MacXor'
 break_body macRound 'n/32' 'n/33' 'update-value pair'
 break_body macRound 2576980377 2576980376 'update-value key'
-break_body macAddFour 4294967296 4294967295 'update-value words'
+break_body macStartLink 80000 80001 'update-value nextLabel'
+break_body macFeed 4294967296 4294967295 'update-value out'
+break_body macStep ' = work\[6\];' ' = work[5];' 'update-value work'
+break_body macStep 't+sumA' 't+sumA+1' 'update-value work'
 break_body macPadding 32768 32769 'proof-required MacPadding'
 
 check_section macos/cli
@@ -182,6 +209,56 @@ build() {
     verify_image "$destination"
 }
 
+# A code label leaves the BSS and fresh label cursors untouched.
+# Named and anonymous storage share the same eight-byte alignment.
+check_section machine/bindings machine/symbols
+build define "$work/strict.cl" macDefine --strict
+expect_line '0 16385 0 80000' "$work/define" 0 4096 0 0 80000 7 -1
+expect_line '71012 34 16 80000' "$work/define" 0 4096 0 1 80000 71012 -8
+expect_line '80000 34 17 80001' "$work/define" 0 4096 0 1 80000 80000 -9
+reject 2 '' "$work/define" 0 4096 0 2147483640 80000 71012 -8
+reject 2 '' "$work/define" 0 4096 0 0 80000 80001 -8
+reject 2 '' "$work/define" 0 4096 0 0 80000 71012 -2
+reject 2 '' "$work/define" 1 4096 0 0 80000 71012 -1
+
+# Check the last complete word and the last byte independently. Both
+# forms must preserve zero payloads and stop at the high marker.
+check_section machine/storage
+build packet "$work/strict.cl" macPacket --strict
+expect_line 4294967296 "$work/packet" 0 2097148
+expect_line 8589934591 "$work/packet" 4294967295 1048574
+expect_line 256 "$work/packet" 4294967296 2097151
+expect_line 511 "$work/packet" 4294967551 2097151
+reject 2 '' "$work/packet" 0 2097149
+reject 2 '' "$work/packet" 4294967552 0
+reject 2 '' "$work/packet" 4294967296 2097152
+build octet_write "$work/strict.cl" macPut --strict
+expect_line '1 0 2097152 17' "$work/octet_write" 255 2097151 17 256
+expect_line '33554431 255 1048576 0' "$work/octet_write" 0 1048575 0 8589934591
+reject 2 '' "$work/octet_write" 0 2097152 0 256
+
+# Exercise the same two-bank writer used by the compiler. The low
+# two bytes of 0x01020304 precede the boundary, the high two follow it.
+cat compiler/machine/storage.cl - > "$work/writer.cl" <<'EOF'
+unverified proc main() uses [mPos,mByte,mImage,mImage2,num,put] {
+    [mPos] mPos[0] = 1048574;
+    [mByte] mByte(16909060);
+    [mByte] mByte(4294967296);
+    [mByte] mByte(4294967551);
+    [num,mImage] num(mImage[1048574]);
+    [num,mImage] num(mImage[1048575]);
+    [num,mImage2] num(mImage2[0]);
+    [num,mImage2] num(mImage2[1]);
+    [num,mImage2] num(mImage2[2]);
+    [num,mImage2] num(mImage2[3]);
+    [put] put(" ");
+    [num,mPos] num(mPos[0]);
+    [put] return put("\n");
+}
+EOF
+build writer "$work/writer.cl" main --allow-procedures
+expect_line '43210255 1048580' "$work/writer"
+
 # A branch may use the last word. An ADRP pair needs two, and both
 # the record index and the image position must fit their fields.
 check_section macos/assembler
@@ -192,9 +269,57 @@ reject 2 '' "$work/relocation" 2097148 262143 126
 reject 2 '' "$work/relocation" 4097 1 15
 reject 2 '' "$work/relocation" 4096 262144 15
 reject 2 '' "$work/relocation" 4096 1 16
+
+# An unresolved destination can span the rest of the two MiB image.
+# A known code label at 4096 (binding 16385) allows exactly -1 MiB.
+build commit "$work/strict.cl" a64Commit --strict
+expect_line '0 1048580 1 35184237871249' "$work/commit" 1048572 0 0 1 0 0
+expect_line '0 1048580 1 35184372088960' "$work/commit" 1048576 0 0 1 0 0
+expect_line '0 1052676 1 35321811042445' "$work/commit" 1052672 0 0 1 13 16385
+expect_line '0 1052684 1 35321945260190' "$work/commit" 1052676 0 0 1 13 16385
+reject 2 '' "$work/commit" 2097148 0 0 1 0 16385
+reject 2 '' "$work/commit" 4096 0 0 1 0 16386
+reject 2 '' "$work/commit" 4096 524288 0 1 15 0
+reject 2 '' "$work/commit" 4096 0 1 1 15 0
+
+# A long branch begins with B.!cond +8, then B relative to the second word.
+build branch "$work/strict.cl" a64Branch --strict
+expect_line 1409286209 "$work/branch" 2 17
+expect_line 1409286220 "$work/branch" 2 30
+reject 2 '' "$work/branch" 1 17
+reject 2 '' "$work/branch" 262144 0
+reject 2 '' "$work/branch" -262145 0
+build displacement "$work/strict.cl" a64Displacement --strict
+expect_line -262145 "$work/displacement" 16385 1052676
+reject 2 '' "$work/displacement" 16389 4096
+
 build octet "$work/strict.cl" armOctet --strict
-expect_line 175 "$work/octet" 97 102
+expect_line 4294967471 "$work/octet" 97 102
 reject 2 '' "$work/octet" 97 103
+
+build hex_next "$work/strict.cl" armHexNext --strict
+expect_line 9 "$work/hex_next" 6 17 32
+expect_line 18 "$work/hex_next" 15 17 0
+reject 2 '' "$work/hex_next" 6 17 9
+reject 2 '' "$work/hex_next" 0 7 0
+reject 2 '' "$work/hex_next" 8 17 32
+build bits "$work/strict.cl" a64Bits --strict
+expect_line 9223372036854775807 "$work/bits" -9223372036854775808
+build wide "$work/strict.cl" a64Wide --strict
+expect_line 2457862144 "$work/wide" 0 0 0 1 1
+expect_line 4076863454 "$work/wide" 30 3 1 1 0
+reject 2 '' "$work/wide" 0 4 0 0 0
+
+check_section macos/images
+# The raw rotation and XOR inputs must not underflow either subtraction.
+build step "$work/strict.cl" macStep --strict
+expect_line '0 1 0 0 0 1 0 0 0' "$work/step" 0 0 0 0 0 0 0 0 1 0 0 0 0 0
+reject 2 '' "$work/step" 0 0 0 0 0 0 0 0 0 0 0 1 0 0
+reject 2 '' "$work/step" 0 0 0 0 0 0 0 0 0 0 0 0 0 1
+build link_start "$work/strict.cl" macStartLink --strict
+expect_line '4 -1' "$work/link_start" 80000 4100
+expect_line '0 -1' "$work/link_start" -1 4100
+expect_line '0 80000' "$work/link_start" 80000 4096
 
 # Keep whitespace in literal operands, including the empty string.
 check_section macos/runtime
@@ -227,6 +352,8 @@ reject 2 'clself build' "$third" build examples/checkout.cl checkout --target li
 reject 2 'clself build' "$third"
 reject 2 'clself build' "$third" check examples/checkout.cl --strict --strict
 reject 2 'clself build' "$third" check examples/checkout.cl --require-effects
+reject 2 'clself build' "$third" build examples/checkout.cl checkout --self -o "$work/invalid"
+reject 2 'clself build' "$third" build examples/stream.cl main --strict --allow-procedures -o "$work/invalid"
 reject 2 'clself build' "$third" build examples/checkout.cl checkout -o ''
 reject 2 'clself build' "$third" build examples/checkout.cl checkout -o "$work/invalid" --target
 test ! -e "$work/invalid"
@@ -264,6 +391,30 @@ cmp "$work/checkout" "$work/repeated"
 reject 1 postcondition "$third" build examples/wrong.cl absolute --strict -o "$work/invalid"
 reject 1 unique-intent-required "$third" build examples/guarantees.cl gap --strict -o "$work/invalid"
 test ! -e "$work/invalid"
+
+# Exercise all eight argument slots in both a checked command and a
+# raw-to-checked call. A permutation of the inputs changes the result.
+cat > "$work/arguments.cl" <<'EOF'
+intent Weighted(a:1..8,b:1..8,c:1..8,d:1..8,e:1..8,f:1..8,g:1..8,h:1..8) -> 36..288 {
+    uses [];
+    ensures result == a+2*b+3*c+4*d+5*e+6*f+7*g+8*h;
+}
+fn weighted implements Weighted {
+    return [a,b,c,d,e,f,g,h] = a+2*b+3*c+4*d+5*e+6*f+7*g+8*h;
+}
+EOF
+build arguments "$work/arguments.cl" weighted --strict
+expect_line 204 "$work/arguments" 1 2 3 4 5 6 7 8
+reject 2 '' "$work/arguments" 1 2 3 4 5 6 7 9
+reject 2 '' "$work/arguments" 0 2 3 4 5 6 7 8
+cat >> "$work/arguments.cl" <<'EOF'
+unverified proc main() uses [num,weighted,put] {
+    [num,weighted] num(weighted(1,2,3,4,5,6,7,8));
+    [put] return put("\n");
+}
+EOF
+build caller "$work/arguments.cl" main --allow-procedures
+expect_line 204 "$work/caller"
 
 build shares examples/partial.cl shares --strict
 expect_line -9223372036854775808 "$work/shares" -9223372036854775808 1 1

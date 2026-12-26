@@ -1,21 +1,37 @@
-// Normalize before extracting bytes. In particular this never negates INT64_MIN.
-intent MachineWord<i64>(x:-9223372036854775808..9223372036854775807) -> 0..4294967295 {
+// ARM64 instructions and Mach-O fields are unsigned words. Literal and
+// template bytes carry a separate tag above the 32-bit word range.
+// Place a marker after the last byte, including trailing zero bytes.
+intent MacPacket<i64>(value:0..4294967551, position:0..2097151) -> 256..8589934591 {
     uses [];
-    ensures result == (x%4294967296+4294967296)%4294967296;
+    requires position<=2097148 || value>=4294967296;
+    ensures result == (value<4294967296 ? 4294967296+value : 256+value-4294967296);
 }
-fn mWord implements MachineWord {
-    return [x] = (x%4294967296+4294967296)%4294967296;
+fn macPacket implements MacPacket {
+    return [value] = value<4294967296 ? 4294967296+value : 256+value-4294967296;
+}
+
+intent MacPut<i64>(cell[1]:0..255,cursorCell[2]:0..2097152,packet:256..8589934591) -> 1..33554431 {
+    uses [];
+    requires cursorCell[0]<2097152;
+    updates cell[0] = packet%256;
+    updates cursorCell[0] = cursorCell[0]+1;
+    ensures result == packet/256;
+}
+proc macPut implements MacPut {
+    [cell,packet] cell[0] = packet%256;
+    [cursorCell] cursorCell[0] = cursorCell[0]+1;
+    [packet] return packet/256;
 }
 
 // One image per invocation. The two banks hold one byte per cell.
 buffer mImage[1048576];
 buffer mImage2[1048576];
-buffer mPos[1];
+// Image position and relocation count.
+buffer mPos[2];
 buffer mBias[1];
 buffer mNext[1];
 buffer mSymbols[262144];
 buffer mRefs[524288];
-buffer mRefCount[1];
 buffer mZero[1];
 buffer mLiteral[65536];
 buffer mValues[65536];
@@ -23,19 +39,15 @@ buffer mValueCount[1];
 buffer mDataBytes[1];
 buffer mPage[1];
 
-unverified proc mByte(x) uses [mPos,mImage,mImage2,mError] {
-    [mPos] var p = mPos[0];
-    [x,p] if (x<0 || x>255 || p<0 || p>=2097152) { [mError] return mError("invalid byte or image too large"); }
-    [p] if (p<1048576) { [mImage,p,x] mImage[p] = x; }
-    else { [mImage2,p,x] mImage2[p-1048576] = x; }
-    [mPos,p] mPos[0] = p+1;
+// Select a bank for each byte. An unaligned word can cross the boundary.
+unverified proc mByte(value) uses [macPacket,mPos,mImage,mImage2,macPut] {
+    [macPacket,value,mPos] var packet = macPacket(value,mPos[0]);
+    [packet] while (packet!=1) {
+        [mPos] if (mPos[0]<1048576) {
+            [packet,macPut,mImage,mPos] packet = macPut(mImage[mPos[0],1],mPos,packet);
+        } else {
+            [packet,macPut,mImage2,mPos] packet = macPut(mImage2[mPos[0]-1048576,1],mPos,packet);
+        }
+    }
     [] return 0;
-}
-
-unverified proc mDword(x) uses [mWord,mByte] {
-    [mWord,x] var v = mWord(x);
-    [mByte,v] mByte(v%256);
-    [mByte,v] mByte(v/256%256);
-    [mByte,v] mByte(v/65536%256);
-    [mByte,v] return mByte(v/16777216);
 }

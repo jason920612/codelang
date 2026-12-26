@@ -29,7 +29,7 @@ fn armUsage implements ArmUsage {
         "--incremental for check or build: one further request per input line\n";
 }
 
-unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,armUsage,arg,mOption,len,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,commandMode,reportProcs,fnIndex,pureCount,arity,exempt,fnLine,fnName,mCompile,mHost,mTarget] {
+unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,armUsage,arg,mOption,len,mFlags,cacheOpen,failAt,incremental,mNextOutput,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,commandMode,reportProcs,fnIndex,pureCount,arity,exempt,fnLine,fnName,mCompile,mHost,mTarget] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -55,7 +55,7 @@ unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,a
 
     [mFlags,building] if (mFlags[8] && (!building || mFlags[7])) {
         [cacheOpen] if (!cacheOpen(0)) {
-            [mError] return mError("rebuild --self to enable incremental sessions");
+            [failAt] return failAt(0,"macos-arm64","rebuild --self to enable incremental sessions");
         }
         [incremental] incremental[0] = 1;
         [mNextOutput,building] if (building && mNextOutput[0]) {
@@ -63,7 +63,7 @@ unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,a
         }
     }
     [mOutput,mFlags] mOutput[0] = mFlags[7]=="-" ? 0 : mFlags[7];
-    [strict,raw,self,i,argc,platform,building,mFlags,mNextOutput] if (strict && raw || self && !raw || i>argc ||
+    [strict,raw,self,i,argc,platform,building,mFlags,mNextOutput] if ((raw ? strict : self) || i>argc ||
         platform<0 || (building ? !mFlags[7] : mFlags[8] && mNextOutput[0])) {
         [warn,armUsage] warn(armUsage());
         [] return 2;
@@ -77,7 +77,7 @@ unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,a
     }
     [self] if (self) {
         [projectPolicy] if (!projectPolicy[1] || !projectPolicy[2]) {
-            [mError] return mError("self build requires contract and effect baselines");
+            [failAt] return failAt(0,"macos-arm64","self build requires contract and effect baselines");
         }
         [capture] capture();
         [put,arg] put(arg(2));
@@ -97,11 +97,11 @@ unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,a
         [diagnostics] if (diagnostics[0]) {
             [showEffects] return showEffects(-1);
         }
-        [cmd] if (cmd=="contracts" || cmd=="preview-contracts") {
+        [commandMode,len,cmd] var mode = commandMode(len(cmd)>4096 ? "" : cmd,3,0);
+        [mode] if (mode==4) {
             [contracts] contracts();
             [put] return put("\n");
         }
-        [commandMode,len,cmd] var mode = commandMode(len(cmd)>4096 ? "" : cmd,3,0);
         [mode] if (mode<0 || mode>3) {
             [warn,armUsage] warn(armUsage());
             [] return 2;
@@ -114,7 +114,7 @@ unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,a
         [issue,arg] return issue(1,"unknown-entry",arg(3));
     }
     [raw,seq,f,pureCount,arity] if (raw!=seq || raw!=(f>pureCount[0]) || raw && arity[f]) {
-        [mError] return mError("expected a checked program or --allow-procedures with a zero-argument procedure");
+        [failAt] return failAt(0,"macos-arm64","expected a checked program or --allow-procedures with a zero-argument procedure");
     }
     [] i = 1;
     [i,pureCount] while (i<=pureCount[0]) {

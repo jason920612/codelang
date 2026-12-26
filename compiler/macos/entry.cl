@@ -26,24 +26,14 @@ fn armStore implements ArmStore {
     return [j] = 4177527712 + 1024*j;
 }
 
-// Arguments are pushed in source order, one 16-byte slot each.
-// X29 points at 512 bytes of locals followed by the saved FP/LR pair.
-intent ArmIncoming<i64>(position:1..8) -> 4181789600..4181803936 {
-    uses [];
-    ensures result == 4181787552+2048*position;
-}
-fn armIncoming implements ArmIncoming {
-    return [position] = 4181787552+1024*(2*position);
-}
-
 // For two views, test end(X1)<=X0 first, then end(X0)>X1.
 // Equality at either endpoint permits adjacent disjoint views.
 intent ArmOverlap(first:0..1) -> string {
     uses [];
-    ensures result == (first==1 ? "420001ab 5f0000eb" : "420000ab 5f0001eb");
+    ensures result == (first==1 ? "hex 420001ab 5f0000eb;" : "hex 420000ab 5f0001eb;");
 }
 fn armOverlap implements ArmOverlap {
-    return [first] = first==1 ? "420001ab 5f0000eb" : "420000ab 5f0001eb";
+    return [first] = first==1 ? "hex 420001ab 5f0000eb;" : "hex 420000ab 5f0001eb;";
 }
 
 // ADD SP,SP,#(16*n) encodes the immediate in bits 21:10. One
@@ -56,20 +46,51 @@ fn armDrop implements ArmDrop {
     return [n] = 2432697343 + 16384*n;
 }
 
-// Save the caller's FP/LR pair and reserve 64 eight-byte local cells.
-// Only raw procedures consume the depth budget. Command entry checks
-// the argument count before allocating any local cells.
-intent ArmFrame(mode:0..2) -> string {
+// LDR X0,[FP,#512+16*position]. The last argument is directly above
+// the saved FP/LR pair, one 16-byte slot above the local cells.
+intent ArmIncoming(position:1..8) -> string {
     uses [];
-    ensures result == (mode==0 ? "hex fd7bbfa9 ff0308d1 fd030091;" :
-        mode==1 ? "load0 depth;hex 1f0006f1;b.hs fault:call depth;hex 00040091;store0 depth;hex fd7bbfa9 ff0308d1 fd030091;" :
-        "hex 1f0001eb;b.ne bad;hex fd7bbfa9 ff0308d1 fd030091;");
+    ensures result == (position==1 ? "a00b41f9" : position==2 ? "a01341f9" :
+        position==3 ? "a01b41f9" : position==4 ? "a02341f9" :
+        position==5 ? "a02b41f9" : position==6 ? "a03341f9" :
+        position==7 ? "a03b41f9" : "a04341f9");
+}
+fn armIncoming implements ArmIncoming {
+    return [position] = position==1 ? "a00b41f9" : position==2 ? "a01341f9" :
+        position==3 ? "a01b41f9" : position==4 ? "a02341f9" :
+        position==5 ? "a02b41f9" : position==6 ? "a03341f9" :
+        position==7 ? "a03b41f9" : "a04341f9";
+}
+
+// Save FP/LR and reserve 64 slots. Copy incoming arguments, in source
+// order, to consecutive STR X0,[FP,#8*j] slots before running the body.
+// Only raw procedures (signature zero) consume the depth budget.
+intent ArmFrame(signature:0..1024,n:0..8) -> string {
+    uses [ArmIncoming];
+    ensures result == (signature==0 ?
+        "load0 depth;hex 1f0006f1;b.hs fault:call depth;hex 00040091;store0 depth;" : "") +
+        "hex fd7bbfa9 ff0308d1 fd030091;" + (n==0 ? "" :
+        n==1 ? "hex a00b41f9 a00300f9;" :
+        n==2 ? "hex a01341f9 a00300f9;hex a00b41f9 a00700f9;" :
+        n==3 ? "hex a01b41f9 a00300f9;hex a01341f9 a00700f9;hex a00b41f9 a00b00f9;" :
+        n==4 ? "hex a02341f9 a00300f9;hex a01b41f9 a00700f9;hex a01341f9 a00b00f9;hex a00b41f9 a00f00f9;" :
+        n==5 ? "hex a02b41f9 a00300f9;hex a02341f9 a00700f9;hex a01b41f9 a00b00f9;hex a01341f9 a00f00f9;hex a00b41f9 a01300f9;" :
+        n==6 ? "hex a03341f9 a00300f9;hex a02b41f9 a00700f9;hex a02341f9 a00b00f9;hex a01b41f9 a00f00f9;hex a01341f9 a01300f9;hex a00b41f9 a01700f9;" :
+        n==7 ? "hex a03b41f9 a00300f9;hex a03341f9 a00700f9;hex a02b41f9 a00b00f9;hex a02341f9 a00f00f9;hex a01b41f9 a01300f9;hex a01341f9 a01700f9;hex a00b41f9 a01b00f9;" :
+        "hex a04341f9 a00300f9;hex a03b41f9 a00700f9;hex a03341f9 a00b00f9;hex a02b41f9 a00f00f9;hex a02341f9 a01300f9;hex a01b41f9 a01700f9;hex a01341f9 a01b00f9;hex a00b41f9 a01f00f9;");
 }
 fn armFrame implements ArmFrame {
-    let guard [mode] = mode==0 ? "" : mode==1 ?
-        "load0 depth;hex 1f0006f1;b.hs fault:call depth;hex 00040091;store0 depth;" :
-        "hex 1f0001eb;b.ne bad;";
-    return [guard] = guard+"hex fd7bbfa9 ff0308d1 fd030091;";
+    let guard [signature] = signature==0 ?
+        "load0 depth;hex 1f0006f1;b.hs fault:call depth;hex 00040091;store0 depth;" : "";
+    return [guard,n,armIncoming] = guard+"hex fd7bbfa9 ff0308d1 fd030091;" +
+        (n<1 ? "" : "hex "+armIncoming(n)+" a00300f9;") +
+        (n<2 ? "" : "hex "+armIncoming(n-1)+" a00700f9;") +
+        (n<3 ? "" : "hex "+armIncoming(n-2)+" a00b00f9;") +
+        (n<4 ? "" : "hex "+armIncoming(n-3)+" a00f00f9;") +
+        (n<5 ? "" : "hex "+armIncoming(n-4)+" a01300f9;") +
+        (n<6 ? "" : "hex "+armIncoming(n-5)+" a01700f9;") +
+        (n<7 ? "" : "hex "+armIncoming(n-6)+" a01b00f9;") +
+        (n<8 ? "" : "hex "+armIncoming(n-7)+" a01f00f9;");
 }
 
 // A raw return must restore the depth counter before the epilogue.
@@ -89,7 +110,7 @@ fn armReturn implements ArmReturn {
 
 // Each changed array contributes a leading space and up to 20
 // decimal bytes per element. The parser leaves unused write counts
-// at zero. The terminating newline has its own byte in mBegin.
+// at zero. mApplication reserves a separate byte for the newline.
 intent ArmCapacity(resultUnit:string,widths[8]:0..1024,writes[8]:0..16) -> 20..176128 {
     uses [];
     ensures result == (resultUnit=="$string" ? 4096 : 20) + 21*(
@@ -114,14 +135,27 @@ fn armCapacity implements ArmCapacity {
         (writes[7]==0 ? 0 : widths[7]));
 }
 
-// Only the scalar result may be a string. Array elements always use
-// the decimal routine and require no dynamic selection.
+// Preserve argc and set X19 to argv+8. After loading the expected
+// count into X1, compare it with X0 before reserving local storage.
+intent ArmHeader(check:0..1) -> string {
+    uses [];
+    ensures result == (check==0 ? "hex e003002a 33200091;" :
+        "hex 1f0001eb;b.ne bad;hex fd7bbfa9 ff0308d1 fd030091;");
+}
+fn armHeader implements ArmHeader {
+    return [check] = check==0 ? "hex e003002a 33200091;" :
+        "hex 1f0001eb;b.ne bad;hex fd7bbfa9 ff0308d1 fd030091;";
+}
+
+// X22 is the write cursor. Add the capacity to its base to set the
+// exclusive limit in X23 before appending the scalar result.
 intent ArmAppend(resultUnit:string) -> string {
     uses [];
-    ensures result == (resultUnit=="$string" ? "io_string" : "io_decimal");
+    ensures result == (resultUnit=="$string" ? "hex f702168b;bl io_string;" :
+        "hex f702168b;bl io_decimal;");
 }
 fn armAppend implements ArmAppend {
-    return [resultUnit] = resultUnit=="$string" ? "io_string" : "io_decimal";
+    return [resultUnit] = "hex f702168b;bl " + (resultUnit=="$string" ? "io_string;" : "io_decimal;");
 }
 
 // X10 walks eight-byte cells, X11 writes bytes and X12 counts down.
@@ -171,11 +205,9 @@ intent ArmPublish(interactive:0..1) -> string {
         "hex 1f0800f1;b.ls publish_done;hex 1f0048f1;b.hi bad;" +
         (interactive==1 ? "bss published_bytes;store0 published_bytes;" : "") +
         "hex f40300aa;addr10 @mImage;hex eb030aaa ec0300aa 1f0044f1;b.ls publish_tail;" +
-        "hex 0c02a0d2 438540f8 63150038 8c0500f1 a1ffff54;addr10 @mImage2;hex 8c0244d1;" +
-        "label publish_tail;hex 438540f8 63150038 8c0500f1 a1ffff54;" +
+        "hex 0c02a0d2 438540f8 63150038 8c0500f1 a1ffff54;addr10 @mImage2;hex 8c0244d1;label publish_tail;hex 438540f8 63150038 8c0500f1 a1ffff54;" +
         "load0 @mOutput;hex 1f0000ea;b.eq publish_stdout;bl ptr;hex 214081d2 a23d80d2 b00080d2 011000d4;" +
-        "b.hs publish_failed;hex f50300aa;addr1 @mImage;hex e20314aa;bl sys_write;" +
-        "hex e00315aa d00080d2 011000d4;b.hs publish_failed;hex 000080d2;" +
+        "b.hs publish_failed;hex f50300aa;addr1 @mImage;hex e20314aa;bl sys_write;hex e00315aa d00080d2 011000d4;b.hs publish_failed;hex 000080d2;" +
         (interactive==1 ? "b publish_done;" : "b sys_exit;") +
         "label publish_failed;lit0 cannot write output, use a new file name\n;b panic;" +
         "label publish_stdout;addr1 @mImage;hex e20314aa 200080d2;bl sys_write;hex 000080d2;label publish_done;" +
@@ -192,13 +224,10 @@ fn armPublish implements ArmPublish {
         "hex f40300aa;addr10 @mImage;hex eb030aaa ec0300aa 1f0044f1;b.ls publish_tail;" +
         "hex " + armPack(1) + ";addr10 @mImage2;hex 8c0244d1;label publish_tail;hex " + armPack(0) + ";" +
         // Darwin open(path, O_WRONLY | O_CREAT | O_EXCL, 0755).
-        "load0 @mOutput;hex 1f0000ea;b.eq publish_stdout;bl ptr;" +
-        "hex 214081d2 a23d80d2 b00080d2 011000d4;b.hs publish_failed;" +
-        "hex f50300aa;addr1 @mImage;hex e20314aa;bl sys_write;" +
+        "load0 @mOutput;hex 1f0000ea;b.eq publish_stdout;bl ptr;hex 214081d2 a23d80d2 b00080d2 011000d4;b.hs publish_failed;hex f50300aa;addr1 @mImage;hex e20314aa;bl sys_write;" +
         // Close the descriptor before accepting another request.
         "hex e00315aa d00080d2 011000d4;b.hs publish_failed;hex 000080d2;" + resume +
-        "label publish_failed;lit0 cannot write output, use a new file name\n;b panic;" +
-        "label publish_stdout;addr1 @mImage;hex e20314aa 200080d2;bl sys_write;hex 000080d2;" +
+        "label publish_failed;lit0 cannot write output, use a new file name\n;b panic;label publish_stdout;addr1 @mImage;hex e20314aa 200080d2;bl sys_write;hex 000080d2;" +
         "label publish_done;" + retry;
 }
 
@@ -212,123 +241,143 @@ fn macBuiltin implements MacBuiltin {
     return [name] = "rt_"+name;
 }
 
-buffer mBuiltin[65536];
+// Each argument loads a fixed local cell into X0 and pushes one
+// 16-byte stack slot. Select exactly the prefix for the call arity.
+intent ArmArguments(n:0..8) -> string {
+    uses [];
+    ensures result == (n==0 ? "" :
+        n==1 ? "hex a00340f9 e00f1ff8;" :
+        n==2 ? "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;" :
+        n==3 ? "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;" :
+        n==4 ? "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;" :
+        n==5 ? "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;hex a01340f9 e00f1ff8;" :
+        n==6 ? "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;hex a01340f9 e00f1ff8;hex a01740f9 e00f1ff8;" :
+        n==7 ? "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;hex a01340f9 e00f1ff8;hex a01740f9 e00f1ff8;hex a01b40f9 e00f1ff8;" :
+        "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;hex a01340f9 e00f1ff8;hex a01740f9 e00f1ff8;hex a01b40f9 e00f1ff8;hex a01f40f9 e00f1ff8;");
+}
+fn armArguments implements ArmArguments {
+    return [n] =
+        (n>=1 ? "hex a00340f9 e00f1ff8;" : "") +
+        (n>=2 ? "hex a00740f9 e00f1ff8;" : "") +
+        (n>=3 ? "hex a00b40f9 e00f1ff8;" : "") +
+        (n>=4 ? "hex a00f40f9 e00f1ff8;" : "") +
+        (n>=5 ? "hex a01340f9 e00f1ff8;" : "") +
+        (n>=6 ? "hex a01740f9 e00f1ff8;" : "") +
+        (n>=7 ? "hex a01b40f9 e00f1ff8;" : "") +
+        (n>=8 ? "hex a01f40f9 e00f1ff8;" : "");
+}
+
+// Branch on signed comparisons. Preserve the caller's diagnostic.
+intent ArmLimit(fault:string,minimum:0..1) -> string {
+    uses [];
+    requires fault=="bad" || fault=="fault:argument-range";
+    ensures result == (minimum==1 ? (fault=="bad" ? "hex 1f0001eb;b.lt bad;" :
+        "hex 1f0001eb;b.lt fault:argument-range;") :
+        (fault=="bad" ? "hex 1f0001eb;b.gt bad;" : "hex 1f0001eb;b.gt fault:argument-range;"));
+}
+fn armLimit implements ArmLimit {
+    return [minimum,fault] = "hex 1f0001eb;" + (minimum==1 ? "b.lt " : "b.gt ")+fault+";";
+}
+
 buffer mHost[1];
 buffer mOutput[1];
 buffer mFlags[9];
 buffer mNextOutput[1];
 
-// Return the argument count so the caller can reuse the frame layout.
-unverified proc mPrologue(f,n) uses [spec,mStream,armFrame,mDword,armIncoming,armStore] {
-    [mStream,armFrame,spec,f] mStream(armFrame(!spec[f]));
-    [] var j = 0;
-    [j,n] while (j<n) {
-        [mDword,armIncoming,n,j] mDword(armIncoming(n-j));
-        [mDword,armStore,j] mDword(armStore(j));
-        [j] j = j+1;
-    }
-    [n] return n;
-}
-
 // X20 walks a single array. X21 counts down the remaining cells.
-unverified proc mElements(j,p,reading) uses [mDword,armLoad,mStream,mImm,extent,parameterRow,mFresh,mNext,mRel,armElementIO,mGuard,mIf] {
-    [mDword,armLoad,j] mDword(armLoad(j));
+unverified proc mElements(j,p,reading) uses [mByte,armLoad,mStream,mImm,extent,parameterRow,mFresh,mNext,mRel,armElementIO,mGuard] {
+    [mByte,armLoad,j] mByte(armLoad(j));
     [mStream] mStream("hex f40300aa;"); // mov x20,x0
     [mImm,extent,parameterRow,p] mImm(21,extent[parameterRow(p)]);
     [mFresh,mNext] var again = mFresh(mNext);
-    [mRel,again] mRel(again,16);
+    [mRel,again] mRel(again,-1);
     [mStream,armElementIO,reading] mStream(armElementIO(reading));
     [reading] if (reading) {
         [mGuard,p] mGuard(p,"bad");
     }
     // Store the validated input first, then advance both loop cursors.
     [mStream,reading] mStream(reading ? "hex 800200f9 94220091 b50600f1;" : "hex 94220091 b50600f1;");
-    [mIf,again] return mIf(5,again);
+    [mRel,again] return mRel(again,1);
 }
 
 // Register 0 holds the candidate. Use signed comparisons up to the i64 endpoints.
-unverified proc mGuard(p,fault) uses [mImm,lower,mRaw,mIf,upper] {
+unverified proc mGuard(p,fault) uses [mImm,lower,mStream,armLimit,upper] {
     [mImm,lower,p] mImm(1,lower[p]);
-    [mRaw] mRaw("1f0001eb"); // cmp x0,x1
-    [mIf,fault] mIf(12,fault);
+    [mStream,armLimit,fault] mStream(armLimit(fault,1));
     [mImm,upper,p] mImm(1,upper[p]);
-    [mRaw] mRaw("1f0001eb"); // cmp x0,x1
-    [mIf,fault] return mIf(15,fault);
+    [mStream,armLimit,fault] return mStream(armLimit(fault,0));
 }
 
-unverified proc mCheckedCall(f,fault) uses [spec,pre,mExpr,mRaw,mIf,arity,armLoad,mRel,mDword,armDrop] {
+unverified proc mCheckedCall(f,fault) uses [spec,pre,mExpr,mStream,arity,armArguments,mRel,mByte,armDrop] {
     [pre,spec,f] var test = pre[spec[f]];
     [test] if (test) {
         [mExpr,f,test] mExpr(f,test);
-        [mRaw] mRaw("1f0000ea"); // tst x0,x0
-        [mIf,fault] mIf(4,fault);
+        [mStream] mStream("hex 1f0000ea;"); // tst x0,x0
+        [mRel,fault] mRel(fault,0);
     }
-    [] var j = 0;
-    [j,arity,f] while (j<arity[f]) {
-        [mDword,armLoad,j] mDword(armLoad(j));
-        [mRaw] mRaw("e00f1ff8"); // str x0,[sp,#-16]!
-        [j] j = j+1;
-    }
+    [arity,f] var n = arity[f];
+    [mStream,armArguments,n] mStream(armArguments(n));
     [mRel,f] mRel(65536+f,15);
     // No pushed arguments means no cleanup instruction.
-    [j,mDword,armDrop] return j && mDword(armDrop(j));
+    [n,mByte,armDrop] return n && mByte(armDrop(n));
 }
 
-unverified proc mApplication(f) uses [spec,mStream,mImm,entryOffset,arity,extent,parameterRow,armFrame,mRel,mBss,mDword,armStore,mElements,updateCount,paramUnit,armInput,mGuard,mCheckedCall,outUnit,mBegin,armCapacity,armAppend,mRuntime] {
-    [spec,f] var s = spec[f];
-    [mStream] mStream("hex e003002a 33200091;"); // mov w0,w0; add x19,x1,#8
-    [mImm,entryOffset,arity,f,extent,parameterRow,s] mImm(1,entryOffset(1,arity[f],extent[parameterRow(s*8),8]));
-    [mStream,armFrame] mStream(armFrame(2));
+unverified proc mApplication(f,n,start,resultUnit) uses [mStream,mImm,armHeader,entryOffset,extent,parameterRow,mRel,mNext,mByte,armStore,mElements,updateCount,paramUnit,armInput,mGuard,mCheckedCall,armCapacity,armAppend,armCommandRuntime] {
+    [mStream,armHeader] mStream(armHeader(0));
+    [mImm,entryOffset,n,extent,parameterRow,start] mImm(1,entryOffset(1,n,extent[parameterRow(start),8]));
+    [mStream,armHeader] mStream(armHeader(1));
     [] var j = 0;
-    [j,arity,f] while (j<arity[f]) {
-        [s,j] var p = s*8+j;
+    [j,n] while (j<n) {
+        [start,j] var p = start+j;
         [extent,parameterRow,p] var w = extent[parameterRow(p)];
         [w] if (w) {
-            [mRel,mBss,w] mRel(mBss(0,8*w),32);
+            [mRel,mNext,w] mRel(mRel(mNext[0],-8*w),32);
         } else {
             [mStream,armInput,paramUnit,p] mStream(armInput(paramUnit[p]));
             [paramUnit,p] if (paramUnit[p]!="$string") {
                 [mGuard,p] mGuard(p,"bad");
             }
         }
-        [mDword,armStore,j] mDword(armStore(j));
+        [mByte,armStore,j] mByte(armStore(j));
         [w] if (w) {
             [mElements,j,p] mElements(j,p,1);
         }
         [j] j = j+1;
     }
     [mCheckedCall,f] mCheckedCall(f,"bad");
-    [mBegin,armCapacity,outUnit,extent,parameterRow,s,updateCount] mBegin(armCapacity(outUnit[s],extent[parameterRow(s*8),8],updateCount[s*8,8]));
-    [mRel,armAppend,outUnit,s] mRel(armAppend(outUnit[s]),15);
+    [armCapacity,resultUnit,extent,parameterRow,start,updateCount] var capacity =
+        armCapacity(resultUnit,extent[parameterRow(start),8],updateCount[start,8]);
+    [mRel,capacity] mRel(mRel("io_buffer",-1-capacity),54); // adrp/add x22
+    [mImm,capacity] mImm(23,capacity);
+    [mStream,armAppend,resultUnit] mStream(armAppend(resultUnit));
     [] j = 0;
-    [j,arity,f] while (j<arity[f]) {
-        [s,j] var key = s*8+j;
-        [updateCount,key] if (updateCount[key]) {
-            [mElements,j,key] mElements(j,key,0);
+    [j,n] while (j<n) {
+        [updateCount,start,j] if (updateCount[start+j]) {
+            [mElements,j,start] mElements(j,start+j,0);
         }
         [j] j = j+1;
     }
-    [mRuntime] return mRuntime(1);
+    [mStream,armCommandRuntime] return mStream(armCommandRuntime());
 }
 
 // A raw caller checks the physical extent of every view. Reject overlaps
 // involving a writer before reading elements or evaluating a precondition.
-unverified proc mBoundary(f) uses [armOverlap,mStream,armReturn,mDword,a64Branch,spec,outUnit,mFresh,mNext,mRel,mImm,mPrologue,arity,extent,parameterRow,updateCount,armLoad,armStore,mIf,mRaw,mGuard,paramUnit,mCheckedCall] {
+unverified proc mBoundary(f) uses [armOverlap,mStream,armReturn,mByte,a64Branch,spec,outUnit,mFresh,mNext,mRel,mImm,armFrame,arity,extent,parameterRow,updateCount,armLoad,armStore,mGuard,paramUnit,mCheckedCall] {
     [spec,f] var s = spec[f];
     [outUnit,s] var isText = outUnit[s]=="$string";
     [isText] if (isText) {
-        [mRel,f] mRel(69000+f,16);
-        [mRaw] mRaw("2a0080d2"); // mov x10,#1
+        [mRel,f] mRel(69000+f,-1);
+        [mStream] mStream("hex 2a0080d2;"); // mov x10,#1
         // Skip the single MOVZ clearing the ordinary entry's mode.
-        [mDword,a64Branch] mDword(a64Branch(2,14));
+        [mByte,a64Branch] mByte(a64Branch(2,14));
     }
-    [mRel,f] mRel(67000+f,16);
+    [mRel,f] mRel(67000+f,-1);
     [isText] if (isText) {
-        [mRaw] mRaw("0a0080d2"); // mov x10,#0
+        [mStream] mStream("hex 0a0080d2;"); // mov x10,#0
     }
-    [mPrologue,f,arity] mPrologue(f,arity[f]);
+    [mStream,armFrame,s,arity,f] mStream(armFrame(s,arity[f]));
     [isText] if (isText) {
-        [mRaw] mRaw("ea0f1ff8"); // str x10,[sp,#-16]!
+        [mStream] mStream("hex ea0f1ff8;"); // str x10,[sp,#-16]!
     }
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
@@ -340,16 +389,16 @@ unverified proc mBoundary(f) uses [armOverlap,mStream,armReturn,mDword,a64Branch
             [extent,parameterRow,q] var other = extent[parameterRow(q)];
             [other,updateCount,p,q] if (other && (updateCount[p] || updateCount[q])) {
                 [mFresh,mNext] var apart = mFresh(mNext);
-                [mDword,armLoad,i] mDword(armLoad(i));
-                [mRaw] mRaw("e10300aa"); // mov x1,x0
-                [mDword,armLoad,j] mDword(armLoad(j));
+                [mByte,armLoad,i] mByte(armLoad(i));
+                [mStream] mStream("hex e10300aa;"); // mov x1,x0
+                [mByte,armLoad,j] mByte(armLoad(j));
                 [mImm,other] mImm(2,8*other);
-                [mRaw,armOverlap] mRaw(armOverlap(1)); // adds x2,x2,x1; cmp x2,x0
-                [mIf,apart] mIf(6,apart);
+                [mStream,armOverlap] mStream(armOverlap(1)); // adds x2,x2,x1; cmp x2,x0
+                [mRel,apart] mRel(apart,9);
                 [mImm,w] mImm(2,8*w);
-                [mRaw,armOverlap] mRaw(armOverlap(0)); // adds x2,x2,x0; cmp x2,x1
-                [mIf] mIf(7,"fault:update-alias");
-                [mRel,apart] mRel(apart,16);
+                [mStream,armOverlap] mStream(armOverlap(0)); // adds x2,x2,x0; cmp x2,x1
+                [mRel] mRel("fault:update-alias",8);
+                [mRel,apart] mRel(apart,-1);
             }
             [i] i = i+1;
         }
@@ -359,20 +408,20 @@ unverified proc mBoundary(f) uses [armOverlap,mStream,armReturn,mDword,a64Branch
     [j,arity,f] while (j<arity[f]) {
         [s,j] var key = s*8+j;
         [extent,parameterRow,key] var width = extent[parameterRow(key)];
-        [mDword,armLoad,j] mDword(armLoad(j));
+        [mByte,armLoad,j] mByte(armLoad(j));
         [width] if (width) {
-            [mRaw] mRaw("e60300aa"); // mov x6,x0
+            [mStream] mStream("hex e60300aa;"); // mov x6,x0
             [mImm,width] mImm(7,width);
             [mFresh,mNext] var again = mFresh(mNext);
-            [mRel,again] mRel(again,16);
-            [mRaw] mRaw("c08440f8"); // ldr x0,[x6],#8
+            [mRel,again] mRel(again,-1);
+            [mStream] mStream("hex c08440f8;"); // ldr x0,[x6],#8
             [mGuard,key] mGuard(key,"fault:argument-range");
-            [mRaw] mRaw("e70400f1"); // subs x7,x7,#1
-            [mIf,again] mIf(5,again);
+            [mStream] mStream("hex e70400f1;"); // subs x7,x7,#1
+            [mRel,again] mRel(again,1);
         } else {
             [paramUnit,key] if (paramUnit[key]=="$string") {
                 [mStream] mStream("bl ptr;hex 3f0440f1;b.hi fault:string-length;");
-                [mDword,armStore,j] mDword(armStore(j));
+                [mByte,armStore,j] mByte(armStore(j));
             } else {
                 [mGuard,key] mGuard(key,"fault:argument-range");
             }
@@ -380,45 +429,34 @@ unverified proc mBoundary(f) uses [armOverlap,mStream,armReturn,mDword,a64Branch
         [j] j = j+1;
     }
     [mCheckedCall,f] mCheckedCall(f,"fault:precondition");
-    [isText] if (isText) {
-        [mStream,armReturn] return mStream(armReturn(2));
-    }
-    [mStream,armReturn] return mStream(armReturn(0));
+    [mStream,armReturn,isText] return mStream(armReturn(isText ? 2 : 0));
 }
 
-unverified proc mProgram(f,self) uses [mBase,fnName,size,bufIndex,mError,mSessionMode,mStream,mBuiltin,armProofGet,armProofLookup,armRequest,armRestart,mBss,nb,listedMode,mRel,armPublish,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
+unverified proc mProgram(f,self) uses [mBase,fnName,size,bufIndex,failAt,mSessionMode,mStream,armSession,nb,listedMode,mRel,armPublish,armSystemRuntime,armInputRuntime,armOutputRuntime,pureCount,reached,boundaryUse,mBoundary] {
     [] var interactive = 0;
     [self] if (self) {
         [mBase,fnName,f,size,bufIndex] if (!mBase(fnName[f]=="machine",size[bufIndex["mImage"]],size[bufIndex["mImage2"]],size[bufIndex["mHost"]],size[bufIndex["mOutput"]])) {
-            [mError] return mError("invalid self interface");
+            [failAt] return failAt(0,"macos-arm64","invalid self interface");
         }
         [mSessionMode,size,bufIndex] interactive = mSessionMode(size[bufIndex["mNextOutput"]],size[bufIndex["currentFn"]],size[bufIndex["pureCount"]],size[bufIndex["proofHits"]],size[bufIndex["incremental"]]);
         [interactive] if (interactive<0) {
-            [mError] return mError("invalid self session interface");
+            [failAt] return failAt(0,"macos-arm64","invalid self session interface");
         }
     }
-    [mStream] mStream("bss argc;bss argv;bl sys_init;");
-    [interactive] if (interactive) {
-        [mBuiltin] mBuiltin["cacheOpen"] = "proof_open";
-        [mBuiltin] mBuiltin["cacheGet"] = "proof_get";
-        [mBuiltin] mBuiltin["cachePut"] = "proof_put";
-        [mStream,armProofGet] mStream(armProofGet());
-        [mStream,armProofLookup] mStream(armProofLookup());
-        [mStream,armRequest] mStream(armRequest());
-        [mStream,armRestart] mStream(armRestart());
-    }
-    [mBss] mBss("depth",8);
+    [mStream,armSession,interactive] mStream(armSession(interactive));
     [] var b = 1;
     [b,nb] while (b<=nb[0]) {
         [listedMode,b] if (listedMode[b]) {
-            [b,mBss,size] mBss(71000+b,size[b]*8);
+            [b,mRel,size] mRel(71000+b,size[b]*-8);
         }
         [b] b = b+1;
     }
     [self] if (self) { [mStream] mStream("hex 400080d2;store0 @mHost;"); }
     [mRel,f] mRel(65536+f,15);
     [self] if (self) { [mStream,armPublish,interactive] mStream(armPublish(interactive)); }
-    [mRuntime] mRuntime(0);
+    [mStream,armSystemRuntime,interactive] mStream(armSystemRuntime(interactive));
+    [mStream,armInputRuntime] mStream(armInputRuntime());
+    [mStream,armOutputRuntime] mStream(armOutputRuntime());
     [] var i = 1;
     [i,pureCount] while (i<=pureCount[0]) {
         [reached,i,boundaryUse] if (reached[i] && boundaryUse[i]) {
@@ -429,28 +467,24 @@ unverified proc mProgram(f,self) uses [mBase,fnName,size,bufIndex,mError,mSessio
     [] return 0;
 }
 
-unverified proc mCompile(f,platform,self) uses [builtinNames,mBuiltin,macBuiltin,summarize,mInit,mNext,mPos,spec,mApplication,mProgram,nf,reached,mFunction,mBss,mLink] {
-    [] var i = 0;
-    [i] while (i<21) {
-        [mBuiltin,builtinNames,i,macBuiltin] mBuiltin[builtinNames[i]] = macBuiltin(builtinNames[i]);
-        [i] i = i+1;
-    }
+unverified proc mCompile(f,platform,self) uses [arity,outUnit,summarize,mInit,mNext,mPos,spec,mApplication,mProgram,nf,reached,mFunction,mRel,mLink] {
     [summarize,f] summarize(f);
     [mInit,mNext,mPos,platform] mInit(mNext,mPos,platform);
-    [spec,f] if (spec[f]) {
-        [mApplication,f] mApplication(f);
+    [spec,f] var s = spec[f];
+    [s] if (s) {
+        [mApplication,f,arity,s,outUnit] mApplication(f,arity[f],s*8,outUnit[s]);
     } else {
         [mProgram,f,self] mProgram(f,self);
     }
-    [] i = 1;
+    [] var i = 1;
     [i,nf] while (i<=nf[0]) {
         [reached,i] if (reached[i]) {
-            [mFunction,i] mFunction(i);
+            [mFunction,i,arity,spec] mFunction(i,arity[i],spec[i]);
         }
         [i] i = i+1;
     }
     [self] if (self) {
-        [mBss] mBss("wipe_end",8);
+        [mRel] mRel("wipe_end",-8);
     }
     [mLink] return mLink();
 }

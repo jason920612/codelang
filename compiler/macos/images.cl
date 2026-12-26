@@ -29,6 +29,19 @@ proc macDataFile implements MacDataFile {
     [n] return n==0 ? 16384 : (n+16383)/16384*16384;
 }
 
+// Consume a live label cursor once and report the number of code bytes.
+// Zero rejects an empty or already linked image without changing the cursor.
+intent MacStartLink(nextLabel[1]:-1..262144,position:0..2097152) -> 0..2093056 {
+    uses [];
+    updates nextLabel[0] = nextLabel[0]>=80000 && position>4096 ? -1 : nextLabel[0];
+    ensures result == (nextLabel[0]>=80000 && position>4096 ? position-4096 : 0);
+}
+proc macStartLink implements MacStartLink {
+    [nextLabel,position] var valid = nextLabel[0]>=80000 && position>4096 ? 1 : 0;
+    [nextLabel,valid] nextLabel[0] = valid==1 ? -1 : nextLabel[0];
+    [position,valid] return valid==1 ? position-4096 : 0;
+}
+
 // LC_SEGMENT_64 after the fixed-width name. Split virtual addresses and
 // sizes at bit 32. File offsets and lengths fit in the low word. Return
 // the command size including the optional __text section.
@@ -267,20 +280,62 @@ proc macRound implements MacRound {
     [] return 0;
 }
 
-intent MacAddFour<i64>(words[4]:0..4294967295,a:0..4294967295,b:0..4294967295,
-    c:0..4294967295,d:0..4294967295) -> 0..0 {
+// Start each block with a private copy (keep=0). Feed the eight working
+// words back into the previous digest modulo 2^32 after round 63 (keep=1).
+intent MacFeed<i64>(out[8]:0..4294967295,source[8]:0..4294967295,keep:0..1) -> 0..0 {
     uses [];
-    updates words[0] = (words[0]+a)%4294967296;
-    updates words[1] = (words[1]+b)%4294967296;
-    updates words[2] = (words[2]+c)%4294967296;
-    updates words[3] = (words[3]+d)%4294967296;
+    updates out[0] = (keep*out[0]+source[0])%4294967296;
+    updates out[1] = (keep*out[1]+source[1])%4294967296;
+    updates out[2] = (keep*out[2]+source[2])%4294967296;
+    updates out[3] = (keep*out[3]+source[3])%4294967296;
+    updates out[4] = (keep*out[4]+source[4])%4294967296;
+    updates out[5] = (keep*out[5]+source[5])%4294967296;
+    updates out[6] = (keep*out[6]+source[6])%4294967296;
+    updates out[7] = (keep*out[7]+source[7])%4294967296;
     ensures result == 0;
 }
-proc macAddFour implements MacAddFour {
-    [words,a] words[0] = (words[0]+a)%4294967296;
-    [words,b] words[1] = (words[1]+b)%4294967296;
-    [words,c] words[2] = (words[2]+c)%4294967296;
-    [words,d] words[3] = (words[3]+d)%4294967296;
+proc macFeed implements MacFeed {
+    [out,source,keep] out[0] = (keep*out[0]+source[0])%4294967296;
+    [out,source,keep] out[1] = (keep*out[1]+source[1])%4294967296;
+    [out,source,keep] out[2] = (keep*out[2]+source[2])%4294967296;
+    [out,source,keep] out[3] = (keep*out[3]+source[3])%4294967296;
+    [out,source,keep] out[4] = (keep*out[4]+source[4])%4294967296;
+    [out,source,keep] out[5] = (keep*out[5]+source[5])%4294967296;
+    [out,source,keep] out[6] = (keep*out[6]+source[6])%4294967296;
+    [out,source,keep] out[7] = (keep*out[7]+source[7])%4294967296;
+    [] return 0;
+}
+
+// One SHA-256 round. X+Y = (X xor Y)+2*(X and Y) gives the choice
+// and majority counts. Raw callers supply the rotation and XOR results.
+// Check that each subtraction is nonnegative before the first write.
+intent MacStep<i64>(work[8]:0..4294967295,keyWord:0..8589934590,
+        sumE:0..4294967295,sumA:0..4294967295,
+        ef:0..4294967295,eg:0..4294967295,abc:0..4294967295) -> 0..0 {
+    uses [];
+    requires work[5]+work[6]+eg>=ef && work[0]+work[1]+work[2]>=abc;
+    updates work[7] = work[6];
+    updates work[6] = work[5];
+    updates work[5] = work[4];
+    updates work[4] = (work[3]+(work[7]+sumE+(work[5]+work[6]+eg-ef)/2+keyWord))%4294967296;
+    updates work[3] = work[2];
+    updates work[2] = work[1];
+    updates work[1] = work[0];
+    updates work[0] = (work[7]+sumE+(work[5]+work[6]+eg-ef)/2+keyWord+
+        sumA+(work[0]+work[1]+work[2]-abc)/2)%4294967296;
+    ensures result == 0;
+}
+proc macStep implements MacStep {
+    [work,sumE,eg,ef,keyWord] var t = work[7]+sumE+(work[5]+work[6]+eg-ef)/2+keyWord;
+    [t,work,sumA,abc] var lead = (t+sumA+(work[0]+work[1]+work[2]-abc)/2)%4294967296;
+    [work] work[7] = work[6];
+    [work] work[6] = work[5];
+    [work] work[5] = work[4];
+    [work,t] work[4] = (work[3]+t)%4294967296;
+    [work] work[3] = work[2];
+    [work] work[2] = work[1];
+    [work] work[1] = work[0];
+    [work,lead] work[0] = lead;
     [] return 0;
 }
 
@@ -288,16 +343,16 @@ proc macAddFour implements MacAddFour {
 // Four groups of eight hexadecimal digits have three separating spaces.
 intent MacSegmentName(index:0..3) -> string {
     uses [];
-    ensures result == (index==0 ? "5f5f5041 47455a45 524f0000 00000000" :
-        index==1 ? "5f5f5445 58540000 00000000 00000000" :
-        index==2 ? "5f5f4441 54410000 00000000 00000000" :
-                   "5f5f4c49 4e4b4544 49540000 00000000") && #result==35;
+    ensures result == (index==0 ? "hex 5f5f5041 47455a45 524f0000 00000000;" :
+        index==1 ? "hex 5f5f5445 58540000 00000000 00000000;" :
+        index==2 ? "hex 5f5f4441 54410000 00000000 00000000;" :
+                   "hex 5f5f4c49 4e4b4544 49540000 00000000;") && #result==40;
 }
 proc macSegmentName implements MacSegmentName {
-    [index] if (index==0) { [] return "5f5f5041 47455a45 524f0000 00000000"; } // __PAGEZERO
-    [index] if (index==1) { [] return "5f5f5445 58540000 00000000 00000000"; } // __TEXT
-    [index] if (index==2) { [] return "5f5f4441 54410000 00000000 00000000"; } // __DATA
-    [] return "5f5f4c49 4e4b4544 49540000 00000000"; // __LINKEDIT
+    [index] if (index==0) { [] return "hex 5f5f5041 47455a45 524f0000 00000000;"; } // __PAGEZERO
+    [index] if (index==1) { [] return "hex 5f5f5445 58540000 00000000 00000000;"; } // __TEXT
+    [index] if (index==2) { [] return "hex 5f5f4441 54410000 00000000 00000000;"; } // __DATA
+    [] return "hex 5f5f4c49 4e4b4544 49540000 00000000;"; // __LINKEDIT
 }
 
 // Each signed 4096-byte message ends with one bit and the big-endian
@@ -316,10 +371,10 @@ buffer macDirectoryWords[16];
 // Emit one LC_SEGMENT_64 per iteration. Names occupy exactly 16 bytes.
 // __TEXT also has an 80-byte __text section. Fixed bytes are grouped
 // by little-endian word in the same order as the Mach-O structures.
-unverified proc macHeader(codeSize,dataFile,signature,sigSize) uses [mPos,mRaw,mDword,macLaunch,macFields,macSegmentFields,macSegmentName,mPage,macPage,max,mDataBytes,mZero,macDirectory,macDirectoryWords,macBig] {
+unverified proc macHeader(codeSize,dataFile,signature,sigSize) uses [mPos,mStream,mByte,macLaunch,macFields,macSegmentFields,macSegmentName,mPage,macPage,max,mDataBytes,mZero,macDirectory,macDirectoryWords,macBig] {
     [mPos] mPos[0] = 0;
     // MH_MAGIC_64, ARM64, subtype, MH_EXECUTE, 12 commands, 672 bytes, flags, reserved.
-    [mRaw] mRaw("cffaedfe 0c000001 00000000 02000000 0c000000 a0020000 85002000 00000000");
+    [mStream] mStream("hex cffaedfe 0c000001 00000000 02000000 0c000000 a0020000 85002000 00000000;");
     [] var base = 4294967296;
     [mPage] var text = mPage[0];
     [macPage,mDataBytes,mZero,max,dataFile] var vmSize = max(macPage(mDataBytes[0]+mZero[0]),dataFile);
@@ -339,42 +394,42 @@ unverified proc macHeader(codeSize,dataFile,signature,sigSize) uses [mPos,mRaw,m
                 }
             }
         }
-        [mDword] mDword(25);
-        [mDword,commandSize] mDword(commandSize);
-        [mRaw,macSegmentName,i] mRaw(macSegmentName(i));
+        [mByte] mByte(25);
+        [mByte,commandSize] mByte(commandSize);
+        [mStream,macSegmentName,i] mStream(macSegmentName(i));
         [] var j = 0;
         [j] while (j<12) {
-            [mDword,macFields,j] mDword(macFields[j]);
+            [mByte,macFields,j] mByte(macFields[j]);
             [j] j = j+1;
         }
         [i] if (i==1) {
             // __text in __TEXT, at 2^32 + 4096. The size is below 2 MiB.
-            [mRaw] mRaw("5f5f7465 78740000 00000000 00000000 5f5f5445 58540000 00000000 00000000 00100000 01000000");
-            [mDword,codeSize] mDword(codeSize);
+            [mStream] mStream("hex 5f5f7465 78740000 00000000 00000000 5f5f5445 58540000 00000000 00000000 00100000 01000000;");
+            [mByte,codeSize] mByte(codeSize);
             // Upper size, offset, alignment, relocation fields, flags and reserved.
-            [mRaw] mRaw("00000000 00100000 02000000 00000000 00000000 00040080 00000000 00000000 00000000");
+            [mStream] mStream("hex 00000000 00100000 02000000 00000000 00000000 00040080 00000000 00000000 00000000;");
         }
         [i] i = i+1;
     }
     // LC_LOAD_DYLINKER, /usr/lib/dyld.
-    [mRaw] mRaw("0e000000 20000000 0c000000 2f757372 2f6c6962 2f64796c 64000000 00000000");
+    [mStream] mStream("hex 0e000000 20000000 0c000000 2f757372 2f6c6962 2f64796c 64000000 00000000;");
     [macLaunch,macFields] macLaunch(macFields);
     [] i = 0;
     [i] while (i<12) {
-        [mDword,macFields,i] mDword(macFields[i]);
+        [mByte,macFields,i] mByte(macFields[i]);
         [i] i = i+1;
     }
 
     // LC_LOAD_DYLIB, /usr/lib/libSystem.B.dylib. The following
     // LC_DYLD_INFO_ONLY has ten zero fields. LC_SYMTAB is empty.
-    [mRaw] mRaw("0c000000 38000000 18000000 02000000 00000100 00000100 2f757372 2f6c6962 2f6c6962 53797374 656d2e42 2e64796c 69620000 00000000 22000080 30000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 02000000 18000000");
-    [mDword,signature] mDword(signature);
-    [mDword] mDword(0);
-    [mDword,signature] mDword(signature);
+    [mStream] mStream("hex 0c000000 38000000 18000000 02000000 00000100 00000100 2f757372 2f6c6962 2f6c6962 53797374 656d2e42 2e64796c 69620000 00000000 22000080 30000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 02000000 18000000;");
+    [mByte,signature] mByte(signature);
+    [mByte] mByte(0);
+    [mByte,signature] mByte(signature);
     // Empty string table, empty LC_DYSYMTAB, LC_CODE_SIGNATURE.
-    [mRaw] mRaw("00000000 0b000000 50000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 1d000000 10000000");
-    [mDword,signature] mDword(signature);
-    [mDword,sigSize] mDword(sigSize);
+    [mStream] mStream("hex 00000000 0b000000 50000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 1d000000 10000000;");
+    [mByte,signature] mByte(signature);
+    [mByte,sigSize] mByte(sigSize);
 
     // Fill the signature metadata outside the signed pages. Emit
     // page digests only after all data and relocation writes.
@@ -382,13 +437,13 @@ unverified proc macHeader(codeSize,dataFile,signature,sigSize) uses [mPos,mRaw,m
     [macDirectory,macDirectoryWords,signature,sigSize] macDirectory(macDirectoryWords,signature,sigSize);
     [] i = 0;
     [i] while (i<16) {
-        [mDword,macBig,macDirectoryWords,i] mDword(macBig(macDirectoryWords[i]));
+        [mByte,macBig,macDirectoryWords,i] mByte(macBig(macDirectoryWords[i]));
         [i] i = i+1;
     }
     [mPos,signature] mPos[0] = signature+96;
-    [mDword,macBig,text] mDword(macBig(text));
+    [mByte,macBig,text] mByte(macBig(text));
     // Executable segment flag, then the NUL-terminated org.codelang.macosx identifier.
-    [mRaw] return mRaw("00000000 00000001 6f72672e 636f6465 6c616e67 2e6d6163 6f737800");
+    [mStream] return mStream("hex 00000000 00000001 6f72672e 636f6465 6c616e67 2e6d6163 6f737800;");
 }
 
 buffer macPairs[64];
@@ -396,81 +451,53 @@ buffer macK[64];
 buffer macState[8];
 buffer macW[64];
 
-unverified proc macBlock() uses [macState,macW,macK,macXor,macRotate,macAddFour,macPairs,macRound] {
-    [] var i = 0;
-    // The first round key is nonzero once both tables are initialized.
-    [macK] if (!macK[0]) {
-        [i] while (i<64) {
-            [macRound,macPairs,i,macK] macRound(macPairs[i,1],macK[i,1],
-                "428a2f98 71374491 b5c0fbcf e9b5dba5 3956c25b 59f111f1 923f82a4 ab1c5ed5 d807aa98 12835b01 243185be 550c7dc3 72be5d74 80deb1fe 9bdc06a7 c19bf174 e49b69c1 efbe4786 0fc19dc6 240ca1cc 2de92c6f 4a7484aa 5cb0a9dc 76f988da 983e5152 a831c66d b00327c8 bf597fc7 c6e00bf3 d5a79147 06ca6351 14292967 27b70a85 2e1b2138 4d2c6dfc 53380d13 650a7354 766a0abb 81c2c92e 92722c85 a2bfe8a1 a81a664b c24b8b70 c76c51a3 d192e819 d6990624 f40e3585 106aa070 19a4c116 1e376c08 2748774c 34b0bcb5 391c0cb3 4ed8aa4a 5b9cca4f 682e6ff3 748f82ee 78a5636f 84c87814 8cc70208 90befffa a4506ceb bef9a3f7 c67178f2",i,9*i);
-            [i] i = i+1;
-        }
-    }
-    [] i = 16;
-    [i] while (i<64) {
-        [macW,i] var x = macW[i-15];
-        [macW,i] var y = macW[i-2];
-        [macW,i,macPairs,macXor,macRotate,x,y] macW[i] = (macW[i-16]+
-            macXor(macPairs,macXor(macPairs,macRotate(x,128),macRotate(x,262144)),x/8)+macW[i-7]+
-            macXor(macPairs,macXor(macPairs,macRotate(y,131072),macRotate(y,524288)),y/1024))%4294967296;
-        [i] i = i+1;
-    }
-    [macState] var a = macState[0];
-    [macState] var b = macState[1];
-    [macState] var c = macState[2];
-    [macState] var d = macState[3];
-    [macState] var e = macState[4];
-    [macState] var f = macState[5];
-    [macState] var g = macState[6];
-    [macState] var h = macState[7];
-    [] i = 0;
-    [i] while (i<64) {
-        [macPairs,macXor,macRotate,a] var big0 = macXor(macPairs,macXor(macPairs,macRotate(a,4),macRotate(a,8192)),macRotate(a,4194304));
-        // x+y = (x xor y) + 2*(x and y).
-        [macPairs,a,b,c,macXor] var majority = (a+b+c-macXor(macPairs,macXor(macPairs,a,b),c))/2;
-        [h,macPairs,f,g,macXor,macRotate,e,macK,i,macW] var t = h+
-            macXor(macPairs,macXor(macPairs,macRotate(e,64),macRotate(e,2048)),macRotate(e,33554432))+
-            (f+g+macXor(macPairs,e,g)-macXor(macPairs,e,f))/2+macK[i]+macW[i];
-        [g] h = g;
-        [f] g = f;
-        [e] f = e;
-        [d,t] e = (d+t)%4294967296;
-        [c] d = c;
-        [b] c = b;
-        [a] b = a;
-        [t,big0,majority] a = (t+big0+majority)%4294967296;
-        [i] i = i+1;
-    }
-    [macAddFour,macState,a,b,c,d] macAddFour(macState[0,4],a,b,c,d);
-    [macAddFour,macState,e,f,g,h] return macAddFour(macState[4,4],e,f,g,h);
-}
+buffer macWork[8];
 
-unverified proc macHash(limit) uses [macInitialState,macState,macW,mImage,mImage2,macReadBig,macBlock,mDword,macBig,macPadding] {
+// Each page has 64 data blocks and one extra 64-byte padding block.
+// Within a block each schedule word is ready just before its own round.
+unverified proc macBlock(limit) uses [macState,macW,macK,macXor,macRotate,macPairs,macRound,macInitialState,macFeed,macWork,macStep,mImage,mImage2,macReadBig,macPadding,mByte,macBig] {
+    [] var i = 0;
+    [i] while (i<64) {
+        [macRound,macPairs,i,macK] macRound(macPairs[i,1],macK[i,1],
+            "428a2f98 71374491 b5c0fbcf e9b5dba5 3956c25b 59f111f1 923f82a4 ab1c5ed5 d807aa98 12835b01 243185be 550c7dc3 72be5d74 80deb1fe 9bdc06a7 c19bf174 e49b69c1 efbe4786 0fc19dc6 240ca1cc 2de92c6f 4a7484aa 5cb0a9dc 76f988da 983e5152 a831c66d b00327c8 bf597fc7 c6e00bf3 d5a79147 06ca6351 14292967 27b70a85 2e1b2138 4d2c6dfc 53380d13 650a7354 766a0abb 81c2c92e 92722c85 a2bfe8a1 a81a664b c24b8b70 c76c51a3 d192e819 d6990624 f40e3585 106aa070 19a4c116 1e376c08 2748774c 34b0bcb5 391c0cb3 4ed8aa4a 5b9cca4f 682e6ff3 748f82ee 78a5636f 84c87814 8cc70208 90befffa a4506ceb bef9a3f7 c67178f2",i,9*i);
+        [i] i = i+1;
+    }
     [] var start = 0;
     [start,limit] while (start<limit) {
         [macInitialState,macState] macInitialState(macState);
         [start] var p = start;
         [p,start] while (p<start+4160) {
-            [] var j = 0;
-            [j] while (j<16) {
-                [p] var q = p%1048576;
-                [p,start] if (p>=start+4096) {
-                    [macW,j,macPadding] macW[j] = macPadding(j);
+            [macFeed,macWork,macState] macFeed(macWork,macState,0);
+            [] i = 0;
+            [i] while (i<64) {
+                [i] if (i<16) {
+                    [p] var q = p%1048576;
+                    [p,start,macW,i,macPadding,macReadBig,mImage,mImage2,q] macW[i] =
+                        p>=start+4096 ? macPadding(i) :
+                        p<1048576 ? macReadBig(mImage[q,4]) : macReadBig(mImage2[q,4]);
+                    [p] p = p+4;
                 } else {
-                    [p] if (p<1048576) {
-                        [macW,j,macReadBig,mImage,q] macW[j] = macReadBig(mImage[q,4]);
-                    } else {
-                        [macW,j,macReadBig,mImage2,q] macW[j] = macReadBig(mImage2[q,4]);
-                    }
+                    [macW,i] var x = macW[i-15];
+                    [macW,i] var y = macW[i-2];
+                    [macW,i,macPairs,macXor,macRotate,x,y] macW[i] = (macW[i-16]+
+                        macXor(macPairs,macXor(macPairs,macRotate(x,128),macRotate(x,262144)),x/8)+macW[i-7]+
+                        macXor(macPairs,macXor(macPairs,macRotate(y,131072),macRotate(y,524288)),y/1024))%4294967296;
                 }
-                [p] p = p+4;
-                [j] j = j+1;
+                [macWork] var a = macWork[0];
+                [macWork] var e = macWork[4];
+                [macStep,macWork,macK,macW,i,macPairs,macXor,macRotate,a,e]
+                    macStep(macWork,macK[i]+macW[i],
+                        macXor(macPairs,macXor(macPairs,macRotate(e,64),macRotate(e,2048)),macRotate(e,33554432)),
+                        macXor(macPairs,macXor(macPairs,macRotate(a,4),macRotate(a,8192)),macRotate(a,4194304)),
+                        macXor(macPairs,e,macWork[5]),macXor(macPairs,e,macWork[6]),
+                        macXor(macPairs,macXor(macPairs,a,macWork[1]),macWork[2]));
+                [i] i = i+1;
             }
-            [macBlock] macBlock();
+            [macFeed,macState,macWork] macFeed(macState,macWork,1);
         }
-        [] var i = 0;
+        [] i = 0;
         [i] while (i<8) {
-            [mDword,macBig,macState,i] mDword(macBig(macState[i]));
+            [mByte,macBig,macState,i] mByte(macBig(macState[i]));
             [i] i = i+1;
         }
         [start] start = start+4096;
@@ -478,17 +505,16 @@ unverified proc macHash(limit) uses [macInitialState,macState,macW,mImage,mImage
     [] return 0;
 }
 
-unverified proc mLink() uses [mNext,mPos,mPage,mDataBytes,mPatch,macHeader,macPage,macSignatureBytes,mError,mValueCount,mValues,mByte,byte,len,macDataFile,macHash] {
-    [mPos] var codeSize = mPos[0]-4096;
-    [mNext,codeSize] if (mNext[0]<80000 || codeSize<=0) {
-        [mError] return mError("empty or already linked image");
+unverified proc mLink() uses [macStartLink,mNext,mPos,mPage,mDataBytes,mPatch,macHeader,macPage,macSignatureBytes,failAt,mValueCount,mValues,mByte,byte,len,macDataFile,macBlock] {
+    [macStartLink,mNext,mPos] var codeSize = macStartLink(mNext,mPos[0]);
+    [codeSize] if (!codeSize) {
+        [failAt] return failAt(0,"macos-arm64","empty or already linked image");
     }
-    [mNext] mNext[0] = -1;
     [mPage,macPage,mPos] mPage[0] = macPage(mPos[0]);
     [macDataFile,mDataBytes] var dataFile = macDataFile(mDataBytes);
     [mPage,dataFile] var signature = mPage[0]+dataFile;
     [macSignatureBytes,signature] var sigSize = macSignatureBytes(signature);
-    [sigSize] if (!sigSize) { [mError] return mError("image too large"); }
+    [sigSize] if (!sigSize) { [failAt] return failAt(0,"macos-arm64","image too large"); }
     [mPatch] mPatch();
     [macHeader,codeSize,dataFile,signature,sigSize] macHeader(codeSize,dataFile,signature,sigSize);
     [mPos,mPage] mPos[0] = mPage[0];
@@ -496,15 +522,15 @@ unverified proc mLink() uses [mNext,mPos,mPage,mDataBytes,mPatch,macHeader,macPa
     [i,mValueCount] while (i<mValueCount[0]) {
         [mValues,i] var text = mValues[i];
         [] var j = 0;
-        [len,text,j] while (j<len(text)) {
-            [byte,mByte,text,j] mByte(byte(text,j));
+        // byte at the length is zero. Include that terminator in the literal.
+        [len,text,j] while (j<=len(text)) {
+            [byte,mByte,text,j] mByte(4294967296+byte(text,j));
             [j] j = j+1;
         }
-        [mByte] mByte(0);
         [i] i = i+1;
     }
     [mPos,signature] mPos[0] = signature+128;
-    [macHash,signature] macHash(signature);
-    [mPos,signature,sigSize] if (mPos[0]!=signature+sigSize) { [mError] return mError("invalid signature size"); }
+    [macBlock,signature] macBlock(signature);
+    [mPos,signature,sigSize] if (mPos[0]!=signature+sigSize) { [failAt] return failAt(0,"macos-arm64","invalid signature size"); }
     [mPos] return mPos[0];
 }

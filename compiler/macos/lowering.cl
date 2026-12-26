@@ -40,11 +40,11 @@ fn armByteAt implements ArmByteAt {
 // normalizing a short-circuit expression to zero or one.
 intent ArmTruth(negate:0..1) -> string {
     uses [];
-    ensures result == (negate==1 ? "1f0000ea e0179f9a" : "1f0000ea e0079f9a");
+    ensures result == (negate==1 ? "hex 1f0000ea e0179f9a;" : "hex 1f0000ea e0079f9a;");
 }
 fn armTruth implements ArmTruth {
-    let condition [negate] = negate==1 ? "e0179f9a" : "e0079f9a";
-    return [condition] = "1f0000ea "+condition;
+    let condition [negate] = negate==1 ? "e0179f9a;" : "e0079f9a;";
+    return [condition] = "hex 1f0000ea "+condition;
 }
 
 // Compare the unsigned offset to the last valid start before
@@ -72,31 +72,31 @@ fn armNodeStore implements ArmNodeStore {
 // An indexed store must finish checking its destination before evaluating
 // its RHS. Check the entire slice as an unsigned offset <= length - width.
 // Checked arrays hold a pointer in a frame slot. Raw buffers have a label.
-unverified proc mAddress(f,e) uses [armIndexGuard,mStream,armSliceGuard,target,child,op,val,mExpr,spec,mImm,size,lengthName,lengthSlot,armLoad,mIf,extent,slot,mRaw,mRel,mDword,a64Register] {
+unverified proc mAddress(f,e) uses [armIndexGuard,mStream,armSliceGuard,target,child,op,val,mExpr,spec,mImm,size,lengthName,lengthSlot,armLoad,extent,slot,mRel,mByte,a64Register] {
     [target,e] var d = target[e];
     [op,e,val,child] var w = op[e]=="slice" ? val[child[e*8+1]] : 1;
     [mExpr,f,child,e] mExpr(f,child[e*8]);
     [spec,f] if (!spec[f]) {
         [mImm,size,d,w] mImm(1,size[d]-w);
-        [mDword,a64Register] mDword(a64Register(57,0,1));
-        [mIf] mIf(7,"fault:buffer bounds");
+        [mByte,a64Register] mByte(a64Register(57,0,1));
+        [mRel] mRel("fault:buffer bounds",8);
         [mRel,d] mRel(71000+d,33); // adrp/add x1
-        [mRaw] return mRaw("200c008b"); // add x0,x1,x0,lsl #3
+        [mStream] return mStream("hex 200c008b;"); // add x0,x1,x0,lsl #3
     }
     [lengthName,d] if (lengthName[d]) {
-        [mRaw] mRaw("e00f1ff8"); // str x0,[sp,#-16]!
-        [mDword,armLoad,lengthSlot,d] mDword(armLoad(lengthSlot[d]));
+        [mStream] mStream("hex e00f1ff8;"); // str x0,[sp,#-16]!
+        [mByte,armLoad,lengthSlot,d] mByte(armLoad(lengthSlot[d]));
         [mImm,w] mImm(1,w);
         [mStream,armSliceGuard] mStream(armSliceGuard());
     } else { [mImm,extent,d,w] mImm(1,extent[d]-w); }
     [mStream,armIndexGuard] mStream(armIndexGuard());
-    [mDword,armLoad,slot,e] mDword(armLoad(slot[e]));
-    [mRaw] return mRaw("000c018b"); // add x0,x0,x1,lsl #3
+    [mByte,armLoad,slot,e] mByte(armLoad(slot[e]));
+    [mStream] return mStream("hex 000c018b;"); // add x0,x0,x1,lsl #3
 }
 
 // Expression results live in X0. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [mStream,armByteAt,a64Test,armTruth,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mIf,mDword,mImm,mFresh,mNext,mLit,mBss,armDrop,armLoad,mExpr,mAddress,a64Comparison,mRel,a64Register,a64Pop] {
+unverified proc mExpr(f,e) uses [mStream,armByteAt,a64Test,armTruth,spec,op,val,target,slot,child,count,wide,outUnit,extent,macBuiltin,mByte,mImm,mFresh,mNext,mLit,armDrop,armLoad,mExpr,mAddress,a64Comparison,mRel,a64Register,a64Pop] {
     [op,e] var k = op[e];
     [spec,f] var s = spec[f];
     [val,e] var v = val[e];
@@ -105,43 +105,43 @@ unverified proc mExpr(f,e) uses [mStream,armByteAt,a64Test,armTruth,spec,op,val,
     [k] if (k=="num") { [mImm,v] return mImm(0,v); }
     [k] if (k=="id") {
         [s,g] if (!s && g) { [mRel,g] return mRel(71000+g,32); }
-        [mDword,armLoad,idx] return mDword(armLoad(idx));
+        [mByte,armLoad,idx] return mByte(armLoad(idx));
     }
     [k] if (k=="text") {
         [s] if (s) { [mRel,mLit,v] return mRel(mLit(v),32); }
         [v] if (!v) { [mImm] return mImm(0,0); }
         // Raw literals are intern handles. Intern lazily on the first visit.
-        [mBss] var cell = mBss(0,8);
+        [mRel,mNext] var cell = mRel(mNext[0],-8);
         [mRel,cell] mRel(cell,64); // adrp/ldr x0
         [mFresh,mNext] var ready = mFresh(mNext);
-        [mDword,a64Test] mDword(a64Test(0));
-        [mIf,ready] mIf(5,ready);
+        [mByte,a64Test] mByte(a64Test(0));
+        [mRel,ready] mRel(ready,1);
         [mRel,mLit,v] mRel(mLit(v),32); // adrp/add x0
-        [mRel] mRel("cstr",15);
+        [mStream] mStream("bl cstr;");
         [mRel,cell] mRel(cell,96); // adrp/str x0
-        [mRel,ready] return mRel(ready,16);
+        [mRel,ready] return mRel(ready,-1);
     }
     [k] if (k=="call") {
         [count,e] var n = count[e];
         [] var j = 0;
         [j,n] while (j<n) {
             [mExpr,f,child,e,j] mExpr(f,child[e*8+j]);
-            [g,n] if (g || n>1) { [mRaw] mRaw("e00f1ff8"); }
+            [g,n] if (g || n>1) { [mStream] mStream("hex e00f1ff8;"); }
             [j] j = j+1;
         }
         [g] if (!g) {
             // Builtins consume X0..X3. A single input is already in X0.
             [j,n] while (j && n>1) {
                 [j] j = j-1;
-                [mDword,a64Pop,j] mDword(a64Pop(j));
+                [mByte,a64Pop,j] mByte(a64Pop(j));
             }
-            [mRel,mBuiltin,v] return mRel(mBuiltin[v],15);
+            [mRel,macBuiltin,v] return mRel(macBuiltin(v),15);
         }
         // Only raw-to-checked boundaries translate text handles. A direct
         // stream producer bypasses interning and writes its text once.
         [mRel,s,spec,g,idx] mRel((s || !spec[g] ? 65536 : idx ? 69000 : 67000)+g,15);
         [n] if (n) {
-            [mDword,armDrop,n] mDword(armDrop(n));
+            [mByte,armDrop,n] mByte(armDrop(n));
         }
         [s,outUnit,spec,g] if (s && outUnit[spec[g]]=="$string") {
             [mStream] mStream("bss3 4097;bl copy;");
@@ -152,51 +152,51 @@ unverified proc mExpr(f,e) uses [mStream,armByteAt,a64Test,armTruth,spec,op,val,
     [k] if (k=="slice") { [mAddress,f,e] return mAddress(f,e); }
     [k,s,extent,g] if (k=="at" && (!s || extent[g])) {
         [mAddress,f,e] mAddress(f,e);
-        [mRaw] return mRaw("000040f9");
+        [mStream] return mStream("hex 000040f9;");
     }
     [mExpr,f,x] mExpr(f,x);
     [k] if (k=="at") {
-        [mDword,a64Register] mDword(a64Register(137,2,0));
-        [mDword,armLoad,idx] mDword(armLoad(idx));
+        [mByte,a64Register] mByte(a64Register(137,2,0));
+        [mByte,armLoad,idx] mByte(armLoad(idx));
         [mStream,armByteAt] return mStream(armByteAt());
     }
     [k] if (k=="#") { [mRel] return mRel("length",15); }
     [k] if (k=="!") {
-        [mRaw,armTruth] return mRaw(armTruth(1));
+        [mStream,armTruth] return mStream(armTruth(1));
     }
     [child,e] var y = child[e*8+1];
     [k] if (k=="&&" || k=="||" || k=="?:") {
         [mFresh,mNext] var other = mFresh(mNext);
-        [mDword,a64Test] mDword(a64Test(0));
-        [mIf,k,other] mIf(k=="||" ? 5 : 4,other);
+        [mByte,a64Test] mByte(a64Test(0));
+        [mRel,k,other] mRel(other,k=="||" ? 1 : 0);
         [mExpr,f,y] mExpr(f,y);
         [k] if (k=="?:") {
             [mFresh,mNext] var done = mFresh(mNext);
             [mRel,done] mRel(done,14);
-            [mRel,other] mRel(other,16);
+            [mRel,other] mRel(other,-1);
             [mExpr,f,child,e] mExpr(f,child[e*8+2]);
-            [mRel,done] return mRel(done,16);
+            [mRel,done] return mRel(done,-1);
         }
-        [mRel,other] mRel(other,16);
-        [s] if (!s) { [mRaw,armTruth] mRaw(armTruth(0)); }
+        [mRel,other] mRel(other,-1);
+        [s] if (!s) { [mStream,armTruth] mStream(armTruth(0)); }
         [] return 0;
     }
     [s,wide] var narrowInt = s && !wide[s];
     [k] if (k=="neg") {
-        [mRaw] mRaw("e00300eb"); // negs x0,x0
+        [mStream] mStream("hex e00300eb;"); // negs x0,x0
     } else {
         [op,y,k] if (op[y]=="num" && k!="span") {
             [mImm,val,y] mImm(1,val[y]);
         } else {
-            [mRaw] mRaw("e00f1ff8"); // str x0,[sp,#-16]!
+            [mStream] mStream("hex e00f1ff8;"); // str x0,[sp,#-16]!
             [mExpr,f,y] mExpr(f,y);
             [k] if (k=="span") {
                 // span(source, start, end, destination)
-                [mDword,a64Register] mDword(a64Register(137,2,0));
-                [mDword,armLoad,idx] mDword(armLoad(idx));
-                [mRaw] mRaw("e10741f8"); // ldr x1,[sp],#16
+                [mByte,a64Register] mByte(a64Register(137,2,0));
+                [mByte,armLoad,idx] mByte(armLoad(idx));
+                [mStream] mStream("hex e10741f8;"); // ldr x1,[sp],#16
             } else {
-                [mRaw] mRaw("e10300aa e00741f8"); // mov x1,x0; ldr x0,[sp],#16
+                [mStream] mStream("hex e10300aa e00741f8;"); // mov x1,x0; ldr x0,[sp],#16
             }
         }
         // For binary operators, StringRule reserves slot 3 for concatenation.
@@ -206,40 +206,40 @@ unverified proc mExpr(f,e) uses [mStream,armByteAt,a64Test,armTruth,spec,op,val,
         [a64Comparison,k] var cset = a64Comparison(k);
         [cset] if (cset) {
             [idx] if (idx) { [mRel] mRel("compare",15); }
-            else { [mDword,a64Register] mDword(a64Register(57,0,1)); }
-            [mDword,cset] return mDword(cset);
+            else { [mByte,a64Register] mByte(a64Register(57,0,1)); }
+            [mByte,cset] return mByte(cset);
         }
         [k] if (k=="/" || k=="%") {
             [s,k] var fault = s ? "bad" : k=="/" ? "fault:invalid division" : "fault:invalid remainder";
             [mFresh,mNext] var safe = mFresh(mNext);
-            [mDword,a64Test] mDword(a64Test(1));
-            [mIf,fault] mIf(4,fault);
-            [mRaw] mRaw("3f0400b1"); // cmn x1,#1
-            [mIf,safe] mIf(5,safe);
+            [mByte,a64Test] mByte(a64Test(1));
+            [mRel,fault] mRel(fault,0);
+            [mStream] mStream("hex 3f0400b1;"); // cmn x1,#1
+            [mRel,safe] mRel(safe,1);
             [mImm,narrowInt] mImm(2,narrowInt ? -2147483648 : -9223372036854775808);
-            [mDword,a64Register] mDword(a64Register(57,0,2));
-            [mIf,fault] mIf(4,fault);
-            [mRel,safe] mRel(safe,16);
+            [mByte,a64Register] mByte(a64Register(57,0,2));
+            [mRel,fault] mRel(fault,0);
+            [mRel,safe] mRel(safe,-1);
             // Signed division rounds towards zero. MSUB computes n-q*d.
-            [mRaw,k] return mRaw(k=="%" ? "020cc19a 4080019b" : "000cc19a");
+            [mStream,k] return mStream(k=="%" ? "hex 020cc19a 4080019b;" : "hex 000cc19a;");
         }
         [k] if (k=="*") {
             // SMULH must equal the sign extension of MUL's low half.
-            [mRaw] mRaw("027c419b 007c019b 5ffc80eb");
-        } else { [mDword,a64Register,k] mDword(a64Register(k=="+" ? 1 : 41,0,1)); }
+            [mStream] mStream("hex 027c419b 007c019b 5ffc80eb;");
+        } else { [mByte,a64Register,k] mByte(a64Register(k=="+" ? 1 : 41,0,1)); }
     }
-    [mIf,s,k] mIf(k=="*" ? 5 : 0,s ? "bad" : k=="+" ? "fault:addition overflow" :
-        k=="*" ? "fault:multiplication overflow" : "fault:subtraction overflow");
+    [mRel,s,k] mRel(s ? "bad" : k=="+" ? "fault:addition overflow" :
+        k=="*" ? "fault:multiplication overflow" : "fault:subtraction overflow",k=="*" ? 1 : 6);
     [narrowInt] if (narrowInt) {
-        [mRaw] mRaw("1fc020eb"); // cmp x0,w0,sxtw
-        [mIf] mIf(5,"bad");
+        [mStream] mStream("hex 1fc020eb;"); // cmp x0,w0,sxtw
+        [mRel] mRel("bad",1);
     }
     [] return 0;
 }
 
 // Both arms start at the same lexical slot. Declarations in a nested
 // block cannot advance the parent's cursor. Proof statements emit no code.
-unverified proc mBlock(f,i,n) uses [armReturn,spec,mStream,a64Test,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mFresh,mNext,mIf,mExpr,mBlock,mAddress,mRaw,mImm,armStore,mBss,mRel,mDword] {
+unverified proc mBlock(f,i,n) uses [armReturn,spec,mStream,a64Test,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mFresh,mNext,mExpr,mBlock,mAddress,mImm,armStore,mRel,mByte] {
     [i] while (i) {
         [action,i] var k = action[i];
         [rhs,i] var e = rhs[i];
@@ -247,42 +247,43 @@ unverified proc mBlock(f,i,n) uses [armReturn,spec,mStream,a64Test,action,rhs,lh
         [k,looping] if (k=="if" || looping) {
             [mFresh,mNext] var branch = mFresh(mNext);
             [mFresh,mNext] var done = mFresh(mNext);
-            [looping] if (looping) { [mRel,branch] mRel(branch,16); }
+            [looping] if (looping) { [mRel,branch] mRel(branch,-1); }
             [mExpr,f,e] mExpr(f,e);
-            [mDword,a64Test] mDword(a64Test(0));
-            [mIf,looping,done,branch] mIf(4,looping ? done : branch);
+            [mByte,a64Test] mByte(a64Test(0));
+            [mRel,looping,done,branch] mRel(looping ? done : branch,0);
             [mBlock,f,yes,i,n] mBlock(f,yes[i],n);
             [looping] if (looping) { [mRel,branch] mRel(branch,14); }
             else {
                 [no,i] if (no[i]) { [mRel,done] mRel(done,14); }
-                [mRel,branch] mRel(branch,16);
+                [mRel,branch] mRel(branch,-1);
                 [mBlock,f,no,i,n] mBlock(f,no[i],n);
             }
-            [mRel,done] mRel(done,16);
+            [mRel,done] mRel(done,-1);
         }
         [k] if (k=="var" || k=="set") {
             [lhs,i] var l = lhs[i];
             [l,op] if (l && op[l]=="at") {
                 [mAddress,f,l] mAddress(f,l);
-                [mRaw] mRaw("e00f1ff8"); // str x0,[sp,#-16]!
+                [mStream] mStream("hex e00f1ff8;"); // str x0,[sp,#-16]!
                 [mExpr,f,e] mExpr(f,e);
-                [mRaw] mRaw("e10741f8 200000f9"); // ldr x1,[sp],#16; str x0,[x1]
+                [mStream] mStream("hex e10741f8 200000f9;"); // ldr x1,[sp],#16; str x0,[x1]
             } else {
                 [extent,i] var width = extent[i];
-                [l,width] if (!l && width) {
+                // Only a checked declaration has a nonzero extent row.
+                [width] if (width) {
                     // Checked calls are acyclic. Each local array owns
                     // one backing region, cleared on every declaration.
-                    [mRel,mBss,width] mRel(mBss(0,8*width),32); // adrp/add x0
-                    [mDword,armStore,n] mDword(armStore(n));
+                    [mRel,mNext,width] mRel(mRel(mNext[0],-8*width),32); // adrp/add x0
+                    [mByte,armStore,n] mByte(armStore(n));
                     [mImm,width] mImm(1,width);
                     // str xzr,[x0],#8; subs x1,x1,#1; b.ne -8
-                    [mRaw] mRaw("1f8400f8 210400f1 c1ffff54");
+                    [mStream] mStream("hex 1f8400f8 210400f1 c1ffff54;");
                 } else {
                     [mExpr,f,e] mExpr(f,e);
                     [varUnit,l,target,i] if (varUnit[l ? target[l] : i]=="$string") {
                         [mStream] mStream("bss3 4097;bl copy;");
                     }
-                    [mDword,armStore,l,slot,n] mDword(armStore(l ? slot[l] : n));
+                    [mByte,armStore,l,slot,n] mByte(armStore(l ? slot[l] : n));
                 }
             }
             [k] if (k=="var") { [n] n = n+1; }
@@ -298,9 +299,9 @@ unverified proc mBlock(f,i,n) uses [armReturn,spec,mStream,a64Test,action,rhs,lh
     [] return 0;
 }
 
-unverified proc mFunction(f) uses [mStream,armReturn,mDword,armNodeStore,mRel,mPrologue,body,mBlock,arity,nodeCount,order,mExpr,nodeExpr] {
-    [mRel,f] mRel(65536+f,16);
-    [mPrologue,f,arity] var params = mPrologue(f,arity[f]);
+unverified proc mFunction(f,params,signature) uses [mStream,armReturn,mByte,armNodeStore,mRel,armFrame,body,mBlock,nodeCount,order,mExpr,nodeExpr] {
+    [mRel,f] mRel(65536+f,-1);
+    [mStream,armFrame,signature,params] mStream(armFrame(signature,params));
     [body,f] if (body[f]) {
         [mBlock,f,body,params] mBlock(f,body[f],params);
         [mStream] return mStream("b bad;");
@@ -312,7 +313,7 @@ unverified proc mFunction(f) uses [mStream,armReturn,mDword,armNodeStore,mRel,mP
         [mExpr,f,nodeExpr,rowId] mExpr(f,nodeExpr[rowId]);
         [left] left = left-1;
         [left] if (left) {
-            [mDword,armNodeStore,params,f,rowId,nodeCount] mDword(armNodeStore(params,f,rowId,nodeCount[f]));
+            [mByte,armNodeStore,params,f,rowId,nodeCount] mByte(armNodeStore(params,f,rowId,nodeCount[f]));
         }
     }
     [mStream,armReturn] return mStream(armReturn(0));
