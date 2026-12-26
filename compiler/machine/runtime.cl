@@ -540,3 +540,58 @@ unverified proc mFinish() uses [mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mIf
     [mRaw] mRaw("f3a4 4883c418 c3");
     [mStrings] return mStrings();
 }
+
+// alloc takes RCX = cells and returns zero-filled storage in RAX. free
+// takes RAX = storage, or zero after an early release, and RCX = cells.
+// Every array is one mapping of 8*cells+8 bytes, so even an empty array
+// has an address and the system returns each mapping when it is freed.
+// Both entries preserve all registers other than RAX, RCX and RDX.
+unverified proc mHeap() uses [mWindows,mHeapImports,mMark,mRaw,mApi,mIf,mJump,mRip,mLit] {
+    [mWindows] if (mWindows[0]) {
+        [mHeapImports] mHeapImports();
+        [mMark] mMark("alloc");
+        [mRaw] mRaw("4150 4151 4152 4153 55 4889e5 4883e4f0 4883ec40");
+        // VirtualAlloc(NULL, bytes, MEM_COMMIT|MEM_RESERVE, PAGE_READWRITE)
+        [mRaw] mRaw("488d14cd08000000 31c9 41b800300000 41b904000000");
+        [mApi] mApi("VirtualAlloc");
+        [mRaw] mRaw("4885c0"); [mIf] mIf(4,"heap_fail");
+        [mRaw] mRaw("4889ec 5d 415b 415a 4159 4158 c3");
+        [mMark] mMark("free");
+        [mRaw] mRaw("4885c0"); [mIf] mIf(4,"heap_done");
+        [mRaw] mRaw("4150 4151 4152 4153 55 4889e5 4883e4f0 4883ec40");
+        // VirtualFree(storage, 0, MEM_RELEASE)
+        [mRaw] mRaw("4889c1 31d2 41b800800000");
+        [mApi] mApi("VirtualFree");
+        [mRaw] mRaw("85c0"); [mIf] mIf(4,"heap_fail");
+        [mRaw] mRaw("4889ec 5d 415b 415a 4159 4158");
+        [mMark] mMark("heap_done"); [mRaw] mRaw("c3");
+        // No return. Report on the standard error handle, then leave
+        // through the failure exit of the surrounding program.
+        [mMark] mMark("heap_fail");
+        [mRaw] mRaw("4883e4f0 4883ec40 b9f4ffffff");
+        [mApi] mApi("GetStdHandle");
+        [mRaw] mRaw("4889c1");
+        [mRip,mLit] mRip(141,2,mLit("runtime: out of memory\n"));
+        [mRaw] mRaw("41b817000000 4c8d4c2428 48c744242000000000");
+        [mApi] mApi("WriteFile");
+        [mJump] return mJump("bad");
+    }
+    [mMark] mMark("alloc");
+    // mmap(NULL, bytes, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
+    [mRaw] mRaw("56 57 4150 4151 4152 4153 488d34cd08000000 31ff ba03000000");
+    [mRaw] mRaw("41ba22000000 4983c8ff 4531c9 b809000000 0f05 483d00f0ffff");
+    [mIf] mIf(7,"heap_fail");
+    [mRaw] mRaw("415b 415a 4159 4158 5f 5e c3");
+    [mMark] mMark("free");
+    [mRaw] mRaw("4885c0"); [mIf] mIf(4,"heap_done");
+    // munmap(storage, bytes)
+    [mRaw] mRaw("56 57 4153 4889c7 488d34cd08000000 b80b000000 0f05 4885c0");
+    [mIf] mIf(5,"heap_fail");
+    [mRaw] mRaw("415b 5f 5e");
+    [mMark] mMark("heap_done"); [mRaw] mRaw("c3");
+    [mMark] mMark("heap_fail");
+    [mRaw] mRaw("b801000000 bf02000000");
+    [mRip,mLit] mRip(141,6,mLit("runtime: out of memory\n"));
+    [mRaw] mRaw("ba17000000 0f05");
+    [mJump] return mJump("bad");
+}
