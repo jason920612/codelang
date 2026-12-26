@@ -1,34 +1,59 @@
 // Options are unique. Values 4..7 and 10..11 take an argument.
-intent MachineOption(key: string) -> 0..11 {
+intent MachineOption(key: string) -> 0..12 {
     uses [];
     ensures result == (key=="--strict" ? 1 : key=="--allow-procedures" ? 2 :
         key=="--self" ? 3 : key=="--target" ? 4 : key=="--require-contracts" ? 5 :
         key=="--require-effects" ? 6 : key=="-o" ? 7 : key=="--incremental" ? 8 :
-        key=="--events" ? 9 : key=="--module" ? 10 : key=="--require-modules" ? 11 : 0);
+        key=="--events" ? 9 : key=="--module" ? 10 : key=="--require-modules" ? 11 : key=="--separate" ? 12 : 0);
 }
 fn mOption implements MachineOption {
     return [key] = key=="--strict" ? 1 : key=="--allow-procedures" ? 2 :
         key=="--self" ? 3 : key=="--target" ? 4 : key=="--require-contracts" ? 5 :
         key=="--require-effects" ? 6 : key=="-o" ? 7 : key=="--incremental" ? 8 :
-        key=="--events" ? 9 : key=="--module" ? 10 : key=="--require-modules" ? 11 : 0;
+        key=="--events" ? 9 : key=="--module" ? 10 : key=="--require-modules" ? 11 : key=="--separate" ? 12 : 0;
 }
 
-unverified proc mUsage() uses [warn] {
-    [warn] warn("clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n");
-    [warn] warn("--events implies --strict and supplies the last scalar argument from each stdin line\n");
-    [warn] warn("clself check|diagnose|source|graph|contracts|effects|modules|exemptions FILE [--strict]\n");
-    [warn] warn("--incremental for check or build: one further request per input line\n");
-    [warn] warn("--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n");
-    [] return 2;
+// A rejected or duplicate option must not consume a following argument.
+// Only commands whose output survives body reclamation can use --separate.
+intent MachineOptionUse(flagId:0..12, present:0..1, command:string) -> 0..2 {
+    uses [];
+    ensures result==(present==1 || flagId==0 ? 0 :
+        command!="build" && (flagId==2 || flagId==3 || flagId==4 || flagId==7 || flagId==9) ? 0 :
+        flagId==8 && command!="check" && command!="build" ? 0 :
+        flagId==12 && command!="build" && command!="check" && command!="diagnose" &&
+            command!="contracts" && command!="effects" && command!="modules" &&
+            command!="preview-contracts" && command!="preview-effects" && command!="preview-modules" ? 0 :
+        (flagId>=4 && flagId<=7) || flagId==10 || flagId==11 ? 2 : 1);
+}
+proc mOptionUse implements MachineOptionUse {
+    [present,flagId] if (present==1 || flagId==0) { [] return 0; }
+    [command] if (command!="build") {
+        [flagId] if (flagId==2 || flagId==3 || flagId==4 || flagId==7 || flagId==9) { [] return 0; }
+        [flagId,command] if (flagId==8 && command!="check") { [] return 0; }
+        [flagId,command] if (flagId==12 && command!="check" && command!="diagnose" &&
+                command!="contracts" && command!="effects" && command!="modules" &&
+                command!="preview-contracts" && command!="preview-effects" && command!="preview-modules") {
+            [] return 0;
+        }
+    }
+    [flagId] return flagId>=4 && flagId<=7 || flagId==10 || flagId==11 ? 2 : 1;
 }
 
-unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOption,len,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,commandMode,reportProcs,fnIndex,pureCount,arity,exempt,fnLine,fnName,mCompile,mHost,mFileModule,sourceFile,spec,intentLine,mModuleDefinition,mModuleLeft,mModulePublic,uses,edge,impl,seen,mModuleAccess,mModuleUse,mModuleRow,fileCount,mModuleLine,mModuleName,mModuleImports,mModuleSlots,quote,mModuleFile,mModuleEntry,mModuleIndex,mModuleCell,mModuleLock] {
+intent MachineUsage() -> string {
+    uses [];
+    ensures result == "clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself check|diagnose|source|graph|contracts|effects|modules|exemptions FILE [--strict]\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
+}
+fn mUsage implements MachineUsage {
+    return [] = "clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself check|diagnose|source|graph|contracts|effects|modules|exemptions FILE [--strict]\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
+}
+
+unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOption,mOptionUse,len,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,commandMode,reportProcs,fnIndex,pureCount,arity,exempt,fnLine,fnName,mCompile,mHost,mFileModule,sourceFile,spec,intentLine,mModuleDefinition,mModuleLeft,mModulePublic,uses,edge,impl,seen,mModuleAccess,mModuleUse,mModuleRow,fileCount,mModuleLine,mModuleName,mModuleImports,mModuleSlots,quote,mModuleFile,mModuleEntry,mModuleIndex,mModuleCell,mModuleLock,mSeparate,mMark,mApplication,mLink] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
     [nargs] var argc = nargs();
     [argc] if (argc<3) {
-        [mUsage] return mUsage();
+        [warn,mUsage] warn(mUsage()); [] return 2;
     }
     [arg] var cmd = arg(1);
     [cmd] var building = cmd=="build";
@@ -36,13 +61,14 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
     [i,argc] while (i<argc) {
         [arg,i] var flag = arg(i);
         [mOption,len,flag] var choice = mOption(len(flag)>4096 ? "" : flag);
-        [choice,mFlags,building,cmd] if (!choice || mFlags[choice] || !building && choice!=1 && choice!=10 && choice!=11 && choice!=5 && choice!=6 && !(choice==8 && cmd=="check")) {
-            [mUsage] return mUsage();
+        [mOptionUse,choice,mFlags,len,cmd] var optionUse = mOptionUse(choice,mFlags[choice]!=0,len(cmd)>4096 ? "" : cmd);
+        [optionUse] if (!optionUse) {
+            [warn,mUsage] warn(mUsage()); [] return 2;
         }
         [i] i = i+1;
-        [choice] if (choice>=4 && choice<=7 || choice>=10) {
+        [optionUse] if (optionUse==2) {
             [i,argc,arg] if (i>=argc || !arg(i)) {
-                [mUsage] return mUsage();
+                [warn,mUsage] warn(mUsage()); [] return 2;
             }
             [mFlags,choice,arg,i] mFlags[choice] = arg(i);
             [i] i = i+1;
@@ -50,12 +76,13 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
             [mFlags,choice] mFlags[choice] = 1;
         }
     }
-    [mFlags] var strict = mFlags[1] || mFlags[9] || mFlags[10];
+    [mFlags] var separate = mFlags[12];
+    [mFlags,separate] var strict = separate || mFlags[1] || mFlags[9] || mFlags[10];
     [mFlags] var raw = mFlags[2];
     [mFlags] var self = mFlags[3];
     [mFlags] var platform = mFlags[4];
     [building,mFlags] if (building && !mFlags[7]) {
-        [mUsage] return mUsage();
+        [warn,mUsage] warn(mUsage()); [] return 2;
     }
     [mFlags] if (mFlags[8]) {
         [cacheOpen] if (!cacheOpen(0)) {
@@ -64,18 +91,25 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
         [incremental] incremental[0] = 1;
         [mNextOutput] if (mNextOutput[0]) {
             [building] if (!building) {
-                [mUsage] return mUsage();
+                [warn,mUsage] warn(mUsage()); [] return 2;
             }
             [mFlags,mNextOutput] mFlags[7] = mNextOutput[0];
         }
     }
     [mOutput,mFlags] mOutput[0] = mFlags[7]=="-" ? 0 : mFlags[7];
     [strict,raw,self,i,argc,platform] if (strict && raw || self && !raw || i>argc || platform && platform!="windows-amd64" && platform!="linux-amd64") {
-        [mUsage] return mUsage();
+        [warn,mUsage] warn(mUsage()); [] return 2;
     }
     [cmd] var preview = cmd=="preview-effects" || cmd=="preview-contracts" || cmd=="preview-modules";
     [diagnostics,cmd] diagnostics[0] = cmd=="diagnose";
-    [loadProgram,arg] var seq = loadProgram(arg(2));
+    [platform,mHost] var windows = platform ? platform=="windows-amd64" : mHost[0];
+    [] var seq = 0;
+    [] var startLabel = 0;
+    [separate] if (separate) {
+        [mSeparate,arg,building,windows] startLabel = mSeparate(arg(2),building ? arg(3) : 0,windows);
+    } else {
+        [loadProgram,arg] seq = loadProgram(arg(2));
+    }
     [enforce,strict,mFlags,preview] enforce(strict,mFlags[5],mFlags[6],preview);
     // Recheck ownership and visibility on every request. A proof or
     // code hit cannot stand in for the current manifest's permissions.
@@ -209,7 +243,7 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
         }
         [commandMode,len,cmd] var mode = commandMode(len(cmd)>4096 ? "" : cmd,3,0);
         [mode] if (mode<0 || mode>3) {
-            [mUsage] return mUsage();
+            [warn,mUsage] warn(mUsage()); [] return 2;
         }
         [reportProcs,mode] reportProcs(mode);
         [mode,put] return mode==3 ? put("\n") : 0;
@@ -232,5 +266,10 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
         }
         [i] i = i+1;
     }
-    [mCompile,f,platform,mHost,self] return mCompile(f,platform ? platform=="windows-amd64" : mHost[0],self);
+    [separate] if (separate) {
+        [mMark,startLabel] mMark(startLabel);
+        [mApplication,f] mApplication(f);
+        [mLink] return mLink();
+    }
+    [mCompile,f,windows,self] return mCompile(f,windows,self);
 }

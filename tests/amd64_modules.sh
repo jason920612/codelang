@@ -3,10 +3,18 @@
 # run without an external toolchain. The shell only supplies the fixtures.
 set -eu
 seed=${1:-./clself}
+mode=${2:-}
+case "$mode" in ''|--separate) ;; *) exit 2 ;; esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
-native() { PATH='' "$@"; }
+native() {
+    if [ "$1" = "$seed" ] && [ -n "$mode" ]; then
+        PATH='' "$@" "$mode"
+    else
+        PATH='' "$@"
+    fi
+}
 project=$work/shop.clproj
 cp examples/shop/*.cl examples/shop/shop.clproj "$work/"
 reject() {
