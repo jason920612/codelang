@@ -36,22 +36,58 @@ proc mAlignment implements MachineAlignment {
     [] return 1;
 }
 
-// Round the next free byte up to an eight-byte boundary. On failure
-// keep the cursor unchanged. The largest end offset is INT32_MAX.
-intent MachineReserve<i64>(pool[1]:0..2147483647, nbytes:1..2147483647) -> -1..2147483646 {
-    uses [MachineAlignment];
-    updates pool[0] = (pool[0]+7)/8*8+nbytes<=2147483647 ?
-        (pool[0]+7)/8*8+nbytes : pool[0];
-    ensures result == ((pool[0]+7)/8*8+nbytes<=2147483647 ? (pool[0]+7)/8*8 : -1)
-        && (result== -1 || result%8==0);
+// Round the next free byte up to an eight-byte boundary. Publish the
+// label, aligned binding and new cursor together. On exhaustion the
+// selector returns -1 and does not consume a label or any bytes.
+intent MachineReserve<i64>(pool[1]:0..2147483647, cursorCell[1]:80000..262144,
+                           symbolCell[1]:0..8589934591, nbytes:1..2147483647) -> -1..262143 {
+    uses [MachineAlignment,MachineFresh,MachineDefine];
+    requires cursorCell[0]<262144 && symbolCell[0]==0;
+    updates pool[0] = (pool[0]+7)/8*8+nbytes<=2147483647 ? (pool[0]+7)/8*8+nbytes : pool[0];
+    updates cursorCell[0] = (pool[0]+7)/8*8+nbytes<=2147483647 ? cursorCell[0]+1 : cursorCell[0];
+    updates symbolCell[0] = (pool[0]+7)/8*8+nbytes<=2147483647 ? (pool[0]+7)/8*8*4+2 : 0;
+    ensures result==((pool[0]+7)/8*8+nbytes<=2147483647 ? cursorCell[0] : -1);
 }
 proc mReserve implements MachineReserve {
     [pool] var base = (pool[0]+7)/8*8;
     [mAlignment,pool,base] assert mAlignment(pool[0],base,(pool[0]+7)%8)==1;
     [base] assert base%8==0;
-    [base,nbytes] var fits:0..1 = base<=2147483647-nbytes ? 1 : 0;
-    [pool,base,nbytes,fits] pool[0] = fits==1 ? base+nbytes : pool[0];
-    [fits,base] return fits==1 ? base : -1;
+    [base,nbytes] if (base>2147483647-nbytes) {
+        [pool] pool[0] = pool[0];
+        [cursorCell] cursorCell[0] = cursorCell[0];
+        [symbolCell] symbolCell[0] = 0;
+        [] return -1;
+    }
+    [base,nbytes,pool] pool[0] = base+nbytes;
+    [mFresh,cursorCell] var id = mFresh(cursorCell);
+    [mDefine,symbolCell,base] var ok = mDefine(symbolCell,base*4+2);
+    [id] return id;
+}
+
+// Keep the text lookup, output order, data cursor and label binding
+// consistent. Length includes the terminating NUL even for empty text.
+intent MachineInsertText<i64>(lookup[1]:0..262143, valueCell[1]:0..65535,
+    items[1]:0..65536, dataBytes[1]:0..2097152, cursorCell[1]:80000..262144,
+    symbolCell[1]:0..8589934591, key:0..65535, bytes:1..4097) -> 80000..262143 {
+    uses [MachineFresh,MachineDefine];
+    requires lookup[0]==0 && items[0]<65536 && dataBytes[0]+bytes<=2097152 &&
+        cursorCell[0]<262144 && symbolCell[0]==0;
+    updates lookup[0] = cursorCell[0];
+    updates valueCell[0] = key;
+    updates items[0] = items[0]+1;
+    updates dataBytes[0] = dataBytes[0]+bytes;
+    updates cursorCell[0] = cursorCell[0]+1;
+    updates symbolCell[0] = dataBytes[0]*4+3;
+    ensures result==cursorCell[0];
+}
+proc mInsertText implements MachineInsertText {
+    [mFresh,cursorCell] var id = mFresh(cursorCell);
+    [mDefine,symbolCell,dataBytes] var ok = mDefine(symbolCell,dataBytes[0]*4+3);
+    [lookup,id] lookup[0] = id;
+    [valueCell,key] valueCell[0] = key;
+    [items] items[0] = items[0]+1;
+    [dataBytes,bytes] dataBytes[0] = dataBytes[0]+bytes;
+    [id] return id;
 }
 
 unverified proc mMark(label) uses [mDefine,mPos,mBias,mSymbols] {
@@ -63,23 +99,15 @@ unverified proc mAlias(name,label) uses [mSymbols,mDefine,mError] {
     [mDefine,name,mSymbols,label] return mDefine(mSymbols[name,1],mSymbols[label]);
 }
 
-unverified proc mBss(nbytes) uses [mReserve,mZero,mFresh,mDefine,mError,mNext,mSymbols] {
-    [mReserve,mZero,nbytes] var base = mReserve(mZero,nbytes);
-    [base] if (base<0) { [mError] return mError("invalid BSS size"); }
-    [mFresh,mNext] var id = mFresh(mNext);
-    [mDefine,id,base,mSymbols] mDefine(mSymbols[id,1],base*4+2);
-    [id] return id;
+unverified proc mBss(nbytes) uses [mReserve,mZero,mNext,mSymbols,mError] {
+    [mReserve,mZero,mNext,mSymbols,nbytes] var id = mReserve(mZero,mNext,mSymbols[mNext[0],1],nbytes);
+    [id,mError] return id<0 ? mError("invalid BSS size") : id;
 }
 
-unverified proc mLit(text) uses [mLiteral,mValues,mValueCount,mDataBytes,mDefine,mFresh,len,mError,mNext,mSymbols] {
+unverified proc mLit(text) uses [mLiteral,mValues,mValueCount,mDataBytes,mInsertText,len,mError,mNext,mSymbols] {
     [mLiteral,text] if (mLiteral[text]) { [mLiteral,text] return mLiteral[text]; }
     [len,text] var n = len(text)+1;
     [n,mDataBytes] if (n>2097152-mDataBytes[0]) { [mError] return mError("literal data too large"); }
-    [mFresh,mNext] var id = mFresh(mNext);
-    [mDefine,id,mDataBytes,mSymbols] mDefine(mSymbols[id,1],4*mDataBytes[0]+3);
-    [mDataBytes,n] mDataBytes[0] = mDataBytes[0]+n;
-    [mLiteral,text,id] mLiteral[text] = id;
-    [mValues,mValueCount,text] mValues[mValueCount[0]] = text;
-    [mValueCount] mValueCount[0] = mValueCount[0]+1;
-    [id] return id;
+    [mInsertText,mLiteral,text,mValues,mValueCount,mDataBytes,mNext,mSymbols,n] return mInsertText(
+        mLiteral[text,1],mValues[mValueCount[0],1],mValueCount,mDataBytes,mNext,mSymbols[mNext[0],1],text,n);
 }

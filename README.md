@@ -91,7 +91,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.253/codelang-1.253-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.253/codelang-1.253-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.254/codelang-1.254-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.254/codelang-1.254-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
 
 Windows PowerShell
 
@@ -697,7 +697,7 @@ printf 'second\n' | ./clself build examples/checkout.cl checkout --strict --incr
 
 - 請使用 UTF-8、LF 或 CRLF，行內容上限 4096 位元組。檔名中的空白會保留，不需要引號。結束輸入即退出。任何一輪失敗也會退出。
 - 每次成功後的 `bytes` 是該次執行檔的長度。使用 `-o -` 時，接收端應同時讀取標準輸出和標準錯誤，以免管線填滿。檢查命令的 `bytes` 固定為零。
-- Windows 和 Linux AMD64 第二輪應顯示 `native compiled=0 code_hits=2`，表示重用了兩個函數的機器碼。函數位置改變時會重新計算呼叫位址。含字串常值、私有儲存空間或超出[快取範圍](AUDIT.md#12451-amd64-函數級增量編譯)的函數會重新產碼。從舊種子升級時先用新來源連續自舉兩次。
+- Windows 和 Linux AMD64 第二輪應顯示 `native compiled=0 code_hits=2`，表示重用了兩個函數的機器碼。符合[快取條件](AUDIT.md#1254-amd64-字串與區域儲存快取)的已驗證函數可以包含字串常值、字串操作與區域陣列。每輪會重新配置私有儲存空間，並依當輪位置重算呼叫與資料位址。每個函數最多快取 1,022 位元組的機器碼，超出時該函數重新產碼。從舊種子升級時先用新來源連續自舉兩次。
 - Mac 版目前只重用證明。各平台都會重新連結，快取只保留在目前程序，容量用完時重新驗證或編譯。關閉程序後不留下快取檔。
 
 ### C 參考版的磁碟快取

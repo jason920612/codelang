@@ -72,7 +72,7 @@ AMD64 `clself` 的單檔、JSON 程式圖和每輪選取的來源合計各以 2 
 
 `build` 也支援 `--incremental`。第一輪使用 `-o` 指定的路徑，後續每行輸入一個新的輸出檔名。路徑用 UTF-8，空白會保留，不加引號。若使用 `-o -`，傳入空行會再次輸出二進位資料。成功後標準錯誤的 `bytes` 會列出這次執行檔的長度。工具需同時讀取兩個輸出串流。任何一輪失敗都會結束程序。
 
-AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數量 `code_hits`。未修改折抵範例時，第二輪應顯示 `native compiled=0 code_hits=2`。從舊種子升級須連續自舉兩代才能啟用。Linux 可執行 `sh tests/amd64_session.sh ./clself` 比對兩種輸出。Mac 版只重用證明。每輪都會連結，快取不寫入磁碟。
+AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數量 `code_hits`。未修改折抵範例時，第二輪應顯示 `native compiled=0 code_hits=2`。使用 `examples/delivery.clproj` 和入口 `delivery` 時，第二輪應顯示 `native compiled=0 code_hits=1`。從舊種子升級須連續自舉兩代才能啟用新功能。Linux 可執行 `sh tests/amd64_session.sh ./clself` 比對函數呼叫，再以 `sh tests/amd64_resources.sh ./clself` 檢查字串、區域陣列及事件處理。Mac 版只重用證明。每輪都會連結，快取不寫入磁碟。
 
 ## 在 AMD64 按模組建置
 

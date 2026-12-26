@@ -1,0 +1,199 @@
+#!/bin/sh
+# Compare native reuse against an independent cold build on both targets.
+# The compiler and its generated programs run with an empty PATH.
+set -eu
+seed=$1
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+native() { PATH='' "$@"; }
+mkfifo "$work/go" "$work/log"
+begin() {
+    entry=$1
+    shift
+    native "$seed" build "$input" "$entry" --target "$target" "$@" \
+        --incremental -o "$work/$tag-first" < "$work/go" 2> "$work/log" &
+    pid=$!
+    exec 3> "$work/go" 4< "$work/log"
+}
+round() {
+    out=$work/$tag-$1
+    if [ "$1" != first ]; then printf '%s\n' "$out" >&3; fi
+    counts=
+    summary=
+    while IFS= read -r line <&4; do
+        case $line in
+            native*) counts=$line ;;
+            incremental*) summary=$line; break ;;
+            verify*) ;;
+            *) echo "$line" >&2; exit 1 ;;
+        esac
+    done
+    if [ "$counts" != "native compiled=$2 code_hits=$3" ]; then
+        echo "$tag $1 unexpected native counts '$counts'" >&2
+        exit 1
+    fi
+    case $summary in
+        "incremental verified=$2 proof_hits=$3 "*) ;;
+        "incremental verified=0 proof_hits=12 "*) test "$1" = late ;;
+        *) echo "$tag $1 unexpected proof counts '$summary'" >&2; exit 1 ;;
+    esac
+    shift 3
+    native "$seed" build "$input" "$entry" --target "$target" "$@" -o "$out.cold"
+    cmp "$out" "$out.cold"
+}
+end() {
+    exec 3>&- 4<&-
+    wait "$pid"
+}
+# The next body and all of its direct imports stay fixed. Its first
+# text leaf precedes the anchor. Later leaves follow it. The old body
+# also contains proof-only literals, which never need a relocation.
+cat > "$work/consumer.cl" <<'EOF'
+intent Consumer(x:string) -> string {
+    uses [Identity];
+    ensures result==(x=="" ? "copy" : x);
+}
+proc consumer implements Consumer {
+    [] var backup:string = "copy";
+    [] assert "proof-only"!="copy";
+    [identity,x] var y:string = identity(x);
+    [y] if (y=="") {
+        [backup] y = backup;
+    }
+    [y] return y;
+}
+EOF
+cat > "$work/input.clproj" <<'EOF'
+project modules [
+    Provider "provider.cl" uses [] exports [identity],
+    ConsumerModule "consumer.cl" uses [Provider] exports [consumer]
+];
+EOF
+provider() {
+    cat > "$work/provider.cl" <<EOF
+intent Identity(x:string) -> string { uses []; ensures result==x; }
+proc identity implements Identity {
+    $1
+    [x] return x;
+}
+EOF
+}
+check_consumer() {
+    if [ "$target" = linux-amd64 ]; then
+        test "$(native "$out" '')" = copy
+        test "$(native "$out" café)" = café
+    fi
+}
+# Alternate an allocation, an earlier use of the same literal, an
+# unrelated literal and an empty body prefix. This changes the position,
+# label and string tables independently of the unchanged consumer.
+for target in linux-amd64 windows-amd64; do
+    for mode in '' --separate; do
+        tag=$target$mode
+        input=$work/input.clproj
+        provider '[] var label:string = "copy";'
+        begin consumer $mode
+        round first 2 0 $mode
+        check_consumer
+        round repeat 0 2 $mode
+        check_consumer
+        provider '[] var label:string = "moved"; [] var data[17]:0..9 = 0;'
+        round shifted 1 1 $mode
+        check_consumer
+        provider ''
+        round short 1 1 $mode
+        check_consumer
+        provider '[] var label:string = "copy";'
+        round shared 1 1 $mode
+        check_consumer
+        round last 0 2 $mode
+        check_consumer
+        end
+    done
+
+    # A string-producing fn with both join and span. Switch between
+    # source and canonical graph without changing its executable body.
+    tag=$target-graph
+    input=$work/segment
+    sed '/^intent PlainSegment/,$d' examples/message_segment.cl > "$input"
+    native "$seed" graph "$input" > "$work/graph"
+    begin segment
+    round first 1 0
+    cp "$work/graph" "$input"
+    round graph 0 1
+    if [ "$target" = linux-amd64 ]; then
+        test "$(native "$out" prefix ABCDE 1 4)" = BCD
+    fi
+    end
+
+    tag=$target-array
+    input=examples/updates.cl
+    begin localUpdate
+    round first 3 0
+    round state 0 3
+    if [ "$target" = linux-amd64 ]; then test "$(native "$out" 2 3 9)" = 12; fi
+    end
+
+    tag=$target-events
+    input=examples/delivery.clproj
+    begin delivery
+    round first 1 0
+    round events 0 1
+    if [ "$target" = linux-amd64 ]; then
+        printf 'start\nretry\nack\nack\n' | native "$out" 0 0 > "$work/actual"
+        printf '0\n0\n1\n1\n' | cmp - "$work/actual"
+    fi
+    end
+done
+# A late, small text function follows more than 1 MiB of reachable
+# machine code. The large bodies must miss without losing the small hit.
+input=$work/large.cl
+awk 'function zeros(n, left) {
+    if(n==1) return "0"
+    left=int(n/2)
+    return "(" zeros(left) "+" zeros(n-left) ")"
+}
+BEGIN {
+    part=zeros(3200)
+    for (i=0;i<11;i++) {
+        dep=i ? "P" (i-1) : ""
+        args=i ? ",p" (i-1) : ""
+        value=i ? "p" (i-1) "(x)" : "x"
+        print "intent P" i "(x:0..9) -> 0..9 { uses [" dep "]; ensures result==x; }"
+        print "fn p" i " implements P" i " { return [x" args "] = " value "+" part "; }"
+    }
+    print "intent Big(x:0..9, t:string) -> 0..9 { uses [P10]; ensures result==x; }"
+    print "fn big implements Big { return [x,t,p10] = t==\"copy\" ? p10(x) : x; }"
+}' > "$input"
+target=linux-amd64
+tag=large
+begin big
+round first 12 0
+test "$(wc -c < "$out")" -gt 1056768
+round late 11 1
+test "$(native "$out" 6 copy)" = 6
+test "$(native "$out" 5 other)" = 5
+end
+# Run the verified transitions as standalone entries. Exercise the last
+# available label, a full pool, and a failed allocation with no writes.
+sed '/^unverified proc mMark/,$d' compiler/machine/amd64_symbols.cl > "$work/slots.cl"
+native "$seed" build "$work/slots.cl" mReserve --strict -o "$work/reserve"
+test "$(native "$work/reserve" 3 80000 0 4097)" = '80000 4105 80001 34'
+test "$(native "$work/reserve" 2147483640 262143 0 7)" = '262143 2147483647 262144 8589934562'
+test "$(native "$work/reserve" 2147483640 262143 0 8)" = '-1 2147483640 262143 0'
+native "$seed" build "$work/slots.cl" mInsertText --strict -o "$work/text"
+test "$(native "$work/text" 0 0 0 0 80000 0 0 1)" = '80000 80000 0 1 1 80001 3'
+test "$(native "$work/text" 0 0 65535 2093055 262143 0 65535 4097)" = '262143 262143 65535 65536 2097152 262144 8372223'
+# The final four-byte site, maximum label and maximum expression hint
+# must all survive packing. Check both extreme signed text offsets.
+sed '/^unverified proc mPatch/,$d' compiler/machine/fixups.cl > "$work/refs.cl"
+native "$seed" build "$work/refs.cl" mRel --strict -o "$work/relative"
+test "$(native "$work/relative" 2097148 524287 0 34359738367)" = '0 2097152 524288 72057594037141503'
+sed '/^intent MachineCondition/,$d' compiler/machine/lowering.cl > "$work/markers.cl"
+native "$seed" build "$work/markers.cl" mMarker --strict -o "$work/mark"
+test "$(native "$work/mark" 72057594037141503 80000 3 0 0 4 1)" = -631070
+test "$(native "$work/mark" 549755893888 80000 3 0 0 4 131071)" = -368930
+test "$(native "$work/mark" 80000 80000 1 0 1018 1022 1)" = -2001022
+test "$(native "$work/mark" 80000 80000 3 0 0 4 1)" = 0
+echo 'AMD64 incremental text and local storage passed'
