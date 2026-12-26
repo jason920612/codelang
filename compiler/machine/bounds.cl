@@ -42,7 +42,7 @@ unverified proc field(key,lead) uses [readWord,issue,row,need,currentToken] {
         need(":") : issue(row(currentToken),"expected-field",key);
 }
 // Depth zero selects the source parser. Graph roots start at one.
-unverified proc graphExpr(depth) uses [realToken,realLiteral,readOperands,parseExpr,graphTag,issue,row,tokenKind,make,readWord,integer,tokenText,alpha,need,byte,currentToken] {
+unverified proc graphExpr(depth) uses [realCast,realUnchecked,realToken,realLiteral,readOperands,parseExpr,graphTag,issue,row,tokenKind,make,readWord,integer,tokenText,alpha,need,byte,currentToken] {
     [depth] if (!depth) { [parseExpr] return parseExpr(1,0,0); }
     [row,currentToken] var at = row(currentToken);
     [depth] if (depth>64) { [issue,at] issue(at,"limit","expression height"); }
@@ -50,7 +50,9 @@ unverified proc graphExpr(depth) uses [realToken,realLiteral,readOperands,parseE
     [tokenKind,realToken,tokenText,currentToken] if (tokenKind(currentToken[0])==3 && realToken(tokenText(currentToken[0]))) { [realLiteral,at] return realLiteral(0,at); }
     [readWord] if (!readWord("[")) { [make,integer,at] return make("num",integer(2),at,0,0); }
     [readWord] var k = readWord(-1);
-    [graphTag,k] var form = graphTag(k);
+    [realCast,k] var cast=realCast(k);
+    [cast,realUnchecked] if (cast && realUnchecked[0]) { [issue,at,k] issue(at,"type",k); }
+    [cast,graphTag,k] var form = cast ? 7 : graphTag(k);
     [form] if (form>=8) { [need] need(","); }
     [form] if (form==11) {
         [readWord] var value = readWord(-1);

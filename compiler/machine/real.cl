@@ -197,6 +197,63 @@ proc realJoin implements RealJoin {
     [bits] return bits>9218868437227405311 ? -1 : bits;
 }
 
+// Casts have one operand and never participate in paired arithmetic.
+intent RealCast(kind:string) -> 0..7 {
+    uses [];
+    ensures result==(kind=="toF64" ? 6 : kind=="truncI64" ? 7 : 0);
+}
+fn realCast implements RealCast {
+    return [kind] = kind=="toF64" ? 6 : kind=="truncI64" ? 7 : 0;
+}
+
+// Every integer from -2^53 through 2^53 has an exact binary64 image.
+intent RealExact<i64>(lowerKey:-9223372036854775808..9223372036854775807,
+                      upperKey:-9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result==(lowerKey>= -9007199254740992 &&
+        lowerKey<=upperKey && upperKey<=9007199254740992 ? 1 : 0);
+}
+fn realExact implements RealExact {
+    return [lowerKey,upperKey] = lowerKey>= -9007199254740992 &&
+        lowerKey<=upperKey && upperKey<=9007199254740992 ? 1 : 0;
+}
+
+// For |x|<2^63, truncate the magnitude m*2^(biased-1075) before
+// restoring the sign. No integer larger than 2^63-1024 can result.
+intent RealIntegral<i64>(mant:0..9007199254740991, biased:1..1085) -> 0..9223372036854774784 {
+    uses [RealHalf];
+    ensures result==(biased<1023 ? 0 : biased<1075 ?
+        mant*2/(2*((1075-biased)/8==0 ? 1 : (1075-biased)/8==1 ? 256 : (1075-biased)/8==2 ? 65536 :
+            (1075-biased)/8==3 ? 16777216 : (1075-biased)/8==4 ? 4294967296 :
+            (1075-biased)/8==5 ? 1099511627776 : 281474976710656)*
+            (1+(1075-biased)%2)*(1+3*((1075-biased)/2%2))*(1+15*((1075-biased)/4%2))) :
+        mant*(biased==1075 ? 1 : biased==1076 ? 2 : biased==1077 ? 4 :
+        biased==1078 ? 8 : biased==1079 ? 16 : biased==1080 ? 32 : biased==1081 ? 64 :
+        biased==1082 ? 128 : biased==1083 ? 256 : biased==1084 ? 512 : 1024));
+}
+proc realIntegral implements RealIntegral {
+    [biased] if (biased<1023) { [] return 0; }
+    [biased] if (biased<1075) {
+        [mant,realHalf,biased] return mant*2/realHalf(1075-biased);
+    }
+    [mant,biased] return mant*(biased==1075 ? 1 : biased==1076 ? 2 : biased==1077 ? 4 :
+        biased==1078 ? 8 : biased==1079 ? 16 : biased==1080 ? 32 : biased==1081 ? 64 :
+        biased==1082 ? 128 : biased==1083 ? 256 : biased==1084 ? 512 : 1024);
+}
+
+// A binary64 key of 1086*2^52 represents 2^63. Its negative is
+// the only accepted input at that magnitude. An invalid conversion
+// returns RealNone, strictly greater than the largest truncated value.
+intent RealLimit<i64>(key:-9218868437227405311..9218868437227405311) -> -1..1 {
+    uses [];
+    ensures result==(key< -4890909195324358656 || key>=4890909195324358656 ? -1 :
+        key== -4890909195324358656 ? 1 : 0);
+}
+fn realLimit implements RealLimit {
+    return [key] = key< -4890909195324358656 || key>=4890909195324358656 ? -1 :
+        key== -4890909195324358656 ? 1 : 0;
+}
+
 // IEEE 754 binary64 on ordered integer keys. A key is the sign and the
 // 63 magnitude bits of one finite value: -0 is not a value, so integer
 // order and equality of keys are exactly the order and equality of the
@@ -328,12 +385,25 @@ unverified proc realDiv(a,b) uses [realNone,realPack,realExponent,realSignifican
     [realSigned,mag,minus] return realSigned(mag,minus);
 }
 
-// One checked operation on two keys. Code 5 negates its second operand.
-unverified proc realApply(code,a,b) uses [realAdd,realMul,realDiv] {
+// Code 5 negates its second operand. Conversions use only the first.
+unverified proc realApply(code,a,b) uses [realLimit,realIntegral,realSignificand,realExponent,realNone,realPack,realSigned,abs,realAdd,realMul,realDiv] {
     [code] if (code==1) { [realAdd,a,b] return realAdd(a,b,1); }
     [code] if (code==2) { [realAdd,a,b] return realAdd(a,b,-1); }
     [code] if (code==3) { [realMul,a,b] return realMul(a,b); }
     [code] if (code==4) { [realDiv,a,b] return realDiv(a,b); }
+    [code] if (code==6) {
+        [a] if (a== -9223372036854775808) { [] return -4890909195324358656; }
+        [realSigned,realPack,abs,a] return realSigned(realPack(abs(a),0,0),a<0);
+    }
+    [code] if (code==7) {
+        [realLimit,a] var limit=realLimit(a);
+        [limit] if (limit<0) { [realNone] return realNone(); }
+        [limit] if (limit) { [] return -9223372036854775808; }
+        [abs,a] var magnitude=abs(a);
+        [realIntegral,realSignificand,magnitude,realExponent] var whole=
+            realIntegral(realSignificand(magnitude),realExponent(magnitude));
+        [a,whole] return a<0 ? -whole : whole;
+    }
     [b] return -b;
 }
 
@@ -490,9 +560,17 @@ buffer realUse[1025];
 // monotone in each operand, so the corners of the operand intervals bound
 // each result conservatively. A corner outside the finite range rejects the
 // operation, as does a divisor interval that contains zero.
-unverified proc realValue(e,frame,code,at) uses [symbolic,child,lo,hi,realSpansZero,issue,realApply,min,realNone,interval,arithmeticTerm,op,sameTermOperand,productFloor,formRow,formKind,formA,formB,realWeight,realRadius,realExponent,max,abs,realEnvelope,realAdd] {
+unverified proc realValue(e,frame,code,at) uses [realExact,copyVal,symbolic,child,lo,hi,realSpansZero,issue,realApply,min,realNone,interval,arithmeticTerm,op,sameTermOperand,productFloor,formRow,formKind,formA,formB,realWeight,realRadius,realExponent,max,abs,realEnvelope,realAdd] {
     [symbolic,child,e,frame] var x = symbolic(child[e*8],frame,0);
-    [code,x,symbolic,child,e,frame] var y = code==5 ? x : symbolic(child[e*8+1],frame,0);
+    [code] if (code==7) {
+        [formRow,x] var rowId=formRow[x];
+        [formA,rowId] var original=formA[rowId];
+        [formKind,rowId,original,realExact,lo,hi] if (formKind[rowId]=="toF64" && original>0 &&
+            realExact(lo[original],hi[original])) {
+            [copyVal,original] return copyVal(original,0);
+        }
+    }
+    [code,x,symbolic,child,e,frame] var y = code>=5 ? x : symbolic(child[e*8+1],frame,0);
     [code,realSpansZero,lo,y,hi] if (code==4 && realSpansZero(lo[y],hi[y])) {
         [issue,at] issue(at,"division-by-zero","f64 divisor may be zero");
     }
@@ -512,7 +590,7 @@ unverified proc realValue(e,frame,code,at) uses [symbolic,child,lo,hi,realSpansZ
         [max,least,most,p,q] most = max(max(least,most),max(p,q));
         [floor] least = floor;
     }
-    [least,most,realNone] if (least==realNone() || most==realNone()) { [issue,at] issue(at,"overflow","cannot prove finite f64 result"); }
+    [least,most,realNone] if (least==realNone() || most==realNone()) { [issue,at,code] issue(at,"overflow",code==7 ? "truncI64" : "cannot prove finite f64 result"); }
     // The original operations, including all four product corners, have
     // passed overflow checks. Only matching values can form a square.
     [code] if (code==3) {
@@ -556,7 +634,7 @@ unverified proc realValue(e,frame,code,at) uses [symbolic,child,lo,hi,realSpansZ
     [arithmeticTerm,v,op,e,x,y] return arithmeticTerm(v,op[e],x,y);
 }
 // Only proveLoop requests the entry probe (2), whose result is a bit.
-unverified proc symbolic(e,frame,demand) uses [target,inRange,mRecords,mVariantMember,mProofSite,realOperator,realValue,loopPredicate,loopOperands,orderSign,decideRelation,widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [realCast,target,inRange,mRecords,mVariantMember,mProofSite,realOperator,realValue,loopPredicate,loopOperands,orderSign,decideRelation,widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [op,e] var k = op[e];
     [slot,e] var ordered = slot[e]==2;
     [] var probe = 0;
@@ -580,7 +658,7 @@ unverified proc symbolic(e,frame,demand) uses [target,inRange,mRecords,mVariantM
     [k] if (k=="call") { [symbolicCall,e,frame] return symbolicCall(e,frame); }
     else {
         // Binary64 arithmetic has its own rule and takes no integer path below.
-        [realOperator,k] var realCode = realOperator(k);
+        [realOperator,realCast,k] var realCode = realOperator(k)+realCast(k);
         [realCode] if (realCode) { [realValue,e,frame,realCode,at] return realValue(e,frame,realCode,at); }
     }
     // Prove membership by containment before replaying alternatives.

@@ -101,7 +101,7 @@ buffer viewCells[1025];
 // Every named expression checks its direct statement edge once. Calls
 // additionally require the callee's intent. An array argument must name
 // storage even if its contents happen to be scalar constants.
-unverified proc bindName(e,f,ctx,expected) uses [outUnit,varUnit,action,mVariantName,mVariantAccess,mRecords,heapResult,writeRoot,rhs,heapCells,eachInput,parameter,lengthSlot,mCatalogName,op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,parameterRow,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,operatorClass,byte,operatorType] {
+unverified proc bindName(e,f,ctx,expected) uses [realCast,outUnit,varUnit,action,mVariantName,mVariantAccess,mRecords,heapResult,writeRoot,rhs,heapCells,eachInput,parameter,lengthSlot,mCatalogName,op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,parameterRow,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,operatorClass,byte,operatorType] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [loc,e] var at = loc[e];
@@ -218,7 +218,7 @@ unverified proc bindName(e,f,ctx,expected) uses [outUnit,varUnit,action,mVariant
         [invalid] if (invalid!="") { [issue,at,invalid,name] issue(at,invalid,name); }
     }
     [form] if (form==1) { [] return 0; }
-    [k,operatorClass,byte] var family = k=="neg" ? 6 : operatorClass(byte(k,0),byte(k,1));
+    [k,realCast,operatorClass,byte] var family = k=="neg" ? 6 : realCast(k) ? 7 : operatorClass(byte(k,0),byte(k,1));
     [operatorType,family,j,bits] var category = operatorType(family,j,bits);
     [category,issue,at,k] return category<0 ? issue(at,"type",k) : category;
 }

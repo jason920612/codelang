@@ -489,7 +489,7 @@ unverified proc make(k,v,at,n,level) uses [issue,nextIndex,eTop,newExpression,ma
 // A negative name supplies the completed first child of a source operator.
 // The two unused parser arguments then hold its optional second and third children.
 // Otherwise positive forms are graph nodes, and -9 and -8 are source brackets and calls.
-unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [mRecords,tokenKind,tokenText,tokens,nextToken,cursor,row,mVariantMember,target,error,readWord,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,currentToken,readyTag,saveDirect,mIntegerLiteral,realText] {
+unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [realCast,realUnchecked,mRecords,tokenKind,tokenText,tokens,nextToken,cursor,row,mVariantMember,target,error,readWord,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,currentToken,readyTag,saveDirect,mIntegerLiteral,realText] {
     [] var n = 0;
     [nameOrFirst] if (nameOrFirst<0) {
         [saveDirect,pendingArgs,pendingSlot,level,nameOrFirst,depth,form,eTop] n =
@@ -535,6 +535,12 @@ unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [mRecords,t
             k,form,n,mIntegerLiteral(op[width],realText[width]),val[width],"neg","slice");
         [tag,op,width] if (tag<0 && op[width]=="id") { [] tag = "slice"; }
         [tag,issue,at,nameOrFirst,k] k = tag>0 ? tag : issue(at,tag ? "slice-length" : "arity",tag ? nameOrFirst : k);
+    }
+    [form,k,realCast,nameOrFirst] if (form== -8 && k=="call" && realCast(nameOrFirst)) {
+        [realUnchecked] if (realUnchecked[0]) { [issue,at] issue(at,"type","cast in unverified definition"); }
+        [n] if (n!=1) { [issue,at,nameOrFirst] issue(at,"arity",nameOrFirst); }
+        [nameOrFirst] k=nameOrFirst;
+        [] nameOrFirst=0;
     }
     [make,k,nameOrFirst,at,n,level] return make(k,nameOrFirst,at,n,level);
 }
@@ -652,11 +658,12 @@ buffer local[65600];
 buffer fnIndex[65536];
 // Read the identifier once, before publishing any part of its row.
 // Intent and implementation names are allowed to coincide.
-unverified proc readDeclaration(isIntent) uses [nextIndex,nf,ns,error,row,currentToken,readWord,registerSymbol,intentIndex,intentName,intentLine,fnIndex,fnName,fnLine,issue] {
+unverified proc readDeclaration(isIntent) uses [realCast,nextIndex,nf,ns,error,row,currentToken,readWord,registerSymbol,intentIndex,intentName,intentLine,fnIndex,fnName,fnLine,issue] {
     [nextIndex,isIntent,ns,nf] var id = nextIndex(isIntent ? ns[0] : nf[0],1025);
     [id] if (!id) { [error] error("limit"); }
     [row,currentToken] var at = row(currentToken);
     [readWord] var name = readWord(-2);
+    [isIntent,realCast,name] if (!isIntent && realCast(name)) { [issue,at,name] issue(at,"reserved",name); }
     [isIntent] if (isIntent) {
         [registerSymbol,intentIndex,name,intentName,id,ns,intentLine,at] id =
             registerSymbol(intentIndex[name,1],intentName[id,1],ns,intentLine[id,1],name,id,at);

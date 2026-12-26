@@ -352,7 +352,7 @@ buffer chosenCell[1152];
 // A trial can follow a short-circuit arm not yet checked symbolically.
 // Return success separately from the computed value. Discard an invalid
 // trial and let the symbolic pass diagnose the offending source expression.
-unverified proc evaluateGuard(e) uses [freshOwner,heapResult,spec,currentFn,trialAddress,trialAppend,lengthSlot,lengthName,mProofSite,loc,realOperator,realApply,realNone,byte,spanFits,env,argumentSlot,slot,joinedSize,len,chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,sampleAddress,firstSample,sampleAxis,target,extent,chosenCell,axes,axisSource,axisSample,varLo,varHi,applyValue,activeWidth,mathOp,tryArithmetic] {
+unverified proc evaluateGuard(e) uses [realCast,freshOwner,heapResult,spec,currentFn,trialAddress,trialAppend,lengthSlot,lengthName,mProofSite,loc,realOperator,realApply,realNone,byte,spanFits,env,argumentSlot,slot,joinedSize,len,chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,sampleAddress,firstSample,sampleAxis,target,extent,chosenCell,axes,axisSource,axisSample,varLo,varHi,applyValue,activeWidth,mathOp,tryArithmetic] {
     [mProofSite,loc,e] mProofSite[0] = loc[e];
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
@@ -401,10 +401,10 @@ unverified proc evaluateGuard(e) uses [freshOwner,heapResult,spec,currentFn,tria
             sampleCell(chosenCell[address,1],evalValue[e,1],axisSample,axis,varLo[d],varHi[d],e,earlier ? evalValue[earlier] : 0);
     }
     // Binary64 operators evaluate on keys. An invalid trial is discarded.
-    [realOperator,k] var realCode = realOperator(k);
+    [realOperator,realCast,k] var realCode = realOperator(k)+realCast(k);
     [realCode] if (realCode) {
         [evalValue,child,e] var left = evalValue[child[e*8]];
-        [realCode,left,evalValue,child,e] var right = realCode==5 ? left : evalValue[child[e*8+1]];
+        [realCode,left,evalValue,child,e] var right = realCode>=5 ? left : evalValue[child[e*8+1]];
         [realCode,right] if (realCode==4 && !right) { [] return 0; }
         [realApply,realCode,left,right] var folded = realApply(realCode,left,right);
         [folded,realNone] if (folded==realNone()) { [] return 0; }

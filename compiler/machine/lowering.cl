@@ -349,6 +349,22 @@ unverified proc mExpr(f,e) uses [arity,mLinkId,mLinkSlot,realOperator,mEmit,mRes
     // A binary64 value is carried as its ordered key, so literals, moves,
     // comparisons and range checks are the integer ones. Negating a key
     // negates the number and cannot overflow.
+    // CVTSI2SD rounds to nearest even. Move the sign of the bit pattern
+    // to the sign of the key. An integer always has a finite image.
+    [k] if (k=="toF64") {
+        [mRaw] mRaw("f2 48 0f 2a c0 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f");
+        [mRaw] return mRaw("48 0f ba f0 3f 48 31 d0 48 29 d0");
+    }
+    [k] if (k=="truncI64") {
+        // Reject out-of-range keys before CVTTSD2SI. Its indefinite
+        // result would otherwise be indistinguishable from INT64_MIN.
+        [mImm] mImm(1,-4890909195324358656);
+        [mRip] mRip("cmp rax rcx jl","bad");
+        [mImm] mImm(1,4890909195324358655);
+        [mRip] mRip("cmp rax rcx jg","bad");
+        [mRaw] mRaw("48 89 c2 48 c1 fa 3f 48 31 d0 48 29 d0 48 c1 e2 3f 48 09 d0");
+        [mRaw] return mRaw("66 48 0f 6e c0 f2 48 0f 2c c0");
+    }
     [k] if (k=="fneg") { [mRaw] return mRaw("48 f7 d8"); }
     [k] if (k=="neg") {
         [mRaw] mRaw("48 f7 d8");

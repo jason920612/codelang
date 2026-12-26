@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.291/codelang-1.291-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.291/codelang-1.291-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.292/codelang-1.292-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.292/codelang-1.292-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -1423,13 +1423,30 @@ fn mix implements Mix {
 
 - 每次 `+`、`-`、`*`、`/` 和取負都捨入到最接近的值，平手時取偶數。編譯器用相同的捨入計算常數，`0.1 + 0.2` 的結果是 `0.30000000000000004`。
 - 每個值都是有限數，零只有一個。編譯器必須證明每個結果不溢位、除數的範圍不含零，否則分別回報 `overflow` 和 `division-by-zero`。執行時不會出現無限大、NaN 或負零。
-- 整數和 binary64 不能混用，也不提供轉換。兩種運算元相遇、對 binary64 取餘數，或把它當成陣列長度、索引、條件或迴圈遞減量，都會回報 `type`。比較兩個 binary64 的結果是整數 0 或 1。
+- 整數和 binary64 需要[明確轉換](#整數和浮點數互轉)。兩種運算元相遇、對 binary64 取餘數，或把它當成陣列長度、索引、條件或迴圈遞減量，都會回報 `type`。比較兩個 binary64 的結果是整數 0 或 1。
 - binary64 需要 `<i64>` 意圖，否則回報 `f64-width`。可用於一般單位、陣列、`updates`、區域變數和事件的持久狀態。列舉值、`match` 選擇值、`split` 的參數及事件輸入狀態碼 `0..5 @InputStatus` 須為整數。
 - 字面值寫成 `數字.數字`，可接指數，例如 `6.02e23` 或 `1.0e-9`。最多 18 位有效數字。非零字面值不能捨入成零或超出有限範圍，否則回報 `f64-literal`。命令列和事件輸入另外接受不帶小數點的寫法。輸出使用能讀回同一個值的最短十進位數字。 浮點字面值超過 4,096 位元組時，編譯器以等值的十進位係數和指數輸出，讓程式圖能重新讀入。
 - 每個中間運算都要通過有限性檢查。乘除法檢查區間的四個角。兩個運算元已證明同值時，`x*x` 的下界至少是零，`x-x` 的結果恰為零。僅有相同的宣告範圍不足以套用這兩條規則。
 - 內插採用上例的運算順序。只要能確認兩次讀取的 `a` 相同，且 `t` 在 0 到 1 之間，編譯器就能依 `b-a` 的捨入誤差收緊結果。代入 `a=-1.0e16`、`b=-1.0` 和 `t=1.0` 會得到 `0.0`，因此無法一律把結果限制在兩個端點之間。
 - `ensures result == ...` 以相同運算順序描述結果時可證明唯一。浮點加法和乘法不可逆，編譯器不會從 `result + 1.0 == x + 1.0` 推出 `result == x`。
 - 浮點數和向量敘述目前只由 Windows 和 Linux AMD64 的 `clself` 解析與編譯。豁免程序不能使用 binary64 字面值。
+
+### 整數和浮點數互轉
+
+[投影範例](examples/project_pixel.cl)先把視窗寬高轉成浮點數。寬高都以 `@Pixel` 為單位，相除後得到無單位的長寬比。轉回整數時，編譯器會確認最後所得的位置必定小於視窗寬度。
+
+```sh
+./clself build examples/project_pixel.cl pixel --strict -o pixel
+./pixel 1920 1080 0.5
+./clself build examples/project_pixel.cl tryPixel --strict -o tryPixel
+./tryPixel 1920.0 1920
+```
+
+第一個程式回傳 `540`。第二個程式接受任意有限座標，用 `x>=0.0 && x<toF64(width)` 先判斷能否轉換成有效像素，超出右邊界就回傳 `-1`。
+
+- `toF64(i)` 將有號 64 位元整數捨入至最接近的 binary64，剛好一半時取偶數。若已證明 `i` 位於閉區間 `[-2^53, 2^53]`，就能直接證明 `truncI64(toF64(i))==i`。
+- `truncI64(x)` 朝零截斷，`-1.5` 得到 `-1`。輸入須在 `[-2^63, 2^63)` 內，無法證明時回報 `overflow truncI64`。最大有號整數轉為 binary64 後等於 `2^63`，直接轉回會被拒絕。
+- 兩種運算都保留原單位。AMD64 編譯器保留這兩個函數名稱。程式圖使用單一運算元的 `["toF64","width"]` 和 `["truncI64","x"]`。可用 `./clself context examples/project_pixel.cl pixel column --links` 查詢兩種轉換和來源欄位。
 
 ### 浮點誤差契約
 

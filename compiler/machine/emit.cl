@@ -1,5 +1,5 @@
 // Print source (0), graph (1), a C expression (2) or an owned C string (3).
-unverified proc showExpr(e,mode) uses [mRecords,mVariantMember,mVariantNote,realSpelling,realText,callHead,operatorText,graphTag,operatorClass,byte,outUnit,spec,extent,target,len,literalCode,literalRun,literalEnd,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
+unverified proc showExpr(e,mode) uses [realCast,mRecords,mVariantMember,mVariantNote,realSpelling,realText,callHead,operatorText,graphTag,operatorClass,byte,outUnit,spec,extent,target,len,literalCode,literalRun,literalEnd,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
     [realSpelling,op,e] var k = realSpelling(op[e]);
     [slot,e] var idx = slot[e];
     [val,e] var v = val[e];
@@ -70,6 +70,11 @@ unverified proc showExpr(e,mode) uses [mRecords,mVariantMember,mVariantNote,real
     }
     [child,e] var x = child[e*8];
     [child,e] var y = child[e*8+1];
+    [realCast,k] if (realCast(k)) {
+        [put,k] put(k); [put] put("(");
+        [showExpr,x,mode] showExpr(x,mode);
+        [put] return put(")");
+    }
     [k] if (k=="#") {
         [put,native] put(native ? "((long long)cl_text_length(" : "#(");
         [showExpr,x,mode] showExpr(x,mode);

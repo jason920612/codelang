@@ -135,6 +135,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build stdlib/mesh.clproj split --strict --separate -o split` 建置物件池範例。執行 `./split 0 1` 和 `./split 0 2` 應輸出 `132` 和 `231`。Linux 可用 `sh tests/amd64_pool.sh ./clself` 檢查刪除重用、跨池參照、版本耗盡和分割失敗。
 
+用 `./clself build examples/project_pixel.cl pixel --strict -o pixel` 建置整數和浮點數轉換範例。執行 `./pixel 1920 1080 0.5` 應輸出 `540`。Linux 可用 `sh tests/amd64_convert.sh ./clself` 核對正負邊界、捨入及超出範圍的處理。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop

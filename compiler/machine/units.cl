@@ -31,7 +31,7 @@ unverified proc unitPair(a,b,mode,at) uses [mRecords,mVariantPair,byte,unitRule,
     [parseFactors,b,mode,at] parseFactors(b,mode,at);
     [canonicalUnit,at] return canonicalUnit(at);
 }
-unverified proc measure(e,f) uses [mRecords,mVariantName,mVariantMember,byte,realSpelling,strings,ownedText,extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
+unverified proc measure(e,f) uses [realCast,mRecords,mVariantName,mVariantMember,byte,realSpelling,strings,ownedText,extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
     [realSpelling,op,e] var k = realSpelling(op[e]);
     [loc,e] var at = loc[e];
     [k] if (k=="text") { [] return "$string"; }
@@ -87,7 +87,7 @@ unverified proc measure(e,f) uses [mRecords,mVariantName,mVariantMember,byte,rea
     [k] if (k=="#") {
         [a,issue,at,k] return a=="$string" ? 0 : issue(at,"type",k);
     }
-    [k] if (k=="neg" || k=="!") {
+    [k,realCast] if (k=="neg" || k=="!" || realCast(k)) {
         [a] if (a=="$string") { [issue,at,k] issue(at,"type",k); }
         [a] return a;
     }
@@ -133,7 +133,7 @@ unverified proc measureBlock(i,f) uses [heapResult,ownedText,issue,action,measur
 // Binary64 and integers never mix. One pass after the unit check gives
 // every expression its kind and renames arithmetic on binary64 operands,
 // so that only the binary64 rules of the prover and the backend see it.
-unverified proc classifyNode(e,f) uses [op,loc,val,realText,spec,target,count,child,classify,parameterRow,extent,realVar,realOutLow,issue,slot,arity,realNode,realRename,operatorClass,byte] {
+unverified proc classifyNode(e,f) uses [realCast,op,loc,val,realText,spec,target,count,child,classify,parameterRow,extent,realVar,realOutLow,issue,slot,arity,realNode,realRename,operatorClass,byte] {
     [op,e] var k = op[e];
     [loc,e] var at = loc[e];
     [k] if (k=="text") { [] return 0; }
@@ -162,6 +162,11 @@ unverified proc classifyNode(e,f) uses [op,loc,val,realText,spec,target,count,ch
         [val,e,realOutLow,spec,f,idx,arity,realVar,parameterRow,target,realNode] return
             val[e]=="result" ? realOutLow[spec[f]]!=0 : idx<arity[f] ? realVar[parameterRow(spec[f]*8+idx)] :
             target[e] ? realVar[target[e]] : realNode[f*32+idx-arity[f]];
+    }
+    [realCast,k] var cast=realCast(k);
+    [cast] if (cast) {
+        [cast,a] if (a!=(cast==7)) { [issue,at,k] issue(at,"type",k); }
+        [cast] return cast==6;
     }
     [k] if (k=="#") { [] return 0; }
     [k] if (k=="!") {
