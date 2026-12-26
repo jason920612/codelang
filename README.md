@@ -2,7 +2,7 @@
 
 Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉。編譯器預設驗證函數契約，並要求每條敘述明列依賴。AI 可以直接查詢一個變數在哪裡被讀取、改寫，以及傳給了哪些函數。
 
-[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [持續處理事件](#持續處理事件) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
+[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [持續處理事件](#持續處理事件) · [完整分支](#用-match-檢查分支是否完整) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
 自舉編譯器 `clself` 以 Codelang 撰寫。[Apple Silicon Mac](compiler/macos.clproj) 和 [Windows、Linux AMD64](compiler/self.clproj) 都能從一顆可信任的同平台種子直接驗證、產生機器碼、連結和重建編譯器。Mac 版還會自行簽署 Mach-O。整個流程無須 MSVC、GCC、Clang、CMake 或 Python。編譯器仍有豁免程序，尚不適合用於金融實盤。
 
@@ -91,7 +91,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.258/codelang-1.258-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.258/codelang-1.258-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.259/codelang-1.259-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.259/codelang-1.259-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
 
 Windows PowerShell
 
@@ -184,6 +184,36 @@ printf 'a\n\nb\n' | ./summary 0
 ```
 
 上例逐行輸出 `1`、`1`、`2`、`2`。最後一個 `2` 是正常結束時的總數。如果最後一個 `b` 後沒有換行，輸出會改為 `1`、`1`、`-2`，退出碼為 2。
+
+### 用 match 檢查分支是否完整
+
+Windows 和 Linux AMD64 的 `clself` 可以用 `match` 實作一個意圖。[輸入結果範例](examples/input_result.cl)把六個狀態逐一寫出。移除狀態 2 後，編譯器會在下一段回報 `match-gap status expected 2`。
+
+```text
+intent Group(value:-10..10) -> -1..1 {
+    uses [];
+    ensures result==(value<0 ? -1 : value>0 ? 1 : 0);
+}
+match group implements Group {
+    [value]
+    -10..-1 { [] return -1; }
+    0       { [] return 0; }
+    1..10   { [] return 1; }
+}
+```
+
+- 方括號明列一個整數形參。可以使用帶單位的整數或 `i64`，不可選擇字串、陣列或區域變數。
+- 按數值遞增列出單值或含兩端的區間。每個合法值必須剛好落入一個分支。即使 `requires` 有其他限制，也須完整覆蓋形參的宣告範圍。沒有預設分支。
+- 每個區塊都要回傳，並照一般受檢程序的規則明列各敘述的依賴、證明寫回和回傳契約。各分支的區域名稱各自獨立。
+- 編譯器將分支組成平衡的比較樹。每個分支都會驗證對應的值域斷言。一般的驗證步數、運算式和敘述容量仍適用。`source` 與 `graph` 輸出等價的 `proc`、`if` 和 `assert`。可用 `context --links` 依原始行號追查判斷和讀取。
+
+```sh
+./clself build examples/input_result.clproj inputResult -o inputs
+printf 'apple\n\n' | ./inputs
+./clself context examples/input_result.clproj inputResult status --links
+```
+
+前兩行指令會建立程式並逐行印出 `apple`、`empty` 和 `end`。最後一行會列出狀態參數的依賴圖。需要以既有工具讀取程式時，可對單一來源執行 `./clself source examples/input_result.cl` 取得展開後的程式。
 
 ### 選用的 C11 建置工具
 
