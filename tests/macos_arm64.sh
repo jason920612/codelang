@@ -144,6 +144,12 @@ break_body armFinish 'bl copy' 'bl span' 'proof-required ArmFinish'
 break_body armNodeStore 1024 1023 'proof-required ArmNodeStore'
 
 check_section macos/entry
+break_body armFirstField 'entryOK==1' 'entryOK==0' 'proof-required ArmFirstField'
+break_body armFieldName mNextOutput mOutput 'proof-required ArmFieldName'
+break_body armNextField 'step<=3' 'step<=4' 'proof-required ArmNextField'
+break_body armNextField 'step==6' 'step==7' 'proof-required ArmNextField'
+break_body armNextField 'step<=5' 'step<=6' 'proof-required ArmNextField'
+break_body armFrame f403002a f003002a 'postcondition ArmFrame'
 break_body armLoad 1024 1023 'proof-required ArmLoad'
 break_body armRecord e10bbfa9 e107bfa9 'postcondition ArmRecord'
 break_body armRecord e00f1ff8 e0871ff8 'postcondition ArmRecord'
@@ -151,35 +157,40 @@ break_body armRecord 080100aa 080101aa 'postcondition ArmRecord'
 break_body armArguments 22 21 'proof-required ArmArguments'
 break_body armArguments 131072 131073 'proof-required ArmArguments'
 break_body armArguments b.eq b.ne 'proof-required ArmArguments'
-break_body armMinimum b.lt b.gt 'postcondition ArmMinimum'
 break_body armTag '4\*width' '3*width' 'proof-required ArmTag'
 break_body armTag 'writes==0' 'writes==1' 'postcondition ArmTag'
 break_body armFrame 0a0080d2 0a0080d3 'proof-required ArmFrame'
 break_body armFrame a00b41f9 a00341f9 'proof-required ArmFrame'
-break_body armFrame 080080d2 280080d2 'proof-required ArmFrame'
+break_body armFrame 080080d2 280080d2 'postcondition ArmFrame'
 break_body armCallExit 13 12 'proof-required ArmCallExit'
 break_body armCallExit 4097 4096 'proof-required ArmCallExit'
 break_body armFrame fd7bbfa9 fd7bbfa8 'postcondition ArmFrame'
 break_body armFrame a01f00f9 a01b00f9 'proof-required ArmFrame'
 break_body armEpilogue fd7bc1a8 fd7bc1a9 'postcondition ArmEpilogue'
 break_body armReturn store1 store0 'proof-required ArmReturn'
-break_body armCapacity 4096 4095 'proof-required ArmCapacity'
-break_body armHeader e003002a f003002a 'proof-required ArmHeader'
-break_body armAppend f702168b f702168a 'postcondition ArmAppend'
-break_body armAppend io_string io_decimal 'proof-required ArmAppend'
 break_body armPack a1ffff54 81ffff54 'postcondition ArmPack'
-break_body armTransferMode -1025 -1026 'proof-required ArmTransferMode'
-break_body armTransferMode '-w' w 'proof-required ArmTransferMode'
-break_body armTransfer io_integer io_string 'proof-required ArmTransfer'
-break_body armTransfer b.hs b.hi 'proof-required ArmTransfer'
-break_body armTransfer 80d2 00d2 'proof-required ArmTransfer'
-break_body armStoreInput b.gt b.ge 'proof-required ArmStoreInput'
-break_body armStoreInput 800200f9 800300f9 'proof-required ArmStoreInput'
 break_body armPublish 214081d2 204081d2 'postcondition ArmPublish'
 break_body macBuiltin e30741f8 e20741f8 'proof-required MacBuiltin'
 break_body macBuiltin rt_ rr_ 'proof-required MacBuiltin'
 
 check_section macos/runtime
+break_body armStorage 8192 8191 'proof-required ArmStorage'
+break_body armStorage 25601 25600 'proof-required ArmStorage'
+break_body armRead 9f2210f1 9f2610f1 'postcondition ArmRead'
+break_body armRead 'b.ls bad' 'b.lo bad' 'postcondition ArmRead'
+break_body armRead 0a8080d2 0a0080d2 'postcondition ArmRead'
+break_body armRead 'b.lo bad' 'b.ls bad' 'postcondition ArmRead'
+break_body armRead io_integer io_string 'postcondition ArmRead'
+break_body armRead 'b.lt bad' 'b.gt bad' 'postcondition ArmRead'
+break_body armRead 'b.gt bad' 'b.lt bad' 'postcondition ArmRead'
+break_body armRead 808700f8 808300f8 'postcondition ArmRead'
+break_body armRead 'bl length' 'bl copy' 'postcondition ArmRead'
+break_body armRead 'b.ne bad' 'b.eq bad' 'postcondition ArmRead'
+break_body armDisplay f702168b f702168a 'postcondition ArmDisplay'
+break_body armDisplay io_string io_decimal 'proof-required ArmDisplay'
+break_body armDisplay bf027ff2 bf027ef2 'postcondition ArmDisplay'
+break_body armDisplay 'b.hs bad' 'b.hi bad' 'postcondition ArmDisplay'
+break_body armDisplay 808640f8 808240f8 'postcondition ArmDisplay'
 break_body armGuards 4afd45d3 4afd44d3 'postcondition ArmGuards'
 break_body armGuards 1f017ff2 1f0140f2 'postcondition ArmGuards'
 break_body armGuards ff007ff2 ff0040f2 'postcondition ArmGuards'
@@ -275,6 +286,42 @@ reject 1 'zero-argument procedure' "$third" build "$project" mBlock --allow-proc
 reject 1 'invalid self interface' "$third" build "$project" mExemptions --allow-procedures --self -o "$work/invalid"
 test ! -e "$work/invalid"
 
+# A pre-session compiler has exactly the four base buffers. Check the
+# native host ID, malformed extensions and first-error precedence with
+# matching project locks generated only for these temporary sources.
+cat > "$work/abi.clproj" <<'EOF'
+project ["abi.cl"];
+contracts "contracts.json";
+effects "effects.json";
+EOF
+cat > "$work/base.cl" <<'EOF'
+buffer mImage[1048576];
+buffer mImage2[1048576];
+buffer mHost[1];
+buffer mOutput[1];
+unverified proc machine() uses [mHost,mImage,mImage2,mOutput,num,put] {
+    [mHost,mImage,mImage2,mOutput,num] num(mHost[0]+mImage[0]+mImage2[0]+mOutput[0]);
+    [put] return put("\n");
+}
+EOF
+abi_locks() {
+    for report in contracts effects; do
+        native "$third" "preview-$report" "$work/abi.clproj" > "$work/$report.json" 2> "$work/preview"
+    done
+    native "$third" exemptions "$work/abi.clproj" > "$work/abi.clproj.limits.json"
+}
+cp "$work/base.cl" "$work/abi.cl"
+abi_locks
+build legacy "$work/abi.clproj" machine --allow-procedures --self
+expect_line 2 "$work/legacy"
+{ echo 'buffer mNextOutput[1];'; cat "$work/base.cl"; } > "$work/abi.cl"
+abi_locks
+reject 1 'invalid self session interface' "$third" build "$work/abi.clproj" machine --allow-procedures --self -o "$work/invalid"
+{ echo 'buffer mNextOutput[2];'; sed 's/mImage2\[1048576\]/mImage2[1048575]/' "$work/base.cl"; } > "$work/abi.cl"
+abi_locks
+reject 1 'invalid self interface' "$third" build "$work/abi.clproj" machine --allow-procedures --self -o "$work/invalid"
+test ! -e "$work/invalid"
+
 # An invalid option does not advance into the next option or open a file.
 reject 2 'clself build' "$third" check examples/checkout.cl --strict --strict
 reject 2 'clself build' "$third" build examples/checkout.cl checkout --target
@@ -296,9 +343,31 @@ expect_line '-1 0' "$work/request" 0 0 0 0 0 0 0 0 1 0 19 12 0 2
 
 # Check the first and last frame slots, and both passes over arguments.
 check_section macos/entry
-build header "$work/strict.cl" armHeader --strict
-expect_line 'hex e003002a 33200091 018180d2;hex 1f0001eb;b.ne bad;hex fd7bbfa9 ff0308d1 fd030091;' "$work/header" 1032 0123456789abcdef
-reject 2 '' "$work/header" 1033 0123456789abcdef
+build frame "$work/strict.cl" armFrame --strict
+expect_line 'hex f403002a 33200091 fd7bbfa9 ff0308d1 fd030091 080080d2;' "$work/frame" -3 8
+reject 2 '' "$work/frame" -4 8
+build first_field "$work/strict.cl" armFirstField --strict
+expect_line 0 "$work/first_field" 0 0
+expect_line -1 "$work/first_field" 1 0
+expect_line 2 "$work/first_field" 1 1
+build field_name "$work/strict.cl" armFieldName --strict
+build next_field "$work/strict.cl" armNextField --strict
+field=2
+for key in mImage mImage2 mHost mOutput mNextOutput currentFn pureCount proofHits incremental; do
+    expect_line "$key" "$work/field_name" "$field"
+    cells=1
+    if [ "$field" -le 3 ]; then cells=1048576; fi
+    next=$((field+1))
+    if [ "$field" -eq 10 ]; then next=1; fi
+    expect_line "$next" "$work/next_field" "$field" "$cells"
+    error=-1
+    if [ "$field" -ge 6 ]; then error=-2; fi
+    expect_line "$error" "$work/next_field" "$field" 2
+    if [ "$field" -eq 6 ]; then error=0; fi
+    expect_line "$error" "$work/next_field" "$field" 0
+    field=$((field+1))
+done
+reject 2 '' "$work/next_field" 11 1
 build tag "$work/strict.cl" armTag --strict
 expect_line 0 "$work/tag" 0 0 ''
 expect_line 1 "$work/tag" 0 0 '$string'
@@ -309,13 +378,6 @@ expect_line 4098 "$work/tag" 1024 16 ''
 reject 2 '' "$work/tag" 0 1 ''
 reject 2 '' "$work/tag" 1 0 '$string'
 reject 2 '' "$work/tag" 1025 0 ''
-build transfer_mode "$work/strict.cl" armTransferMode --strict
-expect_line 0 "$work/transfer_mode" 0 0 '' 0
-expect_line -1025 "$work/transfer_mode" 0 0 '$string' 0
-expect_line 1024 "$work/transfer_mode" 0 16 '' 1024
-expect_line -1024 "$work/transfer_mode" 20 16 '' 1024
-expect_line -1026 "$work/transfer_mode" 20 0 '' 1024
-reject 2 '' "$work/transfer_mode" 20 1 '' 0
 
 # Argument records are 22 bytes and cleanup records 13 bytes.
 pushes='hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;hex a01340f9 e00f1ff8;hex a01740f9 e00f1ff8;hex a01b40f9 e00f1ff8;hex a01f40f9 e00f1ff8;'
@@ -604,6 +666,38 @@ unverified proc main() uses [num,weighted,put] {
 EOF
 build caller "$work/arguments.cl" main --allow-procedures
 expect_line 204 "$work/caller"
+
+# All 1024 cells may change. With seven scalars the final argument is
+# argv[1031]. The longest result and 1024 INT64_MIN cells fill the
+# output buffer through the last byte reserved for the newline.
+cat > "$work/full.cl" <<'EOF'
+intent Full<i64>(a:0..0,b:1..1,c:2..2,data[1024]:-9223372036854775808..0,
+                 text:string,d:3..3,e:4..4,f:5..5) -> string {
+    uses [];
+    updates data[1023] = -9223372036854775808;
+    ensures result == text;
+}
+proc full implements Full {
+    [data] data[1023] = -9223372036854775808;
+    [text] return text;
+}
+EOF
+build full "$work/full.cl" full --strict
+full_text=$(awk 'BEGIN {printf "%04096d",0}')
+set -- 0 1 2
+i=0
+while [ "$i" -lt 1023 ]; do
+    set -- "$@" -9223372036854775808
+    i=$((i+1))
+done
+awk 'BEGIN {printf "%04096d",0; for(i=0;i<1024;i++) printf " -9223372036854775808"; print ""}' > "$work/expected"
+native "$work/full" "$@" 0 "$full_text" 3 4 5 > "$work/actual"
+cmp "$work/expected" "$work/actual"
+reject 2 '' "$work/full" "$@" 0 "$full_text" 3 4
+reject 2 '' "$work/full" "$@" 0 "$full_text" 3 4 5 6
+reject 2 '' "$work/full" "$@" 0 "${full_text}x" 3 4 5
+reject 2 '' "$work/full" "$@" 1 "$full_text" 3 4 5
+set --
 
 # Test aliasing before any range check or precondition. Read-only views
 # may overlap. Put the writer last to exercise both endpoint comparisons.

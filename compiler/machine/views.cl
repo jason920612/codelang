@@ -37,7 +37,7 @@ buffer viewCells[1025];
 // Every named expression checks its direct statement edge once. Calls
 // additionally require the callee's intent. An array argument must name
 // storage even if its contents happen to be scalar constants.
-unverified proc bindName(e,f,ctx,expected) uses [op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,parameterRow,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,operatorClass,byte,operatorType] {
+unverified proc bindName(e,f,ctx,expected) uses [mCatalogName,op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,parameterRow,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,operatorClass,byte,operatorType] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [loc,e] var at = loc[e];
@@ -56,7 +56,7 @@ unverified proc bindName(e,f,ctx,expected) uses [op,val,loc,issue,beginExpressio
     [form] if (form==1) {
         [k] if (k=="call") {
             [ctx,fnIndex,name,issue,at] g = ctx==0 || ctx==-1 ? issue(at,"contract",name) : fnIndex[name];
-            [g] if (!g) { [issue,at,name] issue(at,"unknown-function",name); }
+            [g] if (!g) { [issue,at,name,mCatalogName] issue(at,mCatalogName[name] ? "missing-dependency" : "unknown-function",name); }
         } else {
             [referenceScope,ctx,arity,f,nodeCount,flowScope,expected] var n = referenceScope(ctx,arity[f],nodeCount[f],flowScope[0],!expected);
             [slot,e,ctx,name,retSlot,arity,f,nodeCount,localIndex,local,n,nameSlots] slot[e] =
@@ -329,8 +329,8 @@ unverified proc readClause(s) uses [wire,row,currentToken,parameterRow,writeTarg
     [need,json] need(json ? "]" : ";");
     [] return 1;
 }
-unverified proc bindUpdate(f,s) uses [parameterRow,updateSize,body,issue,intentLine,intentName,updateParam,updateLine,mentionsResult,height,bindName,updateIndex,updateValue,unitPair,indexUnit,measure,paramUnit] {
-    [updateSize,s,body,f] if (updateSize[s] && !body[f]) { [issue,intentLine,s,intentName] issue(intentLine[s],"update-context",intentName[s]); }
+unverified proc bindUpdate(f,s) uses [mLive,parameterRow,updateSize,body,issue,intentLine,intentName,updateParam,updateLine,mentionsResult,height,bindName,updateIndex,updateValue,unitPair,indexUnit,measure,paramUnit] {
+    [updateSize,s,body,f,mLive] if (updateSize[s] && !body[f] && f>mLive[0]) { [issue,intentLine,s,intentName] issue(intentLine[s],"update-context",intentName[s]); }
     [] var k = 0;
     [k,updateSize,s] while (k<updateSize[s]) {
         [s,k] var u = s*16+k;

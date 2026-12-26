@@ -542,7 +542,7 @@ unverified proc mProgram(f,self) uses [mSymbols,mBase,fnName,size,bufIndex,mErro
 }
 
 // Only a --self executable has this private two-generation store. Each
-// bank has 2048 or 3072 pointers followed by 4 MiB of (length, value[16], key).
+// bank has two or three pointer groups then 4 MiB of (length, value[16], key).
 // Values are NUL-terminated ASCII. No interned handle crosses a round.
 // Without mHistory, emit the previous two-group ABI byte for byte.
 unverified proc mProofStore() uses [mEmit,mError,size,mAlias,mBss,mBuiltin,mRip,mMark,mRaw,bufIndex,mImm,mRR] {
@@ -553,7 +553,9 @@ unverified proc mProofStore() uses [mEmit,mError,size,mAlias,mBss,mBuiltin,mRip,
     [history] if (history) {
         [mAlias,history,mBss] mAlias(71000+history,mBss(8388608));
     }
-    [history] var capacity = history ? 4218880 : 4210688;
+    // Older self projects address at most 1,024 entries per group.
+    [history,size,bufIndex] var expanded = history && size[bufIndex["mCatalog"]]==4097;
+    [history,expanded] var capacity = expanded ? 4292608 : history ? 4218880 : 4210688;
     [mBss] var previous = mBss(8);
     [mBss] var building = mBss(8);
     [mBss] var cursorAt = mBss(8);
@@ -583,9 +585,9 @@ unverified proc mProofStore() uses [mEmit,mError,size,mAlias,mBss,mBuiltin,mRip,
     [selector,size] if (selector && size[selector]!=1025) { [mError] return mError("invalid link slot table"); }
     [mRip,selector,bufIndex] mRip("load r8",71000+(selector ? selector : bufIndex["currentFn"]));
     [history] if (history) { [mMark] mMark("proof_slot"); }
-    [mRaw] mRaw("49ffc8 4981f8ff030000");
+    [mRaw,expanded] mRaw(expanded ? "49ffc8 4981f8ff0f0000" : "49ffc8 4981f8ff030000");
     [mRip] mRip("ja","bad");
-    [mRaw] mRaw("48c1e00a 4c01c0");
+    [mRaw,expanded] mRaw(expanded ? "48c1e00c 4c01c0" : "48c1e00a 4c01c0");
     // RCX/RDX = capture address/length. R10 = next record.
     // If it will not fit, drop this row and force a fresh proof.
     [mRaw] mRaw("4531c0");
@@ -629,7 +631,7 @@ unverified proc mProofStore() uses [mEmit,mError,size,mAlias,mBss,mBuiltin,mRip,
     [mRip,previous] mRip("store rax",previous);
     [mMark] mMark("proof_begin");
     [mRip,building] mRip("store rdi",building);
-    [mRaw,history] mRaw(history ? "31c0 b9000c0000 fc f348ab" : "31c0 b900080000 fc f348ab");
+    [mRaw,history,expanded] mRaw(expanded ? "31c0 b900300000 fc f348ab" : history ? "31c0 b9000c0000 fc f348ab" : "31c0 b900080000 fc f348ab");
     [mRip,cursorAt] mRip("store rdi",cursorAt);
     [mRip,newRow] mRip("store rax",newRow);
     [] return 0;

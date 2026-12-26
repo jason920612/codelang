@@ -117,21 +117,25 @@ buffer mProofProgress[1];
 // Active source location, uncharged cost of a denied hit and failure code.
 buffer mProofSite[3];
 
-unverified proc verify(prior,last) uses [mLinkId,mLinkSlot,mBudgetStart,mFlags,steps,mProofSite,proofStart,proofHits,fnLine,reportProcs,mProofRange,nf,scheduled,mProofProgress,error,schedule,mProofCandidate,mProofRank,state,currentFn,spec,uses,edge,impl,seen,mProofDependency,reached,intentIndex,exempt,warn,fnName,extremeCount,resetExtreme,resultSides,pendingArms,solution,reducedFormula,post,retSlot,arity,nodeCount,projectSides,commonExtreme,incremental,reuseProof,verifyOne,mAdmitProof] {
+unverified proc verify(prior,last) uses [mLive,mLinkId,mLinkSlot,mBudgetStart,mFlags,steps,mProofSite,proofStart,proofHits,fnLine,reportProcs,mProofRange,nf,scheduled,mProofProgress,error,schedule,mProofCandidate,mProofRank,state,currentFn,spec,uses,edge,impl,seen,mProofDependency,reached,intentIndex,exempt,warn,fnName,extremeCount,resetExtreme,resultSides,pendingArms,solution,reducedFormula,post,retSlot,arity,nodeCount,projectSides,commonExtreme,incremental,reuseProof,verifyOne,mAdmitProof] {
     [mProofRange,prior,last,nf,scheduled,mProofProgress] if (!mProofRange(prior,last,nf[0],scheduled[0],mProofProgress[0])) {
         [error] error("module-order");
     }
     // resolve calls verify once per request, or once per selected module
     // after its dependency ranks and public access have been checked.
     [mBudgetStart,steps,mFlags] mBudgetStart(steps,mFlags[19]);
-    [mProofProgress,last] while (mProofProgress[0]<last) {
-        [schedule,mProofProgress] var id = schedule[mProofProgress[0]];
-        [mProofCandidate,mProofRank,id,mProofProgress,prior,last,state] var f =
+    // Imported signatures have a completed rank in this request. Rebuild
+    // their result formulas over these local parameter and expression rows.
+    [] var imported = 1;
+    [mProofProgress,last,imported,mLive] while (imported<=mLive[0] || mProofProgress[0]<last) {
+        [imported,mLive] var restore = imported<=mLive[0];
+        [schedule,mProofProgress,restore,imported] var id = restore ? imported : schedule[mProofProgress[0]];
+        [restore,mProofCandidate,mProofRank,id,mProofProgress,prior,last,state] var f = restore ? id :
             mProofCandidate(mProofRank[id],mProofProgress[0],id,prior,last,state[id]);
         [f] if (!f) { [error] error("module-order"); }
         [currentFn,f] currentFn[0] = f;
         [spec,f] var s = spec[f];
-        [uses,s] var d = uses[s];
+        [restore,uses,s] var d = restore ? 0 : uses[s];
         [edge,d] while (edge[d]) {
             [impl,seen,d] var g = impl[seen[d]];
             [mProofDependency,mProofRank,g,mProofProgress,reached,f,intentIndex,edge,d,seen] if (!mProofDependency(
@@ -151,19 +155,22 @@ unverified proc verify(prior,last) uses [mLinkId,mLinkSlot,mBudgetStart,mFlags,s
                 [solution,f,commonExtreme,pendingArms,extremeCount] solution[f] = commonExtreme(pendingArms,extremeCount[0]);
             }
         }
-        [proofHits] var hitsBefore = proofHits[0];
-        [proofStart,steps] proofStart[0] = steps[0];
-        [mProofSite,fnLine,f] mProofSite[0] = fnLine[f];
-        [incremental] if (incremental[0]) {
-            [mLinkSlot,mLinkId,f] mLinkSlot[0] = mLinkId(f,mLinkSlot[f]);
-            [reuseProof,f,s] reuseProof(f,s);
+        [restore] if (restore) { [imported] imported = imported+1; }
+        else {
+            [proofHits] var hitsBefore = proofHits[0];
+            [proofStart,steps] proofStart[0] = steps[0];
+            [mProofSite,fnLine,f] mProofSite[0] = fnLine[f];
+            [incremental] if (incremental[0]) {
+                [mLinkSlot,mLinkId,f] mLinkSlot[0] = mLinkId(f,mLinkSlot[f]);
+                [reuseProof,f,s] reuseProof(f,s);
+            }
+            else { [verifyOne,f,s] verifyOne(f,s); }
+            [mProofSite] mProofSite[0] = 0;
+            [mFlags] if (mFlags[18]) { [reportProcs,proofHits,hitsBefore] reportProcs(4+(proofHits[0]!=hitsBefore)); }
+            [mAdmitProof,mProofRank,f,mProofProgress,prior,last,state] var committed =
+                mAdmitProof(mProofRank[f,1],mProofProgress,f,prior,last,state[f]);
+            [committed,f] if (committed!=f) { [error] error("module-order"); }
         }
-        else { [verifyOne,f,s] verifyOne(f,s); }
-        [mProofSite] mProofSite[0] = 0;
-        [mFlags] if (mFlags[18]) { [reportProcs,proofHits,hitsBefore] reportProcs(4+(proofHits[0]!=hitsBefore)); }
-        [mAdmitProof,mProofRank,f,mProofProgress,prior,last,state] var committed =
-            mAdmitProof(mProofRank[f,1],mProofProgress,f,prior,last,state[f]);
-        [committed,f] if (committed!=f) { [error] error("module-order"); }
     }
     [currentFn] currentFn[0] = 0;
     [] return 0;

@@ -38,9 +38,12 @@ fn armCallExit implements ArmCallExit {
 // A text boundary (-1) saves the output mode after copying the arguments.
 // The streaming entry skips the MOVZ that selects the ordinary mode.
 // Both boundary modes (-1 and -2) clear X8 to accumulate argument tags.
-intent ArmFrame(signature:-2..1024,n:0..8) -> string {
+// Commands (-3) preserve argc in W20 and argv+1 in X19. Their
+// descriptors drive input directly, so there are no arguments to copy.
+intent ArmFrame(signature:-3..1024,n:0..8) -> string {
     uses [];
-    ensures result == (signature== -1 ? "hex 0a0080d2;" : signature==0 ?
+    ensures result == (signature== -3 ? "hex f403002a 33200091 fd7bbfa9 ff0308d1 fd030091 080080d2;" :
+        (signature== -1 ? "hex 0a0080d2;" : signature==0 ?
         "load0 depth;hex 1f0006f1;b.hs fault:call depth;hex 00040091;store0 depth;" : "") +
         "hex fd7bbfa9 ff0308d1 fd030091;" + (n==0 ? "" :
         n==1 ? "hex a00b41f9 a00300f9;" :
@@ -51,7 +54,7 @@ intent ArmFrame(signature:-2..1024,n:0..8) -> string {
         n==6 ? "hex a03341f9 a00300f9;hex a02b41f9 a00700f9;hex a02341f9 a00b00f9;hex a01b41f9 a00f00f9;hex a01341f9 a01300f9;hex a00b41f9 a01700f9;" :
         n==7 ? "hex a03b41f9 a00300f9;hex a03341f9 a00700f9;hex a02b41f9 a00b00f9;hex a02341f9 a00f00f9;hex a01b41f9 a01300f9;hex a01341f9 a01700f9;hex a00b41f9 a01b00f9;" :
         "hex a04341f9 a00300f9;hex a03b41f9 a00700f9;hex a03341f9 a00b00f9;hex a02b41f9 a00f00f9;hex a02341f9 a01300f9;hex a01b41f9 a01700f9;hex a01341f9 a01b00f9;hex a00b41f9 a01f00f9;") +
-        (signature== -1 ? "hex ea0f1ff8 080080d2;" : signature== -2 ? "hex 080080d2;" : "");
+        (signature== -1 ? "hex ea0f1ff8 080080d2;" : signature== -2 ? "hex 080080d2;" : ""));
 }
 fn armFrame implements ArmFrame {
     let guard [signature] = signature== -1 ? "hex 0a0080d2;" : signature==0 ?
@@ -68,7 +71,9 @@ fn armFrame implements ArmFrame {
         n==2 ? "hex a01341f9 a00300f9;hex a00b41f9 a00700f9;" :
         n==1 ? "hex a00b41f9 a00300f9;" :
         "";
-    return [signature,guard,copies] = guard+"hex fd7bbfa9 ff0308d1 fd030091;"+copies+(signature== -1 ? "hex ea0f1ff8 080080d2;" : signature== -2 ? "hex 080080d2;" : "");
+    return [signature,guard,copies] = signature== -3 ?
+        "hex f403002a 33200091 fd7bbfa9 ff0308d1 fd030091 080080d2;" :
+        guard+"hex fd7bbfa9 ff0308d1 fd030091;"+copies+(signature== -1 ? "hex ea0f1ff8 080080d2;" : signature== -2 ? "hex 080080d2;" : "");
 }
 
 // Restore SP, FP and LR and return with X0 unchanged.
@@ -94,65 +99,6 @@ fn armReturn implements ArmReturn {
         (mode==1 ? "load1 depth;hex 210400d1;store1 depth;" : "")+armEpilogue();
 }
 
-// Each changed array contributes a leading space and up to 20
-// decimal bytes per element. The parser leaves unused write counts
-// at zero. mApplication reserves a separate byte for the newline.
-// Each update count lies in 0..16. Rounding it up to a multiple
-// of 16 and dividing by 16 counts a changed array exactly once.
-intent ArmCapacity(resultUnit:string,widths[8]:0..1024,writes[8]:0..16) -> 20..176128 {
-    uses [];
-    ensures result == (resultUnit=="$string" ? 4096 : 20) + 21*(
-        (writes[0]+15)/16*widths[0] +
-        (writes[1]+15)/16*widths[1] +
-        (writes[2]+15)/16*widths[2] +
-        (writes[3]+15)/16*widths[3] +
-        (writes[4]+15)/16*widths[4] +
-        (writes[5]+15)/16*widths[5] +
-        (writes[6]+15)/16*widths[6] +
-        (writes[7]+15)/16*widths[7]);
-}
-fn armCapacity implements ArmCapacity {
-    return [resultUnit,widths,writes] = (resultUnit=="$string" ? 4096 : 20) + 21*(
-        (writes[0]+15)/16*widths[0] +
-        (writes[1]+15)/16*widths[1] +
-        (writes[2]+15)/16*widths[2] +
-        (writes[3]+15)/16*widths[3] +
-        (writes[4]+15)/16*widths[4] +
-        (writes[5]+15)/16*widths[5] +
-        (writes[6]+15)/16*widths[6] +
-        (writes[7]+15)/16*widths[7]);
-}
-
-// DeclareWidth caps all views of an owner at 1024 cells. With
-// seven remaining scalars and argv[0], argc cannot exceed 1032.
-// Advance argv into X19 and load the expected count with MOVZ X1.
-intent ArmHeader(n:1..1032,digits:string) -> string {
-    uses [];
-    requires digits=="0123456789abcdef";
-    ensures result == "hex e003002a 33200091 " + digits[n%8*2:n%8*2+1] + "1" +
-        digits[n/128:n/128+1] + digits[n/8%16:n/8%16+1] +
-        "80d2;hex 1f0001eb;b.ne bad;hex fd7bbfa9 ff0308d1 fd030091;";
-}
-fn armHeader implements ArmHeader {
-    let lowDigit [n] = 2*(n%8);
-    let middleDigit [n] = n/8%16;
-    let highDigit [n] = n/128;
-    return [lowDigit,middleDigit,highDigit,digits] = "hex e003002a 33200091 " + digits[lowDigit:lowDigit+1] + "1" +
-        digits[highDigit:highDigit+1] + digits[middleDigit:middleDigit+1] +
-        "80d2;hex 1f0001eb;b.ne bad;hex fd7bbfa9 ff0308d1 fd030091;";
-}
-
-// X22 is the write cursor. Add the capacity to its base to set the
-// exclusive limit in X23 before appending the scalar result.
-intent ArmAppend(resultUnit:string) -> string {
-    uses [];
-    ensures result == (resultUnit=="$string" ? "hex f702168b;bl io_string;" :
-        "hex f702168b;bl io_decimal;");
-}
-fn armAppend implements ArmAppend {
-    return [resultUnit] = "hex f702168b;bl " + (resultUnit=="$string" ? "io_string;" : "io_decimal;");
-}
-
 // X10 walks eight-byte cells, X11 writes bytes and X12 counts down.
 // A full bank first sets X12 to 1 MiB. The tail already has its count.
 // The final B.NE jumps back three instructions to LDR, skipping MOVZ.
@@ -164,75 +110,6 @@ intent ArmPack(fullBank:0..1) -> string {
 fn armPack implements ArmPack {
     let setup [fullBank] = fullBank==1 ? "0c02a0d2 " : "";
     return [setup] = setup+"438540f8 63150038 8c0500f1 a1ffff54";
-}
-
-// Before allocating the output buffer, use a nonnegative count for
-// numeric input (zero denotes a scalar). Negate an updated array's
-// width for output. The two remaining codes mean text input and skip.
-intent ArmTransferMode(capacity:0..176128,writes:0..16,unitName:string,w:0..1024) -> -1026..1024 {
-    uses [];
-    requires writes==0 || w>0;
-    ensures result == (capacity==0 ? (unitName=="$string" ? -1025 : w) :
-        writes==0 ? -1026 : -w);
-}
-fn armTransferMode implements ArmTransferMode {
-    return [capacity,writes,unitName,w] = capacity==0 ? (unitName=="$string" ? -1025 : w) :
-        writes==0 ? -1026 : -w;
-}
-
-// Each frame slot has one input pass and at most one output pass. Use
-// the argument index as a unique local label in each direction. The
-// second half of table gives the second byte of LDR/STR X0,[FP,#8*j].
-// Only input saves the allocated pointer before loading it into X20.
-// MOVZ X21,#w encodes the count in bits 20:5.
-intent ArmTransfer(j:0..7,mode:-1026..1024,table:string) -> string {
-    uses [];
-    requires table=="0123456789abcdef03070b0f13171b1f";
-    ensures result == (mode== -1026 ? "" : mode== -1025 ? "hex 608640f8;bss3 4097;bl copy;" :
-        mode==0 ? "hex 608640f8;bl io_integer;" :
-        "hex a0"+table[16+2*j:18+2*j]+(mode>0 ? "00f9 a0"+table[16+2*j:18+2*j] : "")+
-        "40f9 f40300aa "+
-            table[(mode>0 ? mode : -mode)%8*2+1:(mode>0 ? mode : -mode)%8*2+1+1]+"5"+
-            table[(mode>0 ? mode : -mode)/128:(mode>0 ? mode : -mode)/128+1]+
-            table[(mode>0 ? mode : -mode)/8%16:(mode>0 ? mode : -mode)/8%16+1]+"80d2;"+
-        (mode>0 ? "label read_"+table[j:j+1]+";hex 608640f8;bl io_integer;" :
-            "label write_"+table[j:j+1]+";hex df0217eb;b.hs bad;hex 01048052 c1160038 800240f9;bl io_decimal;"+
-            "hex 94220091 b50600f1;b.ne write_"+table[j:j+1]+";"));
-}
-fn armTransfer implements ArmTransfer {
-    let w [mode] = mode>0 ? mode : -mode;
-    let id [table,j] = table[j:j+1];
-    let offset [table,j] = table[16+2*j:18+2*j];
-    let lowDigit [w] = w%8*2+1;
-    let highDigit [w] = w/128;
-    let middleDigit [w] = w/8%16;
-    let loopSetup [mode,offset,lowDigit,highDigit,middleDigit,table] =
-        "hex a0"+offset+(mode>0 ? "00f9 a0"+offset : "")+"40f9 f40300aa "+
-        table[lowDigit:lowDigit+1]+"5"+table[highDigit:highDigit+1]+table[middleDigit:middleDigit+1]+"80d2;";
-    return [mode,loopSetup,id] = mode== -1026 ? "" :
-        mode== -1025 ? "hex 608640f8;bss3 4097;bl copy;" :
-        mode==0 ? "hex 608640f8;bl io_integer;" :
-        loopSetup+(mode>0 ? "label read_"+id+";hex 608640f8;bl io_integer;" :
-            "label write_"+id+";hex df0217eb;b.hs bad;hex 01048052 c1160038 800240f9;bl io_decimal;"+
-            "hex 94220091 b50600f1;b.ne write_"+id+";");
-}
-
-// Store a scalar in its local slot or a validated number in the array
-// cell. Only the array path advances X20 and decrements X21.
-intent ArmStoreInput(j:0..7,mode:-1026..1024,table:string) -> string {
-    uses [];
-    requires table=="0123456789abcdef03070b0f13171b1f";
-    ensures result == (mode!= -1025 && mode<0 ? "" :
-        (mode>=0 ? "hex 1f0001eb;b.gt bad;" : "") +
-        (mode<=0 ? "hex a0"+table[16+2*j:18+2*j]+"00f9;" :
-            "hex 800200f9 94220091 b50600f1;b.ne read_"+table[j:j+1]+";"));
-}
-fn armStoreInput implements ArmStoreInput {
-    let index [j] = 16+2*j;
-    let check [mode] = mode>=0 ? "hex 1f0001eb;b.gt bad;" : "";
-    return [j,mode,table,index,check] = mode!= -1025 && mode<0 ? "" : check+
-        (mode<=0 ? "hex a0"+table[index:index+2]+"00f9;" :
-            "hex 800200f9 94220091 b50600f1;b.ne read_"+table[j:j+1]+";");
 }
 
 // Only --self can publish an image. X0 holds a status in 0..2 or the
@@ -295,16 +172,6 @@ fn armArguments implements ArmArguments {
     return [guard,n,table] = guard+table[0:22*n];
 }
 
-// The command entry checks numeric inputs in X0 against X1. The
-// matching upper test is the first step of ArmStoreInput.
-intent ArmMinimum() -> string {
-    uses [];
-    ensures result == "hex 1f0001eb;b.lt bad;";
-}
-fn armMinimum implements ArmMinimum {
-    return [] = "hex 1f0001eb;b.lt bad;";
-}
-
 // The two low bits distinguish a text handle from a writable view.
 // The remaining bits are the element count, zero for a scalar.
 intent ArmTag(width:0..1024,writes:0..16,unitName:string) -> 0..4098 {
@@ -329,108 +196,107 @@ fn armRecord implements ArmRecord {
     return [] = "hex e10bbfa9 e00f1ff8 080100aa;";
 }
 
+// Enter the self ABI check only for --self with the required name.
+intent ArmFirstField(self:0..1,entryOK:0..1) -> -1..2 {
+    uses [];
+    ensures result == (self==0 ? 0 : entryOK==1 ? 2 : -1);
+}
+fn armFirstField implements ArmFirstField {
+    return [self,entryOK] = self==0 ? 0 : entryOK==1 ? 2 : -1;
+}
+
+// Fields 2 through 5 are required by every self compiler. A missing
+// mNextOutput selects the original ABI. Otherwise all five session
+// fields must be single cells. Stop at the first malformed field.
+intent ArmFieldName(step:2..10) -> string {
+    uses [];
+    ensures result == (step==2 ? "mImage" : step==3 ? "mImage2" : step==4 ? "mHost" :
+        step==5 ? "mOutput" : step==6 ? "mNextOutput" : step==7 ? "currentFn" :
+        step==8 ? "pureCount" : step==9 ? "proofHits" : "incremental");
+}
+fn armFieldName implements ArmFieldName {
+    return [step] = step==2 ? "mImage" : step==3 ? "mImage2" : step==4 ? "mHost" :
+        step==5 ? "mOutput" : step==6 ? "mNextOutput" : step==7 ? "currentFn" :
+        step==8 ? "pureCount" : step==9 ? "proofHits" : "incremental";
+}
+
+// Fields above one advance in order. Terminal states indicate
+// either a base/session error (-1/-2) or the selected session mode.
+intent ArmNextField(step:2..10,cells:0..1048576) -> -2..10 {
+    uses [];
+    ensures result == (step==6 && cells==0 ? 0 : cells!=(step<=3 ? 1048576 : 1) ?
+        (step<=5 ? -1 : -2) : step==10 ? 1 : step+1);
+}
+fn armNextField implements ArmNextField {
+    let expected [step] = step<=3 ? 1048576 : 1;
+    return [step,cells,expected] = step==6 && cells==0 ? 0 : cells!=expected ?
+        (step<=5 ? -1 : -2) : step==10 ? 1 : step+1;
+}
+
 buffer mHost[1];
 buffer mOutput[1];
 buffer mFlags[9];
 buffer mNextOutput[1];
 
-unverified proc mApplication(f,n,start,resultUnit) uses [mStream,mPatch,armHeader,entryOffset,extent,parameterRow,mNext,armTransfer,armStoreInput,updateCount,paramUnit,armTransferMode,lower,upper,armMinimum,mExpr,armCapacity,armAppend,armCommandRuntime] {
-    [mStream,armHeader,entryOffset,n,extent,parameterRow,start]
-        mStream(armHeader(entryOffset(1,n,extent[parameterRow(start),8]),"0123456789abcdef"));
-    [] var j = 0;
-    // Zero marks the input pass. After the call, armCapacity returns at
-    // least 20 and the second pass visits the same arguments for output.
-    [] var capacity = 0;
-    [capacity,j,n] while (!capacity || j<n) {
-        [j,n] if (j==n) {
-            [mExpr,f] mExpr(f,131072);
-            [armCapacity,resultUnit,extent,parameterRow,start,updateCount] capacity =
-                armCapacity(resultUnit,extent[parameterRow(start),8],updateCount[start,8]);
-            [mPatch,capacity] mPatch(mPatch("io_buffer",-1-capacity),54); // adrp/add x22
-            [mPatch,capacity] mPatch(capacity,151);
-            [mStream,armAppend,resultUnit] mStream(armAppend(resultUnit));
-            [] j = 0;
-        } else {
-            [start,j] var p = start+j;
-            [armTransferMode,capacity,updateCount,p,paramUnit,extent,parameterRow] var mode =
-                armTransferMode(capacity,updateCount[p],paramUnit[p],extent[parameterRow(p)]);
-            [mode] if (mode>0) {
-                [mPatch,mNext,mode] mPatch(mPatch(mNext[0],-8*mode),32);
+// Raw entries and checked commands share the same descriptor format.
+// Only raw entries emit the session and the reachable boundary labels.
+unverified proc mBoundary(entry,self,raw,mode,f) uses [armCommandRuntime,size,bufIndex,failAt,armNextField,armFieldName,mStream,armSession,nb,listedMode,mPatch,armPublish,armSystemRuntime,armInputRuntime,armOutputRuntime,reached,boundaryUse,spec,arity,mExpr,paramUnit,updateCount,parameterRow,extent,armTag,armRecord,armFrame,armReturn,lower,upper,outUnit] {
+    [mode] while (mode>1) {
+        [mode,armNextField,size,bufIndex,armFieldName]
+            mode = armNextField(mode,size[bufIndex[armFieldName(mode)]]);
+    }
+    [mode] if (mode<0) {
+        [failAt,mode] return failAt(0,"macos-arm64",mode== -1 ?
+            "invalid self interface" : "invalid self session interface");
+    }
+    [raw] if (raw) {
+        // Buffer reservations below emit no text. The host store can
+        // therefore use a forward reference to the same zero-fill region.
+        [mStream,armSession,mode,self] mStream(armSession(mode,self));
+        [] var b = 1;
+        [b,nb] while (b<=nb[0]) {
+            [listedMode,b] if (listedMode[b]) {
+                [b,mPatch,size] mPatch(71000+b,size[b]*-8);
             }
-            [mStream,armTransfer,j,mode]
-                mStream(armTransfer(j,mode,"0123456789abcdef03070b0f13171b1f"));
-            [mode] if (mode>=0) {
-                [mPatch,lower,p] mPatch(lower[p],129);
-                [mStream,armMinimum] mStream(armMinimum());
-                [mPatch,upper,p] mPatch(upper[p],129);
-            }
-            [mStream,armStoreInput,j,mode]
-                mStream(armStoreInput(j,mode,"0123456789abcdef03070b0f13171b1f"));
-            [j] j = j+1;
+            [b] b = b+1;
         }
+        [mPatch,entry] mPatch(65536+entry,15);
+        [self] if (self) { [mStream,armPublish,mode] mStream(armPublish(mode)); }
+        [mStream,armSystemRuntime,mode] mStream(armSystemRuntime(mode));
+        [mStream,armInputRuntime] mStream(armInputRuntime());
+        [mStream,armOutputRuntime] mStream(armOutputRuntime());
     }
-    [mStream,armCommandRuntime] return mStream(armCommandRuntime());
-}
-
-// Emit the raw entry and the checked boundaries reachable from it.
-// Their labels use function IDs, independent of emission order.
-unverified proc mBoundary(f,self) uses [mBase,fnName,size,bufIndex,failAt,mSessionMode,mStream,armSession,nb,listedMode,mPatch,armPublish,armSystemRuntime,armInputRuntime,armOutputRuntime,pureCount,reached,boundaryUse,spec,arity,mExpr,paramUnit,updateCount,parameterRow,extent,armTag,armRecord,armFrame,armReturn,lower,upper,outUnit] {
-    [] var interactive = 0;
-    [self] if (self) {
-        [mBase,fnName,f,size,bufIndex] if (!mBase(fnName[f]=="machine",size[bufIndex["mImage"]],size[bufIndex["mImage2"]],size[bufIndex["mHost"]],size[bufIndex["mOutput"]])) {
-            [failAt] return failAt(0,"macos-arm64","invalid self interface");
-        }
-        [mSessionMode,size,bufIndex] interactive = mSessionMode(size[bufIndex["mNextOutput"]],size[bufIndex["currentFn"]],size[bufIndex["pureCount"]],size[bufIndex["proofHits"]],size[bufIndex["incremental"]]);
-        [interactive] if (interactive<0) {
-            [failAt] return failAt(0,"macos-arm64","invalid self session interface");
-        }
-    }
-    // Buffer reservations below emit no text. The host store can
-    // therefore use a forward reference to the same zero-fill region.
-    [mStream,armSession,interactive,self] mStream(armSession(interactive,self));
-    [] var b = 1;
-    [b,nb] while (b<=nb[0]) {
-        [listedMode,b] if (listedMode[b]) {
-            [b,mPatch,size] mPatch(71000+b,size[b]*-8);
-        }
-        [b] b = b+1;
-    }
-    [mPatch,f] mPatch(65536+f,15);
-    [self] if (self) { [mStream,armPublish,interactive] mStream(armPublish(interactive)); }
-    [mStream,armSystemRuntime,interactive] mStream(armSystemRuntime(interactive));
-    [mStream,armInputRuntime] mStream(armInputRuntime());
-    [mStream,armOutputRuntime] mStream(armOutputRuntime());
-
-    [pureCount] var i = pureCount[0];
-    [i] while (i) {
-        [reached,i,boundaryUse] if (reached[i] && boundaryUse[i]) {
-            [spec,i] var s = spec[i];
-            [outUnit,s] var text = outUnit[s]=="$string";
-            [text] if (text) {
-                [mPatch,i] mPatch(69000+i,-1);
+    // A command has one entry. A raw program visits the checked
+    // prefix in reverse order, skipping unused boundaries.
+    [f] while (f) {
+        [reached,f,boundaryUse,raw] if (!raw || reached[f] && boundaryUse[f]) {
+            [outUnit,spec,f] var text = outUnit[spec[f]]=="$string";
+            [text,raw] if (text && raw) {
+                [mPatch,f] mPatch(69000+f,-1);
                 [mStream] mStream("hex 2a0080d2 02000014;");
             }
-            [mPatch,i] mPatch(67000+i,-1);
-            [arity,i] var j = arity[i];
-            [mStream,armFrame,text,j] mStream(armFrame(text ? -1 : -2,j));
+            [mPatch,f] mPatch(67000+f,-1);
+            [arity,f] var j = arity[f];
+            [mStream,armFrame,text,j,raw] mStream(armFrame(raw ? text-2 : -3,j));
             // Push in reverse order. Each descriptor is 32 bytes:
             // tag, padding, lower bound and upper bound. The optional
             // 16-byte string mode stays just below the frame.
             [j] while (j) {
                 [j] j = j-1;
-                [s,j] var k = 8*s+j;
+                [spec,f,j] var k = 8*spec[f]+j;
                 [mPatch,lower,k] mPatch(lower[k],129);
                 [mPatch,upper,k] mPatch(upper[k],130);
                 [mPatch,armTag,extent,parameterRow,k,updateCount,paramUnit]
                     mPatch(armTag(extent[parameterRow(k)],updateCount[k],paramUnit[k]),128);
                 [mStream,armRecord] mStream(armRecord());
             }
-            // Validate and pop the descriptors before the precondition.
-            [mStream] mStream("bl boundary;");
-            [mExpr,i] mExpr(i,131073);
-            [mStream,armReturn,text] mStream(armReturn(2*text));
+            // Commands keep the descriptors for output. Raw callers
+            // discard them after validation, before the precondition.
+            [mStream,raw] mStream(raw ? "bl boundary;" : "bl input;");
+            [mExpr,f,raw] mExpr(f,131072+raw);
+            [mStream,armReturn,text,raw,armCommandRuntime] mStream(raw ? armReturn(2*text) : armCommandRuntime(text));
         }
-        [i] i = i-1;
+        [f,raw] f = raw ? f-1 : 0;
     }
     [] return 0;
 }

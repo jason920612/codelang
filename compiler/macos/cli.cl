@@ -73,7 +73,7 @@ fn armUsage implements ArmUsage {
         "clself build FILE ENTRY -o NEW_FILE [--target macos-arm64] [--strict|--allow-procedures [--self]]\nclself check|diagnose|source|graph|contracts|effects|exemptions FILE [--strict]\n--incremental for check or build: one further request per input line\n";
 }
 
-unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,armUsage,arg,mOption,len,mFlags,cacheOpen,failAt,incremental,mNextOutput,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,armReportMode,reportProcs,fnIndex,pureCount,arity,exempt,fnLine,fnName,armTakeOption,armRequest,summarize,mInit,mNext,mPos,spec,mApplication,outUnit,mBoundary,nf,reached,mBlock,macHeader,mHost,mTarget] {
+unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,armUsage,arg,mOption,len,mFlags,cacheOpen,failAt,incremental,mNextOutput,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,armReportMode,reportProcs,fnIndex,pureCount,arity,exempt,fnLine,fnName,armTakeOption,armRequest,summarize,mInit,mNext,mPos,armFirstField,mBoundary,nf,reached,mBlock,macHeader,mHost,mTarget] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -106,7 +106,8 @@ unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,a
     [preview] if (preview) {
         [warn] warn("candidate only: project baselines not compared\n");
     }
-    [mFlags] if (mFlags[3]) {
+    [mFlags] var self = mFlags[3];
+    [self] if (self) {
         [projectPolicy] if (!projectPolicy[1] || !projectPolicy[2]) {
             [failAt] return failAt(0,"macos-arm64","self build requires contract and effect baselines");
         }
@@ -149,11 +150,8 @@ unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,a
     }
     [summarize,f] summarize(f);
     [mInit,mNext,mPos] mInit(mNext,mPos,2);
-    [seq] if (!seq) {
-        [mApplication,f,arity,spec,outUnit] mApplication(f,arity[f],spec[f]*8,outUnit[spec[f]]);
-    } else {
-        [mBoundary,f,mFlags] mBoundary(f,mFlags[3]);
-    }
+    [mBoundary,f,self,seq,armFirstField,fnName,pureCount]
+        mBoundary(f,self,seq,armFirstField(self,fnName[f]=="machine"),seq ? pureCount[0] : f);
     [] i = 1;
     [i,nf] while (i<=nf[0]) {
         [reached,i] if (reached[i]) {
@@ -161,5 +159,5 @@ unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,a
         }
         [i] i = i+1;
     }
-    [macHeader,mFlags] return macHeader(mFlags[3]);
+    [macHeader,self] return macHeader(self);
 }
