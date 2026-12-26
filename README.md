@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.304/codelang-1.304-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.304/codelang-1.304-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.305/codelang-1.305-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.305/codelang-1.305-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -1584,6 +1584,18 @@ Windows 和 Linux AMD64 可在參數、回傳值、區域變數、陣列與記�
 ```
 
 [三角形範例](stdlib/triangle.cl)從非零起點寫入三個頂點和三個 16 位元索引，讀回後驗證全部 58 個位元組，成功輸出 `1`。大端序入口為 `triangleBE`。遇到無限大、NaN 或負零，頂點讀取回傳 0 並保留三個原座標。
+
+### 核對分段檔案傳輸
+
+[檔案狀態函式庫](stdlib/FILES.md)依主機提供的傳輸量和結果，核對檔案識別碼、讀寫方向、64 位元位移和已初始化的前綴。可區分部分傳輸、檔尾、截斷、重試、取消及失敗。這一層只處理操作結果，尚未接上作業系統的檔案讀寫。
+
+```sh
+./clself build stdlib/files.clproj retrySave --strict --separate -o save
+./save 0
+./save 1
+```
+
+[儲存範例](stdlib/recovery.cl)重試寫入後，關閉失敗會保留原編號 `1`，成功才會發布新編號 `3`。
 
 ### 用平方根正規化向量
 

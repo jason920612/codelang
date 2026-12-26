@@ -161,6 +161,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 執行 `./clself check examples/vertex_return.clproj --strict --separate` 可驗證一般函數回傳 12 欄頂點、寫進陣列並讀回後的保留性質。Linux 可用 `sh tests/amd64_record_return.sh ./clself` 一併驗收型別、依賴和暖建置。
 
+用 `./clself check stdlib/files.clproj --strict --separate` 驗證分段檔案傳輸的狀態契約。Linux 可用 `sh tests/amd64_files.sh ./clself` 驗收位置上限、錯誤回報與重試路徑。範例以已知的回報模擬主機，不會讀寫使用者的資料檔案。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop
