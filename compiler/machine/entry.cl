@@ -32,6 +32,7 @@ buffer mHost[1];
 buffer mOutput[1];
 buffer mFlags[9];
 buffer mNextOutput[1];
+buffer mInteractive[1];
 
 unverified proc mLocal(j,writing) uses [mDisplacement,mRaw,mByte,mDword] {
     [mDisplacement,j] var offset = mDisplacement(j);
@@ -246,15 +247,17 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
 // Only --self installs the binary output convention. Values 0..2 are
 // ordinary process statuses. A larger result is an exact image length.
 // Pack into the first bank in place. Its 8 MiB cover both banks' bytes.
-unverified proc mPublish() uses [mFresh,mRaw,mIf,mAlias,mBss,mRip,mRR,bufIndex,mImm,mMark,mCall,mFrameCode,mWindows,mApi,mTransfer,mJump,mLit] {
+unverified proc mPublish() uses [mFresh,mRaw,mIf,mInteractive,mAlias,mBss,mRip,mRR,bufIndex,mImm,mMark,mCall,mFrameCode,mWindows,mApi,mTransfer,mJump,mLit] {
     [mFresh] var done = mFresh();
     [mFresh] var small = mFresh();
     [mRaw] mRaw("4883f802");
     [mIf,done] mIf(6,done);
     [mRaw] mRaw("483d00002000");
     [mIf] mIf(7,"bad");
-    [mAlias,mBss] mAlias("published_bytes",mBss(8));
-    [mRip] mRip(137,0,"published_bytes");
+    [mInteractive] if (mInteractive[0]) {
+        [mAlias,mBss] mAlias("published_bytes",mBss(8));
+        [mRip] mRip(137,0,"published_bytes");
+    }
     [mRR] mRR(137,2,0);
     [mRip,bufIndex] mRip(141,6,71000+bufIndex["mImage"]);
     [mRR] mRR(137,7,6);
@@ -317,11 +320,11 @@ unverified proc mPublish() uses [mFresh,mRaw,mIf,mAlias,mBss,mRip,mRR,bufIndex,m
         [mRaw] mRaw("4889df b803000000 0f05 4885c0");
         [mIf,failure] mIf(8,failure);
     }
-    [mWindows] if (mWindows[0]) {
+    [mInteractive,mWindows] if (mInteractive[0] && mWindows[0]) {
         [mRaw] mRaw("c9");
     }
     [mRaw] mRaw("31c0");
-    [mJump,done] mJump(done);
+    [mJump,mInteractive,done] mJump(mInteractive[0] ? done : "sys_exit");
     [mMark,failure] mMark(failure);
     [mRip,mLit] mRip(141,0,mLit("cannot write output, use a new file name\n"));
     [mJump] mJump("panic");
@@ -333,14 +336,23 @@ unverified proc mPublish() uses [mFresh,mRaw,mIf,mAlias,mBss,mRip,mRR,bufIndex,m
     [mMark,done] return mMark(done);
 }
 
-unverified proc mProgram(f,self) uses [mAlias,mBss,mWindows,mCall,mProofStore,mSession,nb,listedMode,size,fnName,bufIndex,mError,mImm,mRip,mPublish,mRaw,mIf,mMark,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
+unverified proc mProgram(f,self) uses [mBase,fnName,size,bufIndex,mError,mInteractive,mSessionMode,mAlias,mBss,mWindows,mCall,mProofStore,mSession,nb,listedMode,mImm,mRip,mPublish,mRaw,mIf,mMark,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
+    [self] if (self) {
+        [mBase,fnName,f,size,bufIndex] if (!mBase(fnName[f]=="machine",size[bufIndex["mImage"]],size[bufIndex["mImage2"]],size[bufIndex["mHost"]],size[bufIndex["mOutput"]])) {
+            [mError] return mError("invalid self interface");
+        }
+        [mInteractive,mSessionMode,size,bufIndex] mInteractive[0] = mSessionMode(size[bufIndex["mNextOutput"]],size[bufIndex["currentFn"]],size[bufIndex["pureCount"]],size[bufIndex["proofHits"]],size[bufIndex["incremental"]]);
+        [mInteractive] if (mInteractive[0]<0) {
+            [mError] return mError("invalid self session interface");
+        }
+    }
     [mAlias,mBss] mAlias("argc",mBss(8));
     [mAlias,mBss] mAlias("argv",mBss(8));
-    [self,mWindows] if (self && mWindows[0]) {
+    [mInteractive,mWindows] if (mInteractive[0] && mWindows[0]) {
         [mAlias,mBss] mAlias("argvText",mBss(98304));
     }
     [mCall] mCall("sys_init");
-    [self] if (self) {
+    [mInteractive] if (mInteractive[0]) {
         [mProofStore] mProofStore();
         [mSession] mSession();
     }
@@ -353,15 +365,14 @@ unverified proc mProgram(f,self) uses [mAlias,mBss,mWindows,mCall,mProofStore,mS
         [b] b = b+1;
     }
     [self] if (self) {
-        [fnName,f,size,bufIndex] if (fnName[f]!="machine" || size[bufIndex["mImage"]]!=1048576 || size[bufIndex["mImage2"]]!=1048576 || size[bufIndex["mHost"]]!=1 || size[bufIndex["mOutput"]]!=1 || size[bufIndex["mNextOutput"]]!=1 || size[bufIndex["currentFn"]]!=1 || size[bufIndex["pureCount"]]!=1 || size[bufIndex["proofHits"]]!=1 || size[bufIndex["incremental"]]!=1) {
-            [mError] return mError("invalid self interface");
-        }
         [mImm,mWindows] mImm(0,mWindows[0]);
         [mRip,bufIndex] mRip(137,0,71000+bufIndex["mHost"]);
     }
     [mCall,f] mCall(65536+f);
     [self] if (self) {
         [mPublish] mPublish();
+    }
+    [mInteractive] if (mInteractive[0]) {
         [mRaw] mRaw("4885c0");
         [mIf] mIf(5,"proof_exit");
         [mRip,bufIndex] mRip(139,1,71000+bufIndex["incremental"]);

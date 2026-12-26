@@ -74,7 +74,7 @@ ensures result * boxes == boxes * (base + bonus);
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.244.1/codelang-1.244.1-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.244.1/codelang-1.244.1-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[種子摘要](bootstrap/self.sha256)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.244.2/codelang-1.244.2-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.244.2/codelang-1.244.2-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。若要從[固定的 1.244.1 種子](bootstrap/self.sha256)重建，請使用該版的執行檔和本版的來源。
 
 Windows PowerShell
 
