@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.279/codelang-1.279-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.279/codelang-1.279-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.280/codelang-1.280-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.280/codelang-1.280-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -158,6 +158,19 @@ printf 'start\nretry\nack\nack\nstart\ncancel\nack\n' | ./delivery 0 0
 ./clself events examples/delivery.clproj > delivery.json
 ./clself check examples/delivery.clproj --require-events delivery.json
 ```
+
+#### 跨事件保存堆積陣列
+
+[場景範例](examples/scene.clproj)用 `capacity` 決定堆積陣列的長度，`cells[capacity]` 保存資料，`used[1]` 記錄有效筆數。[事件函數](examples/scene.cl)會維持 `used[0]<=capacity`。正整數會追加一筆，滿了就保留現有資料。輸入 `0` 查詢筆數，輸入 `-1` 讀第一筆、`-2` 讀第二筆。查詢超出有效筆數時回傳 `-1`。
+
+```sh
+./clself build examples/scene.clproj scene --separate -o scene
+printf '%s\n' 42 16 -2 -1 -3 0 | ./scene 3 0 0
+```
+
+依序輸出 `1 2 16 42 -1 2`，每個數字占一行。三個啟動引數分別代表容量、填入所有格子的初值，以及目前的有效筆數。Windows 可使用 `@('42','16','-2','-1','-3','0') | .\scene.exe 3 0 0`。
+
+事件入口每個動態陣列接收一個初值，即使長度為零也會檢查。陣列長度由前面的唯讀整數參數決定。啟動時只配置一次，每次處理事件都會借用同一份資料。啟動時若無法配置，程式會在讀取事件前結束。執行期間可更新內容，容量固定。程式結束時由作業系統回收。
 
 #### 讓事件函數處理輸入結束與錯誤
 
@@ -1452,7 +1465,7 @@ proc reflect implements Reflect {
 
 第二個引數是含頭尾兩格的配置長度。三次輸出依序為 `0`、`73`、`73`。Windows 使用 `.\clself.exe` 和 `.\window.exe`，建置時指定 `-o window.exe`。
 
-- 長度參數須在陣列前宣告，為範圍在 0 到 1,048,576 之內的整數。切片長度與對應的純量引數必須使用同一個名稱。編譯器分別核對起點、長度、索引單位、讀寫權限和不重疊條件。程式圖寫作 `["slice","data",1,"n"]`。動態切片由受檢程式碼借出，不能直接當作命令列、事件或豁免程序的外部輸入。
+- 長度參數須在陣列前宣告，為範圍在 0 到 1,048,576 之內的整數。切片長度與對應的純量引數必須使用同一個名稱。編譯器分別核對起點、長度、索引單位、讀寫權限和不重疊條件。程式圖寫作 `["slice","data",1,"n"]`。動態切片由受檢程式碼借出，或借用[事件程式啟動時建立的陣列](#跨事件保存堆積陣列)。普通命令列入口和豁免程序仍不能直接傳入動態切片。
 - `updates data[each]` 表示從 0 到長度之前的每一格。右側可用數值常數、本格的入口值和純數值運算，不能讀其他格或呼叫函數。這種程序只列一條更新，依上例用 `each` 從零逐格遞增，迴圈內依序寫入該格並遞增一次，最後回傳純量名稱或數值常數。漏寫最後一格會報 `update-coverage`，寫錯位置會報 `update-index`，改寫公式會報 `update-value`。
 - 歸納步開始時，前面各格已更新，本格和後面各格尚未改動。迴圈只讀本格，再依契約寫回。編譯器驗證一次任意迭代的索引、算術、值域、不變量和遞減量。呼叫端保留一筆區間與入口版本，查詢某格時才套用更新公式。一次查詢最多回溯 32 層整段更新。
 - 整段寫回限借用呼叫端自己的區域或堆積陣列。普通單格更新仍可轉借。若外層迴圈以歸納法驗證，動態切片的寫入可能使驗證器失去整個陣列的舊值，這會讓部分合法斷言無法證明。入口條件的具體見證每個動態參數最多記錄 16 個不同索引。

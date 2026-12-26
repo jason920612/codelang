@@ -46,6 +46,22 @@ proc mStartup implements MachineStartup {
     [params,reported] return params-1-reported;
 }
 
+// A dynamic startup view takes one checked fill argument. Its length
+// comes from an earlier immutable slot. Only an event loop owns such
+// storage across calls. -1 selects the ordinary argument decoder.
+intent MachineEventStorage(heap[1]:0..1, events:0..1, named:0..1,
+        width:0..1024, position:0..7, length:0..7) -> -2..7 {
+    uses [];
+    updates heap[0]=events==1 && named==1 && width==1 && length<position ? 1 : heap[0];
+    ensures result==(named==0 ? -1 : events==1 && width==1 && length<position ? length : -2)
+        && (result<0 || result<position);
+}
+proc mEventStorage implements MachineEventStorage {
+    [events,named,width,length,position] var active=events==1 && named==1 && width==1 && length<position ? 1 : 0;
+    [heap,active] heap[0]=active==1 ? 1 : heap[0];
+    [named,active,length] return named==0 ? -1 : active==1 ? length : -2;
+}
+
 // Numeric order is the @InputStatus wire order. The emitter uses this
 // same map for each input branch and for the status loaded at its target.
 intent MachineInputLabel(code:0..5, reported:0..1) -> string {
@@ -227,7 +243,7 @@ unverified proc mCheckedCall(f,fault,startup) uses [mLinkId,mLinkSlot,mEmit,mEve
     [] return 0;
 }
 
-unverified proc mApplication(f) uses [lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputRoom,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords] {
+unverified proc mApplication(f) uses [mEventStorage,mHeapUse,lengthSlot,mPush,mPop,mRR,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputRoom,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords] {
     [spec,f] var s = spec[f];
     [mFlags] var events = mFlags[9];
     [arity,f] var n = arity[f];
@@ -246,11 +262,28 @@ unverified proc mApplication(f) uses [lengthName,realVar,realOutLow,mEmit,mEvent
     [] var wider = 0;
     [j,startup] while (j<startup) {
         [s,j] var p = s*8+j;
-        [lengthName,parameterRow,p] if (lengthName[parameterRow(p)]) {
-            [mError] return mError("dynamic view requires a checked caller");
+        [parameterRow,p] var d = parameterRow(p);
+        [extent,d] var w = extent[d];
+        [mEventStorage,mHeapUse,events,lengthName,d,w,j,lengthSlot] var storage =
+            mEventStorage(mHeapUse,events,lengthName[d]!=0,w,j,lengthSlot[d]);
+        [storage] if (storage== -2) { [mError] return mError("dynamic view requires a checked caller"); }
+        [storage] if (storage>=0) {
+            // Validate the fill before allocation, even for an empty
+            // view. The original startup frame survives every event.
+            [mArgument,realVar,d] mArgument(0,realVar[d],0);
+            [mGuard,p] mGuard(p,"bad");
+            [mEmit,mPush] mEmit(mPush(0));
+            [mEmit,mLocal,storage] mEmit(mLocal(storage,0));
+            [mEmit,mRR] mEmit(mRR(137,1,0));
+            [mRip] mRip("call","alloc");
+            [mEmit,mLocal,j] mEmit(mLocal(j,1));
+            [mEmit,mRR] mEmit(mRR(137,7,0));
+            [mEmit,mLocal,storage] mEmit(mLocal(storage,0));
+            [mEmit,mRR] mEmit(mRR(137,1,0));
+            [mEmit,mPop] mEmit(mPop(0));
+            [mRaw] mRaw("f3 48 ab");
         }
-        [extent,parameterRow,p] var w = extent[parameterRow(p)];
-        [w] if (w) {
+        [w,storage] if (w && storage<0) {
             [mRip,mBss,w] mRip("lea rax",mBss(8*w));
             [mEmit,mLocal,j] mEmit(mLocal(j,1));
             [mElements,j,p,w] mElements(j,p,w,1);
@@ -259,7 +292,8 @@ unverified proc mApplication(f) uses [lengthName,realVar,realOutLow,mEmit,mEvent
                 [changed,w] changed = changed+w;
                 [realVar,parameterRow,p] if (realVar[parameterRow(p)]) { [wider,w] wider = wider+w; }
             }
-        } else {
+        }
+        [w] if (!w) {
             [paramUnit,p] var asText = paramUnit[p]=="$string";
             [mArgument,asText,realVar,parameterRow,p] mArgument(asText,realVar[parameterRow(p)],0);
             [asText] if (!asText) {
