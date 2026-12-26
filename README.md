@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.310/codelang-1.310-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.310/codelang-1.310-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.311/codelang-1.311-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.311/codelang-1.311-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -147,6 +147,10 @@ Linux
 ### 使用桌面視窗或重播事件
 
 Windows AMD64 可用 PowerShell 7 執行 `pwsh -File tools/Window.ps1 -Compiler .\clself.exe`。用滑鼠拖曳或按住左右鍵轉動相機。兩平台皆可用 `window_replay.clproj` 重播相同的[受檢處理函數](examples/window.cl)。[事件格式與宿主責任](tools/WINDOW.md)
+
+### 繪製帶深度測試的立方體
+
+[GPU 標準庫](stdlib/GPU.md)提供資源階段、緩衝區界限及相機矩陣檢查。Windows AMD64 可用 `pwsh -File tools/Gpu.ps1 -Compiler .\clself.exe` 啟動旋轉立方體，加入 `-Png cube.png` 可離屏輸出。用 `./clself context stdlib/gpu.clproj gpuStep --links` 查詢受檢參數的讀寫。
 
 ### 將原生位址對回原始碼
 

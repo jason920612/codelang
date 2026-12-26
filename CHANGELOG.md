@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.311
+
+[GPU 資源介面](stdlib/GPU.md)加入帶索引的三角形繪製與相機投影檢查。Windows 選用宿主示範旋轉立方體、深度測試、離屏 PNG 與失敗回收。完成 [#20](https://github.com/jason920612/codelang/issues/20)。[審查範圍](AUDIT.md#1311-amd64-gpu-資源與繪圖)
+
 ## 1.310
 
 [視窗事件](tools/WINDOW.md)範例讓 Windows 視窗和 AMD64 無視窗重播共用相機狀態轉移。支援尺寸、焦點、拖曳、按鍵、計時、重繪和關閉。完成 [#19](https://github.com/jason920612/codelang/issues/19)。[審查範圍](AUDIT.md#1310-amd64-視窗事件與相機)

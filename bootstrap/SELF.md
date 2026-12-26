@@ -173,6 +173,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build examples/window_replay.clproj windowStep --strict --separate -o replay` 重播相機輸入。Windows AMD64 可用 PowerShell 7 執行 `pwsh -File tools/Window.ps1 -Compiler .\clself.exe` 開啟[互動視窗](tools/WINDOW.md)。
 
+用 `./clself check stdlib/gpu.clproj --strict --separate` 檢查繪圖契約。Windows AMD64 可用 `pwsh -File tools/Gpu.ps1 -Compiler .\clself.exe -Png cube.png` 產生[離屏畫格](stdlib/GPU.md)。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop
