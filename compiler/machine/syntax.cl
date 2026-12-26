@@ -382,7 +382,7 @@ unverified proc readWord(request) uses [wordMode,wire,tokenKind,currentToken,nam
 // Modes 0..3 read only integers. Add 4 for an expression or range that
 // also permits a real spelling. The graph quotes all real spellings.
 // Defer graph integer canonicality until the whole token is classified.
-unverified proc integer(mode) uses [readWord,wire,tokenText,currentToken,integerToken,tokenKind,byte,error,integerHead,len,decimalStep,quoteInteger,decimalValue,realToken,realWord,realEdge] {
+unverified proc integer(mode) uses [readWord,wire,tokenText,currentToken,integerToken,tokenKind,byte,error,len,decimalStep,realToken,realWord,integerHead,realUnchecked,realEdge,capture,put,finish,realParse,realNone,issue,row,decimalValue] {
     [mode,readWord] var minus = mode%4==2 && readWord("-");
     [mode,wire] var json = mode==3 || wire[0]!=0;
     [tokenText,currentToken] var raw = tokenText(currentToken[0]);
@@ -394,22 +394,33 @@ unverified proc integer(mode) uses [readWord,wire,tokenText,currentToken,integer
     [first] var i = first;
     [len,raw] var end = len(raw);
     [] var x = 0;
-    [i,end] while (i<end) {
+    [] var decision = 0;
+    [i,end,decision] while (i<end && !decision) {
         [raw,i,byte] var c = byte(raw,i);
         [x] if (x<=0) { [decimalStep,x,c,neg] x = decimalStep(x,c,neg); }
         [x] if (x>0) {
-            [realToken,mode,json,form,i,first,c,byte,raw] var decision =
+            [realToken,mode,json,form,i,first,c,byte,raw] decision =
                 realToken(mode,json,form,i>first,c,c==46 ? byte(raw,i+1) : 0);
-            [decision] if (decision<0) { [error] error("range"); }
-            [decision] if (decision) { [realWord,decision] return realWord(decision==2); }
         }
         [i] i = i+1;
     }
-    [x,integerHead,json,neg,end,first,byte,raw] if (x>0 || !integerHead(json,neg,end-first,byte(raw,first))) { [error] error("range"); }
-    [json,x,form,quoteInteger] if (json && quoteInteger(x)!=(form>2)) { [error] error("range"); }
-    [mode] if (mode>=4) { [realEdge] realEdge[0]=0; }
+    [realWord,decision,x,neg,form,json,integerHead,end,first,byte,raw,realUnchecked] var route =
+        realWord(decision,x,neg,form>2,json,integerHead(json,neg,end-first,byte(raw,first)),realUnchecked[0]!=0);
+    [route] if (route<0) { [error] error("range"); }
+    [route] if (route==3) { [realEdge,raw] realEdge[0]=raw; [] return 0; }
+    [route] if (route) {
+        [route] if (route==2) {
+            [capture] capture(); [put] put("-"); [put,raw] put(raw);
+            [finish] raw = finish();
+        }
+        [realParse,raw] x = realParse(raw);
+        [x,realNone] if (x==realNone()) { [issue,row,currentToken,raw] issue(row(currentToken),"f64-literal",raw); }
+    } else {
+        [mode] if (mode>=4) { [realEdge] realEdge[0]=0; }
+        [decimalValue,x,neg] x = decimalValue(x,neg);
+    }
     [readWord] readWord(0);
-    [decimalValue,neg,x] return decimalValue(x,neg);
+    [x] return x;
 }
 
 // Each edge declaration is checked for exact set equality.
@@ -552,25 +563,6 @@ unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [realCast,r
         [] nameOrFirst=0;
     }
     [make,k,nameOrFirst,at,n,level] return make(k,nameOrFirst,at,n,level);
-}
-// The cursor is at a binary64 spelling. A source minus was consumed by the
-// caller and becomes part of the literal. The spelling is left in realEdge.
-unverified proc realWord(minus) uses [tokenText,currentToken,realUnchecked,realEdge,capture,put,finish,realParse,realNone,issue,row,readWord] {
-    [tokenText,currentToken] var spelling = tokenText(currentToken[0]);
-    // Let realLiteral diagnose at the first token (possibly the minus)
-    // before any decimal conversion or cursor advance.
-    [realUnchecked] if (realUnchecked[0]) {
-        [realEdge,spelling] realEdge[0]=spelling;
-        [] return 0;
-    }
-    [minus] if (minus) {
-        [capture] capture(); [put] put("-"); [put,spelling] put(spelling);
-        [finish] spelling = finish();
-    }
-    [realParse,spelling] var key = realParse(spelling);
-    [key,realNone] if (key==realNone()) { [issue,row,currentToken,spelling] issue(row(currentToken),"f64-literal",spelling); }
-    [readWord] readWord(0);
-    [key] return key;
 }
 // A negative literal is one node. Its value is the ordered key.
 // An unchecked statement has no parameter or operator types for binary64.

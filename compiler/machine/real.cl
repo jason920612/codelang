@@ -38,15 +38,20 @@ proc realSigned implements RealSigned {
     [minus,mag] return minus==1 ? -mag : mag;
 }
 
-// A decimal coefficient with 18 significant digits can absorb only
-// trailing zeroes. The caller accounts for each such zero in the scale.
-intent RealDecimalDigit<i64>(coefficient:0..999999999999999999, digitByte:48..57) -> -1..999999999999999999 {
+// Every fractional digit lowers the scale. Once 18 significant digits
+// fill the coefficient, only trailing zeroes may be dropped. Each raises
+// the scale by one, cancelling the change for a fractional zero.
+intent RealDecimalDigit<i64>(coefficient:0..999999999999999999, digitByte:48..57,
+        scale[1]:-2147483648..2147483647, fraction:0..1) -> -1..999999999999999999 {
     uses [];
+    requires scale[0]>= -2147483647 && scale[0]<=2147483646;
+    updates scale[0]=scale[0]+(coefficient<100000000000000000 ? 0 : 1)-fraction;
     ensures result==(coefficient<100000000000000000 ? coefficient*10+digitByte-48 :
         digitByte==48 ? coefficient : -1);
 }
-fn realDecimalDigit implements RealDecimalDigit {
-    return [coefficient,digitByte] = coefficient<100000000000000000 ?
+proc realDecimalDigit implements RealDecimalDigit {
+    [scale,coefficient,fraction] scale[0]=scale[0]+(coefficient>=100000000000000000 ? 1 : 0)-fraction;
+    [coefficient,digitByte] return coefficient<100000000000000000 ?
         coefficient*10+digitByte-48 : digitByte==48 ? coefficient : -1;
 }
 
@@ -449,6 +454,37 @@ proc realToken implements RealToken {
     [prior] if (prior==0) { [] return -1; }
     [form] return form==2 ? 2 : 1;
 }
+// Once a point is recognized, an overflow in the integer prefix is
+// immaterial. In an unchecked body, preserve the spelling for a diagnostic
+// at the first token (possibly the minus) without conversion or advance.
+// -1 invalid, 0 integer, 1 decimal, 2 prepend minus, 3 reject unchecked.
+intent RealWord<i64>(decision:-1..2, acc:-9223372036854775808..1, neg:0..1, quoted:0..1,
+        json:0..1, head:0..1, rawMode:0..1) -> -1..3 {
+    uses [JsonStringRequired];
+    ensures result==(decision<0 ? -1 : decision>0 ? (rawMode==1 ? 3 : decision) :
+        acc>0 || head==0 ||
+        json==1 && (acc< -9007199254740991 && quoted==0 || acc>= -9007199254740991 && quoted==1) ||
+        acc== -9223372036854775808 && neg==0 ? -1 : 0);
+}
+proc realWord implements RealWord {
+    [decision] if (decision<0) { [] return -1; }
+    [decision] if (decision>0) { [rawMode,decision] return rawMode==1 ? 3 : decision; }
+    [acc,head] if (acc>0 || head==0) { [] return -1; }
+    [json,quoteInteger,acc,quoted] if (json==1 && quoteInteger(acc)!=quoted) { [] return -1; }
+    [neg,acc] return neg==0 && acc== -9223372036854775808 ? -1 : 0;
+}
+// -1 marks a missing exponent digit. After reaching 10^7, retain
+// the prefix as real_read does. Input length is less than 10^7 so no
+// fractional prefix can cancel an exponent that has reached the cap.
+intent RealExponentDigit(scale:-1..99999999, c:48..57) -> 0..99999999 {
+    uses [];
+    ensures result==(scale>=10000000 ? scale : scale<0 ? c-48 : scale*10+(c-48));
+}
+proc realExponentDigit implements RealExponentDigit {
+    [scale] if (scale<0) { [c] return c-48; }
+    [scale] if (scale>=10000000) { [scale] return scale; }
+    [scale,c] return scale*10+c-48;
+}
 // Scratch integer for decimal conversion, in 30-bit limbs.
 buffer realLimb[56];
 
@@ -671,21 +707,19 @@ unverified proc realApply(code,a,b) uses [singlePattern,singleImage,singleFinite
 // exponent. At most 18 significant digits. The marker rejects malformed
 // text, a magnitude outside the finite range, and a nonzero literal
 // that would round to zero.
-unverified proc realParse(text) uses [realDecimalDigit,byte,len,realLimb,realPack,realNone,realEdge,capture,num,put,finish] {
+unverified proc realParse(text) uses [realExponentDigit,realDecimalDigit,byte,len,realLimb,realPack,realNone,realEdge,capture,num,put,finish] {
     [] var i = 0;
     [byte,text] var minus = byte(text,0)==45;
     [minus] if (minus) { [] i = 1; }
     [] var d = 0;
-    [] var e10 = 0;
+    // Scratch for the scale until the limb array is cleared below.
+    [realLimb] realLimb[0] = 0;
     [] var fraction = 0;
     [byte,text,i] var c = byte(text,i);
     [fraction] while (fraction<2) {
         [c] if (c<48 || c>57) { [realNone] return realNone(); }
         [c] while (c>=48 && c<=57) {
-            // Every fractional digit lowers the scale. A discarded
-            // trailing zero raises it, cancelling that change.
-            [e10,d,fraction] e10 = e10+(d>=100000000000000000)-fraction;
-            [realDecimalDigit,d,c] d = realDecimalDigit(d,c);
+            [realDecimalDigit,d,c,realLimb,fraction] d = realDecimalDigit(d,c,realLimb[0,1],fraction);
             [d] if (d<0) { [realNone] return realNone(); }
             [i] i = i+1;
             [byte,text,i] c = byte(text,i);
@@ -697,6 +731,7 @@ unverified proc realParse(text) uses [realDecimalDigit,byte,len,realLimb,realPac
         }
         [fraction] fraction = fraction+1;
     }
+    [realLimb] var e10 = realLimb[0];
     [c] if (c==101 || c==69) {
         [i] i = i+1;
         [byte,text,i] c = byte(text,i);
@@ -705,17 +740,13 @@ unverified proc realParse(text) uses [realDecimalDigit,byte,len,realLimb,realPac
             [i] i = i+1;
             [byte,text,i] c = byte(text,i);
         }
-        [] var scale = 0;
-        [] var shown = 0;
+        [] var scale = -1;
         [c] while (c>=48 && c<=57) {
-            // Keep the same bound as real_read. It exceeds the entire
-            // input so ignored digits cannot cancel a fractional prefix.
-            [scale] if (scale<10000000) { [scale,c] scale = scale*10+(c-48); }
-            [shown] shown = shown+1;
+            [scale,c,realExponentDigit] scale = realExponentDigit(scale,c);
             [i] i = i+1;
             [byte,text,i] c = byte(text,i);
         }
-        [shown] if (!shown) { [realNone] return realNone(); }
+        [scale] if (scale<0) { [realNone] return realNone(); }
         [e10,down,scale] e10 = down ? e10-scale : e10+scale;
     }
     [i,len,text] if (i!=len(text)) { [realNone] return realNone(); }

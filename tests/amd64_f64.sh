@@ -145,6 +145,26 @@ unverified proc bad() uses [] {
         1.0e999;
 }
 SOURCE
+# Graph integers require quotes exactly outside the 53-bit safe interval.
+# A decimal exponent needs a digit even after an explicit sign.
+cat > "$work/number.cl" <<'SOURCE'
+intent Quoted<i64>() -> -9007199254740991..9007199254740992 { uses []; ensures result==9007199254740992; }
+fn quoted implements Quoted { return [] = 9007199254740992; }
+intent Hundreds<i64>() -> f64 { uses []; ensures result==100.0; }
+fn hundreds implements Hundreds { return [] = 1.0e+00002; }
+SOURCE
+native "$seed" graph "$work/number.cl" > "$work/number.json"
+native "$seed" graph "$work/number.json" | cmp - "$work/number.json"
+build "$work/number.json" hundreds
+expect 100.0
+for edit in 's/"9007199254740992"/9007199254740992/g' 's/-9007199254740991/"-9007199254740991"/' 's/-9007199254740991/-0/' 's/-9007199254740991/01/'; do
+    sed "$edit" "$work/number.json" > "$work/noncanonical.json"
+    reject_file 'range' "$work/noncanonical.json"
+done
+for exp in e e+ E- e1000000000000000000000 e-1000000000000000000000; do
+    sed "s/1[.]0e+00002/1.0$exp/" "$work/number.json" > "$work/exponent.json"
+    reject_file 'f64-literal' "$work/exponent.json"
+done
 # A long, valid source decimal still fits the quoted graph representation.
 cat > "$work/long.cl" <<SOURCE
 intent Long<i64>() -> -${tiny}e10000..${tiny}e10000 { uses []; ensures result==-1.0; }
