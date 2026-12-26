@@ -1,3 +1,16 @@
+// Only a self build with the two line counters can share its capture
+// area with reads. Both read modes reserve an extra byte to detect
+// truncation. Older frontends retain their independent input area.
+intent MachineReadLimit(self:0..1, cells:0..1048576) -> -1..2097152 {
+    uses [];
+    ensures result==(self==0 || cells==0 ? 1048576 : cells==2 ? 2097152 : -1)
+        && (result<=1048576 || result+1<=4194305);
+}
+proc mReadLimit implements MachineReadLimit {
+    [self,cells] if (self==0 || cells==0) { [] return 1048576; }
+    [cells] return cells==2 ? 2097152 : -1;
+}
+
 // AMD64 runtime emitted by the compiler. Each mRaw group is one or more
 // fixed instructions. Every external address and every branch is linked
 // independently. mRip opcodes 141, 139, 137 are LEA, LOAD and STORE.
@@ -264,7 +277,7 @@ unverified proc mMessage(message) uses [mRip,mLit,mCall] {
     [mRip,mLit,message] mRip(141,0,mLit(message)); [mCall] return mCall("stream_message");
 }
 
-unverified proc mStream() uses [mBss,mMark,mRip,mRaw,mIf,mJump,mCall,mImm,mLit,mEscape,mMessage,mFault] {
+unverified proc mStream() uses [mReadLimit,mFlags,size,bufIndex,mError,mBss,mMark,mRip,mRaw,mIf,mJump,mCall,mImm,mLit,mEscape,mMessage,mFault] {
     // A null cursor selects stdout. Captured bytes reserve one extra
     // byte for the terminating NUL. Only finish allocates a text handle.
     [mBss] var captured = mBss(4194305);
@@ -356,11 +369,20 @@ unverified proc mStream() uses [mBss,mMark,mRip,mRaw,mIf,mJump,mCall,mImm,mLit,m
     [mMark] mMark("panic"); [mCall] mCall("stream_message"); [mCall] mCall("flush"); [mImm] mImm(0,1);
     [mJump] mJump("sys_exit");
 
-    // Read one extra byte to distinguish EOF from a truncated 1 MiB
-    // source. Detect embedded NUL before interning the source text.
-    [mBss] var sourceBytes = mBss(1048577);
-    [mMark] mMark("rt_read"); [mCall] mCall("ptr"); [mRip,sourceBytes] mRip(141,1,sourceBytes);
-    [mImm] mImm(2,1048577); [mCall] mCall("sys_read"); [mImm] mImm(1,1048576);
+    // The new self frontend never reads inside a capture. Check this
+    // before writing any bytes. Intern copies the input before returning.
+    [mReadLimit,mFlags,size,bufIndex] var limit = mReadLimit(mFlags[3],size[bufIndex["mSourceWindow"]]);
+    [limit] if (limit<0) { [mError] return mError("invalid source window"); }
+    [limit] var shared = limit>1048576;
+    [shared,captured,mBss,limit] var sourceBytes = shared ? captured : mBss(limit+1);
+    [mMark] mMark("rt_read");
+    [shared] if (shared) {
+        [mRip,current] mRip(139,1,current);
+        [mRaw] mRaw("4885c9");
+        [mIf] mIf(5,"stream_nested");
+    }
+    [mCall] mCall("ptr"); [mRip,sourceBytes] mRip(141,1,sourceBytes);
+    [mImm,limit] mImm(2,limit+1); [mCall] mCall("sys_read"); [mImm,limit] mImm(1,limit);
     [mRaw] mRaw("4839c8"); [mIf] mIf(7,"stream_source"); [mRaw] mRaw("4889c2 4885c0");
     [mIf] mIf(4,"stream_intern");
     [mRaw] mRaw("4889c1"); [mRip,sourceBytes] mRip(141,7,sourceBytes); [mRaw] mRaw("31c0 fc f2ae");
@@ -371,7 +393,8 @@ unverified proc mStream() uses [mBss,mMark,mRip,mRaw,mIf,mJump,mCall,mImm,mLit,m
     [mFault] mFault("stream_no_capture","runtime: no active capture\n");
     [mFault] mFault("stream_capacity","runtime: capture capacity\n");
     [mFault] mFault("stream_control","runtime: invalid text character\n");
-    [mFault] return mFault("stream_source","runtime: expected text up to 1 MiB without NUL\n");
+    [mFault,shared] return mFault("stream_source",shared ? "runtime: expected text up to 2 MiB without NUL\n" :
+        "runtime: expected text up to 1 MiB without NUL\n");
 }
 
 // Checked text values are terminated byte strings. A join or span writes

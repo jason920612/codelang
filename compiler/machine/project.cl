@@ -131,67 +131,74 @@ unverified proc resolve(prior,last,separate) uses [mEventId,mEventPolicy,mEventR
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate) uses [mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mIsProc,mBodyStart,mBodyEnd,nodeCount,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mJump,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
+unverified proc loadProgram(root,entryName,windows,separate) uses [mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mIsProc,mBodyStart,mBodyEnd,nodeCount,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mJump,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
     [files,root] files[0] = root;
-    [lex,read,root] lex(read(root),0,0);
-    [setToken,cursor,currentToken,tokens] setToken(cursor,currentToken,0,tokens[0]);
     [] var seq = 0;
-    [readWord] if (readWord("project")) {
-        [manifest,root] manifest(root);
-        [separate,mFileModule] if (separate && !mFileModule[1]) { [issue,root] issue(1,"expected-modules",root); }
-    } else {
-        [separate] if (separate) { [issue,root] issue(1,"expected-modules",root); }
-        [readWord] if (readWord("{")) {
-            [field] field("version",0);
-            [wire,integer] wire[0] = integer(3);
-            [wire] if (wire[0]!=1 && wire[0]!=2) { [error] error("graph-version"); }
-            [need] need(",");
-        }
-    }
-    // File 0 already holds a single input. Project members start at 1.
-    // tails holds either the first raw token or the last declaration.
     [] var next = 0;
     [] var total = 0;
-    [fileCount] var i = fileCount[0]!=0;
+    [] var i = 0;
+    // File zero is a single input or the project itself. Its token
+    // range can be reused after all manifest fields have been bound.
     [i,fileCount] while (i<=fileCount[0]) {
-        [] var end = 0;
+        [read,files,i] var src = read(files[i]);
+        [len,src] var bytes = len(src);
         [i] if (i) {
-            [read,files,i] var src = read(files[i]);
-            [mModuleBytes,total,len,src] total = mModuleBytes(total,len(src));
+            [mModuleBytes,total,bytes] total = mModuleBytes(total,bytes);
             [total] if (total<0) { [issue,sourcePosition,i] issue(sourcePosition(i,1),"limit","project bytes"); }
-            [lex,src,next,i] end = lex(src,next,i);
-            [setToken,cursor,currentToken,next,tokens] setToken(cursor,currentToken,next,tokens[next]);
+        }
+        [mSourceAdvance,mSourceWindow,bytes] var scan = mSourceAdvance(mSourceWindow,bytes,-1);
+        [scan] while (scan>0) {
+            [mSourceAdvance,mSourceWindow,bytes,byte,src,scan] scan = mSourceAdvance(mSourceWindow,bytes,byte(src,scan-1));
+        }
+        [scan] if (scan<0) { [issue,sourcePosition,i] issue(sourcePosition(i,1),"limit","source lines"); }
+        [lex,src,next,i] var end = lex(src,next,i);
+        [setToken,cursor,currentToken,next,tokens] setToken(cursor,currentToken,next,tokens[next]);
+        [i] if (i) {
             [end] next = end+1;
             [peek,currentToken] if (peek(currentToken,"$string")=="project" || peek(currentToken,"$string")=="{") { [error] error("expected-source"); }
-        }
-        [separate] if (separate) {
-            [cursor,end] while (cursor[0]<end) {
-                [peek,currentToken] var kind = peek(currentToken,"$string");
-                [kind] if (kind=="intent") {
-                    [graphFn] graphFn(0);
-                } else {
-                    [kind] if (kind=="unverified" || kind=="buffer") { [error] error("unverified-forbidden"); }
-                    [readWord] var block = readWord("proc");
-                    [block] if (!block) { [need] need("fn"); }
-                    [readDeclaration] var id = readDeclaration(0);
-                    [need] need("implements");
-                    [contract,id,readWord] contract[id] = readWord(-2);
-                    [need] need("{");
-                    [mModuleHeader,mIsProc,id,mBodyStart,mBodyEnd,nodeCount,block,cursor] var depth = mModuleHeader(
-                        mIsProc[id,1],mBodyStart[id,1],mBodyEnd[id,1],nodeCount[id,1],block,cursor[0]);
-                    [depth] while (depth) {
-                        [mBodyEnd,id,end] if (mBodyEnd[id]>=end) { [error] error("unterminated-body"); }
-                        [mModuleBrace,depth,tokens,mBodyEnd,id,end] depth =
-                            mModuleBrace(depth,tokens[mBodyEnd[id]],"{","}",mBodyEnd[id,1],end);
-                    }
-                    [setToken,cursor,currentToken,mBodyEnd,id,tokens] setToken(cursor,currentToken,mBodyEnd[id],tokens[mBodyEnd[id]]);
+        } else {
+            [readWord] if (readWord("project")) { [manifest,root] manifest(root); }
+            else {
+                [readWord] if (readWord("{")) {
+                    [field] field("version",0);
+                    [wire,integer] wire[0] = integer(3);
+                    [wire] if (wire[0]!=1 && wire[0]!=2) { [error] error("graph-version"); }
+                    [need] need(",");
                 }
             }
-            [tails,i,nf] tails[i] = nf[0];
-        } else {
-            [readPure] readPure();
-            [tails,i,cursor] tails[i] = cursor[0];
-            [seq,wire,peek,currentToken] seq = seq || wire[0]==2 || peek(currentToken,"$string");
+            [separate,mFileModule] if (separate && !mFileModule[1]) { [issue,root] issue(1,"expected-modules",root); }
+        }
+        // tails holds either the first raw token or the last declaration.
+        [i,fileCount] if (i || !fileCount[0]) {
+            [separate] if (separate) {
+                [cursor,end] while (cursor[0]<end) {
+                    [peek,currentToken] var kind = peek(currentToken,"$string");
+                    [kind] if (kind=="intent") {
+                        [graphFn] graphFn(0);
+                    } else {
+                        [kind] if (kind=="unverified" || kind=="buffer") { [error] error("unverified-forbidden"); }
+                        [readWord] var block = readWord("proc");
+                        [block] if (!block) { [need] need("fn"); }
+                        [readDeclaration] var id = readDeclaration(0);
+                        [need] need("implements");
+                        [contract,id,readWord] contract[id] = readWord(-2);
+                        [need] need("{");
+                        [mModuleHeader,mIsProc,id,mBodyStart,mBodyEnd,nodeCount,block,cursor] var depth = mModuleHeader(
+                            mIsProc[id,1],mBodyStart[id,1],mBodyEnd[id,1],nodeCount[id,1],block,cursor[0]);
+                        [depth] while (depth) {
+                            [mBodyEnd,id,end] if (mBodyEnd[id]>=end) { [error] error("unterminated-body"); }
+                            [mModuleBrace,depth,tokens,mBodyEnd,id,end] depth =
+                                mModuleBrace(depth,tokens[mBodyEnd[id]],"{","}",mBodyEnd[id,1],end);
+                        }
+                        [setToken,cursor,currentToken,mBodyEnd,id,tokens] setToken(cursor,currentToken,mBodyEnd[id],tokens[mBodyEnd[id]]);
+                    }
+                }
+                [tails,i,nf] tails[i] = nf[0];
+            } else {
+                [readPure] readPure();
+                [tails,i,cursor] tails[i] = cursor[0];
+                [seq,wire,peek,currentToken] seq = seq || wire[0]==2 || peek(currentToken,"$string");
+            }
         }
         [i] i = i+1;
     }

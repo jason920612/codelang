@@ -181,12 +181,51 @@ proc mModuleResume implements ModuleResume {
 
 // Every new member consumes the bytes of one immutable snapshot.
 // The limit applies to the entire selection, including separate builds.
-intent ModuleBytes(total:0..1048576, bytes:0..1048576) -> -1..1048576 {
+intent ModuleBytes(total:0..2097152, bytes:0..2097152) -> -1..2097152 {
     uses [];
-    ensures result==(total+bytes>1048576 ? -1 : total+bytes);
+    ensures result==(total+bytes>2097152 ? -1 : total+bytes);
 }
 fn mModuleBytes implements ModuleBytes {
-    return [total,bytes] = bytes>1048576-total ? -1 : total+bytes;
+    return [total,bytes] = bytes>2097152-total ? -1 : total+bytes;
+}
+
+// A single file may now contain more bytes than the position codec
+// can represent as lines. Stop as soon as even an all-LF suffix fits.
+// A positive answer is the next one-based byte, -1 rejects excess LF.
+intent SourceDecision(scanned:0..2097152, lines:0..2097152,
+                      bytes:0..2097152) -> -1..2097152 {
+    uses [];
+    requires lines<=scanned && scanned<=bytes;
+    ensures result==(lines>1048576 ? -1 : bytes-scanned+lines<=1048576 ? 0 : scanned+1)
+        && (result<=0 || result<=bytes)
+        && (result!=0 || bytes-scanned+lines<=1048576);
+}
+proc mSourceDecision implements SourceDecision {
+    [lines] if (lines>1048576) { [] return -1; }
+    [bytes,scanned,lines] if (bytes-scanned+lines<=1048576) { [] return 0; }
+    [scanned] return scanned+1;
+}
+
+// -1 starts a new file. A subsequent byte counts at most one LF.
+// Publish both counters before returning the next byte position.
+intent SourceAdvance(progress[2]:0..2097152, bytes:0..2097152, ch:-1..255) -> -1..2097152 {
+    uses [SourceDecision];
+    requires ch<0 || progress[1]<=progress[0] && progress[0]<bytes;
+    updates progress[0] = ch<0 ? 0 : progress[0]+1;
+    updates progress[1] = ch<0 ? 0 : ch==10 ? progress[1]+1 : progress[1];
+    ensures result==(ch<0 ? (bytes<=1048576 ? 0 : 1) :
+        (ch==10 ? progress[1]+1 : progress[1])>1048576 ? -1 :
+        bytes-(progress[0]+1)+(ch==10 ? progress[1]+1 : progress[1])<=1048576 ? 0 : progress[0]+1+1);
+}
+proc mSourceAdvance implements SourceAdvance {
+    [ch] if (ch<0) {
+        [progress] progress[0] = 0;
+        [progress] progress[1] = 0;
+        [mSourceDecision,bytes] return mSourceDecision(0,0,bytes);
+    }
+    [progress] progress[0] = progress[0]+1;
+    [progress,ch] progress[1] = ch==10 ? progress[1]+1 : progress[1];
+    [mSourceDecision,progress,bytes] return mSourceDecision(progress[0],progress[1],bytes);
 }
 
 // The prefix contains only contracts. Retire nodes from the top down,
@@ -310,6 +349,7 @@ proc mEventGuard implements EventGuard {
     [callee,handler,predicate] return callee!=handler ? 0 : predicate;
 }
 
+buffer mSourceWindow[2];
 // Manifest line, handler name, input name and dependency list.
 buffer mEventPolicy[4];
 buffer mEventId[1];

@@ -91,7 +91,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.252/codelang-1.252-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.252/codelang-1.252-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)直接重建。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.253/codelang-1.253-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.253/codelang-1.253-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
 
 Windows PowerShell
 
@@ -570,7 +570,7 @@ Windows 使用 `.\clself.exe`、`-o shop.exe` 與 `.\shop.exe 80 30 6`。商品 
 - 每個模組對應一個 `.cl` 檔案，先列提供功能的模組。模組名稱和來源路徑不可重複。每個模組至少公開一個函數。意圖與實作必須在同一個檔案內。載入的檔案共用函數與意圖名稱空間。
 - 模組的 `uses` 精確列出直接依賴。函數的意圖仍須宣告使用哪些契約，敘述仍須列出直接讀寫與呼叫。間接依賴不授予直接呼叫權。沒有列在 `exports` 的函數只供檔案內使用，不能當作建置入口。
 - 省略 `--module` 時驗證全部檔案。指定名稱後，編譯器檢查整份清單的結構，只讀取該模組與其直接、間接依賴的來源。入口必須由指定的模組公開。未載入的來源及其公開函數實作不在此次證明範圍內。可搭配 `--incremental` 與 `--events`。
-- 一份清單最多 1,024 個模組，每個模組最多 63 個直接依賴。每輪選取的來源合計最多 64 份、1 MiB。預設模式一次載入全部選取的函數本體，合計上限為 131,071 個運算式。
+- 一份清單最多 1,024 個模組，每個模組最多 63 個直接依賴。每輪選取的來源合計最多 64 份、2 MiB。預設模式一次載入全部選取的函數本體，合計上限為 131,071 個運算式。
 - `modules` 輸出可作為審查基準。來源路徑相對於清單，公開函數依實作順序列出。用 `--require-modules path.json` 核對本次範圍，也可在清單結尾加上 `modules "surface.json";` 固定全專案的公開範圍。修改規格時用 `preview-modules` 取得候選清單。契約與副作用基準各自保護函數規格和存取行為。專案內指定任一全域基準時，編譯器拒絕選取不完整的範圍。
 - `source` 和 `graph` 會攤平選取的來源，無法保留模組邊界。需要強制執行公開規則時，請從模組清單建置。若要用完整開發前端的 `context` 查詢區域變數，可先用 `clself graph` 匯出選取部分的程式圖。
 
@@ -1527,7 +1527,8 @@ ensures result >= x && result >= y && result >= z &&
 | 每次建置符號推導步數 | 1,000,000 |
 | 單次記憶體輸出擷取、執行期文字池 | 各 4 MiB |
 | run 具體執行步數 | 1,000,000 |
-| 原始檔合計或圖輸入大小 | 1 MiB |
+| 原始檔合計或圖輸入大小 | AMD64 `clself` 為 2 MiB，其他前端為 1 MiB |
+| 每份來源、清單或圖輸入的換行數 | 最多 1,048,576 個 LF，最後一行可達第 1,048,577 行 |
 | 單輪來源檔、緩衝區數量 | 64、512 |
 | AMD64 模組宣告、單一模組直接依賴 | 1,024、63 |
 | 專案依賴表 | 65,535 格，每個名稱占一格，每份清單另占一格作結尾，空清單也占一格 |
