@@ -515,6 +515,48 @@ SOURCE
             native "$ref" "$op" "$lanes" prefixSum --strict > "$work/out"
             test -s "$work/out"
         done
+        # Selecting the integer entry must give the same C as its
+        # standalone source, even with unrelated heap, view and real
+        # functions on both sides. Baselines still cover the whole file.
+        cat "$work/nested.cl" examples/vectors.cl "$work/view.cl" > "$work/mixed.cl"
+        cat "$work/mixed.cl" "$work/dep.cl" > "$work/invalid-mixed.cl"
+        for report in contracts effects graph; do
+            native "$seed" "$report" "$work/mixed.cl" --strict > "$work/mixed-$report.json"
+        done
+        for op in emit-header emit-module emit-parallel emit-c; do
+            native "$ref" "$op" "$work/halve.cl" halve --strict > "$work/isolated"
+            native "$ref" "$op" "$work/mixed.cl" halve --strict \
+                --require-contracts "$work/mixed-contracts.json" --require-effects "$work/mixed-effects.json" > "$work/$op.c"
+            cmp "$work/isolated" "$work/$op.c"
+            native "$ref" "$op" "$work/mixed-graph.json" halve --strict | cmp - "$work/isolated"
+            reject 'missing-dependency start' "$ref" "$op" "$work/invalid-mixed.cl" halve --strict
+            test ! -s "$work/out"
+            reject 'contract-mismatch' "$ref" "$op" "$work/mixed.cl" halve --strict --require-contracts "$work/wrong-contracts.json"
+            test ! -s "$work/out"
+            if [ "$op" != emit-c ]; then
+                reject 'reference-heap alloc' "$ref" "$op" "$work/mixed.cl" entry --strict
+                test ! -s "$work/out"
+            fi
+        done
+        if [ -n "$cc" ]; then
+            cat > "$work/caller.c" <<'SOURCE'
+#include "emit-header.c"
+int main(void) {
+    struct cl_arg_halve_0 input = {{9, -7, 1000, -1000}};
+    struct cl_result_halve r = cl_api_halve(input);
+    if (r.status || r.value || r.updated.data[0]!=4 || r.updated.data[1]!=-3 ||
+        r.updated.data[2]!=500 || r.updated.data[3]!=-500 || input.data[0]!=9) return 1;
+    input.data[3] = 1001;
+    r = cl_api_halve(input);
+    return r.status!=1 || r.value || r.updated.data[0] || r.updated.data[1] ||
+        r.updated.data[2] || r.updated.data[3];
+}
+SOURCE
+            for op in emit-module emit-parallel; do
+                "$cc" -std=c11 -pedantic-errors "$work/$op.c" "$work/caller.c" -o "$work/api"
+                native "$work/api"
+            done
+        fi
         echo 'Direct source, dependency closure and backend diagnostics passed'
     fi
     if [ "$mode" = cross ]; then echo 'Mach-O ARM64 outputs built, not executed'; fi

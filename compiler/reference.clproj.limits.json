@@ -150,8 +150,8 @@
 "runPure":{"statements":162,"expressions":684,"dependencySlots":597},
 "refArray":{"statements":69,"expressions":307,"dependencySlots":265},
 "nextRoot":{"statements":73,"expressions":360,"dependencySlots":317},
-"emitUnit":{"statements":113,"expressions":459,"dependencySlots":410},
-"loadProgram":{"statements":58,"expressions":247,"dependencySlots":226},
+"emitUnit":{"statements":113,"expressions":466,"dependencySlots":411},
+"loadProgram":{"statements":58,"expressions":241,"dependencySlots":231},
 "refWrite":{"statements":54,"expressions":203,"dependencySlots":169},
 "main":{"statements":165,"expressions":601,"dependencySlots":503}
 }}

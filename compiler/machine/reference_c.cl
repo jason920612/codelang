@@ -101,7 +101,9 @@ buffer refCOuter[64];
 // ordinary units on the common printer. Only checked hosted procedures
 // with heap storage or dynamic parameters use the ownership walk below.
 unverified proc emitUnit(f) uses [refCBody,showC,put,spec,outUnit,functionHead,fnName,arity,parameterRow,lengthName,refCLoan,updateCount,moduleArgument,extent,paramUnit,body,refCBlocks,refCDrop,varSlot,refCOuter,refCFinish,no,after,refCDepth,action,rhs,yes,heapCells,memOffset,op,target,refCGuard,lengthSlot,showExpr,refCEnter,heapResult,num,refCOpen,slot,callHead,count,child,varUnit,lhs,bindingText] {
-    [refCBody,f] if (!refCBody[f]) { [showC,f] return showC(f,0); }
+    [refCBody,f] if (refCBody[f]<=0) {
+        [refCBody,f,showC] return refCBody[f]<0 ? 0 : showC(f,0);
+    }
     [refCBody,f] if (refCBody[f]==2 && !refCBody[0]) {
         // Allocation failure must leave both source and capacity intact.
         // A move within the same reservation cannot fail. Unused cells

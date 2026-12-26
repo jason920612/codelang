@@ -69,7 +69,18 @@ clang -std=c11 -O2 -fuse-ld=lld dot.c -o dot.exe
 
 浮點 C 產物使用 IEEE 754 binary32 與 binary64、最近偶數捨入和 C 標準數學函式庫。它保留已驗證常值的位元，每次運算後先捨入再傳給下一步。標準輸出採用與直譯器相同的最短有效位數規則。請停用快速數學最佳化。產物會拒絕定義了 `__FAST_MATH__` 或使用額外求值精度的平台。每個受檢函數的數值參數在產生的 C 內部以整數傳遞，請透過產物的命令列指定一般十進位值。
 
-所有 C 輸出命令先檢查整份來源。`emit-c` 和 `run` 的入口都需要固定參數，直接傳入變長檢視會報 `reference-view`。`emit-module`、`emit-header` 和 `emit-parallel` 保留原有的獨立模組介面，遇到堆積陣列、變長參數或浮點數分別報 `reference-heap`、`reference-view` 或 `reference-float`。上述拒絕均在輸出前完成。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
+所有 C 輸出命令都會驗證整份來源。指定的契約與效果基準也要與整份檔案相符。產碼時，編譯器從入口沿明列的依賴找到所有直接或間接呼叫的函數，只輸出這些函數的本體。其他函數用到的堆積陣列、變長參數或浮點型別不會阻止獨立模組輸出。
+
+例如，`vectors.cl` 同時定義浮點內積和整數向量除法。以下指令可以直接匯出整數入口，無須複製宣告或刪掉浮點函數。
+
+```sh
+./clref emit-header examples/vectors.cl halve --strict > halve.h
+./clref emit-module examples/vectors.cl halve --strict > halve.c
+```
+
+C 呼叫端可用 `struct cl_arg_halve_0 input = {{9, -7, 1000, -1000}};` 建立參數。呼叫 `cl_api_halve(input)` 後，結果的 `status` 和 `value` 都為 0，`updated.data` 依序是 4、−3、500、−500。原參數保持不變。
+
+`emit-c` 和 `run` 的入口都需要固定參數，直接傳入變長檢視會報 `reference-view`。`emit-module`、`emit-header` 和 `emit-parallel` 保留原有的獨立模組介面。入口或其依賴若使用堆積陣列、變長參數或浮點數，分別會報 `reference-heap`、`reference-view` 或 `reference-float`。上述拒絕均在輸出前完成。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
 
 ## 用原版前端讀取已展開的程式圖
 
@@ -101,6 +112,8 @@ clang -std=c11 -O2 -fuse-ld=lld dot.c -o dot.exe
 | `sh tests/backend_parity.sh portable ./clself` | 從 AMD64 產生整數程式圖，核對參考版讀回的圖、直譯結果和 C 輸出。刪除依賴、錯置契約或效果時必須拒絕。 |
 | `sh tests/backend_parity.sh cross ./clself` | 在上述程式圖驗收外，使用現有交叉編譯器產生兩個 ARM64 Mach-O，核對格式和處理器標記。 |
 | `sh tests/backend_parity.sh run ./clref` | 直接直譯原始語法，與 native 共用堆積陣列、浮點及向量的結果和拒絕案例。換成原版 `./clc` 時仍會在整數切片賦值停止。 |
+
+選用本機 C 編譯器時，驗收還會另外編譯獨立模組和呼叫端。Linux 已實際核對寫回、越界拒絕及原參數不變。Windows 上這個額外的 Clang 呼叫端遭安全防護攔截，尚未完成執行驗收。請保留防護設定。省略第三個參數可單獨核對原生編譯器、參考前端及 C 文字。
 
 已在 Windows 的 Git Bash 和 Linux 的 POSIX shell 執行共用驗收。Windows 可將以下指令的最後一項換成本機 Clang 的完整路徑。
 
