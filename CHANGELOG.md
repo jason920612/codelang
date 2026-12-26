@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.288
+
+Windows 和 Linux AMD64 支援帶一個整數值的 `variant`。可在呼叫時建構，接收函數必須逐一處理所有標籤。契約和依賴圖保留分支及欄位資訊。目前限共用整數型別，尚不能當作獨立回傳型別。[匯入範例](examples/import_result.clproj) · [審查紀錄](AUDIT.md#1288-amd64-帶資料的列舉)
+
 ## 1.287
 
 Windows 和 Linux AMD64 支援 `map` 單欄轉換。[平移範例](examples/vertex_map.clproj)將含 12 個數值欄位的具名記錄傳給另一個模組，回傳同型別的新值。欄位順序、巢狀型別和保留狀態可透過 `--require-records` 檢查。一般 `fn` 及 `proc` 仍使用純量或既有堆積陣列的回傳方式。詳見[審查紀錄](AUDIT.md#1287-amd64-記錄單欄轉換)。

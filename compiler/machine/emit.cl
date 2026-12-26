@@ -110,12 +110,25 @@ unverified proc showExpr(e,mode) uses [realSpelling,realText,callHead,operatorTe
 }
 // Type declarations share one parameter loop. The view precedes its
 // type in source and follows the closed type range in the graph.
-unverified proc showContract(f,s,json,includeUses) uses [put,contractHead,fnName,intentName,wide,exempt,effectRecord,uses,arity,argumentLabel,local,rawHead,showRange,parameterRow] {
+unverified proc showContract(f,s,json,includeUses) uses [mRecords,mVariantHeader,mVariantMember,put,contractHead,fnName,intentName,wide,exempt,effectRecord,uses,arity,argumentLabel,local,rawHead,showRange,parameterRow] {
     [s] if (s) {
         [put,contractHead,fnName,f,intentName,s,wide,exempt,json]
             stream put(contractHead(fnName[f],intentName[s],wide[s],exempt[f],json));
         [json] if (json) {
             [includeUses] if (includeUses) { [put] put(",\"uses\":"); [effectRecord,uses,s] effectRecord(uses[s],1); }
+            [mRecords] if (mRecords["@variant"]) {
+                [] var n=0;
+                [n,arity,f] while (n<arity[f]) {
+                    [mRecords,s,n] var shape=mRecords[65536+s*8+n];
+                    [shape,mRecords,mVariantMember] var cases=shape%16==1 ? mRecords[mVariantMember(shape/16,"@")] : 0;
+                    [cases] if (cases) {
+                        [put,mVariantHeader,mRecords,local,f,n,shape] stream put(
+                            mVariantHeader(mRecords[local[f*64+n]],shape/16,n+1,"0123456789"));
+                        [put,cases] put(cases);
+                    }
+                    [n] n=n+1;
+                }
+            }
             [put] put(",\"inputs\":[");
         }
     } else { [put,rawHead,fnName,f,json] stream put(rawHead(fnName[f],json)); }

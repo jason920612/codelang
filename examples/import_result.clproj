@@ -1,0 +1,7 @@
+project modules [
+    Results "import_result.cl" uses [] exports [importResult],
+    Importer "decode.cl" uses [Results] exports [decode]
+];
+enum Outcome [Loaded, Truncated, Unsupported];
+variant ImportResult(tag:0..2 @Outcome, value:0..65535)
+    [Loaded(mesh), Truncated(offset), Unsupported(format)];

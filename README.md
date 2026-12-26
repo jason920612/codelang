@@ -2,7 +2,7 @@
 
 Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉。編譯器預設驗證函數契約，並要求每條敘述明列依賴。AI 可以直接查詢一個變數在哪裡被讀取、改寫，以及傳給了哪些函數。
 
-[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [持續處理事件](#持續處理事件) · [完整分支](#用-match-檢查分支是否完整) · [具名列舉](#用列舉名稱描述狀態) · [記錄](#具名記錄與欄位依賴) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [浮點數與向量](#浮點數與向量運算) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
+[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [持續處理事件](#持續處理事件) · [完整分支](#用-match-檢查分支是否完整) · [具名列舉](#用列舉名稱描述狀態) · [帶資料的列舉](#帶資料的列舉) · [記錄](#具名記錄與欄位依賴) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [浮點數與向量](#浮點數與向量運算) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
 自舉編譯器 `clself` 以 Codelang 撰寫。[Apple Silicon Mac](compiler/macos.clproj) 和 [Windows、Linux AMD64](compiler/self.clproj) 都能從一顆可信任的同平台種子直接驗證、產生機器碼、連結和重建編譯器。Mac 版還會自行簽署 Mach-O。整個流程無須 MSVC、GCC、Clang、CMake 或 Python。編譯器仍有豁免程序，尚不適合用於金融實盤。
 
@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.287/codelang-1.287-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.287/codelang-1.287-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.288/codelang-1.288-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.288/codelang-1.288-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -297,6 +297,40 @@ match advance implements Advance {
 - `enums` 按宣告順序列出全部名稱。換序會改變數值含義，即使某些區間仍完整也可能影響外部資料。用專案的 `enums "phase.enums.json";` 或 `--require-enums` 固定已審查的對應。兩者同時使用時都要符合。[範例基準](examples/phase.enums.json)也適用於增量和分模組建置。
 - `preview-enums` 供審查候選清單，會跳過專案內的基準，仍核對命令列指定的基準。選擇單一模組時也會保留整份列舉清單。平面 `source` 和 `graph` 無法保存專案宣告，因此拒絕展平含列舉的專案。請搭配 `contracts`、`enums` 和 `context --links` 查閱。
 - 使用雙參數輸入的事件專案若要替狀態命名，必須按既有順序宣告 `enum InputStatus [Line, End, Partial, Invalid, TooLong, ReadError];`。
+
+### 帶資料的列舉
+
+[匯入範例](examples/import_result.clproj)讓三個結果共用一個 `0..65535` 的整數位置。成功時是網格識別碼，資料截斷時是位移，格式不支援時是格式代號。
+
+```text
+enum Outcome [Loaded, Truncated, Unsupported];
+variant ImportResult(tag:0..2 @Outcome, value:0..65535)
+    [Loaded(mesh), Truncated(offset), Unsupported(format)];
+```
+
+[呼叫端](examples/decode.cl)用 `[importResult,data] return importResult(ImportResult{Truncated:data});` 建構並交給處理函數。[處理函數](examples/import_result.cl)的契約可使用 `item.tag` 和 `item.value`，實作逐一處理所有分支。
+
+```text
+match importResult implements Import {
+    [item.tag] payload [item.value]
+    Loaded { [item.Loaded.mesh] return item.Loaded.mesh; }
+    Truncated { [item.Truncated.offset] return -1-item.Truncated.offset; }
+    Unsupported { [item.Unsupported.format] return -65537-item.Unsupported.format; }
+}
+```
+
+每個分支取得一份具名的區域值。若在 `Truncated` 讀 `item.Loaded.mesh`，會收到 `unknown-value`。直接在分支內讀 `item.value` 會收到 `variant-access`。新增結果時，必須同步更新標籤範圍、欄位清單與每個 `match`。漏寫最後一支會收到 `match-gap item.tag expected Unsupported`。
+
+```sh
+./clself build examples/import_result.clproj decode --strict --separate --require-records examples/import_result.records.json -o decode
+./decode 1 17
+./clself contracts examples/import_result.clproj
+./clself context examples/import_result.clproj importResult item.Truncated.offset --links
+```
+
+範例把錯誤原因和資料編成兩段互不重疊的負數，輸入 `1 17` 會輸出 `-18`。這是範例的輸出約定。編譯器將 `variant` 當成兩個連續的參數位置。`contracts` 和 `records` 會列出分支名稱、欄位及綁定編號。查詢整個專案的 `context --links` 可同時看到列舉常數與對應的參數。
+
+目前 Windows 和 Linux AMD64 每個函數可以接收一個這類參數。建構式限直接呼叫時使用，資料須共用同一個整數範圍及單位。尚不支援儲存或直接回傳 `variant`、巢狀使用或讓不同分支攜帶不同型別。
 
 ### 具名記錄與欄位依賴
 

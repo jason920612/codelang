@@ -438,7 +438,7 @@ unverified proc showRange(i,s,json) uses [heapResult,parameter,op,rhs,viewTail,r
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[16384];
-unverified proc bindFlow(f,i,n,depth,used,tail) uses [mRecordCopyType,mLocalRecordCollision,mRecords,heapExit,heapResult,parameter,make,heapBuilder,builderView,outLo,outHi,outUnit,realOutLow,writeCount,exempt,parameterRow,realVar,heapStorage,heapTransfer,heapLimit,reservePair,count,child,yes,moveOwner,mCatalogName,heapCells,heapExtent,prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+unverified proc bindFlow(f,i,n,depth,used,tail) uses [mVariantName,mRecordCopyType,mLocalRecordCollision,mRecords,heapExit,heapResult,parameter,make,heapBuilder,builderView,outLo,outHi,outUnit,realOutLow,writeCount,exempt,parameterRow,realVar,heapStorage,heapTransfer,heapLimit,reservePair,count,child,yes,moveOwner,mCatalogName,heapCells,heapExtent,prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
@@ -458,6 +458,12 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mRecordCopyType,mLocalReco
             [has,deps,i,key,at] has(deps[i],key,at,1,0);
             [spec,f] var base = spec[f]*8;
             [localIndex,local,f,arity,key,nameSlots] var home = localIndex(local[f*64,64],arity[f],key,nameSlots[key/2]);
+            [home,mRecords] if (home>=0 && mRecords["@variant"]) {
+                [mRecords,base,home] var shape=mRecords[65536+base+home];
+                [shape,mRecords,mVariantName] if (shape%16==2 && mRecords[mVariantName(shape/16)]) {
+                    [issue,at,key] issue(at,"variant-access",key);
+                }
+            }
             [] var status = "";
             [heapCells,i] if (heapCells[i]) {
                 [home] var argSlot = home<0 ? 0 : home;

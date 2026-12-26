@@ -101,7 +101,7 @@ buffer viewCells[1025];
 // Every named expression checks its direct statement edge once. Calls
 // additionally require the callee's intent. An array argument must name
 // storage even if its contents happen to be scalar constants.
-unverified proc bindName(e,f,ctx,expected) uses [mRecords,heapResult,writeRoot,rhs,heapCells,eachInput,parameter,lengthSlot,mCatalogName,op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,parameterRow,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,operatorClass,byte,operatorType] {
+unverified proc bindName(e,f,ctx,expected) uses [mVariantName,mVariantAccess,mRecords,heapResult,writeRoot,rhs,heapCells,eachInput,parameter,lengthSlot,mCatalogName,op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,parameterRow,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,operatorClass,byte,operatorType] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [loc,e] var at = loc[e];
@@ -161,6 +161,14 @@ unverified proc bindName(e,f,ctx,expected) uses [mRecords,heapResult,writeRoot,r
             [target,e,g] target[e] = g;
         } else {
             [slot,e] if (slot[e]<0) { [issue,at,name] issue(at,"unknown-value",name); }
+            [mRecords,slot,e,arity,f] if (mRecords["@variant"] && slot[e]<arity[f]) {
+                [spec,f,slot,e] var pos=spec[f]*8+slot[e];
+                [mRecords,pos] var shape=mRecords[65536+pos];
+                [shape,mRecords,mVariantName,mVariantAccess,ctx,pos,k,target,e] if (shape%16==2 &&
+                        mRecords[mVariantName(shape/16)] && !mVariantAccess(ctx,pos,k=="id" ? target[e] : 0,k=="id")) {
+                    [issue,at,name] issue(at,"variant-access",name);
+                }
+            }
             [referenceView,ctx,arity,f,slot,e,declSlot] d = referenceView(ctx,arity[f],slot[e],declSlot[slot[e]]);
             [k,target,e] if (k=="at" && target[e]) {
                 [d,mRecords] var group=d && d<16384 ? mRecords[73736+d]%65536 : 0;

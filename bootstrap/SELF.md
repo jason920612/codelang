@@ -93,6 +93,10 @@ AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數�
 
 Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件碼、區域變數位移、指令寫入、64 位元立即數、十進位讀入與跳脫字元的編碼。腳本使用套件內的自舉編譯器與來源，無須外部組譯器。
 
+## AMD64 帶資料的列舉
+
+用 `./clself build examples/import_result.clproj decode --strict --separate --require-records examples/import_result.records.json -o decode` 建置匯入範例。執行 `./decode 1 17` 應輸出 `-18`。Linux 可用 `sh tests/amd64_variant.sh ./clself` 驗收。
+
 ## AMD64 本地記錄
 
 用 `./clself build examples/vertex_map.clproj edit --strict --separate --require-records examples/vertex_map.records.json -o translate` 建置單欄轉換範例。執行 `./translate 2 -10 -8 -0.5 0.75 168` 應輸出 `-18`。Linux 可用 `sh tests/amd64_record_map.sh ./clself` 驗收。

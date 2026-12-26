@@ -482,7 +482,7 @@ unverified proc make(k,v,at,n,level) uses [issue,nextIndex,eTop,newExpression,ma
 // A negative name supplies the completed first child of a source operator.
 // The two unused parser arguments then hold its optional second and third children.
 // Otherwise positive forms are graph nodes, and -9 and -8 are source brackets and calls.
-unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [error,readWord,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,currentToken,readyTag,saveDirect,mIntegerLiteral,realText] {
+unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [mRecords,tokenKind,tokenText,tokens,nextToken,cursor,row,mVariantMember,target,error,readWord,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,currentToken,readyTag,saveDirect,mIntegerLiteral,realText] {
     [] var n = 0;
     [nameOrFirst] if (nameOrFirst<0) {
         [saveDirect,pendingArgs,pendingSlot,level,nameOrFirst,depth,form,eTop] n =
@@ -493,9 +493,29 @@ unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [error,read
         [form,readWord,peek,close,currentToken] var more = form>0 ? readWord(",") : peek(currentToken,"$string")!=close;
         [more] while (more) {
             [n] if (n>=8) { [issue,at] issue(at,"arity","too many arguments"); }
+            // A variant is created directly at a consuming call site.
+            // Parse the value once and retain the label's source position.
+            [form,mRecords,tokenKind,currentToken,tokenText,tokens,nextToken,cursor] var construct=form== -8 &&
+                mRecords["@variant"] && tokenKind(currentToken[0])==1 && tokenText(tokens[nextToken(cursor,currentToken)])=="{";
+            [construct] if (construct) {
+                [n] if (n>=7) { [issue,at] issue(at,"arity","too many arguments"); }
+                [readWord] var schema=readWord(-2);
+                [need] need("{");
+                [row,currentToken] var site=row(currentToken);
+                [readWord] var label=readWord(-2);
+                [mRecords,mVariantMember,schema,label] if (!mRecords[mVariantMember(schema,label)]) {
+                    [issue,site,label] issue(site,"variant-case",label);
+                }
+                [need] need(":");
+                [make,label,site] var tagId=make("case",label,site,0,0);
+                [target,tagId,schema] target[tagId]=schema;
+                [saveOperand,pendingArgs,pendingSlot,level,n,tagId,eTop] n=
+                    saveOperand(pendingArgs[pendingSlot(level,n),1],n,tagId,eTop[0]);
+            }
             [saveOperand,pendingArgs,pendingSlot,level,n,form,graphExpr,depth,parseExpr,eTop] n =
                 saveOperand(pendingArgs[pendingSlot(level,n),1],n,
                     form>0 ? graphExpr(depth+1) : parseExpr(1,depth+1,level+1),eTop[0]);
+            [construct] if (construct) { [need] need("}"); }
             [form,n,readWord] if (form==-9 && n==1 && readWord(":")) {
                 [] k = "span";
                 [] form = -10;
@@ -707,7 +727,7 @@ unverified proc laneCopy(e,lane,level,keep) uses [op,loc,val,count,child,realTex
 }
 // Called once for each parsed statement, before it is linked to the next.
 // The result is the last statement of the expansion, or the statement itself.
-unverified proc laneExpand(i,safe) uses [mRecordMapEdge,mRecordMapSelect,mRecordMapName,mRecordMapLeaf,count,mRecordInitializer,edges,need,row,graphExpr,mRecordCopyEdge,edge,edgeWindow,edgeTop,edgeIndex,declareEdge,finishEdges,seen,nextIndex,has,tokenText,mRecordCopyForm,child,mLocalRecordId,mLocalRecordCheck,mLocalRecordField,mLocalRecordType,target,mRecordChild,mRecordSymbol,mRecordKey,mRecords,mEnumIndex,currentFn,nf,contract,variable,varUnit,lengthName,indexUnit,extent,op,val,realText,realVar,varLine,setToken,cursor,currentToken,tokens,readWord,readRange,make,peek,len,byte,part,wire,lhs,rhs,laneWidth,mLaneCount,issue,stLine,storeRow,stTop,error,action,deps,after,laneCopy] {
+unverified proc laneExpand(i,safe) uses [mVariantName,mRecordMapEdge,mRecordMapSelect,mRecordMapName,mRecordMapLeaf,count,mRecordInitializer,edges,need,row,graphExpr,mRecordCopyEdge,edge,edgeWindow,edgeTop,edgeIndex,declareEdge,finishEdges,seen,nextIndex,has,tokenText,mRecordCopyForm,child,mLocalRecordId,mLocalRecordCheck,mLocalRecordField,mLocalRecordType,target,mRecordChild,mRecordSymbol,mRecordKey,mRecords,mEnumIndex,currentFn,nf,contract,variable,varUnit,lengthName,indexUnit,extent,op,val,realText,realVar,varLine,setToken,cursor,currentToken,tokens,readWord,readRange,make,peek,len,byte,part,wire,lhs,rhs,laneWidth,mLaneCount,issue,stLine,storeRow,stTop,error,action,deps,after,laneCopy] {
     [mRecords,i] var copying=mRecords[73736+i];
     [] var selected=0;
     [action,i] if (action[i]=="record") {
@@ -715,6 +735,9 @@ unverified proc laneExpand(i,safe) uses [mRecordMapEdge,mRecordMapSelect,mRecord
         [varUnit,i] var schema=varUnit[i];
         [varUnit,i] varUnit[i]=0;
         [stLine,i] var at=stLine[i];
+        [mRecords,mVariantName,schema] if (mRecords["@variant"] && mRecords[mVariantName(schema)]) {
+            [issue,at,root] issue(at,"variant-match",root);
+        }
         [rhs,i] var initial=rhs[i];
         [copying,op,initial] if (!copying && op[initial]=="call") {
             [mRecords,mRecordMapName,mEnumIndex,val,initial] var mapping=mEnumIndex[val[initial]]<0 ?
