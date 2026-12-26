@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.261/codelang-1.261-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.261/codelang-1.261-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.262/codelang-1.262-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.262/codelang-1.262-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
 
 Windows PowerShell
 

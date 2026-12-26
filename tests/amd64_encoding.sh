@@ -12,7 +12,7 @@ native() { PATH='' "$@"; }
     sed '/^unverified proc mEmit/,$d' compiler/machine/assembler.cl
     sed '/^buffer mBuiltin/,$d' compiler/machine/entry.cl
 } > "$work/ops.cl"
-for entry in mRR mPush mPop mBool mBranch mRipHead mMoveHead mLocal mInputProbe mOutputSize mUpperWord mWriteOctet; do
+for entry in mRR mPush mPop mBool mBranch mRipHead mMoveHead mLocal mInputProbe mOutputSize mUpperWord mWriteOctet mControl mMemoryOp mProbeOp mRipRoom mRipPacket; do
     native "$seed" build "$work/ops.cl" "$entry" --strict -o "$work/$entry"
 done
 
@@ -65,6 +65,58 @@ test "$(native "$work/mUpperWord" -4294967296)" = -1
 test "$(native "$work/mUpperWord" 9223372036854775807)" = 2147483647
 test "$(native "$work/mWriteOctet" 255 2097151 256)" = '1 0 2097152'
 test "$(native "$work/mWriteOctet" 0 1048575 144115188075855871)" = '562949953421311 255 1048576'
+
+# Read the same mnemonic through all three tables. Branches and memory
+# instructions must never overlap, even when their first verb is "cmp".
+packet() {
+    mnemonic=$1
+    width=$2
+    hex=$3
+    ctrl=$(native "$work/mControl" "$mnemonic")
+    mem=$(native "$work/mMemoryOp" "$mnemonic")
+    probe=$(native "$work/mProbeOp" "$mnemonic")
+    start=$((2097152-4-width))
+    room=$(native "$work/mRipRoom" "$start" 524287 34359738367)
+    test "$room" = "$width"
+    check "$hex" mRipPacket "$ctrl" "$mem" "$probe" "$room"
+    room=$(native "$work/mRipRoom" "$((start+1))" 524287 34359738367)
+    check 0 mRipPacket "$ctrl" "$mem" "$probe" "$room"
+}
+packet call 1 1e8
+packet jmp 1 1e9
+packet je 2 1840f
+packet jg 2 18f0f
+packet 'lea r15' 3 13d8d4c
+packet 'load rax' 3 1058b48
+packet 'store rax' 3 1058948
+packet 'cmp rax' 3 1053b48
+packet dec 3 10dff48
+packet 'test eax je' 4 1840fc085
+packet 'test rax jne' 5 1850fc08548
+packet 'cmp rax rcx jl' 5 18c0fc83948
+packet 'cmp rdx rax jbe' 5 1860fc23948
+for entry in mControl mMemoryOp mProbeOp; do
+    check 0 "$entry" 'jmp unknown'
+done
+check 0 mRipRoom 0 524288 1
+check 0 mRipRoom 0 0 342143
+check 5 mRipRoom 0 0 342144
+check 0 mRipPacket 0 0 0 5
+check 0 mRipPacket 488 17140552 0 5
+check 0 mRipPacket 0 17140552 6510592133 5
+check 0 mRipPacket 488 0 6510592133 5
+check 0 mRipPacket 512 0 0 5
+check 0 mRipPacket 0 16777215 0 5
+check 0 mRipPacket 0 0 8589934592 5
+
+# A call and a jump both fit one byte. The opcode itself must be proved.
+sed 's/return 256+232;/return 256+233;/' "$work/ops.cl" > "$work/jump.cl"
+if native "$seed" build "$work/jump.cl" mControl --strict -o "$work/jump" 2>"$work/error"; then
+    echo 'accepted JMP in place of CALL' >&2
+    exit 1
+fi
+test ! -e "$work/jump"
+grep -Eq '(postcondition|proof-required) MachineControl$' "$work/error"
 
 # Swapping a load for a store must fail before an executable is created.
 sed 's/var opcode = writing==0 ? 139 : 137/var opcode = writing==0 ? 137 : 139/' "$work/ops.cl" > "$work/wrong.cl"
