@@ -3152,8 +3152,8 @@ proc repeated implements Repeated {
     core("recordOperands", [0, 70, 71, 33, 70, 33, 0, 65535])  # Stale right operand.
     core("recordOperands", [0, 0, 71, 33, 71, 33, 0, 65535])  # Self reference.
 
-    key = 2**32 - 1
-    core("choiceSite", [65535, 65535], [key])
+    key = 2**34 - 1
+    core("choiceSite", [131071, 131071], [key])
     core("recordChoice", [31, 31, 19, 0, 0, 0, 0, 0, key, 0, 7, 3],
          [32, 32, 31, 32, key, 0, 7, 3, 0])
     core("advance", [32, 32, 32, 6, key, 0, 7, 3], [1, 0, 32, 0, 7])
@@ -3170,7 +3170,7 @@ proc repeated implements Repeated {
         core("nextOperand", [2, 1, 0, truth, 0, 1], [-1 if truth else 1])
         core("nextOperand", [3, 1, 1, truth, 0, 0], [1 if truth else 2])
     core("advance", [32, 32, 32, 7, key, 0, 7, 3])  # Exhausted alternative.
-    for site, first, last, form in [(key-65536, 0, 7, 3), (key, 0, 6, 3),
+    for site, first, last, form in [(key-131072, 0, 7, 3), (key, 0, 6, 3),
                                      (key, 0, 1, 2), (key, 1, 7, 3)]:
         core("recordChoice", [31, 32, 19, key, 0, 7, 3, 0, site, first, last, form])
 
@@ -5296,8 +5296,8 @@ def check_frame_entry():
     assert run("frameArgument", 9, 65472, 3, 0, -2, 3) == [1, 3]
     assert run("frameArgument", 0, 64, 4, 0, -2, 3) == [0, 4]
     assert run("frameArgument", 0, 64, 1048576, 1, -2, 3) == [1, 1048576]
-    assert run("enterNode", 0, 65535, 8, 999999) == [65535, 8, 1000000]
-    assert run("enterNode", 0, 65535, 8, 1000000) == [0, 0, 1000000]
+    assert run("enterNode", 0, 131071, 8, 999999) == [131071, 8, 1000000]
+    assert run("enterNode", 0, 131071, 8, 1000000) == [0, 0, 1000000]
 
     # countTo visits 6*n+5 nodes. The two paths in limit add 11 and
     # 12 nodes respectively, including the call but not the untaken arm.
@@ -5610,22 +5610,22 @@ fn a implements A {
 
     # A balanced sum of n zeros has 2*n-1 nodes. Adding x and the
     # postcondition brings each identity to 2*n+4, well below the
-    # per-path proof limit even when all eight share one syntax table.
+    # per-path proof limit even when all sixteen share one syntax table.
     def zeros(n):
         if n == 1:
             return "0"
         return f"({zeros(n//2)}+{zeros(n-n//2)})"
 
-    # 7*8192 + 8174 + 17 = 65535. In postorder the final call owns
-    # node 65535, so its eighth operand occupies child[524287].
-    trees = [zeros(4094)] * 7 + [zeros(4085)]
+    # 15*8192 + 8174 + 17 = 131071. In postorder the final call owns
+    # node 131071, so its eighth operand occupies child[1048575].
+    trees = [zeros(4094)] * 15 + [zeros(4085)]
     extra = "".join(f"{name}:0..10," for name in "abcdefg")
     program = "".join(
-        f"intent I{i}({extra if i == 7 else ''}x:0..20) -> 0..20 {{ uses []; ensures result == x; }}\n"
+        f"intent I{i}({extra if i == 15 else ''}x:0..20) -> 0..20 {{ uses []; ensures result == x; }}\n"
         f"fn f{i} implements I{i} {{ return [x] = x+{tree}; }}\n"
         for i, tree in enumerate(trees)
-    ) + """intent Last(x:0..10) -> 0..20 { uses [I7]; ensures result == x+x; }
-fn last implements Last { return [x,f7] = f7(0,1,2,3,4,5,6,x - -x); }
+    ) + """intent Last(x:0..10) -> 0..20 { uses [I15]; ensures result == x+x; }
+fn last implements Last { return [x,f15] = f15(0,1,2,3,4,5,6,x - -x); }
 """
     src.write_text(program)
     assert b"VERIFIED last implements Last" in invoke(clc, "check", src, "--strict")
@@ -5634,16 +5634,20 @@ fn last implements Last { return [x,f7] = f7(0,1,2,3,4,5,6,x - -x); }
     assert invoke(clc, "graph", graph, "--strict") == encoded
     for path in (src, graph):
         assert int(invoke(clc, "run", path, "last", "7", "--strict")) == 14
+        context = json.loads(invoke(clc, "context", path, "last", "x", "--links", "--strict"))
+        call = context["sites"][-1]["links"]["nodes"][-1]
+        assert call["id"] == 131071 and call["callee"] == "f15"
+        assert call["inputs"] == [*range(131060, 131067), 131070]
 
     # A single unary negation adds one node without changing the result.
-    src.write_text(program.replace("f7(0,", "f7(-(0),"))
-    graph.write_bytes(encoded.replace(b'["call","f7",0', b'["call","f7",["-",0]'))
+    src.write_text(program.replace("f15(0,", "f15(-(0),"))
+    graph.write_bytes(encoded.replace(b'["call","f15",0', b'["call","f15",["-",0]'))
     for path in (src, graph):
         invoke(clc, "check", path, "--strict", error="limit expressions")
 
     # An abandoned three-arm query must not leave a large expression ID
     # among the symbolic rows consumed by the next two-arm query.
-    src.write_text(program.split("intent I5(")[0] + """
+    src.write_text(program.split("intent I13(")[0] + """
 intent Probe(x:0..1, y:0..1, z:0..1) -> 0..1 {
     uses [];
     requires (x>=0 || y>=0 || z>=0) && (z==x || z==y);

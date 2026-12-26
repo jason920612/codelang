@@ -72,7 +72,7 @@ ensures result * boxes == boxes * (base + bonus);
 
 ## 在 Apple Silicon Mac 上編譯
 
-下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.245.1/codelang-1.245.1-macos-arm64.tar.gz)。已有工作目錄時，只需將套件中的 `clself` 放在根目錄。執行前比對[種子摘要](bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
+下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.245.1/codelang-1.245.1-macos-arm64.tar.gz)。以下三代比對請使用套件隨附的原始碼。執行前比對[該套件的種子摘要](https://github.com/jason920612/codelang/blob/v1.245.1/bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
 
 ```sh
 shasum -a 256 clself
@@ -87,13 +87,13 @@ cmp clself next && cmp next third
 
 產碼器完成重定位後，會在記憶體內為每個 Mach-O 寫入 SHA-256 ad hoc 簽章，包含應用程式、編譯器和 `-o -` 的輸出。這種簽章供本機驗證內容完整性，沒有 Developer ID 身分或 Apple 公證。可選用 `codesign --verify --strict ./checkout` 獨立驗證，或執行 `sh tests/macos_arm64.sh ./clself` 做[完整驗收](AUDIT.md#1245-macos-arm64-自舉驗收)。編譯本身不呼叫外部簽章工具。
 
-在 Git 工作目錄中，可選用 `python3 -BS tests/macos_exemptions.py ./clself --base origin/main` [核對 Mac 豁免](AUDIT.md#12471-mac-arm64-豁免縮減)。這會比對實際程式圖和清單，並拒絕相對於指定提交新增豁免、增加任一程序的敘述、運算式或依賴位置。省略 `--base` 時只檢查本版。
+在 Git 工作目錄中，可選用 `python3 -BS tests/macos_exemptions.py ./clself --base origin/main` [核對 Mac 豁免](AUDIT.md#12481-mac-arm64-豁免縮減)。這會比對實際程式圖和清單，並拒絕相對於指定提交新增豁免、增加任一程序的敘述、運算式或依賴位置。省略 `--base` 時只檢查本版。
 
 ## 直接產生 AMD64 執行檔
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.247/codelang-1.247-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.247/codelang-1.247-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。若要從[固定的 1.244.1 種子](bootstrap/self.sha256)重建，請使用該版的執行檔和本版的來源。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.248/codelang-1.248-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.248/codelang-1.248-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。若要從[固定的 1.244.1 種子](bootstrap/self.sha256)重建，請使用該版的執行檔和本版的來源。
 
 Windows PowerShell
 
@@ -1473,7 +1473,7 @@ ensures result >= x && result >= y && result >= z &&
 | 專案依賴表 | 65,535 格，每個名稱占一格，每份清單另占一格作結尾，空清單也占一格 |
 | 有契約的實作數量、每函數參數、資料流節點含回傳 | 1,024、8、32 |
 | 純函數與程序合計、每程序可見參數與區域名稱合計 | 1,024、64 |
-| 詞元表、運算式節點、運算式樹高度 | 1,048,576 格（每個來源檔的結尾各用一格）、65,535、64 |
+| 詞元表、運算式節點、運算式樹高度 | 1,048,576 格（每個來源檔的結尾各用一格）、131,071、64 |
 | 全專案程序陳述式、區塊巢狀深度、豁免程序的 C 呼叫深度 | 16,383、48、384 |
 
 單檔最多容納 1,048,575 個詞元，最後一格留給檔案結尾。括號本身不增加運算式樹高度，剖析時的遞迴深度上限另為 128。輸出原始碼時，前八層區塊每層縮排四格，之後每層再增加一格。

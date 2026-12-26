@@ -299,7 +299,7 @@ def inspect(definition, view, signatures, source, intents, totals):
             node = next(nodes, None)
             require(isinstance(node, dict), f"{label} missing {op} node")
             ident, line = node["id"], node["line"]
-            require(type(ident) is int and 1 <= ident <= 65535 and ident not in seen,
+            require(type(ident) is int and 1 <= ident <= 131071 and ident not in seen,
                     f"{label} repeated or invalid node ID {ident}")
             require(type(line) is int and 1 <= line <= line_counts[at[0]], f"{label} node line {line}")
             seen.add(ident)

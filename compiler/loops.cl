@@ -28,7 +28,7 @@ fn loopOperands implements LoopOperands {
 // A normal loop uses induction. A returning body cannot reach a
 // back edge. If a borrowed output can change on a back edge we
 // must enumerate the steps and check each declared write instead.
-intent LoopPlan(before: 0..65535, afterBody: 0..65535, exits: 0..1) -> 0..2 {
+intent LoopPlan(before: 0..131071, afterBody: 0..131071, exits: 0..1) -> 0..2 {
     uses [];
     requires before <= afterBody;
     ensures result == (exits == 1 ? 1 : before == afterBody ? 0 : 2);

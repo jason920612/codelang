@@ -1,7 +1,7 @@
 // Every edge has an ordered position and a strictly earlier child.
 // The caller borrows just the eight cells belonging to the parent.
-intent TraceOperand(operands[8]: 0..65535, parentId: 1..65535,
-                    position: 0..7, total: 1..8) -> 1..65534 {
+intent TraceOperand(operands[8]: 0..131071, parentId: 1..131071,
+                    position: 0..7, total: 1..8) -> 1..131070 {
     uses [];
     requires position < total && operands[position] > 0 && operands[position] < parentId;
     ensures result == operands[position] && result < parentId;
@@ -324,8 +324,8 @@ proc globalName implements GlobalName {
 
 // A prefix, infix or conditional node has already parsed one to three
 // operands. Publish them at this level in source order.
-intent SaveDirect(cells[3]: 0..65535, first: -65535..-1, second: 0..65535,
-                  third: 0..65535, latest: 1..65535) -> 1..3 {
+intent SaveDirect(cells[3]: 0..131071, first: -131071..-1, second: 0..131071,
+                  third: 0..131071, latest: 1..131071) -> 1..3 {
     uses [];
     requires cells[0] == 0 && cells[1] == 0 && cells[2] == 0 &&
         (second == 0 ? third == 0 && -first == latest :

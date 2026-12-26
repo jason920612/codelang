@@ -167,8 +167,8 @@ proc guardKind implements GuardKind {
 
 // Zero is the absent or irrelevant edge. Every recursive descent
 // follows an actual earlier node in the same postorder expression.
-intent GuardChild(operands[3]: 0..65535, parentId: 1..65535, kind: 1..5,
-                  position: 0..2, test: -1..1) -> 0..65534 {
+intent GuardChild(operands[3]: 0..131071, parentId: 1..131071, kind: 1..5,
+                  position: 0..2, test: -1..1) -> 0..131070 {
     uses [];
     requires operands[position] < parentId && (operands[position] > 0 ||
         position == 1 && kind == 1 || position == 2 && kind != 4);
@@ -234,7 +234,7 @@ proc zeroPredicate implements ZeroPredicate {
 // A negative answer proves uniqueness but supplies no expression to a
 // caller. Only positive indices name a term in the contract. The two
 // sides of && must both hold, so either one may determine the result.
-intent Conjoined(left: -1..65535, right: -1..65535) -> -1..65535 {
+intent Conjoined(left: -1..131071, right: -1..131071) -> -1..131071 {
     uses [];
     ensures result == (left > 0 ? left : right > 0 ? right : left == -1 || right == -1 ? -1 : 0);
 }
@@ -247,7 +247,7 @@ proc conjoined implements Conjoined {
 // Map a callee's proof result to the information visible to its caller.
 // -1 permits only the checked result range. Zero permits unconditional
 // guarantees. A positive row is a proven expression on the entry state.
-intent CallEvidence(skipped: 0..1, solved: -1..65535) -> -1..65535 {
+intent CallEvidence(skipped: 0..1, solved: -1..131071) -> -1..131071 {
     uses [];
     ensures result == (skipped == 1 ? -1 : solved > 0 ? solved : 0);
 }
@@ -272,8 +272,8 @@ proc choiceInput implements ChoiceInput {
 
 // Expanding a disjunction replaces just the current arm with its
 // left child and appends the right one. Start the first pair at 0,1.
-intent ExpandChoice(nodes[8]: 0..65535, position: 0..6, amount: 1..7,
-                    left: 1..65535, right: 1..65535) -> 2..8 {
+intent ExpandChoice(nodes[8]: 0..131071, position: 0..6, amount: 1..7,
+                    left: 1..131071, right: 1..131071) -> 2..8 {
     uses [];
     requires position < amount;
     updates nodes[position] = left;
@@ -288,9 +288,9 @@ proc expandChoice implements ExpandChoice {
 
 // Only the first equality can introduce a candidate. Once an arm
 // eliminates it, the zero row cannot match a later valid endpoint.
-// The output cell can be a consumed expression ID (up to 65535).
+// The output cell can be a consumed expression ID (up to 131071).
 intent ChoicePeer(left: 0..32767, right: 0..32767, prior: 0..32767,
-                  position: 0..7, peer[1]: 0..65535) -> 0..32767 {
+                  position: 0..7, peer[1]: 0..131071) -> 0..32767 {
     uses [];
     updates peer[0] = left < 33 || right < 33 ? 0 :
         position == 0 || prior == left ? right : prior == right ? left : 0;
@@ -309,7 +309,7 @@ proc choicePeer implements ChoicePeer {
 // the first column. A failed earlier scan can leave expression IDs in
 // the unused suffix of peers. Never publish those cells as input rows.
 intent SelectPeers(first: 0..32767, second: 0..32767, winner[1]: 0..32767,
-                   entries[8]: 0..65535, peers[8]: 0..65535, amount: 2..8) -> 2..8 {
+                   entries[8]: 0..131071, peers[8]: 0..131071, amount: 2..8) -> 2..8 {
     uses [];
     updates winner[0] = first >= second ? first : second;
     updates entries[0] = second > first ? peers[0] : entries[0];
@@ -571,8 +571,8 @@ proc squareSide implements SquareSide {
 // the syntax is a lone return, writes require the full postcondition.
 // Zero always sends the caller through the ordinary proof.
 intent ReturnExpression(head: 0..16383, isReturn: 0..1, next: 0..16383,
-    value: 0..65535, nodeValue: 0..65535, writes: 0..16,
-    kind: string, solved: -1..65535) -> 0..65535 {
+    value: 0..131071, nodeValue: 0..131071, writes: 0..16,
+    kind: string, solved: -1..131071) -> 0..131071 {
     uses [];
     ensures result == (kind == "==" && solved > 0 && writes == 0 ?
         (head == 0 ? nodeValue : isReturn == 1 && next == 0 ? value : 0) : 0);
@@ -586,9 +586,9 @@ proc returnExpression implements ReturnExpression {
 
 // Slots alone cannot identify a result: other operators reuse this
 // field for tags. The opposite operand must be the entire solution.
-intent DirectPost(left: 1..65535, right: 1..65535,
+intent DirectPost(left: 1..131071, right: 1..131071,
                   leftOp: string, rightOp: string, leftSlot: 0..63, rightSlot: 0..63,
-                  ret: 0..63, solved: -1..65535) -> 0..1 {
+                  ret: 0..63, solved: -1..131071) -> 0..1 {
     uses [];
     ensures result == (leftOp == "id" && leftSlot == ret && right == solved ||
                        rightOp == "id" && rightSlot == ret && left == solved ? 1 : 0);

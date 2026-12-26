@@ -174,17 +174,17 @@ unverified proc edges() uses [nextIndex,error,need,edgeTop,readWord,declareEdge,
 }
 // Shared expression graph. Nodes have up to eight ordered operand edges.
 buffer eTop[1];
-buffer op[65536];
-buffer val[65536];
-buffer loc[65536];
-buffer count[65536];
-buffer child[524288];
+buffer op[131072];
+buffer val[131072];
+buffer loc[131072];
+buffer count[131072];
+buffer child[1048576];
 // Magnitude is height. Negative iff the subtree reads result.
-buffer height[65536];
-buffer slot[65536];
-buffer target[65536];
+buffer height[131072];
+buffer slot[131072];
+buffer target[131072];
 unverified proc make(k,v,at) uses [issue,nextIndex,eTop,newExpression,markResult,op,val,loc,height] {
-    [nextIndex,eTop] var e = nextIndex(eTop[0],65536);
+    [nextIndex,eTop] var e = nextIndex(eTop[0],131072);
     [e] if (!e) { [issue,at] issue(at,"limit","expressions"); }
     [newExpression,eTop,op,e,val,loc,height,markResult,k,v,at] return newExpression(
         eTop,op[e,1],val[e,1],loc[e,1],height[e,1],markResult(k,v,"id","at","span","result"),v,at);

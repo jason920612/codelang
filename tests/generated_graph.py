@@ -2187,8 +2187,8 @@ def check(source, graph, effects):
     require(len(buffers) == len(effects["buffers"]) and buffers == dict(effects["buffers"]),
             "C buffers differ from effects")
     for name in ("op", "val", "loc", "count", "height", "slot", "target", "evalValue", "parentEdge", "writeSite"):
-        require(buffers.get(name) == 65536, name + ": incomplete expression storage")
-    require(buffers.get("child") == 8 * 65536, "incomplete operand storage")
+        require(buffers.get(name) == 131072, name + ": incomplete expression storage")
+    require(buffers.get("child") == 8 * 131072, "incomplete operand storage")
     for name in ("termOp", "termA", "termB", "termValue"):
         require(buffers.get(name) == 96, name + ": wrong arithmetic table capacity")
     require(buffers.get("axisWidth") == buffers.get("axisOffset") == 16, "wrong coordinate table size")

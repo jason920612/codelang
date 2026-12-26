@@ -57,7 +57,7 @@ proc traceSlot implements TraceSlot {
 // A destination or contract index precedes the value on both passes.
 // All other statement kinds start with the value, if any.
 // Negative roles define a local by statement (-1) or a binding by ID (-2).
-intent TraceRoot(kind: string, operand: 0..65535) -> -2..2 {
+intent TraceRoot(kind: string, operand: 0..131071) -> -2..2 {
     uses [];
     requires kind == "set" || kind == "updates" ? operand > 0 :
         kind == "var" ? operand > 0 && operand <= 16383 :

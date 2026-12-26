@@ -295,7 +295,7 @@ proc writeGate implements WriteGate {
 
 // Only the whole expression may write. Zero is the read-only case,
 // a negative result rejects before any writable arguments are recorded.
-intent WriteContext(writes: 0..8, site: 0..16383, rootId: 0..65535, expr: 1..65535) -> -1..16383 {
+intent WriteContext(writes: 0..8, site: 0..16383, rootId: 0..131071, expr: 1..131071) -> -1..16383 {
     uses [];
     ensures result == (writes == 0 ? 0 : site == 0 || rootId != expr ? -1 : site);
 }
@@ -443,13 +443,13 @@ fn affineFact implements AffineFact {
 
 // The same imported expression can be visited at distinct call sites.
 // Reserve zero for the caller's own body, and preserve both coordinates.
-intent ChoiceSite<i64>(caller: 0..65535, expressionId: 1..65535) -> 1..4294967295 {
+intent ChoiceSite<i64>(caller: 0..131071, expressionId: 1..131071) -> 1..17179869183 {
     uses [];
-    ensures result == caller * 65536 + expressionId &&
-        result / 65536 == caller && result % 65536 == expressionId;
+    ensures result == caller * 131072 + expressionId &&
+        result / 131072 == caller && result % 131072 == expressionId;
 }
 fn choiceSite implements ChoiceSite {
-    return [caller,expressionId] = caller * 65536 + expressionId;
+    return [caller,expressionId] = caller * 131072 + expressionId;
 }
 
 // progress = [live length, replay prefix, rightmost nonterminal choice].
@@ -457,9 +457,9 @@ fn choiceSite implements ChoiceSite {
 // the same expression, kind and bounds, and a direction still in range.
 // The exclusive upper bounds below are at most 33 for progress and
 // 8 for digits. They avoid a separate equality path at each endpoint.
-intent RecordChoice<i64>(progress[3]: 0..32, saved[3]: -1..4294967295,
+intent RecordChoice<i64>(progress[3]: 0..32, saved[3]: -1..17179869183,
                     kinds[1]: 0..3, digits[1]: -1..7,
-                    siteId: 1..4294967295, first: -1..7, last: -1..7, factKind: 0..3) -> 1..32 {
+                    siteId: 1..17179869183, first: -1..7, last: -1..7, factKind: 0..3) -> 1..32 {
     uses [];
     requires progress[0] < 32 && progress[2] < progress[0] + 1 &&
         (factKind > 2 ? first == 0 && last > 0 :
@@ -493,7 +493,7 @@ proc recordChoice implements RecordChoice {
 // The last unfinished choice determines the next replay prefix.
 // Empty prefix means every digit was at its final selection.
 // An incomplete prefix returns -1 and leaves all replay state intact.
-intent Advance<i64>(progress[3]: 0..32, digitCell[1]: -1..7, saved[3]: -1..4294967295, factKind: 0..3) -> -1..1 {
+intent Advance<i64>(progress[3]: 0..32, digitCell[1]: -1..7, saved[3]: -1..17179869183, factKind: 0..3) -> -1..1 {
     uses [];
     requires progress[0] < progress[1] || (progress[2] < progress[0] + 1 &&
         (progress[2] == 0 || (factKind != 2 && saved[1] < digitCell[0] + 1 &&
@@ -518,10 +518,10 @@ proc advance implements Advance {
 // Each site increments the tally once, even inside an inner branch.
 // A local write needs live mutable access and never affects this tally.
 // Descriptor zero marks a scalar target and always rejects a write.
-intent WriteAccess(tally[1]: 0..65535, descriptor: 0..24583,
+intent WriteAccess(tally[1]: 0..131071, descriptor: 0..24583,
                    declared: 0..16, stateCode: 0..3) -> 0..1 {
     uses [];
-    requires tally[0] < 65535;
+    requires tally[0] < 131071;
     updates tally[0] = descriptor >= 16384 && declared != 0 ? tally[0] + 1 : tally[0];
     ensures result == (descriptor == 0 ? 0 : descriptor < 16384 ? (stateCode == 1 ? 1 : 0) :
                        declared == 0 ? 0 : 1);
@@ -644,7 +644,7 @@ proc sampleAddress implements SampleAddress {
 
 // A match in the inactive suffix can only occur after every live axis.
 // The active length is checked after this first match.
-intent FirstSample(sources[16]: -8..65535, e: 1..65535) -> 0..16 {
+intent FirstSample(sources[16]: -8..131071, e: 1..131071) -> 0..16 {
     uses [];
     ensures result == (
         sources[0] == e ? 0 :
@@ -695,9 +695,9 @@ fn sampleAxis implements SampleAxis {
 // A concrete address has a single source throughout one replay.
 // Preserve its value even if another symbolic index selected a
 // different sample for the same address.
-intent SampleCell<i64>(owner[1]: 0..65535, dest[1]: -9223372036854775808..9223372036854775807, samples[16]: -9223372036854775808..9223372036854775807,
+intent SampleCell<i64>(owner[1]: 0..131071, dest[1]: -9223372036854775808..9223372036854775807, samples[16]: -9223372036854775808..9223372036854775807,
     axis: 0..16, lowEnd: -9223372036854775808..9223372036854775807, highEnd: -9223372036854775808..9223372036854775807,
-    expressionId: 1..65535, previous: -9223372036854775808..9223372036854775807) -> 0..1 {
+    expressionId: 1..131071, previous: -9223372036854775808..9223372036854775807) -> 0..1 {
     uses [];
     updates owner[0] = owner[0] == 0 ? expressionId : owner[0];
     updates dest[0] = owner[0] != 0 && owner[0] != expressionId ? previous :
@@ -708,7 +708,7 @@ intent SampleCell<i64>(owner[1]: 0..65535, dest[1]: -9223372036854775808..922337
         (samples[axis] < lowEnd || samples[axis] > highEnd ? 0 : 1));
 }
 proc sampleCell implements SampleCell {
-    [owner] var selected: 0..65535 = owner[0];
+    [owner] var selected: 0..131071 = owner[0];
     [selected] if (selected == 0) { [expressionId] selected = expressionId; }
     [owner,selected] owner[0] = selected;
     [selected,expressionId] if (selected != expressionId) {

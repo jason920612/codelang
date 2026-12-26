@@ -81,8 +81,8 @@ proc arbitrary implements Arbitrary {
 
 // A negative source encodes a scalar argument and a positive source denotes
 // an expression reading a cell. In the latter case the key is a value row.
-intent EntryAxis(rows[16]: 0..32767, sources[16]: -8..65535, keys[16]: 0..32767,
-    position: 0..15, rowId: 33..32767, sourceId: -8..65535, keyId: 0..32767) -> 1..16 {
+intent EntryAxis(rows[16]: 0..32767, sources[16]: -8..131071, keys[16]: 0..32767,
+    position: 0..15, rowId: 33..32767, sourceId: -8..131071, keyId: 0..32767) -> 1..16 {
     uses [];
     requires sourceId < 0 && keyId == 0 || sourceId > 0 && keyId > 0;
     updates rows[position] = rowId;
