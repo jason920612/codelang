@@ -2,9 +2,11 @@
 
 Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉。編譯器預設驗證函數契約，並要求每條敘述明列依賴。AI 可以直接查詢一個變數在哪裡被讀取、改寫，以及傳給了哪些函數。
 
-[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [持續處理事件](#持續處理事件) · [完整分支](#用-match-檢查分支是否完整) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
+[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [持續處理事件](#持續處理事件) · [完整分支](#用-match-檢查分支是否完整) · [具名列舉](#用列舉名稱描述狀態) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
 自舉編譯器 `clself` 以 Codelang 撰寫。[Apple Silicon Mac](compiler/macos.clproj) 和 [Windows、Linux AMD64](compiler/self.clproj) 都能從一顆可信任的同平台種子直接驗證、產生機器碼、連結和重建編譯器。Mac 版還會自行簽署 Mach-O。整個流程無須 MSVC、GCC、Clang、CMake 或 Python。編譯器仍有豁免程序，尚不適合用於金融實盤。
+
+**若在 1.259 的同一次 AMD64 增量建置中，曾將含字串的 `match` 與展開的 `proc` 或程式圖互換，請升級至 1.260 或更新版本，開新程序從原始碼重新建置。** 舊版可能取錯字串。詳見[重現條件與處理方式](CHANGELOG.md#1260)。
 
 **使用 1.95 至 1.153 驗證過字串排序迴圈的專案，請升級至 1.154 或更新版本，從原始碼重新驗證、產生程式並建置。** 舊版可能把會執行的迴圈判定為零次。詳見[受影響條件與處理方式](CHANGELOG.md#1154)。
 
@@ -91,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.259/codelang-1.259-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.259/codelang-1.259-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.260/codelang-1.260-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.260/codelang-1.260-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。執行前可比對[本版摘要](bootstrap/rebuilt.sha256)。也可使用[固定的 1.248 種子](bootstrap/amd64-stage0.sha256)重建兩代。從仍限 1 MiB 的種子升級時，第二代才採用新的 2 MiB 讀取上限。若只有 1.244.1 種子，請先以 1.248 的來源自舉兩代，以取得足夠的運算式容量。
 
 Windows PowerShell
 
@@ -214,6 +216,38 @@ printf 'apple\n\n' | ./inputs
 ```
 
 前兩行指令會建立程式並逐行印出 `apple`、`empty` 和 `end`。最後一行會列出狀態參數的依賴圖。需要以既有工具讀取程式時，可對單一來源執行 `./clself source examples/input_result.cl` 取得展開後的程式。
+
+### 用列舉名稱描述狀態
+
+在 AMD64 [專案清單](examples/phase.clproj)中宣告 `enum Phase [Waiting, Running, Finished];`，三個名稱依序對應 0、1、2。這會啟用嚴格驗證。每個使用單位 `@Phase` 的意圖輸入和回傳值都須寫出完整範圍 `0..2 @Phase`。
+
+```text
+intent Advance(phase:0..2 @Phase) -> 0..2 @Phase {
+    uses [];
+    ensures result==(phase<2 ? phase+1 : phase);
+}
+match advance implements Advance {
+    [phase]
+    Phase.Waiting  { [phase] return phase+1; }
+    Phase.Running  { [phase] return phase+1; }
+    Phase.Finished { [phase] return phase; }
+}
+```
+
+移除中間一行會得到 `match-gap phase expected Running`。也可省略型別前綴，或以 `Waiting..Running` 合併相鄰且處理方式相同的狀態。宣告過的列舉只能用成員名稱當標籤。每個列舉至少要有一個成員，名稱不能重複，成員名 `proof` 保留給證明區塊。
+
+```sh
+./clself enums examples/phase.clproj
+./clself context examples/phase.clproj advance phase --links
+./clself build examples/phase.clproj advance --require-enums examples/phase.enums.json -o advance
+./advance 1
+```
+
+最後一行輸出 `2`，代表 `Finished`。目前只有 `match` 標籤可直接寫成員名稱。契約、運算式和命令列仍使用數值及既有的單位規則。執行時只比較整數。
+
+- `enums` 按宣告順序列出全部名稱。換序會改變數值含義，即使某些區間仍完整也可能影響外部資料。用專案的 `enums "phase.enums.json";` 或 `--require-enums` 固定已審查的對應。兩者同時使用時都要符合。[範例基準](examples/phase.enums.json)也適用於增量和分模組建置。
+- `preview-enums` 供審查候選清單，會跳過專案內的基準，仍核對命令列指定的基準。選擇單一模組時也會保留整份列舉清單。平面 `source` 和 `graph` 無法保存專案宣告，因此拒絕展平含列舉的專案。請搭配 `contracts`、`enums` 和 `context --links` 查閱。
+- 使用雙參數輸入的事件專案若要替狀態命名，必須按既有順序宣告 `enum InputStatus [Line, End, Partial, Invalid, TooLong, ReadError];`。
 
 ### 選用的 C11 建置工具
 

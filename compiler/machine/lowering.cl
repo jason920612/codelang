@@ -382,7 +382,7 @@ unverified proc mBlock(f,i,n) uses [mEmit,mResource,action,rhs,lhs,op,child,slot
 // eligible together only after the preceding request succeeded.
 buffer mHistory[1048576];
 
-unverified proc mFunction(f) uses [mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mDword,mRel,mByte,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mJump,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
+unverified proc mFunction(f) uses [mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mDword,mRel,mByte,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mJump,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     [mMark,f] mMark(65536+f);
     [mPos] var start = mPos[0];
     [mRefCount] var refs = mRefCount[0];
@@ -396,6 +396,14 @@ unverified proc mFunction(f) uses [mEmit,mResourceAt,mRuntimeName,op,mError,mBss
     [] var i = 0;
     [saving] if (saving) {
         [capture] capture();
+        // A match and its expanded proc share a proof. Their comparison
+        // nodes are allocated in different orders, so relative literal
+        // offsets are interchangeable only within the same layout.
+        [mBodyForm,f] if (mBodyForm[f]>=2) {
+            [put] put("match:");
+            [num,mBodyForm,f] num(mBodyForm[f]);
+            [put] put(":");
+        }
         [showSource,f] showSource(f,4);
         // Compare the same interface rows already checked for proof reuse.
         [interfaceMatch,s] var same = interfaceMatch[s];

@@ -141,18 +141,19 @@ proc mModuleBrace implements ModuleBrace {
 }
 
 // Form 0 is fn, 1 is proc and 2+n is match with n arm openings.
-// Only an outer brace after an integer counts, excluding proof blocks.
+// Count integer and identifier labels, excluding the final proof block.
 intent MatchOpening<i64>(form[1]:2..1048576, level:1..1048575, word:524288..67658620665855,
-        opening:1..65535, previous:524288..67658620665855) -> 0..0 {
+        opening:1..65535, proofWord:1..65535, previous:524288..67658620665855) -> 0..0 {
     uses [TokenKind,TokenText];
     requires form[0]<1048576;
     updates form[0] = level==1 && (word/65536)%8==4 && word%65536==opening &&
-        (previous/65536)%8==2 ? form[0]+1 : form[0];
+        ((previous/65536)%8==2 || (previous/65536)%8==1 && previous%65536!=proofWord) ? form[0]+1 : form[0];
     ensures result==0;
 }
 proc mMatchOpening implements MatchOpening {
-    [form,level,tokenKind,word,tokenText,opening,previous] form[0] = level==1 &&
-        tokenKind(word)==4 && tokenText(word)==opening && tokenKind(previous)==2 ? form[0]+1 : form[0];
+    [form,level,tokenKind,word,tokenText,opening,previous,proofWord] form[0] = level==1 &&
+        tokenKind(word)==4 && tokenText(word)==opening &&
+        (tokenKind(previous)==2 || tokenKind(previous)==1 && tokenText(previous)!=proofWord) ? form[0]+1 : form[0];
     [] return 0;
 }
 
@@ -442,18 +443,84 @@ proc mModuleClear implements ModuleClear {
     [] return 0;
 }
 
+// A project enum gives stable names to a nominal interval. Its ordered
+// member list uses the same checked, disjoint edge arena as declarations.
+// An empty or duplicate declaration never replaces existing metadata.
+// Keep the base and width together. A single lookup by nominal tag
+// identifies a complete list. Zero is reserved for an ordinary unit.
+intent EnumLayout<i64>(first:1..65534, stop:2..65535) -> 65537..4294967295 {
+    uses [];
+    requires first<stop;
+    ensures result%65536==first && result/65536==stop-first &&
+        result==(stop-first)*65536+first;
+}
+fn mEnumLayout implements EnumLayout {
+    return [stop,first] = (stop-first)*65536+first;
+}
+
+intent EnumDeclare<i64>(total[1]:0..1024, layoutCell[1]:0..4294967295,
+        tagCell[1]:0..65535, tag:1..65535, first:1..65535, stop:1..65535) -> -1..1 {
+    uses [EnumLayout];
+    requires total[0]<1024 && first<=stop && tagCell[0]==0;
+    updates total[0] = layoutCell[0]==0 && first<stop ? total[0]+1 : total[0];
+    updates layoutCell[0] = layoutCell[0]==0 && first<stop ? (stop-first)*65536+first : layoutCell[0];
+    updates tagCell[0] = layoutCell[0]==0 && first<stop ? tag : 0;
+    ensures result==(layoutCell[0]!=0 ? -1 : first==stop ? 0 : 1);
+}
+proc mEnumDeclare implements EnumDeclare {
+    [layoutCell,first,stop] var status = layoutCell[0]!=0 ? -1 : first==stop ? 0 : 1;
+    [layoutCell,status,mEnumLayout,first,stop] layoutCell[0] = status==1 ? mEnumLayout(first,stop) : layoutCell[0];
+    [tagCell,status,tag] tagCell[0] = status==1 ? tag : 0;
+    [total,status] total[0] = status==1 ? total[0]+1 : total[0];
+    [status] return status;
+}
+
+// Zero denotes an ordinary unit. A declared enum in a signature must
+// expose its entire zero-based domain, even in functions without match.
+intent EnumRange<i64>(enumWidth:0..65534, minimum:-9223372036854775808..9223372036854775807,
+        maximum:-9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result==(enumWidth==0 || minimum==0 && maximum==enumWidth-1 ? 1 : 0);
+}
+fn mEnumRange implements EnumRange {
+    return [enumWidth,minimum,maximum] = enumWidth==0 || minimum==0 && maximum==enumWidth-1 ? 1 : 0;
+}
+
+// No index outside this exact list can be translated into an ordinal.
+intent EnumOrdinal(first:1..65534, enumWidth:1..65534, position:0..65534) -> -1..65533 {
+    uses [];
+    requires first+enumWidth<=65535;
+    ensures result==(position<first || position>=first+enumWidth ? -1 : position-first)
+        && (result<0 || result<enumWidth && first+result==position);
+}
+proc mEnumOrdinal implements EnumOrdinal {
+    [position,first,enumWidth] if (position<first || position>=first+enumWidth) { [] return -1; }
+    [position,first] return position-first;
+}
+
+// InputStatus names have a fixed interpretation at the stdin boundary.
+intent EnumInput(ordinal:0..5) -> string {
+    uses [];
+    ensures result==(ordinal==0 ? "Line" : ordinal==1 ? "End" : ordinal==2 ? "Partial" :
+        ordinal==3 ? "Invalid" : ordinal==4 ? "TooLong" : "ReadError");
+}
+fn mEnumInput implements EnumInput {
+    return [ordinal] = ordinal==0 ? "Line" : ordinal==1 ? "End" : ordinal==2 ? "Partial" :
+        ordinal==3 ? "Invalid" : ordinal==4 ? "TooLong" : "ReadError";
+}
+
 // Common fields occupy slots 0..2. Modules and event declarations
 // keep their own metadata and cannot index the common policy array.
-intent ProjectField(keyword:string, modular:0..1) -> -1..4 {
+intent ProjectField(keyword:string, modular:0..1) -> -1..6 {
     uses [];
     ensures result==(keyword=="strict" ? 0 : keyword=="contracts" ? 1 :
         keyword=="effects" ? 2 : keyword=="modules" && modular==1 ? 3 :
-        keyword=="events" ? 4 : -1);
+        keyword=="events" ? 4 : keyword=="enum" ? 5 : keyword=="enums" ? 6 : -1);
 }
 fn mProjectField implements ProjectField {
     return [keyword,modular] = keyword=="strict" ? 0 : keyword=="contracts" ? 1 :
         keyword=="effects" ? 2 : keyword=="modules" && modular==1 ? 3 :
-        keyword=="events" ? 4 : -1;
+        keyword=="events" ? 4 : keyword=="enum" ? 5 : keyword=="enums" ? 6 : -1;
 }
 
 // Entry points for inductive streams are selected by the manifest.
@@ -531,7 +598,8 @@ buffer mModulePathOwner[65536];
 buffer mModuleName[1025];
 buffer mModulePath[1025];
 buffer mModuleFile[1025];
-buffer mModuleLock[1];
+// Optional module and enum baselines in BaselinePath order.
+buffer mProjectLocks[2];
 buffer mModuleLine[1025];
 buffer mModuleImports[65536];
 buffer mModuleLast[1025];
@@ -540,8 +608,11 @@ buffer mModuleLeft[1025];
 buffer mModuleSlots[1025];
 buffer mFileModule[65];
 buffer mModuleUse[4096];
+// Count and up to 1024 tags in manifest order.
+buffer mEnums[1025];
+buffer mEnumIndex[65536];
 
-unverified proc manifest(root) uses [mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleCell,mModuleFile,mModuleLock] {
+unverified proc manifest(root) uses [mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleCell,mModuleFile,mProjectLocks] {
     [readWord] var modular = readWord("modules");
     [modular,mFlags] if (!modular && (mFlags[10] || mFlags[11])) { [issue,root] issue(1,"expected-modules",root); }
     [need] need("[");
@@ -608,34 +679,47 @@ unverified proc manifest(root) uses [mProjectField,mEventPolicy,edges,projectPol
         [mProjectField,fieldName,len,modular] var fieldIndex = mProjectField(len(fieldName)>4096 ? "" : fieldName,modular);
         [fieldIndex] if (fieldIndex<0) { [error] error("trailing-data"); }
         [need,fieldName] need(fieldName);
-        [fieldIndex] if (fieldIndex==4) {
-            [mEventPolicy] if (mEventPolicy[1]) { [error] error("duplicate-policy"); }
-            [mEventPolicy,row,currentToken] mEventPolicy[0] = row(currentToken);
-            [mEventPolicy,readWord] mEventPolicy[1] = readWord(-2);
-            [need] need("(");
-            [mEventPolicy,readWord] mEventPolicy[2] = readWord(-2);
-            [readWord] if (readWord(",")) {
-                [mEventPolicy,readWord] mEventPolicy[4] = readWord(-2);
-            }
-            [need] need(")");
-            [need] need("reads"); [need] need("["); [need] need("stdin"); [need] need("]");
-            [need] need("writes"); [need] need("["); [need] need("stdout"); [need] need("]");
-            [need] need("invariant");
-            [mEventPolicy,edges] mEventPolicy[3] = edges();
-            [mFlags] mFlags[9] = 1;
+        [fieldIndex] if (fieldIndex==5) {
+            [row,currentToken] var enumLine = row(currentToken);
+            [readWord] var tag = readWord(-2);
+            [edges] var first = edges();
+            [mEnums] var ordinal = mEnums[0]+1;
+            [ordinal] if (ordinal>1024) { [error] error("limit"); }
+            [mEnumDeclare,mEnums,mEnumIndex,tag,ordinal,first,edgeTop] var added = mEnumDeclare(
+                mEnums[0,1],mEnumIndex[tag,1],mEnums[ordinal,1],tag,first,edgeTop[0]);
+            [added] if (added!=1) { [issue,enumLine,added,tag] issue(enumLine,added ? "duplicate-enum" : "empty-enum",tag); }
+            [has,first,enumLine] if (has(first,"proof",enumLine,-1,1)) { [issue,enumLine] issue(enumLine,"reserved","proof"); }
         } else {
-            [fieldIndex] if (fieldIndex==3) {
-                [mModuleLock] if (mModuleLock[0]) { [error] error("duplicate-policy"); }
-                [mModuleLock,memberPath,directory,readWord] mModuleLock[0] = memberPath(directory,readWord(-1),1);
+            [fieldIndex] if (fieldIndex==4) {
+                [mEventPolicy] if (mEventPolicy[1]) { [error] error("duplicate-policy"); }
+                [mEventPolicy,row,currentToken] mEventPolicy[0] = row(currentToken);
+                [mEventPolicy,readWord] mEventPolicy[1] = readWord(-2);
+                [need] need("(");
+                [mEventPolicy,readWord] mEventPolicy[2] = readWord(-2);
+                [readWord] if (readWord(",")) {
+                    [mEventPolicy,readWord] mEventPolicy[4] = readWord(-2);
+                }
+                [need] need(")");
+                [need] need("reads"); [need] need("["); [need] need("stdin"); [need] need("]");
+                [need] need("writes"); [need] need("["); [need] need("stdout"); [need] need("]");
+                [need] need("invariant");
+                [mEventPolicy,edges] mEventPolicy[3] = edges();
+                [mFlags] mFlags[9] = 1;
             } else {
-                [projectPolicy,fieldIndex] if (projectPolicy[fieldIndex]) { [error] error("duplicate-policy"); }
-                [projectPolicy,fieldIndex,memberPath,directory,readWord] projectPolicy[fieldIndex] = fieldIndex ? memberPath(directory,readWord(-1),1) : 1;
+                [fieldIndex] if (fieldIndex==3 || fieldIndex==6) {
+                    [fieldIndex] var lockId = fieldIndex==6;
+                    [mProjectLocks,lockId] if (mProjectLocks[lockId]) { [error] error("duplicate-policy"); }
+                    [mProjectLocks,lockId,memberPath,directory,readWord] mProjectLocks[lockId] = memberPath(directory,readWord(-1),1);
+                } else {
+                    [projectPolicy,fieldIndex] if (projectPolicy[fieldIndex]) { [error] error("duplicate-policy"); }
+                    [projectPolicy,fieldIndex,memberPath,directory,readWord] projectPolicy[fieldIndex] = fieldIndex ? memberPath(directory,readWord(-1),1) : 1;
+                }
             }
         }
         [need] need(";");
     }
 
-    [modular,mEventPolicy] if (modular || mEventPolicy[1]) { [projectPolicy] projectPolicy[0] = 1; }
+    [modular,mEventPolicy,mEnums] if (modular || mEventPolicy[1] || mEnums[0]) { [projectPolicy] projectPolicy[0] = 1; }
     [mFlags] var focus = mFlags[10];
     [focus] if (focus) {
         [mModuleIndex,focus] var chosen = mModuleIndex[focus];
@@ -672,8 +756,9 @@ unverified proc manifest(root) uses [mProjectField,mEventPolicy,edges,projectPol
         }
         [member] member = member+1;
     }
-    // A whole-project lock may never be weakened by selecting a subset.
-    [fileCount,i,projectPolicy,mModuleLock] if (fileCount[0]!=i && (projectPolicy[1] || projectPolicy[2] || mModuleLock[0])) {
+    // Contracts, effects and module reports shrink under selection. The
+    // enum report always covers every declaration in the manifest.
+    [fileCount,i,projectPolicy,mProjectLocks] if (fileCount[0]!=i && (projectPolicy[1] || projectPolicy[2] || mProjectLocks[0])) {
         [issue,focus] issue(1,"module-requires-full-project",focus);
     }
     [] return 0;
@@ -687,7 +772,7 @@ buffer mMatchPath[3];
 // Bind exactly the interval (prior,last]. The first pass has registered
 // all names. Resume any bodies deferred by match or separate builds.
 // All three representations share the same checks and dependency order.
-unverified proc resolve(prior,last,separate) uses [capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,sourceFile,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,checkUnits,ownedText,sortFn,verify] {
+unverified proc resolve(prior,last,separate) uses [tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,sourceFile,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,checkUnits,ownedText,sortFn,verify] {
     [separate,stTop] var earlier = separate ? stTop[0] : 0;
     [prior] var f = prior+1;
     [f,last] while (f<=last) {
@@ -706,6 +791,9 @@ unverified proc resolve(prior,last,separate) uses [capture,put,num,finish,edges,
                 [argId,limitId,paramUnit,extent,parameterRow] if (argId==limitId || paramUnit[argId]=="$string" || extent[parameterRow(argId)]) {
                     [issue,row,currentToken,selector] issue(row(currentToken),"match-selector",selector);
                 }
+                [paramUnit,argId] var tag = paramUnit[argId];
+                [mEnumIndex,tag] var domain = mEnumIndex[tag];
+                [domain] var members = domain%65536;
                 [lower,argId] var expected = lower[argId];
                 [upper,argId] var ceiling = upper[argId];
                 [mMatchSpace,stTop,body,f,block] var arms = mMatchSpace(stTop,body[f,1],block-2);
@@ -714,14 +802,34 @@ unverified proc resolve(prior,last,separate) uses [capture,put,num,finish,edges,
                 [] var more = 1;
                 [more] while (more) {
                     [row,currentToken] var at = row(currentToken);
-                    [peek,currentToken] var absent = peek(currentToken,"$string")=="}" || peek(currentToken,"$string")=="proof";
-                    [absent,integer] var start = absent ? 0 : integer(2);
-                    [absent,readWord,integer,start] var stop = !absent && readWord("..") ? integer(2) : start;
+                    [peek,currentToken,tokens,nextToken,tokenText,cursor] var absent = peek(currentToken,"$string")=="}" ||
+                        peek(currentToken,"$string")=="proof" && tokenText(tokens[nextToken(cursor,currentToken)])=="{";
+                    [] var start = 0;
+                    [] var stop = 0;
+                    [absent] var labels = !absent;
+                    [labels] while (labels) {
+                        [domain] if (domain) {
+                            [readWord] var member = readWord(-2);
+                            [readWord] if (readWord(".")) {
+                                [member,tag] if (member!=tag) { [issue,at,member] issue(at,"match-domain",member); }
+                                [readWord] member = readWord(-2);
+                            }
+                            [mEnumOrdinal,members,domain,has,member,at] stop =
+                                mEnumOrdinal(members,domain/65536,has(members,member,at,-1,1));
+                            [stop] if (stop<0) { [issue,at,member] issue(at,"match-member",member); }
+                        } else {
+                            [integer] stop = integer(2);
+                        }
+                        [labels] if (labels==1) { [stop] start = stop; }
+                        [labels,readWord] labels = labels==1 && readWord("..") ? 2 : 0;
+                    }
                     [absent,mMatchInterval,expected,start,stop,lower,argId,ceiling] more = absent ? -1 :
                         mMatchInterval(expected,start,stop,lower[argId],ceiling);
                     [more] if (more<0) {
                         [capture] capture();
-                        [put,selector] put(selector); [put] put(" expected "); [num,expected] num(expected);
+                        [put,selector] put(selector); [put] put(" expected ");
+                        [domain] if (domain) { [put,edge,members,expected] put(edge[members+expected]); }
+                        else { [num,expected] num(expected); }
                         [issue,at,more,finish] issue(at,more== -1 ? "match-gap" : more== -2 ? "match-overlap" : "match-range",finish());
                     }
                     [ordinal,arms] if (ordinal>=arms) { [error] error("match-extra"); }
@@ -886,7 +994,7 @@ unverified proc resolve(prior,last,separate) uses [capture,put,num,finish,edges,
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate) uses [sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mJump,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
+unverified proc loadProgram(root,entryName,windows,separate) uses [mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mJump,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
     [files,root] files[0] = root;
     [] var seq = 0;
     [] var deferred = 0;
@@ -948,7 +1056,7 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [sourceSection
                             [mBodyEnd,id,end] if (mBodyEnd[id]>=end) { [error] error("unterminated-body"); }
                             [block] if (block==2) {
                                 [mMatchOpening,mBodyForm,id,depth,tokens,mBodyEnd] mMatchOpening(
-                                    mBodyForm[id,1],depth,tokens[mBodyEnd[id]],"{",tokens[mBodyEnd[id]-1]);
+                                    mBodyForm[id,1],depth,tokens[mBodyEnd[id]],"{","proof",tokens[mBodyEnd[id]-1]);
                             }
                             [mModuleBrace,depth,tokens,mBodyEnd,id,end] depth =
                                 mModuleBrace(depth,tokens[mBodyEnd[id]],"{","}",mBodyEnd[id,1],end);
@@ -968,6 +1076,24 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [sourceSection
     [ns,nf,seq] if (!ns[0] && (nf[0] || !seq)) { [error] error("missing-intent"); }
     [pureCount,nf] pureCount[0] = nf[0];
     [link] link();
+    [mEnums] if (mEnums[0]) {
+        [] var s = 1;
+        [s,ns] while (s<=ns[0]) {
+            [] var n = 0;
+            [n,inputs,s] while (n<=inputs[s]) {
+                [n,inputs,s] var output = n==inputs[s];
+                [s,n] var p = s*8+n;
+                [output,outUnit,s,paramUnit,p] var unit = output ? outUnit[s] : paramUnit[p];
+                [mEnumIndex,unit] var enumWidth = mEnumIndex[unit]/65536;
+                [mEnumRange,enumWidth,output,outLo,s,lower,p,outHi,upper] if (!mEnumRange(enumWidth,
+                        output ? outLo[s] : lower[p],output ? outHi[s] : upper[p])) {
+                    [issue,intentLine,s,unit] issue(intentLine[s],"enum-range",unit);
+                }
+                [n] n = n+1;
+            }
+            [s] s = s+1;
+        }
+    }
     [mEventPolicy] if (mEventPolicy[1]) {
         [mEventPolicy] var handler = mEventPolicy[1];
         [fnIndex,handler] var candidate = fnIndex[handler];
@@ -988,6 +1114,17 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [sourceSection
         [bound] if (bound<0) {
             [issue,mEventPolicy,bound,handler,validInput] return issue(mEventPolicy[0],bound== -1 ? "event-entry" :
                 bound== -2 ? "module-entry" : "event-parameter",bound== -3 ? mEventPolicy[validInput<0 ? 4 : 2] : handler);
+        }
+        [mEnumIndex] var statusId = mEnumIndex["InputStatus"]%65536;
+        [reported,statusId] if (reported && statusId) {
+            [] var code = 0;
+            [code] while (code<6) {
+                [mEnumInput,code] var label = mEnumInput(code);
+                [edge,statusId,code,label] if (edge[statusId+code]!=label) {
+                    [issue,mEventPolicy,label] issue(mEventPolicy[0],"event-enum",label);
+                }
+                [code] code = code+1;
+            }
         }
         [mEventId,bound] mEventId[0] = bound;
         [mEventPolicy,startup] mEventPolicy[5] = startup;

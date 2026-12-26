@@ -131,6 +131,17 @@ printf 'start\nretry\nack\nack\n' | ./delivery 0 0
 printf 'apple\n\n' | ./inputs
 ```
 
+若曾在 1.259 的同一次增量建置中把帶字串的 `match` 與展開的程序互換，請啟動新版編譯器重新建置該專案。舊產物可能取錯字串。
+
+可在專案清單宣告列舉並鎖定成員順序。下例檢查三個階段的名稱及依賴圖，再將狀態 1 推進至 2。Linux 可用 `sh tests/amd64_enums.sh ./clself` 核對名稱、增量快取與基準。
+
+```sh
+./clself enums examples/phase.clproj
+./clself context examples/phase.clproj advance phase --links
+./clself build examples/phase.clproj advance --require-enums examples/phase.enums.json -o advance
+./advance 1
+```
+
 若要明確接收正常結束、不完整行或讀取錯誤，可以試用 `examples/line_summary.clproj`。最後兩個參數接收當行字串和 `0..5 @InputStatus`，只需從命令列指定初值。下例應輸出 1、1、2、2，最後一行是結束時的總數。Linux 可執行 `sh tests/amd64_outcomes.sh ./clself` 核對讀取邊界與事件基準。
 
 ```sh
