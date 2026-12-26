@@ -142,6 +142,14 @@ printf 'apple\n\n' | ./inputs
 ./advance 1
 ```
 
+在契約及運算式裡可直接使用 `Phase.Running` 等名稱。工作看板範例會回傳舊主欄狀態並列出兩欄的新值，下例輸出 `0 1 2`。完整圖的 `enumConstants` 用運算式編號指向各個名稱。Linux 可用 `sh tests/amd64_enum_values.sh ./clself` 核對名義型別、寫回與增量重建。
+
+```sh
+./clself context examples/task_board.clproj --links
+./clself build examples/task_board.clproj dispatch --separate -o dispatch
+./dispatch 0 2 0
+```
+
 若要明確接收正常結束、不完整行或讀取錯誤，可以試用 `examples/line_summary.clproj`。最後兩個參數接收當行字串和 `0..5 @InputStatus`，只需從命令列指定初值。下例應輸出 1、1、2、2，最後一行是結束時的總數。Linux 可執行 `sh tests/amd64_outcomes.sh ./clself` 核對讀取邊界與事件基準。
 
 ```sh

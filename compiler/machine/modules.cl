@@ -10,6 +10,19 @@ fn mModuleRow implements ModuleRow {
     return [owner,ordinal] = (owner-1)*64+ordinal;
 }
 
+// Link a literal node back to its declaration using the inverse of
+// EnumOrdinal. The graph never needs an extra value or callable binding.
+intent EnumMember(first:1..65534, enumWidth:1..65534, ordinal:0..65533) -> 1..65534 {
+    uses [EnumOrdinal];
+    requires first+enumWidth<=65535 && ordinal<enumWidth;
+    ensures result==first+ordinal && result<first+enumWidth;
+}
+proc mEnumMember implements EnumMember {
+    [first,ordinal] var position = first+ordinal;
+    [mEnumOrdinal,first,enumWidth,position,ordinal] assert mEnumOrdinal(first,enumWidth,position)==ordinal;
+    [position] return position;
+}
+
 // Visibility is indexed by selected file numbers, not manifest ordinals.
 intent ModuleCell(consumer:1..64, provider:1..64) -> 0..4095 {
     uses [ModuleRow];
@@ -498,6 +511,95 @@ proc mEnumOrdinal implements EnumOrdinal {
     [position,first] return position-first;
 }
 
+// Resolve only actual identifier-dot-identifier triples. Match labels
+// end at an opening brace or a range separator. Their selector supplies
+// the required domain later, after all signatures have been linked.
+intent EnumExpression<i64>(words[4]:524288..67658620665855, dot:1..65535,
+        brace:1..65535, intervalTag:1..65535) -> 0..1 {
+    uses [TokenKind,TokenText];
+    ensures result==((words[0]/65536)%8==1 && (words[1]/65536)%8==4 && words[1]%65536==dot &&
+        (words[2]/65536)%8==1 && ((words[3]/65536)%8!=4 ||
+        words[3]%65536!=brace && words[3]%65536!=intervalTag) ? 1 : 0);
+}
+proc mEnumExpression implements EnumExpression {
+    [tokenKind,words,tokenText,dot] if (tokenKind(words[0])!=1 || tokenKind(words[1])!=4 ||
+        tokenText(words[1])!=dot || tokenKind(words[2])!=1) { [] return 0; }
+    [tokenKind,words] if (tokenKind(words[3])!=4) { [] return 1; }
+    [tokenText,words,brace,intervalTag] return tokenText(words[3])==brace || tokenText(words[3])==intervalTag ? 0 : 1;
+}
+
+// A qualified name cannot be spelled by a single identifier. A quoted
+// string of the same spelling is a different expression kind.
+intent EnumName(tag:string, member:string) -> string {
+    uses [];
+    requires #tag>0 && #tag<=63 && #member>0 && #member<=63;
+    ensures result==tag+"."+member;
+}
+fn mEnumName implements EnumName {
+    return [tag,member] = tag+"."+member;
+}
+
+// Keep token counts and positions stable. Use the shared parser's
+// nullary expression form until a complete expression has been parsed.
+// The negative name entry is disjoint from positive domain layouts.
+intent EnumCode<i64>(tag:1..65535, ordinal:0..65533) -> 65536..4294967293 {
+    uses [];
+    ensures result==tag*65536+ordinal && result/65536==tag && result%65536==ordinal;
+}
+fn mEnumCode implements EnumCode {
+    return [tag,ordinal] = tag*65536+ordinal;
+}
+
+intent EnumTokens<i64>(words[3]:524288..67658620665855, key:1..65535, left:1..65535, right:1..65535,
+        indexCell[1]:-4294967293..4294967295, code:65536..4294967293) -> 0..0 {
+    uses [EncodeToken,TokenPosition];
+    requires indexCell[0]==0 || indexCell[0]== -code;
+    updates words[0] = (words[0]/65536/8*8+1)*65536+key;
+    updates words[1] = (words[1]/65536/8*8+4)*65536+left;
+    updates words[2] = (words[2]/65536/8*8+4)*65536+right;
+    updates indexCell[0] = -code;
+    ensures result==0;
+}
+proc mEnumTokens implements EnumTokens {
+    [words,encodeToken,tokenPosition,key] words[0] = encodeToken(tokenPosition(words[0]),1,key);
+    [words,encodeToken,tokenPosition,left] words[1] = encodeToken(tokenPosition(words[1]),4,left);
+    [words,encodeToken,tokenPosition,right] words[2] = encodeToken(tokenPosition(words[2]),4,right);
+    [indexCell,code] indexCell[0] = -code;
+    [] return 0;
+}
+
+// Predicate constants created by match must carry the same unit as a
+// named member in an expression. No new literal is needed for the graph.
+intent EnumEndpoint<i64>(targetCell[1]:0..65535, tag:0..65535, layout:0..4294967295,
+        value:-9223372036854775808..9223372036854775807) -> 0..0 {
+    uses [];
+    requires targetCell[0]==0 && (layout==0 || tag>0 && value>=0 && value<layout/65536);
+    updates targetCell[0] = layout==0 ? 0 : tag;
+    ensures result==0;
+}
+proc mEnumEndpoint implements EnumEndpoint {
+    [targetCell,layout,tag] targetCell[0] = layout==0 ? 0 : tag;
+    [] return 0;
+}
+
+// Install both the ordinal and its nominal unit before any binding,
+// update check or cache lookup. Plain numbers keep a zero target.
+intent EnumConstant<i64>(kindCell[1]:1..65535, valueCell[1]:0..65535, unitCell[1]:0..65535,
+        code:65536..4294967293, numberTag:1..65535, remaining:1..1048575) -> 0..1048574 {
+    uses [];
+    requires unitCell[0]==0 && code%65536<=65533;
+    updates kindCell[0] = numberTag;
+    updates valueCell[0] = code%65536;
+    updates unitCell[0] = code/65536;
+    ensures result==remaining-1 && result<remaining;
+}
+proc mEnumConstant implements EnumConstant {
+    [kindCell,numberTag] kindCell[0] = numberTag;
+    [valueCell,code] valueCell[0] = code%65536;
+    [unitCell,code] unitCell[0] = code/65536;
+    [remaining] return remaining-1;
+}
+
 // InputStatus names have a fixed interpretation at the stdin boundary.
 intent EnumInput(ordinal:0..5) -> string {
     uses [];
@@ -772,7 +874,7 @@ buffer mMatchPath[3];
 // Bind exactly the interval (prior,last]. The first pass has registered
 // all names. Resume any bodies deferred by match or separate builds.
 // All three representations share the same checks and dependency order.
-unverified proc resolve(prior,last,separate) uses [tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,sourceFile,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,checkUnits,ownedText,sortFn,verify] {
+unverified proc resolve(prior,last,separate,floorId,remaining) uses [eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,sourceFile,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,checkUnits,ownedText,sortFn,verify] {
     [separate,stTop] var earlier = separate ? stTop[0] : 0;
     [prior] var f = prior+1;
     [f,last] while (f<=last) {
@@ -843,7 +945,9 @@ unverified proc resolve(prior,last,separate) uses [tokenText,nextToken,mEnumInde
                             mMatchPath,yes[statement,1],no[statement,1],mMatchPath[2]/2);
                         [pivot] if (pivot) {
                             [make,selector,at] var keyExpr = make("id",selector,at);
-                            [readOperands,keyExpr,at,make,stop] var fork = readOperands("<=",-keyExpr,at,make("num",stop,at),0,0);
+                            [make,stop,at] var boundary = make("num",stop,at);
+                            [mEnumEndpoint,target,boundary,tag,domain,stop] mEnumEndpoint(target[boundary,1],tag,domain,stop);
+                            [readOperands,keyExpr,at,boundary] var fork = readOperands("<=",-keyExpr,at,boundary,0,0);
                             [mMatchStatement,stLine,statement,deps,action,rhs,at,selection,fork] mMatchStatement(
                                 stLine[statement,1],deps[statement,1],action[statement,1],rhs[statement,1],at,selection,"if",fork);
                         }
@@ -851,11 +955,15 @@ unverified proc resolve(prior,last,separate) uses [tokenText,nextToken,mEnumInde
                         [nesting] nesting = nesting+1;
                     }
                     [make,selector,at] var ref = make("id",selector,at);
-                    [readOperands,start,stop,ref,at,make] var predicate =
-                        readOperands(start==stop ? "==" : ">=",-ref,at,make("num",start,at),0,0);
+                    [make,start,at] var endpoint = make("num",start,at);
+                    [mEnumEndpoint,target,endpoint,tag,domain,start] mEnumEndpoint(target[endpoint,1],tag,domain,start);
+                    [readOperands,start,stop,ref,at,endpoint] var predicate =
+                        readOperands(start==stop ? "==" : ">=",-ref,at,endpoint,0,0);
                     [start,stop] if (start!=stop) {
                         [make,selector,at] ref = make("id",selector,at);
-                        [readOperands,ref,at,make,stop] var boundTest = readOperands("<=",-ref,at,make("num",stop,at),0,0);
+                        [make,stop,at] endpoint = make("num",stop,at);
+                        [mEnumEndpoint,target,endpoint,tag,domain,stop] mEnumEndpoint(target[endpoint,1],tag,domain,stop);
+                        [readOperands,ref,at,endpoint] var boundTest = readOperands("<=",-ref,at,endpoint,0,0);
                         [readOperands,predicate,at,boundTest] predicate = readOperands("&&",-predicate,at,boundTest,0,0);
                     }
                     [mMatchStatement,stLine,statement,deps,action,rhs,at,selection,predicate] mMatchStatement(
@@ -888,6 +996,20 @@ unverified proc resolve(prior,last,separate) uses [tokenText,nextToken,mEnumInde
             [cursor,mBodyEnd,f] if (cursor[0]!=mBodyEnd[f]) { [error] error("module-body"); }
         }
         [f] f = f+1;
+    }
+    // The first batch owns the permanent contract expressions too.
+    // Later batches can only materialize newly parsed body expressions.
+    [floorId] var literal = floorId+1;
+    [remaining,literal,eTop] while (remaining && literal<=eTop[0]) {
+        [op,literal] if (op[literal]=="call") {
+            [mEnumIndex,val,literal] var entry = mEnumIndex[val[literal]];
+            [entry] if (entry<0) {
+                [count,literal] if (count[literal]) { [issue,loc,literal,val] issue(loc[literal],"enum-expression",val[literal]); }
+                [mEnumConstant,op,literal,val,target,entry,remaining] remaining = mEnumConstant(
+                    op[literal,1],val[literal,1],target[literal,1],-entry,"num",remaining);
+            }
+        }
+        [literal] literal = literal+1;
     }
     // Later statements already know the first live sibling in their block.
     [stTop] var point = stTop[0];
@@ -989,14 +1111,16 @@ unverified proc resolve(prior,last,separate) uses [tokenText,nextToken,mEnumInde
         [sortFn,f] sortFn(f);
         [f] f = f+1;
     }
-    [verify,prior,last] return verify(prior,last);
+    [verify,prior,last] verify(prior,last);
+    [remaining] return remaining;
 }
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate) uses [mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mJump,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
+unverified proc loadProgram(root,entryName,windows,separate) uses [tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,extent,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,sourceFile,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,sourcePosition,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,pushEffect,reached,pending,uses,spec,edge,impl,intentIndex,mInit,mJump,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs] {
     [files,root] files[0] = root;
     [] var seq = 0;
+    [] var remaining = 0;
     [] var deferred = 0;
     [] var next = 0;
     [] var total = 0;
@@ -1016,6 +1140,29 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mEnums,mEnumR
         }
         [scan] if (scan<0) { [issue,sourcePosition,i] issue(sourcePosition(i,1),"limit","source lines"); }
         [lex,src,next,i] var end = lex(src,next,i);
+        [mEnums] if (mEnums[0]) {
+            [next] var pos = next;
+            [pos,end] while (pos+3<=end) {
+                [tokens,pos,tokenText,mEnumExpression] if (tokenText(tokens[pos+1])=="." &&
+                        mEnumExpression(tokens[pos,4],".","{","..")) {
+                    [tokenText,tokens,pos] var tag = tokenText(tokens[pos]);
+                    [tokenText,tokens,pos] var member = tokenText(tokens[pos+2]);
+                    [tokenPosition,tokens,pos] var at = tokenPosition(tokens[pos]);
+                    [mEnumIndex,tag] var layout = mEnumIndex[tag];
+                    [layout] if (layout<=0) { [issue,at,tag] issue(at,"enum-domain",tag); }
+                    [layout] var first = layout%65536;
+                    [mEnumOrdinal,first,layout,has,member,at] var ordinal =
+                        mEnumOrdinal(first,layout/65536,has(first,member,at,-1,1));
+                    [ordinal] if (ordinal<0) { [issue,at,member] issue(at,"enum-member",member); }
+                    [mEnumName,tag,member] var key = mEnumName(tag,member);
+                    [mEnumTokens,tokens,pos,key,mEnumIndex,mEnumCode,tag,ordinal] mEnumTokens(
+                        tokens[pos,3],key,"(",")",mEnumIndex[key,1],mEnumCode(tag,ordinal));
+                    [remaining] remaining = remaining+1;
+                    [pos] pos = pos+2;
+                }
+                [pos] pos = pos+1;
+            }
+        }
         [setToken,cursor,currentToken,next,tokens] setToken(cursor,currentToken,next,tokens[next]);
         [i] if (i) {
             [end] next = end+1;
@@ -1156,7 +1303,7 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mEnums,mEnumR
         [] var prior = 0;
         [fileId,fileCount] while (fileId<=fileCount[0]) {
             [tails,fileId] var last = tails[fileId];
-            [resolve,prior,last] resolve(prior,last,1);
+            [resolve,prior,last,fileId,floorId,remaining] remaining = resolve(prior,last,1,fileId==1 ? 0 : floorId,remaining);
             [prior] var f = prior+1;
             [f,last] while (f<=last) {
                 [reached,f] if (reached[f]) { [mFunction,f] mFunction(f); }
@@ -1172,8 +1319,9 @@ unverified proc loadProgram(root,entryName,windows,separate) uses [mEnums,mEnumR
             [fileId] fileId = fileId+1;
         }
     } else {
-        [resolve,nf] resolve(0,nf[0],0);
+        [resolve,nf,remaining] remaining = resolve(0,nf[0],0,0,remaining);
     }
+    [remaining] if (remaining) { [issue,root] issue(1,"enum-expression",root); }
     // No unexamined suffix may remain, even with an empty final batch.
     [mProofRange,nf,scheduled,mProofProgress] if (!mProofRange(nf[0],nf[0],nf[0],scheduled[0],mProofProgress[0])) {
         [error] error("module-order");

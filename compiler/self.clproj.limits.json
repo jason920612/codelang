@@ -116,8 +116,8 @@
 "localGraph":{"statements":9,"expressions":50,"dependencySlots":55},
 "memberPath":{"statements":12,"expressions":34,"dependencySlots":45},
 "manifest":{"statements":145,"expressions":479,"dependencySlots":444},
-"resolve":{"statements":185,"expressions":878,"dependencySlots":760},
-"loadProgram":{"statements":156,"expressions":714,"dependencySlots":606},
+"resolve":{"statements":201,"expressions":950,"dependencySlots":830},
+"loadProgram":{"statements":178,"expressions":823,"dependencySlots":691},
 "verify":{"statements":33,"expressions":136,"dependencySlots":162},
 "reuseProof":{"statements":27,"expressions":106,"dependencySlots":118},
 "proveUpdate":{"statements":34,"expressions":186,"dependencySlots":170},
@@ -181,5 +181,5 @@
 "mSession":{"statements":110,"expressions":326,"dependencySlots":287},
 "mCompile":{"statements":20,"expressions":49,"dependencySlots":70},
 "mExemptions":{"statements":21,"expressions":95,"dependencySlots":80},
-"machine":{"statements":232,"expressions":881,"dependencySlots":701}
+"machine":{"statements":252,"expressions":940,"dependencySlots":760}
 }}
