@@ -632,7 +632,7 @@ unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updat
 }
 // A direct statement supplies i,v. A forwarded write also supplies the
 // call, owner, translated index and binding from the caller's frame.
-unverified proc checkStore(i,v,e,d,x,binding) uses [writeBorrow,issue,loc,lhs,target,inRange,varLo,varHi,stLine,parameter,variable,extent,env,varSlot,lastStore,proveWindow,recordWrite,remainingWrites,stores,nextIndex,regionCount,spec,currentFn,error] {
+unverified proc checkStore(i,v,e,d,x,binding) uses [writeBorrow,issue,loc,lhs,target,inRange,varLo,varHi,stLine,parameter,variable,extent,env,varSlot,lastStore,proveWindow,recordWrite,remainingWrites,stores,nextIndex,regionCount,spec,currentFn] {
     [e] if (e) {
         [writeBorrow,i,d,x,binding] if (!writeBorrow(i,d,x,binding)) { [issue,loc,e] issue(loc[e],"update-context","borrow"); }
     } else {
@@ -651,14 +651,14 @@ unverified proc checkStore(i,v,e,d,x,binding) uses [writeBorrow,issue,loc,lhs,ta
         // nextIndex selects the unused row zero when the table is full.
         [recordWrite,remainingWrites,lastStore,d,stores,nextIndex,regionCount,spec,currentFn,x,v] var ok = recordWrite(
             remainingWrites,lastStore[d,1],stores[nextIndex(regionCount[1],32768),1],regionCount[1,1],spec[currentFn[0]],d,x,v);
-        [ok] if (ok<0) { [error] error("proof-budget"); }
+        [ok] if (ok<0) { [issue,stLine,i] issue(stLine[i],"proof-budget","write history"); }
         [ok] if (!ok) { [issue,stLine,i,parameter,d] issue(stLine[i],"update-multiple",parameter[d-16384]); }
     }
     [] return 0;
 }
 // A positive row is a function return. Zero falls through, -1 closes an
 // induction obligation, with no path from that step directly to the tail.
-unverified proc proveLoop(i) uses [loopTurn,storeRow,regionCount,error,loopKind,lo,symbolic,invExpr,issue,stLine,epoch,havocBlock,yes,scopeAt,corner,rhs,rankExpr,proveBlock,compareValues] {
+unverified proc proveLoop(i) uses [loopTurn,storeRow,regionCount,loopKind,lo,symbolic,invExpr,issue,stLine,epoch,havocBlock,yes,scopeAt,corner,rhs,rankExpr,proveBlock,compareValues] {
     [stLine,i] var at = stLine[i];
     [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0,0)]) { [issue,at] issue(at,"loop-invariant","entry"); }
     [loopKind,i] var mode = loopKind[i];
@@ -667,7 +667,7 @@ unverified proc proveLoop(i) uses [loopTurn,storeRow,regionCount,error,loopKind,
         // A nested induction can be reached again from a repeated outer
         // body. A whole-array mask must then have a different identity.
         [storeRow,regionCount] var stamp = storeRow(regionCount[2,1],8191);
-        [stamp] if (!stamp) { [error] error("proof-budget"); }
+        [stamp] if (!stamp) { [issue,at] issue(at,"proof-budget","loop regions"); }
         [epoch] epoch[0] = epoch[0]+1;
         [havocBlock,yes,i,scopeAt,stamp] havocBlock(yes[i],scopeAt[i],stamp);
         [corner] corner[0] = 0;
@@ -689,7 +689,7 @@ unverified proc proveLoop(i) uses [loopTurn,storeRow,regionCount,error,loopKind,
         [turn] if (turn==1) { [] return -1; }
         [remaining] remaining = remaining-1;
     }
-    [error] return error("proof-budget");
+    [issue,at] return issue(at,"proof-budget","loop iterations");
 }
 unverified proc proveBlock(i) uses [issue,stLine,action,proveLoop,symbolic,rhs,proveBlock,lo,yes,no,checkStore,after] {
     [i] while (i) {

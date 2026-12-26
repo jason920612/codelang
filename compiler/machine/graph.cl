@@ -144,7 +144,26 @@ unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfte
 // Modes 0..3 print source, graph, checks and effects. Effects list
 // buffers first. Source and graph list them before the raw procedures.
 // Checks visit the scheduled prefix only and summarize the raw suffix.
-unverified proc reportProcs(mode) uses [put,showSource,num,nf,pureCount,nb,schedule,spec,bufName,size,reportHead,reportPaths,fnName,contract,exempt,multiResult,rawSummary,paths,split,bufferLabel,effectRecord,reportOpening,reportSeparator,reportIndex] {
+// Modes 4..7 report a fresh, cached, failed or denied proof as it happens.
+unverified proc reportProcs(mode) uses [currentFn,mFileModule,sourceFile,fnLine,mProofSite,warn,mProofCostLabel,mModuleName,warnNum,mProofCost,steps,proofStart,mFlags,files,sourceLine,put,showSource,num,nf,pureCount,nb,schedule,spec,bufName,size,reportHead,reportPaths,fnName,contract,exempt,multiResult,rawSummary,paths,split,bufferLabel,effectRecord,reportOpening,reportSeparator,reportIndex] {
+    // Cost reports stream on stderr so stdout still carries a correct
+    // program, diagnostic JSON or verification report. No per-function log.
+    [mode] if (mode>=4) {
+        [currentFn] var ownerId = currentFn[0];
+        [mFileModule,sourceFile,fnLine,ownerId] var memberId = mFileModule[sourceFile(fnLine[ownerId])];
+        [mode,mProofSite,fnLine,ownerId] var at = mode>=6 ? mProofSite[0] : fnLine[ownerId];
+        [warn,mProofCostLabel,mModuleName,memberId,fnName,ownerId,mode] warn(mProofCostLabel(
+            mModuleName[memberId],fnName[ownerId],mode-4));
+        [warnNum,mProofCost,steps,proofStart,mFlags] warnNum(mProofCost(steps[0],proofStart[0],mFlags[19],0));
+        [warn] warn(" paths="); [warnNum,paths,ownerId] warnNum(paths[ownerId]);
+        [warn] warn(" used="); [warnNum,mProofCost,steps,proofStart,mFlags] warnNum(mProofCost(steps[0],proofStart[0],mFlags[19],1));
+        [warn] warn(" limit="); [warnNum,mFlags] warnNum(mFlags[19] ? mFlags[19] : 1000000);
+        [warn,mFlags] warn(mFlags[12] && mFlags[19] ? " scope=module" : " scope=project");
+        [mode] if (mode>=6) { [warn] warn(" error="); [warn,mProofSite] warn(mProofSite[2]); }
+        [mode] if (mode==7) { [warn] warn(" required="); [warnNum,mProofSite] warnNum(mProofSite[1]); }
+        [warn] warn(" at="); [warn,files,sourceFile,at] warn(files[sourceFile(at)]);
+        [warn] warn(":"); [warnNum,sourceLine,at] warnNum(sourceLine(at)); [warn] return warn("\n");
+    }
     [pureCount] var n = pureCount[0];
     [nf,n] var raw = nf[0]-n;
     [put,reportOpening,mode,raw] stream put(reportOpening(mode,raw));

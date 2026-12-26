@@ -1,0 +1,175 @@
+#!/bin/sh
+# Verify the step ledger with real proofs, not a mock cache or scheduler.
+set -eu
+seed=${1:-./clself}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+native() { PATH='' "$@"; }
+fail_with() {
+    expected=$1
+    shift
+    status=0
+    native "$seed" "$@" > "$work/out" 2> "$work/err" || status=$?
+    if [ "$status" != "$expected" ]; then
+        tail -n 5 "$work/err" >&2
+        echo "Expected $expected, got $status" >&2
+        exit 1
+    fi
+}
+for n in 0 01 1000001 -1 10x 99999999999999999999; do
+    fail_with 2 check examples/square.cl --proof-steps "$n"
+done
+fail_with 2 check examples/square.cl --proof-steps 1 --proof-steps 2
+fail_with 2 check examples/square.cl --proof-costs --proof-costs
+fail_with 2 graph examples/square.cl --proof-costs
+fail_with 2 check examples/square.cl --proof-steps
+
+# Exhaust a real expression on its own line, without claiming a witness.
+cat > "$work/value.cl" <<'EOF'
+intent Value(x:0..9) -> 0..11 { uses []; ensures result==x+2; }
+fn value implements Value {
+    return [x] = x+2;
+}
+EOF
+fail_with 1 diagnose "$work/value.cl" --strict --proof-costs --proof-steps 1
+grep -Fq '"line":3},"code":"proof-budget","detail":"steps"' "$work/out"
+grep -Fq 'function=value kind=failed steps=1 paths=1 used=1 limit=1 scope=project error=proof-budget' "$work/err"
+! grep -q counterexample "$work/out"
+sed 's/x+2;/x+1;/' "$work/value.cl" | sed '3s/x+1/x+2/' > "$work/bad.cl"
+fail_with 1 diagnose "$work/bad.cl" --strict --proof-costs
+grep -Fq '"code":"postcondition"' "$work/out"
+grep -Fq '"counterexample":{"x":0}' "$work/out"
+grep -Fq 'error=postcondition' "$work/err"
+
+# Two independently checked modules. Repeat a real, nontrivial contract
+# under distinct names. The public call crosses the module boundary.
+project="$work/p.clproj"
+cat > "$project" <<'EOF'
+project modules [
+    Core "a.cl" uses [] exports [step],
+    App "b.cl" uses [Core] exports [twice]
+];
+EOF
+awk -v dir="$work" '
+    /^intent ZeroMultiple</ {copy=1}
+    copy {body=body $0 "\n"}
+    /^fn zeroMultiple / {found=1}
+    found && /^}/ {exit}
+    END {
+        for (j=1;j<=32;j++) {
+            dst=dir (j<=16 ? "/a.cl" : "/b.cl")
+            src=body
+            gsub("ZeroMultiple","Rule" j,src)
+            gsub("zeroMultiple","rule" j,src)
+            printf "%s",src >dst
+        }
+    }
+' compiler/uniqueness.cl
+cat >> "$work/a.cl" <<'EOF'
+intent Step(x:0..99) -> 1..100 { uses []; ensures result==x+1; }
+fn step implements Step { return [x] = x+1; }
+EOF
+cat >> "$work/b.cl" <<'EOF'
+intent Twice(x:0..98) -> 2..100 { uses [Step]; ensures result==x+2; }
+fn twice implements Twice { return [x,step] = step(step(x)); }
+EOF
+fail_with 1 check "$project" --separate --proof-costs
+grep -Fq 'scope=project error=proof-budget' "$work/err"
+fail_with 1 check "$project" --proof-steps 1000000
+grep -Fq proof-budget "$work/err"
+native "$seed" build "$project" twice --separate --proof-steps 1000000 --proof-costs -o "$work/full" 2>"$work/full.cost"
+test "$(native "$work/full" 37)" = 39
+awk '/^proof-cost / {
+        split($5,cost,"="); split($7,used,"=")
+        subtotal[$2]+=cost[2]
+        if ($4!="kind=fresh" || $9!="scope=module" || used[2]!=subtotal[$2]) exit 1
+        total+=cost[2]; n++
+    }
+    END {
+        if (n!=34 || total<=1000000 || subtotal["module=Core"]>1000000 || subtotal["module=App"]>1000000) exit 1
+        print "Combined proof cost",total,"Core",subtotal["module=Core"],"App",subtotal["module=App"]
+    }' "$work/full.cost"
+printf '%s\n' "$work/warm" | native "$seed" build "$project" twice --separate --proof-steps 1000000 --proof-costs \
+    --incremental -o "$work/cold" 2>"$work/session.cost"
+grep -Fq 'incremental verified=0 proof_hits=34 ' "$work/session.cost"
+grep ' kind=cache ' "$work/session.cost" | sed 's/kind=cache/kind=fresh/' > "$work/restored"
+cmp "$work/full.cost" "$work/restored"
+cmp "$work/full" "$work/cold"
+cmp "$work/full" "$work/warm"
+
+# A successful request publishes its complete snapshot. Changing a
+# provider's contract invalidates that provider and its direct caller.
+mkfifo "$work/request" "$work/reply"
+read_round() {
+    : > "$work/round"
+    while IFS= read -r msg <&4; do
+        printf '%s\n' "$msg" >> "$work/round"
+        case $msg in
+            "incremental verified=$1 proof_hits=$2 "*) return 0 ;;
+            incremental*) break ;;
+        esac
+    done
+    cat "$work/round" >&2
+    return 1
+}
+rejected_round() {
+    printf '%s\n' "$work/rejected" >&3
+    exec 3>&-
+    cat <&4 > "$work/refused"
+    exec 4<&-
+    status=0
+    wait "$pid" || status=$?
+    test "$status" = 1
+    test ! -e "$work/rejected"
+    grep -Fq "$1" "$work/refused"
+}
+sed '/^intent Forward/,$d' examples/updates.cl > "$work/a.cl"
+sed -n '/^intent Forward/,$p' examples/updates.cl > "$work/b.cl"
+printf '%s\n' 'project modules [A "a.cl" uses [] exports [replace], B "b.cl" uses [A] exports [localUpdate]];' > "$project"
+native "$seed" build "$project" localUpdate --separate --proof-steps 200 --proof-costs --incremental \
+    -o "$work/start" <"$work/request" 2>"$work/reply" &
+pid=$!
+exec 3>"$work/request" 4<"$work/reply"
+read_round 3 0
+sed 's/uses \[\];/uses []; requires position>=0;/' "$work/a.cl" > "$work/updated"
+cp "$work/updated" "$work/a.cl"
+printf '%s\n' "$work/changed" >&3
+read_round 2 1
+grep -Fq 'module=A function=replace kind=fresh' "$work/round"
+grep -Fq 'module=B function=forward kind=fresh' "$work/round"
+grep -Fq 'module=B function=localUpdate kind=cache' "$work/round"
+native "$seed" build "$project" localUpdate --separate --proof-steps 200 -o "$work/check"
+cmp "$work/check" "$work/changed"
+test "$(native "$work/changed" 2 3 9)" = 12
+# The changed write is legal in A, but violates Forward's write contract.
+sed 's/data\[position\] = value;/data[position] = 0;/;s/\[data,position,value\]/[data,position]/' "$work/updated" > "$work/a.cl"
+rejected_round 'update-value'
+grep -Fq 'module=B function=forward kind=failed' "$work/refused"
+fail_with 1 build "$project" localUpdate --separate --proof-steps 200 --proof-costs -o "$work/rejected"
+grep -Fq 'update-value' "$work/err"
+test ! -e "$work/rejected"
+
+# Make the first function cost six steps instead of one. With an
+# eight-step cap, the unchanged caller-independent three-step proof no
+# longer fits. Neither a warm hit nor a cold proof may publish an image.
+cat > "$work/pair.cl" <<'EOF'
+intent First(x:0..7) -> 0..7 { uses []; ensures result==x; }
+fn first implements First { return [x] = x; }
+intent Later(x:0..7) -> 0..11 { uses []; ensures result==x+3; }
+fn later implements Later { return [x] = x+3; }
+EOF
+native "$seed" build "$work/pair.cl" later --strict --proof-steps 8 --proof-costs --incremental \
+    -o "$work/ok" <"$work/request" 2>"$work/reply" &
+pid=$!
+exec 3>"$work/request" 4<"$work/reply"
+read_round 2 0
+sed 's/= x;/= x+0;/' "$work/pair.cl" > "$work/new"
+mv "$work/new" "$work/pair.cl"
+rejected_round 'proof-budget cached steps'
+grep -Fq 'function=later kind=cache-denied steps=0 paths=0 used=6 limit=8 scope=project error=proof-budget required=3' "$work/refused"
+fail_with 1 build "$work/pair.cl" later --strict --proof-steps 8 --proof-costs -o "$work/rejected"
+grep -Fq 'function=later kind=failed steps=2 paths=1 used=8 limit=8 scope=project error=proof-budget' "$work/err"
+test ! -e "$work/rejected"
+native "$seed" check "$work/pair.cl" --strict --proof-steps 9 > "$work/exact"
+echo 'AMD64 proof cost, module budget and cache accounting passed'

@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.269/codelang-1.269-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.269/codelang-1.269-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.270/codelang-1.270-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.270/codelang-1.270-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -786,9 +786,24 @@ Windows 使用 `.\clself.exe`、`-o shop.exe` 與 `.\shop.exe 80 30 6`。商品 
 ./shop 80 30 6
 ```
 
-每輪須滿足「全部選取的契約運算式數量 ＋ 最大模組的本體運算式數量 ≤ 131,071」。來源、函數、敘述、依賴、證明步數和 2 MiB 輸出上限仍由整輪共用。若單一模組太大，可沿直接依賴拆分檔案。
+每輪須滿足「全部選取的契約運算式數量 ＋ 最大模組的本體運算式數量 ≤ 131,071」。來源、函數、敘述、依賴和 2 MiB 輸出上限仍由整輪共用。若單一模組太大，可沿直接依賴拆分檔案。
 
 `--separate` 可用於 `build`、`check`、`diagnose`、`modules`、`contracts`、`effects` 及三種 `preview-*` 命令，支援相同的審查基準和增量建置。它只接受嚴格驗證的模組專案。`source` 與 `graph` 需要保留所有本體，請用預設模式匯出。
+
+### 查詢驗證成本與設定預算
+
+AMD64 的 `check`、`diagnose` 與 `build` 可加上 `--proof-costs`，將每個函數的驗證成本逐行寫到標準錯誤。標準輸出仍可用來接收診斷 JSON 或執行檔。
+
+```sh
+./clself check examples/shop/shop.clproj --separate --proof-steps 112 --proof-costs
+./clself diagnose examples/shop/shop.clproj --separate --proof-steps 111 --proof-costs
+```
+
+第一個指令讓每個模組各用 112 步。`Pricing` 的 `sub` 和 `netPrice` 合計剛好用完。第二個指令少給一步，診斷指向 `pricing.cl` 的 `NetPrice` 契約。超出預算會中止驗證，不會產生新的執行檔。只有已確認的反例才會出現 `counterexample`。
+
+- `--proof-steps N` 接受 1 到 1,000,000 的十進位整數，不加正負號或前導零。一般模式限制整輪。和 `--separate` 一起使用時，每個選取的模組有各自的額度。省略 `--proof-steps` 時，所有模組仍共用一百萬步。
+- `module` 與 `function` 指出負責的模組和函數，非模組專案的 `module` 為 `-`。`at` 在成功時列出函數定義，失敗時列出錯誤位置。推導耗盡時會指向當前或最近一次處理的運算式。快取整筆拒絕時指向函數定義。
+- `kind=fresh` 是新推導，`cache` 是命中，`failed` 表示證明中止，`cache-denied` 表示額度不足以接收快取。`steps` 和 `paths` 是這一函數已計入的步數與路徑，`used` 和 `limit` 屬於 `scope` 指定的專案或模組。命中仍計入原成本。快取被拒時會列出 `required`，不扣款也不發布產物。
 
 ## 跨檔專案與意圖保護
 
@@ -1806,7 +1821,7 @@ ensures result >= x && result >= y && result >= z &&
 | 每次進入可能寫回借入陣列的迴圈 | 最多 16 次迭代 |
 | 每條路徑的陣列寫入紀錄、歸納迴圈版本 | 32,767 筆、8,191 次 |
 | 每個函數的借入陣列元素總和、區域陣列同時配置量、每條路徑的獨立仿射變數 | 1,024 個元素、1,024 個元素、16 個變數 |
-| 每次建置符號推導步數 | 1,000,000 |
+| 符號推導步數 | 預設每次建置 1,000,000 步。AMD64 可用 [分模組預算](#查詢驗證成本與設定預算) |
 | 單次記憶體輸出擷取、執行期文字池 | 各 4 MiB |
 | run 具體執行步數 | 1,000,000 |
 | 原始檔合計或圖輸入大小 | AMD64 `clself` 為 2 MiB，其他前端為 1 MiB |
