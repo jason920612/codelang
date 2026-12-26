@@ -55,7 +55,11 @@ sha256sum clself next third
 
 `checkout` 應輸出 `50`。若來源與套件相同，三個同平台編譯器的 SHA-256 應一致。可以另行比對儲存庫中的 `bootstrap/rebuilt.sha256`。第一次執行請先確認種子的來源可信。
 
-**從舊種子升級時請重建兩代。** 使用固定的 1.248 種子前，先比對 `bootstrap/amd64-stage0.sha256`。上方指令產生的 `next` 仍使用舊的 1 MiB 讀檔上限。`third` 才能讀取 2 MiB，並與本版摘要一致。若只有 1.244.1，請先用 1.248 的來源自舉兩代，再換成本版來源。
+**AMD64 自舉來源合計已超過 1 MiB。** 可直接使用本版種子或先比對 `bootstrap/amd64-stage1.sha256` 後使用固定的 1.262 種子。較舊的種子需要分階段升級。
+
+1. 若只有 1.244.1，先用 1.248 的來源自舉兩代，核對 `bootstrap/amd64-stage0.sha256`。
+2. 從 1.248 升級時，先用 [1.262 的來源](https://github.com/jason920612/codelang/releases/tag/v1.262)執行上方兩次建置。第一代仍有 1 MiB 限制。第二代可讀取 2 MiB，摘要應符合 `bootstrap/amd64-stage1.sha256`。
+3. 將第二代作為種子，切換到本版來源並使用新的輸出檔名再建置兩次，核對 `bootstrap/rebuilt.sha256`。
 
 AMD64 `clself` 的單檔、JSON 程式圖和每輪選取的來源合計各以 2 MiB 為限。每份輸入最多 1,048,576 個 LF。詞元表、運算式表和文字池仍有各自的上限。Linux 可用 `sh tests/amd64_input.sh ./clself` 核對讀入大小、行號與記憶體共用規則，用 `sh tests/amd64_capacity.sh ./clself` 核對運算式容量。
 
