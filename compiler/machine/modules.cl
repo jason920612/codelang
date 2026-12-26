@@ -1611,6 +1611,54 @@ proc mEventGrowthReference implements EventGrowthReference {
         directRight==1 && (comparison=="<" || comparison=="<=") ? 1 : 0;
 }
 
+// Two baseline paths, the package mode, then five cells per module.
+// Row zero holds the manifest fingerprint. The remaining rows use
+// project ordinals even when only a dependency closure is selected.
+intent PackageRow(member:0..1024) -> 3..5123 {
+    uses [];
+    ensures result==3+member*5 && (result-3)/5==member && result+4<5128;
+}
+fn mPackageRow implements PackageRow {
+    return [member] = 3+member*5;
+}
+
+// This detects source changes in a local graph. It is not a signature.
+// Each component includes every input byte, including line endings.
+intent PackageStep<i64>(stateKey:0..4611686014132420608,octet:0..255) -> 0..4611686014132420608 {
+    uses [];
+    ensures result==(stateKey/2147483647*1000003+octet+1)%2147483647*2147483647+
+        (stateKey%2147483647*1000033+octet+1)%2147483647;
+}
+fn mPackageStep implements PackageStep {
+    return [stateKey,octet] = (stateKey/2147483647*1000003+octet+1)%2147483647*2147483647+
+        (stateKey%2147483647*1000033+octet+1)%2147483647;
+}
+
+// Preserve the first request and the first different request so that
+// the order in which consumers are visited cannot hide a conflict.
+intent PackageNeed(requests[2]:0..67174399,consumer:1..1024,versionId:1..65535) -> 0..0 {
+    uses [];
+    updates requests[0]=requests[0]==0 ? consumer*65536+versionId : requests[0];
+    updates requests[1]=requests[0]!=0 && requests[0]%65536!=versionId && requests[1]==0 ?
+        consumer*65536+versionId : requests[1];
+    ensures result==0;
+}
+proc mPackageNeed implements PackageNeed {
+    [requests,consumer,versionId] var other=requests[0]!=0 && requests[0]%65536!=versionId && requests[1]==0 ?
+        consumer*65536+versionId : requests[1];
+    [requests,consumer,versionId] requests[0]=requests[0]==0 ? consumer*65536+versionId : requests[0];
+    [requests,other] requests[1]=other;
+    [] return 0;
+}
+
+intent PackageConflict(requests[2]:0..67174399,versionId:1..65535) -> 0..1 {
+    uses [];
+    ensures result==(requests[1]!=0 || requests[0]!=0 && requests[0]%65536!=versionId ? 1 : 0);
+}
+fn mPackageConflict implements PackageConflict {
+    return [requests,versionId] = requests[1]!=0 || requests[0]!=0 && requests[0]%65536!=versionId ? 1 : 0;
+}
+
 buffer mSourceWindow[2];
 // Manifest line, handler name, input name and dependency list.
 // Source row, handler, line parameter, invariant list, optional status
@@ -1626,8 +1674,8 @@ buffer mModulePathOwner[65536];
 buffer mModuleName[1025];
 buffer mModulePath[1025];
 buffer mModuleFile[1025];
-// Optional module and enum baselines in BaselinePath order.
-buffer mProjectLocks[2];
+// Baseline paths, package flag, version/digest/bytes and two requests.
+buffer mProjectLocks[5128];
 buffer mModuleLine[1025];
 buffer mModuleImports[65536];
 buffer mModuleLast[1025];
@@ -1679,8 +1727,8 @@ buffer mEnumIndex[65536];
 // its negative on later leaves. Copy assignments use type*65536.
 buffer mRecords[90120];
 
-unverified proc manifest(root,limitId) uses [wordLimit,mGenericSource,mGenericKey,mGenericPath,mVariantStride,mVariantEntry,capture,put,finish,mVariantField,mVariantClaim,mVariantName,mVariantMember,edge,mRecordMapKind,mRecordMapField,lengthName,realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,mRecordMembers,readRange,bounds,nextToken,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleFile,mProjectLocks] {
-    [readWord] var modular = readWord("modules");
+unverified proc manifest(root,limitId) uses [quote,wordLimit,mGenericSource,mGenericKey,mGenericPath,mVariantStride,mVariantEntry,capture,put,finish,mVariantField,mVariantClaim,mVariantName,mVariantMember,edge,mRecordMapKind,mRecordMapField,lengthName,realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,mRecordMembers,readRange,bounds,nextToken,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleFile,mProjectLocks] {
+    [readWord,mProjectLocks] var modular = readWord(mProjectLocks[2] ? "packages" : "modules");
     [modular,mFlags] if (!modular && (mFlags[10] || mFlags[11])) { [issue,root] issue(1,"expected-modules",root); }
     [need] need("[");
     [len,root] var prefix = len(root);
@@ -1752,6 +1800,29 @@ unverified proc manifest(root,limitId) uses [wordLimit,mGenericSource,mGenericKe
         [readWord] more = readWord(",");
     }
     [need] need("]"); [need] need(";");
+    // Record declarations include preserved map fields whose ranges and
+    // units do not appear in any projected scalar argument. Snapshot the
+    // policy tokens before the layout pass reuses record header slots.
+    [mProjectLocks] if (mProjectLocks[2]) {
+        [capture] capture();
+        [put] put("[");
+        [cursor] var pos=cursor[0];
+        [pos,limitId] while (pos<limitId) {
+            [cursor,pos] if (pos!=cursor[0]) { [put] put(","); }
+            [put] put("[");
+            [pos] var start=pos;
+            [pos,limitId,tokenText,tokens,tokenKind] while (pos<limitId &&
+                    (tokenKind(tokens[pos])==3 || tokenText(tokens[pos])!=";")) {
+                [pos,start] if (pos!=start) { [put] put(","); }
+                [quote,tokenText,tokens,pos] quote(tokenText(tokens[pos]));
+                [pos] pos=pos+1;
+            }
+            [put] put("]");
+            [pos] pos=pos+1;
+        }
+        [put] put("]");
+        [mProjectLocks,finish] mProjectLocks[3]=finish();
+    }
     [peek,currentToken] while (peek(currentToken,"$string")) {
         [peek,currentToken] var fieldName = peek(currentToken,"$string");
         [mProjectField,fieldName,len,modular] var fieldIndex = mProjectField(len(fieldName)>4096 ? "" : fieldName,modular);
@@ -2029,6 +2100,7 @@ unverified proc manifest(root,limitId) uses [wordLimit,mGenericSource,mGenericKe
     }
     [] var member = 1;
     [member,i] while (member<=i) {
+        [mModuleLast,member] mModuleLast[member]=0;
         [mModuleSlot,fileCount,mModuleSlots,member,focus,mFlags] var fileId = mModuleSlot(fileCount,mModuleSlots[member,1],!focus,mFlags[12] ? 1024 : 64);
         [fileId] if (fileId<0) { [issue,mModuleLine,member] issue(mModuleLine[member],"limit","selected modules"); }
         [fileId] if (fileId) {
@@ -2037,6 +2109,7 @@ unverified proc manifest(root,limitId) uses [wordLimit,mGenericSource,mGenericKe
                 [mFileModule,fileId,member] mFileModule[fileId] = member;
                 [mModuleRow,member] var pos = mModuleRow(member,0);
                 [mModuleImports,pos] while (mModuleImports[pos]) {
+                    [mModuleLast,mModuleImports,pos,member] mModuleLast[mModuleImports[pos]]=member;
                     [mModuleUse,pos] mModuleUse[pos] = 1;
                     [pos] pos = pos+1;
                 }
@@ -2456,7 +2529,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
 
 // Keep a distinct EOF per file. All pure definitions precede the procedure
 // index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate,preview) uses [mGenericSpan,mSourceNumber,mGenericSource,mModulePathOwner,row,mGenericKey,mGenericField,mGenericToken,mGenericName,mModuleName,mRecordMapName,mRecordMapKey,mRecordMapField,mRecordMapKind,mRecordMapSignature,boundaryUse,mSavedField,mCatalogIntent,mCatalogDefinition,mCatalogReach,mCatalog,mProvider,mCatalogName,mSignature,mHeaderAt,mIntentAt,mUseAt,mIntentEnd,mObject,mNeeded,mQueue,mAssignSlot,mLinkSlot,mClearFields,mPopStatement,mPopEdge,stTop,edgeTop,edgeWindow,edgeIndex,seen,action,stLine,deps,lhs,rhs,yes,no,after,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realTyped,realLow,realHigh,varUnit,indexUnit,realVar,realOutLow,realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,mSourcePages,mSourceOwner,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,mCoordinate,mSourcePage,mSourceTag,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,reached,spec,edge,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs,mStaged,mLive,mStamp,mCatalogStage,mCatalogPublish,mCatalogImport,mCatalogEdge,mReportOrder,mReportPaths,mReportSplit,mSavedContract,mSavedEffect,proofHits,fnName,interfaceMatch,mProofRank,state,schedule,peakCells,argLine,multiResult,paths,split,arg,projectPolicy,capture,showSource,effectRecord,finish,mMark,mApplication,updateCount,local,updateSize,updateParam,updateIndex,updateValue,updateLine,nodeName,nodeLine,nodeExpr,nodeDeps,nodeIdLine,order,wave,declaredUnit,nodeUnit,realNode,intentIndex,impl,wide,pre,post,realOutHigh,realUse,preLine,postLine,body,splitSlot,cut,splitLine,visitParent,orderedUse,solution,cellsUsed,viewCells,writeCount,ownedText,exempt,mImportPeak,uses] {
+unverified proc loadProgram(root,entryName,windows,separate,preview) uses [put,mProjectLocks,mModuleRow,mModuleImports,mModuleLast,mModuleLine,mPackageRow,mPackageStep,mPackageNeed,mPackageConflict,quote,mGenericSpan,mSourceNumber,mGenericSource,mModulePathOwner,row,mGenericKey,mGenericField,mGenericToken,mGenericName,mModuleName,mRecordMapName,mRecordMapKey,mRecordMapField,mRecordMapKind,mRecordMapSignature,boundaryUse,mSavedField,mCatalogIntent,mCatalogDefinition,mCatalogReach,mCatalog,mProvider,mCatalogName,mSignature,mHeaderAt,mIntentAt,mUseAt,mIntentEnd,mObject,mNeeded,mQueue,mAssignSlot,mLinkSlot,mClearFields,mPopStatement,mPopEdge,stTop,edgeTop,edgeWindow,edgeIndex,seen,action,stLine,deps,lhs,rhs,yes,no,after,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realTyped,realLow,realHigh,varUnit,indexUnit,realVar,realOutLow,realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,mSourcePages,mSourceOwner,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,mCoordinate,mSourcePage,mSourceTag,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,reached,spec,edge,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs,mStaged,mLive,mStamp,mCatalogStage,mCatalogPublish,mCatalogImport,mCatalogEdge,mReportOrder,mReportPaths,mReportSplit,mSavedContract,mSavedEffect,proofHits,fnName,interfaceMatch,mProofRank,state,schedule,peakCells,argLine,multiResult,paths,split,arg,projectPolicy,capture,showSource,effectRecord,finish,mMark,mApplication,updateCount,local,updateSize,updateParam,updateIndex,updateValue,updateLine,nodeName,nodeLine,nodeExpr,nodeDeps,nodeIdLine,order,wave,declaredUnit,nodeUnit,realNode,intentIndex,impl,wide,pre,post,realOutHigh,realUse,preLine,postLine,body,splitSlot,cut,splitLine,visitParent,orderedUse,solution,cellsUsed,viewCells,writeCount,ownedText,exempt,mImportPeak,uses] {
     [files,root] files[0] = root;
     [] var seq = 0;
     [] var remaining = 0;
@@ -2501,6 +2574,24 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [mGene
             }
             [scan] if (scan<0) { [issue,mCoordinate,i,page] issue(mCoordinate(i,page,1),"limit","source lines"); }
             [lex,src,next,i,page] end = lex(src,next,i,page);
+            // The next read or capture retires src. Hash the exact bytes
+            // used by the lexer, without reopening any source.
+            [i,next,end,tokenKind,tokens,tokenText] if (!i && next+1<end &&
+                    tokenKind(tokens[next])==1 && tokenText(tokens[next])=="project" &&
+                    tokenKind(tokens[next+1])==1 && tokenText(tokens[next+1])=="packages") {
+                [mProjectLocks] mProjectLocks[2]=1;
+            }
+            [mProjectLocks] if (mProjectLocks[2]) {
+                [mPackageRow,i,mModulePathOwner,files] var recordId=mPackageRow(i ? mModulePathOwner[files[i]] : 0);
+                [] var stateKey=0;
+                [] var atByte=0;
+                [atByte,bytes] while (atByte<bytes) {
+                    [mPackageStep,stateKey,byte,src,atByte] stateKey=mPackageStep(stateKey,byte(src,atByte));
+                    [atByte] atByte=atByte+1;
+                }
+                [mProjectLocks,recordId,stateKey] mProjectLocks[recordId+1]=stateKey;
+                [mProjectLocks,recordId,bytes] mProjectLocks[recordId+2]=bytes;
+            }
             [saved] if (saved<0) {
                 [end,next] if (end==next || end==1048575) { [issue,mCoordinate,i,page] issue(mCoordinate(i,page,1),"generic-template","empty or too large"); }
                 [mGenericSpan,next,end,bytes] saved=mGenericSpan(next,end,bytes);
@@ -2523,6 +2614,39 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [mGene
                 [first] first=first+1;
                 [dest] dest=dest+1;
             }
+        }
+        [i,mProjectLocks] if (i && mProjectLocks[2]) {
+            [mFileModule,i] var unit=mFileModule[i];
+            [mModulePathOwner,files,i] var packageOwner=mModulePathOwner[files[i]];
+            [mPackageRow,unit] var recordId=mPackageRow(unit);
+            [setToken,cursor,currentToken,next,tokens] setToken(cursor,currentToken,next,tokens[next]);
+            [need] need("package");
+            [mModuleName,packageOwner,readWord] if (readWord(-2)!=mModuleName[packageOwner]) {
+                [issue,row,currentToken,mModuleName,packageOwner] issue(row(currentToken),"package-name",mModuleName[packageOwner]);
+            }
+            [readWord] var release=readWord(-1);
+            [len,release] if (!len(release)) { [error] error("package-version"); }
+            [mProjectLocks,recordId,release] mProjectLocks[recordId]=release;
+            [mProjectLocks,recordId,mPackageRow,packageOwner] mProjectLocks[recordId+1]=mProjectLocks[mPackageRow(packageOwner)+1];
+            [mProjectLocks,recordId,mPackageRow,packageOwner] mProjectLocks[recordId+2]=mProjectLocks[mPackageRow(packageOwner)+2];
+            [need] need("uses");
+            [need] need("[");
+            [mModuleRow,unit] var depAt=mModuleRow(unit,0);
+            [depAt,mModuleImports] while (mModuleImports[depAt]) {
+                [mModuleImports,depAt] var provider=mModuleImports[depAt];
+                [mModuleName,provider,readWord] if (readWord(-2)!=mModuleName[provider]) {
+                    [issue,row,currentToken,mModuleName,provider] issue(row(currentToken),"package-edge",mModuleName[provider]);
+                }
+                [readWord] var requested=readWord(-1);
+                [len,requested] if (!len(requested)) { [error] error("package-version"); }
+                [mPackageNeed,mProjectLocks,mPackageRow,provider,unit,requested] mPackageNeed(
+                    mProjectLocks[mPackageRow(provider)+3,2],unit,requested);
+                [depAt] depAt=depAt+1;
+                [mModuleImports,depAt] if (mModuleImports[depAt]) { [need] need(","); }
+            }
+            [need] need("]");
+            [need] need(";");
+            [cursor] next=cursor[0];
         }
         // Expand only the explicitly selected instance, in the same
         // token bank as the source. No generated file or implicit import.
@@ -2939,12 +3063,42 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [mGene
             [mRip] mRip("jmp","module:entry");
         }
     }
+    [mProjectLocks] if (mProjectLocks[2]) {
+        [] var fileIndex=1;
+        [fileIndex,fileCount] while (fileIndex<=fileCount[0]) {
+            [mFileModule,fileIndex] var provider=mFileModule[fileIndex];
+            [mPackageRow,provider] var base=mPackageRow(provider);
+            [mPackageConflict,mProjectLocks,base] if (mPackageConflict(mProjectLocks[base+3,2],mProjectLocks[base])) {
+                [capture] capture();
+                [] var which=0;
+                [which] while (which<2) {
+                    [mProjectLocks,base,which] var claim=mProjectLocks[base+3+which];
+                    [which] if (which) { [put] put(" vs "); }
+                    [put,mModuleName,provider] put(mModuleName[provider]);
+                    [put] put("@");
+                    [quote,claim,mProjectLocks,base] quote(claim ? claim%65536 : mProjectLocks[base]);
+                    [claim] var hop=claim/65536;
+                    [hop] while (hop) {
+                        [put] put(" <- ");
+                        [put,mModuleName,hop] put(mModuleName[hop]);
+                        [mModuleLast,hop] hop=mModuleLast[hop];
+                    }
+                    [which] which=which+1;
+                }
+                [issue,mModuleLine,provider,finish] issue(mModuleLine[provider],"package-conflict",finish());
+            }
+            [fileIndex] fileIndex=fileIndex+1;
+        }
+        [preview,mProjectLocks,mFlags] if (!preview && !mProjectLocks[0] && !mFlags[11]) {
+            [issue,root] issue(1,"package-lock-required",root);
+        }
+    }
     // Small projects keep the shared contract prefix. Larger projects
     // link one file at a time, with only its direct providers in memory.
     [mCatalog] var rolling = mCatalog[0]>1024;
     [arg] var cmd = arg(1);
-    [cmd,mFlags,preview,projectPolicy] var wantContracts = cmd=="contracts" || cmd=="preview-contracts" || mFlags[5] || !preview && projectPolicy[1];
-    [cmd,mFlags,preview,projectPolicy] var wantEffects = cmd=="effects" || cmd=="preview-effects" || mFlags[6] || !preview && projectPolicy[2];
+    [cmd,mFlags,preview,projectPolicy,mProjectLocks] var wantContracts = mProjectLocks[2] || cmd=="contracts" || cmd=="preview-contracts" || mFlags[5] || !preview && projectPolicy[1];
+    [cmd,mFlags,preview,projectPolicy,mProjectLocks] var wantEffects = mProjectLocks[2] || cmd=="effects" || cmd=="preview-effects" || mFlags[6] || !preview && projectPolicy[2];
     [edgeTop] var permanent = edgeTop[0];
     [] var hitTotal = 0;
     [] var batch = 1;

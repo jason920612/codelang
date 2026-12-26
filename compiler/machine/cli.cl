@@ -144,7 +144,7 @@ fn mUsage implements MachineUsage {
     return [] = "clself build FILE ENTRY -o NEW_FILE [--symbols] [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|records|exemptions FILE [--strict]\n--proof-costs reports function costs on stderr for check, build or diagnose\n--proof-steps N sets 1..1000000 steps per request, per module with --separate\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-records FILE checks record names, fields and parameter order\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 
-unverified proc machine() uses [mGenericKey,mGenericReport,mVariantOutput,mVariantHeader,mVariantMember,mRecordMapEntry,part,mRecordMapName,mRecordTrail,tokenText,tokens,mRecordMapReport,mSavedField,mCatalog,mCatalogName,mSavedEffect,mSavedContract,mBudgetDigit,mRecordSymbol,mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,mSourcePages,mSourceOwner,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
+unverified proc machine() uses [read,mPackageRow,mGenericKey,mGenericReport,mVariantOutput,mVariantHeader,mVariantMember,mRecordMapEntry,part,mRecordMapName,mRecordTrail,tokenText,tokens,mRecordMapReport,mSavedField,mCatalog,mCatalogName,mSavedEffect,mSavedContract,mBudgetDigit,mRecordSymbol,mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,mSourcePages,mSourceOwner,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -267,52 +267,9 @@ unverified proc machine() uses [mGenericKey,mGenericReport,mVariantOutput,mVaria
     [preview] if (preview) {
         [warn] warn("candidate only: project baselines not compared\n");
     }
-    [] var listing = 0;
-    [mapRequest,mProjectLocks,preview,mFlags] if (mapRequest || mFlags[11] || !preview && mProjectLocks[0]) {
-        [capture] capture();
-        [put] put("{\"modules\":[");
-        [] var fileNo = 1;
-        [fileNo,fileCount] while (fileNo<=fileCount[0]) {
-            [fileNo] if (fileNo!=1) { [put] put(","); }
-            [mFileModule,fileNo] var unit = mFileModule[fileNo];
-            [put] put("{\"name\":"); [quote,mModuleName,unit] quote(mModuleName[unit]);
-            [put] put(",\"file\":"); [quote,mModuleFile,unit] quote(mModuleFile[unit]);
-            [mRecords] if (mRecords["@generic"]) {
-                [mModuleName,unit] var instance=mModuleName[unit];
-                [instance,mRecords,mGenericKey] var descriptor=instance ? mRecords[mGenericKey(instance)] : 0;
-                [descriptor] if (descriptor) {
-                    [put,mGenericReport,instance,descriptor] stream put(mGenericReport(instance,descriptor%65536,descriptor/65536,1));
-                }
-            }
-            [put] put(",\"uses\":[");
-            [mModuleRow,unit] var first = mModuleRow(unit,0);
-            [first] var scan = first;
-            [mModuleImports,scan] while (mModuleImports[scan]) {
-                [scan,first] if (scan!=first) { [put] put(","); }
-                [quote,mModuleName,mModuleImports,scan] quote(mModuleName[mModuleImports[scan]]);
-                [scan] scan = scan+1;
-            }
-            [put] put("],\"exports\":[");
-            [] var comma = 0;
-            [] var j = 1;
-            [j,pureCount] while (j<=pureCount[0]) {
-                [rolling,mCatalog,fnName,j] var key = rolling ? mCatalog[j] : fnName[j];
-                [mModulePublic,key,unit] if (mModulePublic[key]==unit) {
-                    [comma] if (comma) { [put] put(","); }
-                    [quote,key] quote(key);
-                    [] comma = 1;
-                }
-                [j] j = j+1;
-            }
-            [put] put("]}");
-            [fileNo] fileNo = fileNo+1;
-        }
-        [put] put("]}");
-        [finish] listing = finish();
-    }
     [cmd] var enumRequest = cmd=="enums" || cmd=="preview-enums";
     [] var domains = 0;
-    [enumRequest,mFlags,preview,mProjectLocks] if (enumRequest || mFlags[16] || !preview && mProjectLocks[1]) {
+    [enumRequest,mFlags,preview,mProjectLocks] if (mProjectLocks[2] || enumRequest || mFlags[16] || !preview && mProjectLocks[1]) {
         [capture] capture();
         [put] put("{\"enums\":[");
         [] var rowId = 1;
@@ -326,24 +283,9 @@ unverified proc machine() uses [mGenericKey,mGenericReport,mVariantOutput,mVaria
         [put] put("]}");
         [finish] domains = finish();
     }
-    // Use the same checked rule as contract/effect locks. Preview can
-    // skip manifest paths, but cannot skip an explicit request.
-    [] var step = 0;
-    [step] while (step<4) {
-        [baselinePath,step,preview,mProjectLocks,mFlags] var wanted =
-            baselinePath(step,preview,mProjectLocks,mFlags[11],mFlags[16]);
-        [wanted] if (wanted) {
-            [capture] capture();
-            [put,step,domains,listing] put(step%2 ? domains : listing);
-            [matchFile,wanted] if (!matchFile(wanted)) {
-                [issue,step,wanted] return issue(1,step%2 ? "enum-mismatch" : "module-mismatch",wanted);
-            }
-        }
-        [step] step = step+1;
-    }
     // Capture exactly the same binding rows for a lock or a project graph.
     [] var records = 0;
-    [cmd,mFlags,mRecords,query] if (cmd=="records" || mFlags[17] || query==2 && mFlags[15] && mRecords[0]) {
+    [cmd,mFlags,mRecords,query,mProjectLocks] if (mProjectLocks[2] || cmd=="records" || mFlags[17] || query==2 && mFlags[15] && mRecords[0]) {
         [capture] capture();
         [put] put("[");
         [] var owner = 1;
@@ -425,12 +367,115 @@ unverified proc machine() uses [mGenericKey,mGenericReport,mVariantOutput,mVaria
         }
         [put] put("]");
         [finish] records = finish();
-        [mFlags] if (mFlags[17]) {
-            [capture] capture();
-            [put,records] put(records);
-            [matchFile,mFlags] if (!matchFile(mFlags[17])) {
-                [issue,mFlags] return issue(1,"record-mismatch",mFlags[17]);
+    }
+    [] var listing = 0;
+    [mapRequest,mProjectLocks,preview,mFlags] if (mapRequest || mFlags[11] || !preview && mProjectLocks[0]) {
+        [capture] capture();
+        [mProjectLocks] if (mProjectLocks[2]) {
+            [put] put("{\"format\":\"packages-v1\",\"bytes\":"); [num,mProjectLocks] num(mProjectLocks[5]);
+            [put] put(",\"rolling62\":\""); [num,mProjectLocks] num(mProjectLocks[4]);
+            [put] put("\",\"exemptions\":[],\"modules\":[");
+        } else { [put] put("{\"modules\":["); }
+        [] var fileNo = 1;
+        [fileNo,fileCount] while (fileNo<=fileCount[0]) {
+            [fileNo] if (fileNo!=1) { [put] put(","); }
+            [mProjectLocks] if (mProjectLocks[2]) { [put] put("\n"); }
+            [mFileModule,fileNo] var unit = mFileModule[fileNo];
+            [put] put("{\"name\":"); [quote,mModuleName,unit] quote(mModuleName[unit]);
+            [put] put(",\"file\":"); [quote,mModuleFile,unit] quote(mModuleFile[unit]);
+            [mProjectLocks] if (mProjectLocks[2]) {
+                [mPackageRow,unit] var base=mPackageRow(unit);
+                [put] put(",\"version\":"); [quote,mProjectLocks,base] quote(mProjectLocks[base]);
+                [put] put(",\"bytes\":"); [num,mProjectLocks,base] num(mProjectLocks[base+2]);
+                [put] put(",\"rolling62\":\""); [num,mProjectLocks,base] num(mProjectLocks[base+1]);
+                [put] put("\"");
             }
+            [mRecords] if (mRecords["@generic"]) {
+                [mModuleName,unit] var instance=mModuleName[unit];
+                [instance,mRecords,mGenericKey] var descriptor=instance ? mRecords[mGenericKey(instance)] : 0;
+                [descriptor] if (descriptor) {
+                    [put,mGenericReport,instance,descriptor] stream put(mGenericReport(instance,descriptor%65536,descriptor/65536,1));
+                }
+            }
+            [put] put(",\"uses\":[");
+            [mModuleRow,unit] var first = mModuleRow(unit,0);
+            [first] var scan = first;
+            [mModuleImports,scan] while (mModuleImports[scan]) {
+                [scan,first] if (scan!=first) { [put] put(","); }
+                [quote,mModuleName,mModuleImports,scan] quote(mModuleName[mModuleImports[scan]]);
+                [scan] scan = scan+1;
+            }
+            [put] put("],\"exports\":[");
+            [] var comma = 0;
+            [] var j = 1;
+            [j,pureCount] while (j<=pureCount[0]) {
+                [rolling,mCatalog,fnName,j] var key = rolling ? mCatalog[j] : fnName[j];
+                [mModulePublic,key,unit] if (mModulePublic[key]==unit) {
+                    [comma] if (comma) { [put] put(","); }
+                    [mProjectLocks] if (mProjectLocks[2]) {
+                        [put] put("{\"contract\":");
+                        [rolling] if (rolling) { [put,mSavedContract,j] put(mSavedContract[j]); }
+                        else { [showSource,j] showSource(j,2); }
+                        [put] put(",\"effects\":");
+                        [rolling] if (rolling) { [put,mSavedEffect,j] put(mSavedEffect[j]); }
+                        else { [effectRecord,j] effectRecord(j,2); }
+                        [put] put("}");
+                    } else { [quote,key] quote(key); }
+                    [] comma = 1;
+                }
+                [j] j = j+1;
+            }
+            [put] put("]}");
+            [fileNo] fileNo = fileNo+1;
+        }
+        [mProjectLocks] if (mProjectLocks[2]) {
+            [put] put("],\n\"types\":"); [put,records] put(records);
+            [put] put(",\"domains\":"); [put,domains] put(domains);
+            [put] put(",\"declarations\":"); [put,mProjectLocks] put(mProjectLocks[3]);
+            [put] put("}");
+        } else { [put] put("]}"); }
+        [finish] listing = finish();
+    }
+    // Use the same checked rule as contract/effect locks. Preview can
+    // skip manifest paths, but cannot skip an explicit request.
+    [] var step = 0;
+    [step] while (step<4) {
+        [baselinePath,step,preview,mProjectLocks,mFlags] var wanted =
+            baselinePath(step,preview,mProjectLocks[0,2],mFlags[11],mFlags[16]);
+        [wanted] if (wanted) {
+            [capture] capture();
+            [put,step,domains,listing] put(step%2 ? domains : listing);
+            [matchFile,wanted] if (!matchFile(wanted)) {
+                [mProjectLocks,step] if (mProjectLocks[2] && !(step%2)) {
+                    // A lock may be larger than the source reader. Keep
+                    // the full streaming comparison authoritative.
+                    [len,listing] if (len(listing)>=2097152) {
+                        [issue,wanted] return issue(1,"package-lock-mismatch",wanted);
+                    }
+                    [read,wanted] var expected=read(wanted);
+                    [] var atByte=0;
+                    [] var fileId=0;
+                    [atByte,len,listing,expected,byte] while (atByte<len(listing) && atByte<len(expected) &&
+                            byte(listing,atByte)==byte(expected,atByte)) {
+                        [byte,listing,atByte] if (byte(listing,atByte)==10) { [fileId] fileId=fileId+1; }
+                        [atByte] atByte=atByte+1;
+                    }
+                    [fileId,fileCount] if (fileId && fileId<=fileCount[0]) {
+                        [mFileModule,fileId] var bad=mFileModule[fileId];
+                        [issue,mModuleLine,bad,mModuleName] return issue(mModuleLine[bad],"package-mismatch",mModuleName[bad]);
+                    }
+                    [issue,wanted] return issue(1,"package-manifest-mismatch",wanted);
+                }
+                [issue,step,wanted] return issue(1,step%2 ? "enum-mismatch" : "module-mismatch",wanted);
+            }
+        }
+        [step] step = step+1;
+    }
+    [mFlags] if (mFlags[17]) {
+        [capture] capture();
+        [put,records] put(records);
+        [matchFile,mFlags] if (!matchFile(mFlags[17])) {
+            [issue,mFlags] return issue(1,"record-mismatch",mFlags[17]);
         }
     }
     [cmd,mFlags] if (cmd=="events" || mFlags[13]) {
