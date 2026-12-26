@@ -38,7 +38,12 @@ buffer files[65];
 buffer tails[65];
 buffer fileCount[1];
 
-unverified proc issue(at,code,detail) uses [diagnostics,diagnosticError,warn,files,sourceFile,sourceLine,warnNum,failAt] {
+unverified proc issue(at,code,detail) uses [mFlags,mProofSite,currentFn,reportProcs,diagnostics,diagnosticError,warn,files,sourceFile,sourceLine,warnNum,failAt] {
+    [mFlags,mProofSite,currentFn] if (mFlags[18] && mProofSite[0] && currentFn[0]) {
+        [mProofSite,at] mProofSite[0] = at;
+        [mProofSite,code] mProofSite[2] = code;
+        [reportProcs,mProofSite] reportProcs(mProofSite[1] ? 7 : 6);
+    }
     [diagnostics] if (diagnostics[0]) { [diagnosticError,at,code,detail] diagnosticError(at,code,detail); }
     [warn,files,sourceFile,at] warn(files[sourceFile(at)]); [warn] warn(":");
     [warnNum,sourceLine,at] warnNum(sourceLine(at)); [warn] warn(": ");
@@ -125,7 +130,13 @@ unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,e
     [tokens,n,encodeToken,lineNo] tokens[n] = encodeToken(lineNo,0,0);
     [n] return n;
 }
-unverified proc error(code) uses [issue,row,tokenText,currentToken] { [issue,row,code,tokenText,currentToken] return issue(row(currentToken),code,tokenText(currentToken[0])); }
+unverified proc error(code) uses [mProofSite,top,issue,row,tokenText,currentToken] {
+    [code,mProofSite] if (code=="proof-budget" && mProofSite[0]) {
+        [issue,mProofSite,code,top] return issue(mProofSite[0],code,
+            mProofSite[1] ? "cached steps" : top[0]==32767 ? "symbolic rows or steps" : "steps");
+    }
+    [issue,row,code,tokenText,currentToken] return issue(row(currentToken),code,tokenText(currentToken[0]));
+}
 unverified proc need(s) uses [readWord,issue,row,currentToken] {
     [readWord,s,issue,row,currentToken] return readWord(s) ? 0 : issue(row(currentToken),"expected",s);
 }
