@@ -1586,8 +1586,8 @@ def check_dispatch_mutations(graph):
     alter("globalName", lambda b: b[0][2][1][1][2].__setitem__(1, "bufferId"))
     alter("globalName", lambda b: b[0][2][1][2].__setitem__(0, ">"))
     reject_change("functions", "globalName", lambda f: f.update(uses=["Builtin"]))
-    alter("mathOp", lambda b: b[0][2].__setitem__(0, "=="))
-    alter("mathOp", lambda b: b[1][3][0].__setitem__(2, "minus"))
+    alter("mathOp", lambda b: b[0][2].__setitem__(0, "!="))
+    alter("mathOp", lambda b: b[1][3][0].__setitem__(2, 2))
 
     def startup(change):
         reject_change("procedures", "main", lambda p: change(p["body"]))
@@ -1625,9 +1625,9 @@ def check_dispatch_mutations(graph):
     wrong_lookup("checkProcs", 2, ["at", "bufIndex", "i"])
     wrong_lookup("checkProcs", 3, ["at", "bufIndex", "key"], 1)
     wrong_lookup("checkProcs", 4, ["call", "builtin", "i", ["call", "len", "key"], "builtinNames"], 1)
-    alter("rawOperation", lambda b: b[-2][-1].__setitem__(2, 1))
-    alter("rawOperation", lambda b: b[-2][-1].__setitem__(3, ["at", "kind", 1]))
-    alter("rawOperation", lambda b: b[-2][-1].__setitem__(4, 2))
+    alter("rawOperation", lambda b: b[-2][-1].__setitem__(2, "name"))
+    alter("rawOperation", lambda b: b[-2][-1].__setitem__(1, "other"))
+    alter("rawOperation", lambda b: b[-2][-1].__setitem__(2, ["text", "+"]))
     alter("rawOperation", lambda b: b[-1][2].__setitem__(2, ["text", "cl_sub("]))
     alter("rawOperation", lambda b: b[3][3][0].__setitem__(2, ["text", "("]))
 
@@ -2923,6 +2923,7 @@ def check(source, graph, effects):
             ("readParams", ["call", "beginParameter", "s", ["slice", "inputs", "s", 1]],
              ["call", "beginParameter", "s", ["slice", "inputs", 0, 1]]),
             ("readParams", ["call", "parameterRow", "p"], "p"),
+            ("readParams", ["&&", ["==", ["at", "paramUnit", "p"], ["text", "$string"]], ["at", "extent", "d"]], 0),
             ("readRange", ["call", "cellOwner", "i"], 0),
             ("readRange", ["slice", "viewCells", "owner", 1], ["slice", "viewCells", 0, 1]),
             ("readRange", ["slice", "extent", "i", 1], ["slice", "extent", 0, 1]),
@@ -2939,6 +2940,11 @@ def check(source, graph, effects):
             ("measure", ["==", "b", ["text", "$string"]], ["==", "a", ["text", "$string"]]),
             ("measure", [["slot", "e", "textOp"], "set", ["at", "slot", "e"], "textOp"],
                         [["slot", "e"], "set", ["at", "slot", "e"], 1]),
+            ("applyValue", ["call", "mathOp", "k"], 0),
+            ("applyValue", ["slice", "evalValue", "e", 1], ["slice", "evalValue", 0, 1]),
+            ("applyValue", ["?:", ["==", "k", ["text", "neg"]], 0, "x"], "x"),
+            ("applyValue", ["call", "arithmeticError", "code"], ["call", "arithmeticError", 1]),
+            ("applyValue", ["!", "valid"], "valid"),
             ("applyValue", ["call", "precedes", "x", "y"], ["call", "precedes", "y", "x"]),
             ("measure", ["==", "textOp", 3], ["==", "textOp", 1]),
             ("applyValue", ["call", "joinText", "x", "y"], ["call", "joinText", "y", "x"]),
@@ -3348,7 +3354,10 @@ def check(source, graph, effects):
             ("bindName", ["at", "declSlot", ["at", "slot", "e"]], ["at", "declSlot", 0]),
             ("bindName", ["at", "accessState", ["at", "slot", "e"]], 0),
             ("readProcs", ["slice", "nameSlots", ["/", "key", 2], 1], ["slice", "nameSlots", 0, 1]),
-            ("readProcs", [">=", ["at", "arity", "f"], 8], [">", ["at", "arity", "f"], 8]),
+            ("readProcs", ["slice", "arity", "f", 1], ["slice", "arity", 0, 1]),
+            ("readProcs", ["!", "p"], 0),
+            ("readProcs", ["at", "argLine", "p"], ["at", "argLine", ["%", "p", 8]]),
+            ("readProcs", ["%", "p", 8], ["%", "p", 7]),
             ("checkProcs", ["slice", "nameSlots", ["/", "key", 2], 1], ["slice", "nameSlots", 0, 1]),
             ("checkProcs", ["at", "local", ["+", ["*", "f", 64], "j"]], ["at", "local", "j"]),
             ("checkProcs", ["at", "varLine", "i"], ["at", "stLine", "i"]),
@@ -3532,6 +3541,13 @@ def check(source, graph, effects):
             ("evaluateGuard", ["call", "firstSample", "axisSource", "e"], 0),
             ("evaluateGuard", ["slice", "chosenCell", "address", 1], ["slice", "chosenCell", 0, 1]),
             ("evaluateGuard", ["at", "extent", "d"], 0),
+            ("evaluateGuard", ["call", "mathOp", "k"], 0),
+            ("evaluateGuard", ["!=", "k", ["text", "neg"]], 1),
+            ("evaluateGuard", ["?:", "code", ["at", "evalValue", "e"], ["call", "applyValue", "e", 64]],
+             ["at", "evalValue", "e"]),
+            ("evaluateGuard", ["!", "valid"], 0),
+            ("evaluateGuard", [["evalValue", "e", "prior"], "set", ["at", "evalValue", "e"], "prior"],
+             [["evalValue", "e"], "set", ["at", "evalValue", "e"], 0]),
             ("evaluateGuard", ["call", "applyValue", "e", 64], ["call", "applyValue", "e", 0]),
             ("confirmEntry", ["&&", evaluated, accepted], ["||", evaluated, accepted]),
             ("confirmEntry", ["==", ["at", "formKind", "indexRow"], ["text", "ends"]], 1),
@@ -3698,7 +3714,8 @@ def check(source, graph, effects):
         for name, field in (("startForm", "updates"), ("startForm", "uses"), ("resetForm", "updates"),
                             ("clearTerms", "updates"), ("storeRow", "ensures"), ("smallBox", "ensures"),
                             ("initInterval", "requires"), ("initInterval", "ensures"),
-                            ("initInterval", "updates"), ("arbitrary", "updates")):
+                            ("initInterval", "updates"), ("initInterval", "output"),
+                            ("arbitrary", "updates"), ("arbitrary", "inputs")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_interval_rules(changed), name + ": missing interval rule")
         for name, field in (("divisionEnd", "requires"), ("divisionEnd", "ensures"),
@@ -3724,9 +3741,12 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_interval_calls(changed), name + ": wrong interval source")
+        axis_call = ["call", "arbitrary", "axes", ["slice", "opaque", "v", 1],
+                     ["slice", "delta", ["+", ["*", "v", 16], ["%", ["at", "axes", 0], 16]], 1]]
         for name, needle, replacement in [
             ("interval", ["slice", "identity", "v", 1], ["slice", "identity", 1, 1]),
             ("interval", ["slice", "hi", "v", 1], ["slice", "hi", 1, 1]),
+            ("interval", [*axis_call, "width"], [*axis_call, 0]),
             ("interval", ["%", ["at", "axes", 0], 16], ["%", ["at", "axes", 0], 15]),
             ("arithmeticTerm", ["call", "shiftBase", "source", "owner", "offset"], "owner"),
             ("arithmeticTerm", ["at", "termOffset", "prev"], ["at", "termOffset", ["-", "prev", 1]]),
@@ -3911,7 +3931,9 @@ def check(source, graph, effects):
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_product_evidence(changed, graph["functions"]), name + ": incorrect product bounds")
-        for name, field in [("sampleAddress", "ensures"), ("firstSample", "ensures"), ("sampleAxis", "ensures"),
+        for name, field in [("tryArithmetic", "ensures"), ("tryArithmetic", "updates"),
+                            ("tryArithmetic", "arithmetic"), ("tryArithmetic", "uses"), ("arithmeticError", "ensures"),
+                            ("sampleAddress", "ensures"), ("firstSample", "ensures"), ("sampleAxis", "ensures"),
                             ("sampleCell", "updates"), ("sampleCell", "ensures"), ("beginDigit", "updates"),
                             ("carryDigit", "updates"), ("carryDigit", "requires"), ("carryDigit", "ensures"),
                             ("orientTrial", "ensures"), ("trialLink", "ensures"), ("trialProduct", "ensures"),
@@ -4322,6 +4344,11 @@ def check(source, graph, effects):
                             and s[3][2][1] == namespace + "Index")
             register[offset][2] = replacement
             rejects(lambda: check_symbol_writes(procedures, specs, buffers), namespace + ": incorrect registration cell")
+        # Keeping the tentative ID would let registration fail silently.
+        procedures = json.loads(json.dumps(graph["procedures"]))
+        body = next(p["body"] for p in procedures if p["proc"] == "readDeclaration")
+        next(s for s in graph_statements(body) if "registerSymbol" in s[0])[2] = "at"
+        rejects(lambda: check_declarations(procedures), "ignored symbol registration result")
         changed = json.loads(json.dumps(graph["functions"]))
         registration = next(f for f in changed if f["fn"] == "registerSymbol")
         registration["updates"][-1][2][-1] = "at"

@@ -191,12 +191,10 @@ def check_dispatch_tables(graph):
     contract("globalName", [["bufferId", [0, 512]], ["functionId", [0, 1024]], ["builtinArity", [-1, 4]]],
              [0, 1], answer, [["return", answer]])
 
-    helpers = ["plus", "minus", "times", "divideBy", "remainder"]
-    require(len(set(ARITH.values())) == len(ARITH) == len(helpers), "incorrect arithmetic helpers")
-    cases = [(["!=", "width", 1], leaf(0))]
-    cases.extend((["==", "head", ord(op)], leaf(param)) for op, param in zip(ARITH.values(), helpers))
-    contract("mathOp", [width, ["head", [0, 255]], *[[x, handle] for x in helpers]],
-             [0, 65535], *decide(cases, 0))
+    require(tuple(ARITH.values()) == tuple("+-*/%"), "incorrect arithmetic helpers")
+    cases = [(["==", "kind", ["text", "neg"]], leaf(2))]
+    cases.extend((["==", "kind", ["text", op]], leaf(i)) for i, op in enumerate(ARITH.values(), 1))
+    contract("mathOp", [["kind", ["string"]]], [0, 5], *decide(cases, 0))
 
     # Every operation prefix is a complete C spelling. Match both the
     # contract on source opcodes and its mapping through mathOp.
@@ -207,11 +205,10 @@ def check_dispatch_tables(graph):
     answer = cooked = ["text", ""]
     for i, (name, op) in reversed(list(enumerate(ARITH.items(), 1))):
         target = ["text", name + "("]
-        answer = ["?:", ["==", at("kind"), ord(op)], target, answer]
+        answer = ["?:", ["==", "kind", ["text", op]], target, answer]
         cooked = ["?:", ["==", "code", i], target, cooked]
-    answer = ["?:", ["!=", ["#", "kind"], 1], ["text", ""], answer]
     answer, body = decide([(["==", "kind", ["text", k]], leaf(v)) for k, v in prefixes], answer)
-    body[-1:] = [["var", "code", [0, 0, 5], call("mathOp", ["#", "kind"], at("kind"), 1, 2, 3, 4, 5)],
+    body[-1:] = [["var", "code", [0, 0, 5], call("mathOp", "kind")],
                  ["return", cooked]]
     other = ["&&", ["&&", ["!=", "kind", ["text", "call"]], ["!=", "kind", ["text", "at"]]],
              ["!=", "kind", ["text", "slice"]]]
@@ -233,6 +230,7 @@ def check_dispatch_tables(graph):
                 yield from accesses(node)
 
     expected = {"main": [item for _, init in prefix for item in (init, "builtinNames")],
+                "applyValue": [call("mathOp", "k")], "evaluateGuard": [call("mathOp", "k")],
                 "procExpr": [call("rawOperation", "k", at("val", "e"), flag) for flag in (0, at("slot", "e"))]}
     for owner, key in BUILTIN_KEYS.items():
         expected[owner] = [builtin_lookup(key), "builtinNames"]
@@ -323,7 +321,7 @@ def debit(cost, variable="charged", reason="proof-budget"):
 # A quoted word (-1) or identifier (-2) must stay at its exact grammar site.
 WORD_INPUTS = {
     "edges": [(1, -2)], "primary": [(3, -2)], "readDeclaration": [(0, -2)],
-    "procBlock": [(0, -1), (3, -2)], "readProcs": [(1, -2)],
+    "procBlock": [(0, -1), (3, -2)], "readProcs": [(2, -2)],
     "field": [(0, -1)], "graphExpr": [(0, -2), (2, -1), (3, -1), (4, -2)],
     "readParams": [(2, -2)], "readFn": [(1, -2)],
     "graphFn": [(1, -1), (7, -1), (10, -2), (12, -2)], "readRange": [(2, -2)],
@@ -1990,9 +1988,10 @@ def check_format_contracts(functions):
     typed = join(["?:", readonly, ["text", "const "], ["text", ""]], spelling)
     view = ["?:", ["==", "width", 0], ["text", ""], join(["text", "["], decimal, ["text", "]"])]
     formal = ["?:", ["==", "mode", 0], public, join(comma, typed, index, view)]
+    valid = ["&&", ["&&", alphabet, name_limit[1]], name_limit[2]]
     rule("moduleArgument", [digits, ["name", ["string"]], pos, ["width", [0, 1024]], ["asText", bit],
                             ["writes", [0, 16]], ["mode", [0, 2]]], ["string"], ["==", "result", formal],
-         ["&&", ["&&", alphabet, name_limit[1]], name_limit[2]], uses=["ArgType", "WidthText"], width="i64")
+         ["&&", valid, ["||", ["==", "width", 0], ["==", "asText", 0]]], uses=["ArgType", "WidthText"], width="i64")
 
     def places(key, top):
         place = top
@@ -3351,14 +3350,28 @@ def check_unit_storage(procedures, buffers):
             ["var", "end", at("evalValue", at("child", ["+", args, 1]))],
             ["return", call("spanText", at("env", call("frameSlot", "frame", at("slot", "e"))), "begin", "end")]),
             "incorrect concrete span")
-    require(bodies["applyValue"][12:14] == [
+    first = at("evalValue", at("child", args))
+    second = at("evalValue", at("child", ["+", args, 1]))
+    choice = at("evalValue", at("child", ["+", args, ["?:", "x", 1, 2]]))
+    attempt = call("tryArithmetic", ["slice", "evalValue", "e", 1], "code", ["?:", kind("neg"), 0, "x"], "y", 1)
+    require(bodies["applyValue"][4:] == [
+        ["var", "x", first],
+        guard(kind("#"), ["return", call("len", "x")]),
+        guard(kind("!"), ["return", ["!", "x"]]),
+        guard(kind("?:"), ["return", choice]),
+        guard(["&&", kind("&&"), ["!", "x"]], ["return", 0]),
+        guard(["&&", kind("||"), "x"], ["return", 1]),
+        ["var", "y", ["?:", kind("neg"), "x", second]],
         guard(join, guard(["<", call("joinedSize", call("len", "x"), call("len", "y")), 0],
                           do("error", text("string-length"))),
               ["return", call("joinText", "x", "y")]),
-        guard(kind("+"), ["return", ["+", "x", "y"]])], "incorrect concrete concatenation")
-    require(bodies["applyValue"][-2:] == [
+        ["var", "code", call("mathOp", "k")],
+        guard("code", ["var", "valid", attempt],
+              guard(["!", "valid"], ["return", call("failAt", 0, text("runtime:"), call("arithmeticError", "code"))]),
+              ["return", at("evalValue", "e")]),
+        guard(["||", kind("&&"), kind("||")], ["return", ["!=", "y", 0]]),
         guard(["==", at("slot", "e"), 2], ["return", call("relation", predicate, comparison)]),
-        ["return", call("relation", predicate, call("orderSign", "x", "y"))]], "wrong comparison operands")
+        ["return", call("relation", predicate, call("orderSign", "x", "y"))]], "applyValue: incorrect concrete operands or dispatch")
     # A string comparison uses the same operator family as parsing and
     # binding. A variable slot on an indexed expression is not a type tag.
     def operand(position, mode):
@@ -3668,13 +3681,13 @@ def check_declarations(procedures):
                     count, cell(prefix + "Line", row), "name", row, "at")
 
     duplicate = [["do", call("issue", "at", ["text", "duplicate"], "name")]]
-    reject = ["if", ["!", "inserted"], duplicate, []]
+    def reject(slot):
+        return ["if", ["!", slot], duplicate, []]
     used = ["?:", "isIntent", at("ns"), at("nf")]
     require(operations(declarations["readDeclaration"]["body"]) == reservation("id", used, 1025) + [
-        ["var", "inserted", 0],
-        ["if", "isIntent", [["set", "inserted", register("intent", "ns", "id")]],
-         [["set", "inserted", register("fn", "nf", "id")]]],
-        reject, ["return", "inserted"]], "readDeclaration: incorrect symbol registration")
+        ["if", "isIntent", [["set", "id", register("intent", "ns", "id")]],
+         [["set", "id", register("fn", "nf", "id")]]],
+        reject("id"), ["return", "id"]], "readDeclaration: incorrect symbol registration")
     reserved = call("builtin", "name", call("len", "name"), "builtinNames")
     # Only the buffer arm can publish to the global buffer tables.
     listing = operations(declarations["graphProcs"]["body"])
@@ -3684,7 +3697,7 @@ def check_declarations(procedures):
     arm = listing[2][2][0][2]
     require(arm[1:8] == reservation("b", at("nb"), 513) + [
         ["if", [">=", reserved, 0], duplicate, []],
-        ["var", "inserted", register("buf", "nb", "b")], reject], "graphProcs: incorrect symbol registration")
+        ["var", "inserted", register("buf", "nb", "b")], reject("inserted")], "graphProcs: incorrect symbol registration")
 
     clients = {"graphFn": ["f", "s", "f"], "readProcs": ["f"]}
     for proc in procedures:
@@ -8400,21 +8413,20 @@ def check_interval_rules(functions):
     constant = ["==", "mode", 2]
     exact = inside(["||", constant, ["==", "a", "b"]], "a", "a")
     rule("initInterval", [["lowerCell", full, [1]], ["upperCell", full, [1]], ["originCell", full, [1]],
-                          ["flags", bit, [1]], *ends, ["mode", [0, 2]]], bit,
-         ["?:", ["&&", ["==", "mode", 1], ["<", "a", "b"]], 1, 0],
+                          ["flags", bit, [1]], *ends, ["mode", [0, 2]]], [0, str(2 * limit)],
+         ["?:", inside(["==", "mode", 1], "a", "b"), ["-", "b", "a"], 0],
          ["&&", ["||", ["!=", "mode", 2], ["==", "b", 0]], ["||", ["!=", "mode", 1], ["<=", "a", "b"]]],
          [["lowerCell", 0, "a"], ["upperCell", 0, ["?:", constant, "a", "b"]],
           ["originCell", 0, "a"], ["flags", 0, ["?:", exact, 0, 1]]], uses=["AffineBox"], width="i64")
 
     count = at("countCell")
     space = ["<", count, 16]
-    allocate = inside(["&&", space, ["!=", "left", "right"]], "left", "right")
-    representable = inside(["||", space, ["==", "left", "right"]], "left", "right")
+    allocate = ["&&", [">", "width", 0], space]
     rule("arbitrary", [["countCell", [0, 16], [1]], ["flags", bit, [1]], ["coefficient", full, [1]],
-                       ["left", full], ["right", full]], zero, 0, ["<=", "left", "right"],
-         [["countCell", 0, ["?:", allocate, ["+", count, 1], count]],
-          ["coefficient", 0, ["?:", allocate, ["-", "right", "left"], 0]],
-          ["flags", 0, ["?:", representable, 0, 1]]], uses=["AffineBox"], width="i64")
+                       ["width", [0, str(2 * limit)]]], zero, 0, width="i64",
+         writes=[["countCell", 0, ["?:", allocate, ["+", count, 1], count]],
+                 ["coefficient", 0, ["?:", allocate, "width", 0]],
+                 ["flags", 0, ["?:", ["==", "width", 0], at("flags"), ["?:", space, 0, 1]]]])
 
 
 def constant_row(value):
@@ -8923,9 +8935,9 @@ def check_term_evidence(procedures):
     require(bodies["interval"] == [
         ["var", "v", call("storeRow", "top", 32767)], reject_empty("v"),
         ["do", call("startForm", *form, "v")], ["do", call("clearTerms", terms("v"))],
-        ["var", "fresh", call("initInterval", *fresh, "a", "b", "mode")],
-        ["if", "fresh", [["do", call("arbitrary", "axes", cell("opaque", "v"),
-            cell("delta", ["+", ["*", "v", 16], ["%", at("axes"), 16]]), "a", "b")]], []], ["return", "v"]],
+        ["var", "width", call("initInterval", *fresh, "a", "b", "mode")],
+        ["do", call("arbitrary", "axes", cell("opaque", "v"),
+                    cell("delta", ["+", ["*", "v", 16], ["%", at("axes"), 16]]), "width")], ["return", "v"]],
         "interval: stale symbolic row")
     require(bodies["copyVal"] == [
         ["var", "b", call("reserveCopy", "top", "a", "requested")], reject_empty("b"),
@@ -9615,16 +9627,16 @@ def check_scope_index(bodies):
     def miss(dest, key, line="at"):
         return guard(["<", dest, 0], issue(line, "unknown-value", key))
 
-    # No argument row may be touched until the arity guard has passed.
+    # beginParameter returns f*8 + prior arity or zero on a full row.
+    # Only the old prefix is visible when the duplicate check runs.
     reader = bodies["readProcs"]
     require(reader[4] == ["if", ["!", call("readWord", "close")], [
-        ["var", "argsLeft", 1], ["while", "argsLeft", [
-            guard([">=", arity, 8], ["do", call("error", ["text", "arity"])]), ["var", "at", call("row", "currentToken")],
-            ["set", at("argLine", ["+", ["*", "f", 8], arity]), "at"],
-            ["var", "key", call("readWord", -2)], ["var", "added", declare("key", arity)],
-            ["set", arity, "added"], guard(["!", "added"], issue("at", "duplicate", "key")),
-            ["set", "argsLeft", call("readWord", ["text", ","])]]], ["do", call("need", "close")]], []],
-        "readProcs: wrong parameter slot")
+        ["while", ["||", ["!", arity], call("readWord", ["text", ","])], [
+            ["var", "p", call("beginParameter", "f", cell("arity", "f"))],
+            guard(["!", "p"], ["do", call("error", ["text", "arity"])]), ["var", "at", call("row", "currentToken")],
+            ["set", at("argLine", "p"), "at"], ["var", "key", call("readWord", -2)],
+            ["var", "added", declare("key", ["%", "p", 8])], guard(["!", "added"], issue("at", "duplicate", "key"))]],
+        ["do", call("need", "close")]], []], "readProcs: wrong parameter slot")
     key = at("variable", "i")
     require(sequence("checkBlock", guard([">=", "n", 64], issue(at("varLine", "i"), "limit", key)),
                      ["set", "n", declare(key)], guard(["!", "n"], issue(at("varLine", "i"), "duplicate", key))),
@@ -10015,7 +10027,7 @@ def proof_selection():
                                at("wide", "s"), at("split", "f"), at("splitSlot", "f"), at("arity", "f"))]
 
 
-ENTRY_FUNCTIONS = ("firstSample", "sampleAxis", "sampleAddress", "sampleCell", "beginDigit", "carryDigit", "trialLink",
+ENTRY_FUNCTIONS = ("tryArithmetic", "arithmeticError", "firstSample", "sampleAxis", "sampleAddress", "sampleCell", "beginDigit", "carryDigit", "trialLink",
                    "orientTrial", "trialDigit", "trialPart", "trialProduct", "advanceDigit", "raiseTrial",
                    "quotientStart", "residueDistance", "setTrial", "trialMove", "moveCoordinate", "trialResidual")
 
@@ -10045,6 +10057,39 @@ def check_entry_contracts(functions):
         for term in items[1:]:
             value = ["&&", value, term]
         return value
+
+    # Check success and the new cell independently. On failure the entry
+    # value must survive, even when the mathematical result would be zero.
+    def fits(test):
+        return pair(test, 1, 0)
+
+    def dispatch(options):
+        result = options[-1]
+        for code in reversed(range(1, len(options))):
+            result = pair(["==", "code", code], options[code - 1], result)
+        return result
+
+    positive, negative = [">", "b", 0], ["<", "b", 0]
+    add = pair(positive, fits(["<=", "a", ["-", high, "b"]]),
+               pair(negative, fits([">=", "a", ["-", low, "b"]]), 1))
+    sub = pair(positive, fits([">=", "a", ["+", low, "b"]]),
+               pair(negative, fits(["<=", "a", ["+", high, "b"]]), 1))
+    mul = pair(["==", "a", 0], 1, pair([">", "a", 0],
+               pair(positive, fits(["<=", "a", ["/", high, "b"]]), fits([">=", "b", ["/", low, "a"]])),
+               pair(positive, fits([">=", "a", ["/", low, "b"]]), fits([">=", "b", ["/", high, "a"]]))))
+    minimum = ["||", ["==", "a", low], both(["==", "isWide", 0], ["==", "a", -(1 << 31)])]
+    div = pair(["||", ["==", "b", 0], both(minimum, ["==", "b", -1])], 0, 1)
+    valid = dispatch([add, sub, mul, div])
+    value = dispatch([[op, "a", "b"] for op in "+-*/%"])
+    op_code = ["code", [1, 5]]
+    contract("tryArithmetic", [["out", full, [1]], op_code, ["a", full], ["b", full], ["isWide", bit]],
+             bit, valid, ["out", 0, pair(["==", valid, 1], value, at("out"))])
+    require(specs["tryArithmetic"].get("arithmetic") == "i64"
+            and specs["tryArithmetic"]["uses"] == ["AdditionFits", "SubtractionFits", "ProductFits"],
+            "wrong arithmetic width or guards")
+    errors = ("addition overflow", "subtraction overflow", "multiplication overflow",
+              "invalid division", "invalid remainder")
+    contract("arithmeticError", [op_code], ["string"], dispatch([["text", msg] for msg in errors]))
 
     # A stale match cannot precede an active match. Test the active
     # prefix before dereferencing the coordinate in the value table.
@@ -10200,10 +10245,10 @@ def check_entry_witness(procedures):
     def fail(code):
         return [["do", call("error", ["text", code])]]
 
-    checks = [["&&", kind(op), ["!", call(name, "x", "y")]]
-              for op, name in (("+", "additionFits"), ("-", "subtractionFits"), ("*", "productFits"))]
-    division = call("divisionSafety", "x", "x", "y", "y", 0, at("activeWidth"))
-    checks.append(["&&", either(kind("/"), kind("%")), ["<", division, 0]])
+    second = at("evalValue", at("child", ["+", index, 1]))
+    last = at("evalValue", at("child", ["+", index, ["!=", "k", ["text", "neg"]]]))
+    attempt = call("tryArithmetic", cell("evalValue", "e"), "code", ["?:", kind("neg"), 0, first], last, at("activeWidth"))
+    exceeds_i32 = either(["<", "value", -2147483648], [">", "value", 2147483647])
     require(bodies["evaluateGuard"] == [
         *debit(1),
         ["var", "k", at("op", "e")], ["if", kind("call"), fail("contract"), []],
@@ -10216,14 +10261,13 @@ def check_entry_witness(procedures):
         reject(["&&", kind("span"), ["!", call("spanFits", first, at("evalValue", at("child", ["+", index, 1])),
                call("len", at("env", call("argumentSlot", 64, at("slot", "e")))))]]),
         ["if", kind("at"), sample, []],
-        reject(["&&", kind("neg"), ["!", call("subtractionFits", 0, first)]]),
-        ["if", either(*(kind(op) for op in "+-*/%")), [
-            ["var", "x", first], ["var", "y", at("evalValue", at("child", ["+", index, 1]))],
-            reject(["&&", ["&&", kind("+"), ["==", at("slot", "e"), 3]],
-                    ["<", call("joinedSize", call("len", "x"), call("len", "y")), 0]]),
-            reject(either(*checks))], []],
-        ["var", "value", call("applyValue", "e", 64)],
-        reject(["&&", ["!", at("activeWidth")], either(["<", "value", -2147483648], [">", "value", 2147483647])]),
+        ["var", "code", ["?:", ["&&", kind("+"), ["==", at("slot", "e"), 3]], 0, call("mathOp", "k")]],
+        reject(["&&", ["&&", kind("+"), ["!", "code"]],
+                ["<", call("joinedSize", call("len", first), call("len", second)), 0]]),
+        ["var", "prior", value],
+        ["if", "code", [["var", "valid", attempt], reject(["!", "valid"])], []],
+        ["var", "value", ["?:", "code", value, call("applyValue", "e", 64)]],
+        ["if", ["&&", ["!", at("activeWidth")], exceeds_i32], [["set", value, "prior"], ["return", 0]], []],
         ["set", value, "value"], ["return", 1]], "evaluateGuard: incorrect concrete evaluation")
 
     pre = at("pre", "s")

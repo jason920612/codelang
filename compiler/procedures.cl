@@ -73,22 +73,22 @@ unverified proc procBlock(safe,json) uses [need,storeRow,stTop,error,stLine,row,
 }
 // The outer reader has consumed the two keywords or their graph fields.
 // Both formats now register argument names, slots and locations together.
-unverified proc readProcs(json) uses [issue,local,nameSlots,field,need,readWord,error,row,readDeclaration,arity,argLine,addLocal,uses,edges,body,graphBlock,currentToken] {
+unverified proc readProcs(json) uses [issue,local,nameSlots,field,need,readWord,error,row,readDeclaration,beginParameter,arity,argLine,addLocal,uses,edges,body,graphBlock,currentToken] {
     [readDeclaration] var f = readDeclaration(0);
     [json] if (json) { [field] field("args",","); }
     [need,json] need(json ? "[" : "(");
     [json] var close = json ? "]" : ")";
     [readWord,close] if (!readWord(close)) {
-        [] var argsLeft = 1;
-        [argsLeft] while (argsLeft) {
-            [arity,f] if (arity[f]>=8) { [error] error("arity"); }
+        // Reserve the source row before reading the name, as in readParams.
+        // Its column counts only earlier parameters in this function.
+        [arity,f,readWord] while (!arity[f] || readWord(",")) {
+            [beginParameter,f,arity] var p = beginParameter(f,arity[f,1]);
+            [p] if (!p) { [error] error("arity"); }
             [row,currentToken] var at = row(currentToken);
-            [argLine,f,arity,at] argLine[f*8+arity[f]] = at;
+            [argLine,p,at] argLine[p] = at;
             [readWord] var key = readWord(-2);
-            [arity,f,addLocal,local,key,nameSlots] var added = addLocal(local[f*64,64],arity[f],key,nameSlots[key/2,1]);
-            [arity,f,added] arity[f] = added;
+            [addLocal,local,f,p,key,nameSlots] var added = addLocal(local[f*64,64],p%8,key,nameSlots[key/2,1]);
             [added] if (!added) { [issue,at,key] issue(at,"duplicate",key); }
-            [readWord] argsLeft = readWord(",");
         }
         [need,close] need(close);
     }

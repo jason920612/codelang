@@ -18,7 +18,7 @@ buffer chosenCell[1024];
 // A trial can follow a short-circuit arm not yet checked symbolically.
 // Return success separately from the computed value. Discard an invalid
 // trial and let the symbolic pass diagnose the offending source expression.
-unverified proc evaluateGuard(e) uses [byte,spanFits,env,argumentSlot,slot,joinedSize,len,chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,sampleAddress,firstSample,sampleAxis,target,extent,chosenCell,axes,axisSource,axisSample,varLo,varHi,applyValue,activeWidth,additionFits,subtractionFits,productFits,divisionSafety] {
+unverified proc evaluateGuard(e) uses [byte,spanFits,env,argumentSlot,slot,joinedSize,len,chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,sampleAddress,firstSample,sampleAxis,target,extent,chosenCell,axes,axisSource,axisSample,varLo,varHi,applyValue,activeWidth,mathOp,tryArithmetic] {
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
     [op,e] var k = op[e];
@@ -49,19 +49,23 @@ unverified proc evaluateGuard(e) uses [byte,spanFits,env,argumentSlot,slot,joine
         [sampleCell,chosenCell,address,evalValue,e,axisSample,axis,varLo,d,varHi,earlier] return
             sampleCell(chosenCell[address,1],evalValue[e,1],axisSample,axis,varLo[d],varHi[d],e,earlier ? evalValue[earlier] : 0);
     }
-    [k,subtractionFits,evalValue,child,e] if (k=="neg" && !subtractionFits(0,evalValue[child[e*8]])) { [] return 0; }
-    [k] if (k=="+" || k=="-" || k=="*" || k=="/" || k=="%") {
-        [evalValue,child,e] var x = evalValue[child[e*8]];
-        [evalValue,child,e] var y = evalValue[child[e*8+1]];
-        [k,slot,e,joinedSize,len,x,y] if (k=="+" && slot[e]==3 && joinedSize(len(x),len(y))<0) { [] return 0; }
-        [k,additionFits,subtractionFits,productFits,divisionSafety,x,y,activeWidth] if (
-            k=="+" && !additionFits(x,y) || k=="-" && !subtractionFits(x,y) ||
-            k=="*" && !productFits(x,y) || (k=="/" || k=="%") && divisionSafety(x,x,y,y,0,activeWidth[0])<0) {
-            [] return 0;
-        }
+    // Text addition uses the string interpreter. All integer operators
+    // share one checked evaluator, with unary minus encoded as 0-x.
+    [k,slot,e,mathOp] var code = k=="+" && slot[e]==3 ? 0 : mathOp(k);
+    [k,code,joinedSize,len,evalValue,child,e] if (k=="+" && !code &&
+        joinedSize(len(evalValue[child[e*8]]),len(evalValue[child[e*8+1]]))<0) { [] return 0; }
+    // A valid i64 operation may still overflow the narrow result.
+    [evalValue,e] var prior = evalValue[e];
+    [code] if (code) {
+        [tryArithmetic,evalValue,e,code,k,child,activeWidth] var valid = tryArithmetic(evalValue[e,1],code,
+            k=="neg" ? 0 : evalValue[child[e*8]],evalValue[child[e*8+(k!="neg")]],activeWidth[0]);
+        [valid] if (!valid) { [] return 0; }
     }
-    [applyValue,e] var value = applyValue(e,64);
-    [activeWidth,value] if (!activeWidth[0] && (value< -2147483648 || value>2147483647)) { [] return 0; }
+    [code,evalValue,e,applyValue] var value = code ? evalValue[e] : applyValue(e,64);
+    [activeWidth,value] if (!activeWidth[0] && (value< -2147483648 || value>2147483647)) {
+        [evalValue,e,prior] evalValue[e] = prior;
+        [] return 0;
+    }
     [evalValue,e,value] evalValue[e] = value;
     [] return 1;
 }

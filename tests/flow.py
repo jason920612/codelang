@@ -735,6 +735,8 @@ fn pack implements Pack {{ return [a,b,c] = {expression}; }}"""
         invoke(clc, "emit-c", src, "label", "--strict", error=error)
     # Use the compiler's own formatter to check the combined width.
     formatter = (root / "compiler/format.cl").read_text(encoding="utf-8")
+    # The standalone ArgType contract has no imports. Other formatters use MathOp.
+    formatter = formatter[formatter.index("intent ArgType("):formatter.index("\n}", formatter.index("proc argType ")) + 2]
     assert "14 + #name + 2" in formatter
     src.write_text(formatter.replace("14 + #name + 2", "#name + 16"), encoding="utf-8")
     invoke(clc, "check", src, "--strict")
@@ -3025,6 +3027,16 @@ proc repeated implements Repeated {
         if expected is not None:
             assert list(map(int, result.split())) == expected, (name, values, result)
 
+    # Division and remainder must reject the same exceptional pair.
+    # An unsuccessful operation must leave the output cell untouched.
+    for code in (4, 5):
+        for bits in (32, 64):
+            core("tryArithmetic", [71, code, -(1 << (bits-1)), -1, int(bits == 64)], [0, 71])
+        core("tryArithmetic", [71, code, -5, 0, 1], [0, 71])
+        core("tryArithmetic", [71, code, -(1 << 31), -1, 1], [1, 1 << 31 if code == 4 else 0])
+    core("tryArithmetic", [71, 5, -5, 3, 1], [1, -2])
+    core("tryArithmetic", [71, 2, 0, -(1 << 63), 1], [0, 71])
+
     # A copy into a fact never consumes a value row. The last live
     # value remains readable even when a fresh allocation would fail.
     core("reserveCopy", [32766, 33, 0], [32767, 32767])
@@ -3042,7 +3054,14 @@ proc repeated implements Repeated {
         for end, mode in ((0, 2), (x, 1)):
             core("initInterval", [8, 9, -2, 1 - opaque, x, end, mode], [0, x, x, x, opaque])
     core("initInterval", [8, 9, -2, 0, -3, 7, 0], [0, -3, 7, -3, 1])
-    core("initInterval", [8, 9, -2, 0, -3, 7, 1], [1, -3, 7, -3, 1])
+    core("initInterval", [8, 9, -2, 0, -3, 7, 1], [10, -3, 7, -3, 1])
+    span = 1 << 53
+    core("initInterval", [8, 9, -2, 0, -span, span, 1], [2*span, -span, span, -span, 1])
+    core("initInterval", [8, 9, -2, 0, -span-1, span, 1], [0, -span-1, span, -span-1, 1])
+    core("arbitrary", [15, 1, -2, 2*span], [0, 16, 0, 2*span])
+    core("arbitrary", [16, 1, -2, 10], [0, 16, 1, 0])
+    for opaque in (0, 1):
+        core("arbitrary", [15, opaque, -2, 0], [0, 15, opaque, 0])
     core("initInterval", [0, 0, 0, 0, 1, 0, 1])  # Empty input.
     core("initInterval", [0, 0, 0, 0, 1, 1, 2])  # Unexpected second bound.
     core("recordOperands", [0, 0, 71, 33, 70, 33, 0, 65535], [71, 33, 70, 71, 65535])
@@ -6358,9 +6377,22 @@ unverified proc bare() uses [] { [] return 0; }
 
     # A diagnostic can enumerate twice as many functions as there are
     # access slots. Function rows must not be used as buffer indices.
-    src.write_text("".join(f"unverified proc f{i}() uses [] {{ [] return 0; }}\n" for i in range(1024)))
+    # Fill the eighth argument of the last row (8199).
+    last = "unverified proc f1023(a,b,c,d,e,f,g,h) uses [] { [] return 0; }"
+    src.write_text("".join(f"unverified proc f{i}() uses [] {{ [] return 0; }}\n" for i in range(1023)) + last)
     result = json.loads(invoke(clc, "diagnose", src))
     assert result == dict(ok=True, contracted=0, exemptions=[f"f{i}" for i in range(1024)])
+
+    # A repeated eighth name is a duplicate. With eight names already
+    # reserved the capacity check must win before reading the ninth.
+    src.write_text(last)
+    wire = json.loads(invoke(clc, "graph", src))
+    for tail, code in (("a", "duplicate a"), ("h,a", "arity")):
+        src.write_text(last.replace("h)", tail + ")"))
+        invoke(clc, "check", src, error=code)
+        wire["procedures"][0]["args"] = list("abcdefg") + tail.split(",")
+        src.write_text(json.dumps(wire))
+        invoke(clc, "check", src, error=code)
 
 
 def check_parallel():

@@ -1,7 +1,7 @@
 // Concrete evaluation uses the resolved, acyclic graph. Each expression
 // has one parent and can be active at most once. No recursive evaluation.
 buffer evalValue[65536];
-unverified proc applyValue(e,frame) uses [spanText,joinText,joinedSize,precedes,len,frameSlot,argumentSlot,logicalWidth,lengthSlot,lengthName,sliceLimit,error,evalValue,extent,memOffset,flowMemory,entryMemory,entrySlot,elementAt,op,env,slot,val,child,target,relation,orderSign,comparisonCode,byte] {
+unverified proc applyValue(e,frame) uses [mathOp,tryArithmetic,failAt,arithmeticError,spanText,joinText,joinedSize,precedes,len,frameSlot,argumentSlot,logicalWidth,lengthSlot,lengthName,sliceLimit,error,evalValue,extent,memOffset,flowMemory,entryMemory,entrySlot,elementAt,op,env,slot,val,child,target,relation,orderSign,comparisonCode,byte] {
     [op,e] var k = op[e];
     [k] if (k=="num" || k=="text") { [val,e] return val[e]; }
     [k] if (k=="span") {
@@ -32,20 +32,22 @@ unverified proc applyValue(e,frame) uses [spanText,joinText,joinedSize,precedes,
     [evalValue,child,e] var x = evalValue[child[e*8]];
     [k] if (k=="#") { [len,x] return len(x); }
     [k] if (k=="!") { [x] return !x; }
-    [k] if (k=="neg") { [x] return -x; }
     [k] if (k=="?:") { [evalValue,child,e,x] return evalValue[child[e*8+(x ? 1 : 2)]]; }
     [k,x] if (k=="&&" && !x) { [] return 0; }
     [k,x] if (k=="||" && x) { [] return 1; }
-    [evalValue,child,e] var y = evalValue[child[e*8+1]];
+    [k,x,evalValue,child,e] var y = k=="neg" ? x : evalValue[child[e*8+1]];
     [k,slot,e] if (k=="+" && slot[e]==3) {
         [joinedSize,len,x,y] if (joinedSize(len(x),len(y))<0) { [error] error("string-length"); }
         [joinText,x,y] return joinText(x,y);
     }
-    [k] if (k=="+") { [x,y] return x+y; }
-    [k] if (k=="-") { [x,y] return x-y; }
-    [k] if (k=="*") { [x,y] return x*y; }
-    [k] if (k=="/") { [x,y] return x/y; }
-    [k] if (k=="%") { [x,y] return x%y; }
+    [k,mathOp] var code = mathOp(k);
+    [code] if (code) {
+        [tryArithmetic,evalValue,e,code,k,x,y] var valid = tryArithmetic(evalValue[e,1],code,k=="neg" ? 0 : x,y,1);
+        [valid] if (!valid) {
+            [failAt,arithmeticError,code] return failAt(0,"runtime:",arithmeticError(code));
+        }
+        [evalValue,e] return evalValue[e];
+    }
     [k] if (k=="&&" || k=="||") { [y] return y!=0; }
     [slot,e] if (slot[e]==2) {
         [relation,comparisonCode,byte,k,x,y,precedes] return relation(comparisonCode(byte(k,0),byte(k,1)),x==y ? 0 : precedes(x,y) ? -1 : 1);

@@ -40,11 +40,9 @@ unverified proc interval(a,b,mode) uses [arbitrary,axes,storeRow,startForm,formR
     [startForm,formRow,v,formKind,formA,formB,identity] startForm(
         formRow[v,1],formKind[v,1],formA[v,1],formB[v,1],identity[v,1],v);
     [clearTerms,delta,v] clearTerms(delta[v*16,16]);
-    [initInterval,lo,v,hi,origin,opaque,a,b,mode] var fresh = initInterval(
+    [initInterval,lo,v,hi,origin,opaque,a,b,mode] var width = initInterval(
         lo[v,1],hi[v,1],origin[v,1],opaque[v,1],a,b,mode);
-    [fresh] if (fresh) {
-        [arbitrary,axes,opaque,v,delta,a,b] arbitrary(axes,opaque[v,1],delta[v*16+axes[0]%16,1],a,b);
-    }
+    [arbitrary,axes,opaque,v,delta,width] arbitrary(axes,opaque[v,1],delta[v*16+axes[0]%16,1],width);
     [v] return v;
 }
 // A zero destination requests a fresh row. A fact goes into its reserved

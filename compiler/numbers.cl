@@ -251,3 +251,64 @@ proc pinCoordinate implements PinCoordinate {
     [offset,chosen] offset[0] = chosen;
     [] return 0;
 }
+
+// A rejected operation leaves the destination unchanged. Compute in i64.
+// Narrow trials also reject MIN32 / -1 and MIN32 % -1 here, then check
+// the result range in evaluateGuard along with other scalar expressions.
+intent TryArithmetic<i64>(out[1]: -9223372036854775808..9223372036854775807, code: 1..5,
+        a: -9223372036854775808..9223372036854775807,
+        b: -9223372036854775808..9223372036854775807, isWide: 0..1) -> 0..1 {
+    uses [AdditionFits,SubtractionFits,ProductFits];
+    updates out[0] = (code == 1 ? (b > 0 ? (a <= 9223372036854775807 - b ? 1 : 0) :
+                       b < 0 ? (a >= -9223372036854775808 - b ? 1 : 0) : 1) :
+        code == 2 ? (b > 0 ? (a >= -9223372036854775808 + b ? 1 : 0) :
+                       b < 0 ? (a <= 9223372036854775807 + b ? 1 : 0) : 1) :
+        code == 3 ? (a == 0 ? 1 :
+            a > 0 ? (b > 0 ? (a <= 9223372036854775807 / b ? 1 : 0) : (b >= -9223372036854775808 / a ? 1 : 0)) :
+                (b > 0 ? (a >= -9223372036854775808 / b ? 1 : 0) : (b >= 9223372036854775807 / a ? 1 : 0))) :
+        (b == 0 || (a == -9223372036854775808 || isWide == 0 && a == -2147483648) && b == -1 ? 0 : 1)) == 1 ?
+        (code == 1 ? a + b : code == 2 ? a - b : code == 3 ? a * b : code == 4 ? a / b : a % b) : out[0];
+    ensures result == (code == 1 ? (b > 0 ? (a <= 9223372036854775807 - b ? 1 : 0) :
+                       b < 0 ? (a >= -9223372036854775808 - b ? 1 : 0) : 1) :
+        code == 2 ? (b > 0 ? (a >= -9223372036854775808 + b ? 1 : 0) :
+                       b < 0 ? (a <= 9223372036854775807 + b ? 1 : 0) : 1) :
+        code == 3 ? (a == 0 ? 1 :
+            a > 0 ? (b > 0 ? (a <= 9223372036854775807 / b ? 1 : 0) : (b >= -9223372036854775808 / a ? 1 : 0)) :
+                (b > 0 ? (a >= -9223372036854775808 / b ? 1 : 0) : (b >= 9223372036854775807 / a ? 1 : 0))) :
+        (b == 0 || (a == -9223372036854775808 || isWide == 0 && a == -2147483648) && b == -1 ? 0 : 1));
+}
+proc tryArithmetic implements TryArithmetic {
+    [code] if (code == 1) {
+        [additionFits,a,b] if (additionFits(a,b) == 0) { [out] out[0] = out[0]; [] return 0; }
+        [out,a,b] out[0] = a + b;
+        [] return 1;
+    }
+    [code] if (code == 2) {
+        [subtractionFits,a,b] if (subtractionFits(a,b) == 0) { [out] out[0] = out[0]; [] return 0; }
+        [out,a,b] out[0] = a - b;
+        [] return 1;
+    }
+    [code] if (code == 3) {
+        [productFits,a,b] if (productFits(a,b) == 0) { [out] out[0] = out[0]; [] return 0; }
+        [out,a,b] out[0] = a * b;
+        [] return 1;
+    }
+    [a,b,isWide] if (b == 0 || (a == -9223372036854775808 || isWide == 0 && a == -2147483648) && b == -1) {
+        [out] out[0] = out[0];
+        [] return 0;
+    }
+    [out,code,a,b] out[0] = code == 4 ? a / b : a % b;
+    [] return 1;
+}
+
+intent ArithmeticError(code: 1..5) -> string {
+    uses [];
+    ensures result == (code == 1 ? "addition overflow" : code == 2 ? "subtraction overflow" :
+        code == 3 ? "multiplication overflow" : code == 4 ? "invalid division" : "invalid remainder");
+}
+proc arithmeticError implements ArithmeticError {
+    [code] if (code == 1) { [] return "addition overflow"; }
+    [code] if (code == 2) { [] return "subtraction overflow"; }
+    [code] if (code == 3) { [] return "multiplication overflow"; }
+    [code] return code == 4 ? "invalid division" : "invalid remainder";
+}

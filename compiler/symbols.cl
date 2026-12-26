@@ -808,20 +808,20 @@ proc builtin implements Builtin {
     [] return -1;
 }
 
-// Only a single ASCII operator can select a checked native helper.
-intent MathOp(width: 0..2147483647, head: 0..255,
-              plus: 1..65535, minus: 1..65535, times: 1..65535, divideBy: 1..65535, remainder: 1..65535) -> 0..65535 {
+// Unary minus uses subtraction with zero as its left operand.
+// Multi-character comparison and logical operators must return zero.
+intent MathOp(kind: string) -> 0..5 {
     uses [];
-    ensures result == (width != 1 ? 0 :
-        head == 43 ? plus : head == 45 ? minus : head == 42 ? times : head == 47 ? divideBy : head == 37 ? remainder : 0);
+    ensures result == (kind == "neg" ? 2 : kind == "+" ? 1 : kind == "-" ? 2 :
+        kind == "*" ? 3 : kind == "/" ? 4 : kind == "%" ? 5 : 0);
 }
 proc mathOp implements MathOp {
-    [width] if (width != 1) { [] return 0; }
-    [head] if (head == 43) { [plus] return plus; }
-    [head] if (head == 45) { [minus] return minus; }
-    [head] if (head == 42) { [times] return times; }
-    [head] if (head == 47) { [divideBy] return divideBy; }
-    [head] if (head == 37) { [remainder] return remainder; }
+    [kind] if (kind == "neg") { [] return 2; }
+    [kind] if (kind == "+") { [] return 1; }
+    [kind] if (kind == "-") { [] return 2; }
+    [kind] if (kind == "*") { [] return 3; }
+    [kind] if (kind == "/") { [] return 4; }
+    [kind] if (kind == "%") { [] return 5; }
     [] return 0;
 }
 

@@ -2143,8 +2143,23 @@ string(REPLACE [=[widthText(digits,width) + "+1"]=] [=[widthText(digits,width) +
 reject("${broken}" "proof-required SliceBoundText")
 string(REPLACE [=[return "cl_index(";]=] [=[return "(";]=] broken "${original}")
 reject("${broken}" "proof-required RawOperation")
-string(REPLACE "mathOp(#kind,kind[0],1,2,3,4,5)" "mathOp(#kind,kind[0],2,1,3,4,5)" broken "${original}")
+string(REPLACE [=[mathOp(kind);]=] [=[mathOp(kind == "+" ? "-" : kind);]=] broken "${original}")
 reject("${broken}" "proof-required RawOperation")
+string(REPLACE [=[if (kind == "neg") { [] return 2; }]=]
+               [=[if (kind == "neg") { [] return 1; }]=] broken "${original}")
+reject("${broken}" "proof-required MathOp")
+string(REPLACE "out[0] = a - b;" "out[0] = b - a;" broken "${original}")
+reject("${broken}" "overflow i64 addition or subtraction")
+string(REPLACE "out[0] = code == 4 ? a / b : a % b;" "out[0] = code == 4 ? a % b : a / b;" broken "${original}")
+reject("${broken}" "update-value out")
+string(REPLACE "[out] out[0] = out[0]; [] return 0;" "[out] out[0] = 0; [] return 0;" broken "${original}")
+reject("${broken}" "update-value out")
+string(REPLACE "[a,b,isWide] if (b == 0 || (a == -9223372036854775808 || isWide == 0"
+               "[a,b,isWide] if (b == 0 || (a == -9223372036854775808 || isWide == 1" broken "${original}")
+reject("${broken}" "update-value out")
+string(REPLACE [=[return code == 4 ? "invalid division" : "invalid remainder";]=]
+               [=[return code == 4 ? "invalid remainder" : "invalid division";]=] broken "${original}")
+reject("${broken}" "proof-required ArithmeticError")
 string(REPLACE "window != expected"
                "window < expected" broken "${original}")
 reject("${broken}" "proof-required.*ViewStarts")
@@ -2165,11 +2180,11 @@ reject("${broken}" "proof-required DifferenceTerms")
 string(REPLACE "[q] return q*q;" "[q] return q-q;" broken "${original}")
 reject("${broken}" "proof-required CoefficientExcess")
 # Change one axis, order, signed bound or candidate at a time.
-string(REPLACE "small == 1 && countCell[0] < 16 && left != right ? 1 : 0"
-  "small == 1 && countCell[0] < 15 && left != right ? 1 : 0" broken "${original}")
+string(REPLACE "width != 0 && countCell[0] < 16 ? 1 : 0"
+  "width != 0 && countCell[0] < 15 ? 1 : 0" broken "${original}")
 reject("${broken}" "update-value countCell")
-string(REPLACE "fresh == 1 ? right-left : 0;"
-  "fresh == 1 ? left-right : 0;" broken "${original}")
+string(REPLACE "fresh == 1 ? width : 0;"
+  "fresh == 1 ? 0 : width;" broken "${original}")
 reject("${broken}" "update-value coefficient")
 string(REPLACE "predicate == 6 ? 2 : predicate == 3 ? -2 : 0;"
   "predicate == 6 ? -2 : predicate == 3 ? 2 : 0;" broken "${original}")
@@ -2233,17 +2248,20 @@ reject("${broken}" "proof-required.*GuardExcludesZero")
 string(REPLACE "var endValue = mode == 2 ? a : b"
                "var endValue = mode == 1 ? a : b" broken "${original}")
 reject("${broken}" "update-value.*upperCell")
-string(REPLACE "return mode == 1 && a != endValue"
-               "return mode == 1 || a != endValue" broken "${original}")
+string(REPLACE "return mode == 1 && small == 1 ? b-a : 0;"
+               "return mode == 1 && small == 1 ? a-b : 0;" broken "${original}")
+reject("${broken}" "output-range.*initInterval")
+string(REPLACE "return mode == 1 && small == 1 ? b-a : 0;"
+               "return mode != 2 && small == 1 && a < b ? b-a : 0;" broken "${original}")
 reject("${broken}" "proof-required.*InitInterval")
-string(REPLACE "return mode == 1 && a != endValue"
-               "return mode == 0 && a != endValue" broken "${original}")
-reject("${broken}" "proof-required.*InitInterval")
+string(REPLACE "width == 0 ? flags[0] : 1 - fresh"
+               "width == 0 ? 0 : 1 - fresh" broken "${original}")
+reject("${broken}" "update-value.*flags")
 string(REPLACE "[originCell,a] originCell[0] = a;"
                "[originCell,endValue] originCell[0] = endValue;" broken "${original}")
 reject("${broken}" "update-value.*originCell")
-string(REPLACE "a != endValue || smallBox(a,endValue) == 0"
-               "a != endValue && smallBox(a,endValue) == 0" broken "${original}")
+string(REPLACE "a != endValue || small == 0"
+               "a != endValue && small == 0" broken "${original}")
 reject("${broken}" "update-value.*flags")
 string(REPLACE "[ids,rowId] ids[0] = rowId;"
                "[ids,rowId] ids[0] = rowId-1;" broken "${original}")

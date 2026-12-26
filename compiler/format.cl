@@ -488,10 +488,11 @@ proc literalDeclaration implements LiteralDeclaration {
 
 // Mode 0 passes public module inputs by value. Modes 1 and 2 spell
 // the checked definition and the runtime wrapper, including array constness.
+// readParams rejects string arrays in both source and graph inputs.
 intent ModuleArgument<i64>(digits: string, name: string, position: 0..7, width: 0..1024,
         asText: 0..1, writes: 0..16, mode: 0..2) -> string {
     uses [ArgType,WidthText];
-    requires digits == "0123456789" && #name > 0 && #name <= 63;
+    requires digits == "0123456789" && #name > 0 && #name <= 63 && (width == 0 || asText == 0);
     ensures result == (mode == 0 ? (position == 0 ? "" : ", ") +
         (width == 0 ? (asText == 1 ? "struct cl_string input" : "long long v") :
          "struct cl_arg_" + name +
@@ -843,9 +844,9 @@ intent RawOperation(kind: string, name: string, direct: 0..1) -> string {
         (kind != "call" && kind != "at" && kind != "slice" || #name > 0);
     ensures result == (kind == "!" ? "(!" : kind == "neg" ? "cl_sub(0," :
         kind == "at" ? "AT(b_" + name + "," : kind == "slice" ? "cl_index(" :
-        kind == "call" ? (direct == 1 ? "w_" : "z_") + name + "(" : #kind != 1 ? "" :
-        kind[0] == 43 ? "cl_add(" : kind[0] == 45 ? "cl_sub(" : kind[0] == 42 ? "cl_mul(" :
-        kind[0] == 47 ? "cl_div(" : kind[0] == 37 ? "cl_mod(" : "");
+        kind == "call" ? (direct == 1 ? "w_" : "z_") + name + "(" :
+        kind == "+" ? "cl_add(" : kind == "-" ? "cl_sub(" : kind == "*" ? "cl_mul(" :
+        kind == "/" ? "cl_div(" : kind == "%" ? "cl_mod(" : "");
 }
 proc rawOperation implements RawOperation {
     [kind] if (kind == "!") { [] return "(!"; }
@@ -853,7 +854,7 @@ proc rawOperation implements RawOperation {
     [kind] if (kind == "at") { [name] return "AT(b_" + name + ","; }
     [kind] if (kind == "slice") { [] return "cl_index("; }
     [kind] if (kind == "call") { [direct,name] return (direct == 1 ? "w_" : "z_") + name + "("; }
-    [kind,mathOp] var code: 0..5 = mathOp(#kind,kind[0],1,2,3,4,5);
+    [kind,mathOp] var code: 0..5 = mathOp(kind);
     [code] return code == 1 ? "cl_add(" : code == 2 ? "cl_sub(" : code == 3 ? "cl_mul(" :
         code == 4 ? "cl_div(" : code == 5 ? "cl_mod(" : "";
 }

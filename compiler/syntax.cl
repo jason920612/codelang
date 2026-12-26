@@ -302,16 +302,15 @@ unverified proc readDeclaration(isIntent) uses [nextIndex,nf,ns,error,row,curren
     [id] if (!id) { [error] error("limit"); }
     [row,currentToken] var at = row(currentToken);
     [readWord] var name = readWord(-2);
-    [] var inserted = 0;
     [isIntent] if (isIntent) {
-        [registerSymbol,intentIndex,name,intentName,id,ns,intentLine,at] inserted =
+        [registerSymbol,intentIndex,name,intentName,id,ns,intentLine,at] id =
             registerSymbol(intentIndex[name,1],intentName[id,1],ns,intentLine[id,1],name,id,at);
     } else {
-        [registerSymbol,fnIndex,name,fnName,id,nf,fnLine,at] inserted =
+        [registerSymbol,fnIndex,name,fnName,id,nf,fnLine,at] id =
             registerSymbol(fnIndex[name,1],fnName[id,1],nf,fnLine[id,1],name,id,at);
     }
-    [inserted] if (!inserted) { [issue,at,name] issue(at,"duplicate",name); }
-    [inserted] return inserted;
+    [id] if (!id) { [issue,at,name] issue(at,"duplicate",name); }
+    [id] return id;
 }
 // Intent parameters use spec indices, raw procedure parameters use the
 // disjoint tail of the function table. Keep locations after parsing ends.

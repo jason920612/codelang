@@ -34,52 +34,47 @@ proc clearTerms implements ClearTerms {
 
 // Mode 0 carries computed bounds, 1 introduces an independent input,
 // and 2 constructs a constant from a single expression. Only a
-// non-singleton input needs the separate coordinate allocation step.
+// non-singleton inside the exact box can request a coordinate. Return
+// its width, or zero if this row should keep its initial opacity.
 intent InitInterval<i64>(lowerCell[1]: -9223372036854775808..9223372036854775807,
     upperCell[1]: -9223372036854775808..9223372036854775807,
     originCell[1]: -9223372036854775808..9223372036854775807,
     flags[1]: 0..1, a: -9223372036854775808..9223372036854775807,
-    b: -9223372036854775808..9223372036854775807, mode: 0..2) -> 0..1 {
+    b: -9223372036854775808..9223372036854775807, mode: 0..2) -> 0..18014398509481984 {
     uses [AffineBox];
     requires (mode != 2 || b == 0) && (mode != 1 || a <= b);
     updates lowerCell[0] = a;
     updates upperCell[0] = mode == 2 ? a : b;
     updates originCell[0] = a;
     updates flags[0] = ((mode == 2 || a == b) && a >= -9007199254740992 && a <= 9007199254740992 ? 0 : 1);
-    ensures result == (mode == 1 && a < b ? 1 : 0);
+    ensures result == (mode == 1 && a >= -9007199254740992 && b <= 9007199254740992 ? b-a : 0);
 }
 proc initInterval implements InitInterval {
     [mode,a,b] var endValue = mode == 2 ? a : b;
     [lowerCell,a] lowerCell[0] = a;
     [upperCell,endValue] upperCell[0] = endValue;
     [originCell,a] originCell[0] = a;
-    [flags,a,endValue,smallBox] flags[0] = a != endValue || smallBox(a,endValue) == 0 ? 1 : 0;
-    [mode,a,endValue] return mode == 1 && a != endValue ? 1 : 0;
+    [smallBox,a,endValue] var small = smallBox(a,endValue);
+    [flags,a,endValue,small] flags[0] = a != endValue || small == 0 ? 1 : 0;
+    [mode,small,b,a] return mode == 1 && small == 1 ? b-a : 0;
 }
 
-// A fresh independent interval can use one of the sixteen affine
-// coordinates. A singleton needs no axis. If none remains or the
-// endpoints exceed the exact box, keep the opaque representation.
-// Only the selected coefficient in the freshly zeroed row is borrowed.
+// Intervals start with all coefficients cleared. Only a positive
+// request and a free axis may replace the current flag by exactness.
+// A positive request at capacity leaves cell zero clear and the row opaque.
 intent Arbitrary<i64>(countCell[1]: 0..16, flags[1]: 0..1,
     coefficient[1]: -9223372036854775808..9223372036854775807,
-    left: -9223372036854775808..9223372036854775807,
-    right: -9223372036854775808..9223372036854775807) -> 0..0 {
-    uses [AffineBox];
-    requires left <= right;
-    updates countCell[0] = countCell[0] < 16 && left != right &&
-        left >= -9007199254740992 && right <= 9007199254740992 ? countCell[0]+1 : countCell[0];
-    updates coefficient[0] = countCell[0] < 16 && left != right &&
-        left >= -9007199254740992 && right <= 9007199254740992 ? right-left : 0;
-    updates flags[0] = (countCell[0] < 16 || left == right) &&
-        left >= -9007199254740992 && right <= 9007199254740992 ? 0 : 1;
+    width: 0..18014398509481984) -> 0..0 {
+    uses [];
+    updates countCell[0] = width > 0 && countCell[0] < 16 ? countCell[0]+1 : countCell[0];
+    updates coefficient[0] = width > 0 && countCell[0] < 16 ? width : 0;
+    updates flags[0] = width == 0 ? flags[0] : countCell[0] < 16 ? 0 : 1;
     ensures result == 0;
 }
 proc arbitrary implements Arbitrary {
-    [smallBox,left,right] var small = smallBox(left,right);
-    [small,countCell,left,right] var fresh = small == 1 && countCell[0] < 16 && left != right ? 1 : 0;
-    [flags,fresh,small,left,right] flags[0] = fresh == 1 || small == 1 && left == right ? 0 : 1;
-    [coefficient,fresh,right,left] coefficient[0] = fresh == 1 ? right-left : 0;
+    [width,countCell] var fresh = width != 0 && countCell[0] < 16 ? 1 : 0;
+    [flags,fresh,width] flags[0] = width == 0 ? flags[0] : 1 - fresh;
+    [coefficient,fresh,width] coefficient[0] = fresh == 1 ? width : 0;
     [countCell,fresh] countCell[0] = countCell[0] + fresh;
     [] return 0;
 }
