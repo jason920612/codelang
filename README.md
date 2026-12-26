@@ -1530,6 +1530,8 @@ ensures result == (day * 24 + hour) * 60 + minute &&
 
 ## 浮點數與向量運算
 
+[後端功能對照與整數向量移植](tests/BACKENDS.md)列出哪些程式能直接執行，以及如何用 `clself graph` 將[有重疊寫入的整數向量](examples/integer_lanes.cl)交給直譯器或 C 參考版。
+
 Windows 和 Linux AMD64 的 `clself` 支援 IEEE 754 binary64 和[單精度 binary32](#用-f32-計算頂點位置)。範圍的兩個端點都寫成帶小數點的數字時，這個值就是 binary64。`f64` 代表全部有限值。[浮點範例](examples/f64.cl)在兩個數之間線性內插。
 
 ```text
