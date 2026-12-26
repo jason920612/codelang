@@ -145,15 +145,18 @@ break_body armNodeStore 1024 1023 'proof-required ArmNodeStore'
 
 check_section macos/entry
 break_body armLoad 1024 1023 'proof-required ArmLoad'
-break_body armStore 1024 1023 'proof-required ArmStore'
+break_body armRecord e10bbfa9 e107bfa9 'postcondition ArmRecord'
+break_body armRecord e00f1ff8 e0871ff8 'postcondition ArmRecord'
+break_body armRecord 080100aa 080101aa 'postcondition ArmRecord'
 break_body armArguments 22 21 'proof-required ArmArguments'
 break_body armArguments 131072 131073 'proof-required ArmArguments'
 break_body armArguments b.eq b.ne 'proof-required ArmArguments'
-break_body armLimit b.lt b.gt 'proof-required ArmLimit'
-break_body armPair e10300aa e20300aa 'proof-required ArmPair'
-break_body armFrame 0a0080d2 0a0080d3 'postcondition ArmFrame'
+break_body armMinimum b.lt b.gt 'postcondition ArmMinimum'
+break_body armTag '4\*width' '3*width' 'proof-required ArmTag'
+break_body armTag 'writes==0' 'writes==1' 'postcondition ArmTag'
+break_body armFrame 0a0080d2 0a0080d3 'proof-required ArmFrame'
 break_body armFrame a00b41f9 a00341f9 'proof-required ArmFrame'
-break_body armOverlap 420001ab 420000ab 'proof-required ArmOverlap'
+break_body armFrame 080080d2 280080d2 'proof-required ArmFrame'
 break_body armCallExit 13 12 'proof-required ArmCallExit'
 break_body armCallExit 4097 4096 'proof-required ArmCallExit'
 break_body armFrame fd7bbfa9 fd7bbfa8 'postcondition ArmFrame'
@@ -177,6 +180,18 @@ break_body macBuiltin e30741f8 e20741f8 'proof-required MacBuiltin'
 break_body macBuiltin rt_ rr_ 'proof-required MacBuiltin'
 
 check_section macos/runtime
+break_body armGuards 4afd45d3 4afd44d3 'postcondition ArmGuards'
+break_body armGuards 1f017ff2 1f0140f2 'postcondition ArmGuards'
+break_body armGuards ff007ff2 ff0040f2 'postcondition ArmGuards'
+break_body armGuards 'b.ls next' 'b.lo next' 'postcondition ArmGuards'
+break_body armGuards 'b.hi fault:update-alias' 'b.hs fault:update-alias' 'postcondition ArmGuards'
+break_body armGuards e10bc1a8 e107c1a8 'postcondition ArmGuards'
+break_body armGuards 'b.lt fault:argument-range' 'b.gt fault:argument-range' 'postcondition ArmGuards'
+break_body armGuards 'b.gt fault:argument-range' 'b.lt fault:argument-range' 'postcondition ArmGuards'
+break_body armGuards 'b.gt cell' 'b.ne cell' 'postcondition ArmGuards'
+break_body armGuards 'b.hi fault:string-length' 'b.hs fault:string-length' 'postcondition ArmGuards'
+break_body armGuards a07b2bf8 a07b6bf8 'postcondition ArmGuards'
+break_body armGuards 80015fd6 c0035fd6 'postcondition ArmGuards'
 break_body armField 'code\[start:end\]' 'code[start:end+1]' 'proof-required ArmField'
 break_body armScratch 4210688 4210687 'proof-required ArmScratch'
 break_body armBranch 'b.ne' 'b.eq' 'proof-required ArmBranch'
@@ -284,9 +299,16 @@ check_section macos/entry
 build header "$work/strict.cl" armHeader --strict
 expect_line 'hex e003002a 33200091 018180d2;hex 1f0001eb;b.ne bad;hex fd7bbfa9 ff0308d1 fd030091;' "$work/header" 1032 0123456789abcdef
 reject 2 '' "$work/header" 1033 0123456789abcdef
-build pair "$work/strict.cl" armPair --strict
-expect_line 'hex a00340f9 e10300aa a01f40f9;' "$work/pair" 0 7 03070b0f13171b1f
-reject 2 '' "$work/pair" 7 7 03070b0f13171b1f
+build tag "$work/strict.cl" armTag --strict
+expect_line 0 "$work/tag" 0 0 ''
+expect_line 1 "$work/tag" 0 0 '$string'
+expect_line 4 "$work/tag" 1 0 ''
+expect_line 6 "$work/tag" 1 1 ''
+expect_line 4096 "$work/tag" 1024 0 ''
+expect_line 4098 "$work/tag" 1024 16 ''
+reject 2 '' "$work/tag" 0 1 ''
+reject 2 '' "$work/tag" 1 0 '$string'
+reject 2 '' "$work/tag" 1025 0 ''
 build transfer_mode "$work/strict.cl" armTransferMode --strict
 expect_line 0 "$work/transfer_mode" 0 0 '' 0
 expect_line -1025 "$work/transfer_mode" 0 0 '$string' 0
@@ -582,6 +604,43 @@ unverified proc main() uses [num,weighted,put] {
 EOF
 build caller "$work/arguments.cl" main --allow-procedures
 expect_line 204 "$work/caller"
+
+# Test aliasing before any range check or precondition. Read-only views
+# may overlap. Put the writer last to exercise both endpoint comparisons.
+cat > "$work/views.cl" <<'EOF'
+intent Transfer(a[2]:0..9,b[2]:0..9,x:0..9,dst[2]:0..9) -> 0..9 {
+    uses [];
+    requires x>0;
+    updates dst[1] = a[1];
+    ensures result == b[0];
+}
+proc transfer implements Transfer {
+    [dst,a] dst[1] = a[1];
+    [b] return b[0];
+}
+buffer cells[4];
+unverified proc main() uses [arg,number,cells,transfer,num,put] {
+    [arg,number] var src = number(arg(1));
+    [arg,number] var dst = number(arg(2));
+    [cells,src] cells[src] = 5;
+    [cells,arg,number,src] cells[src+1] = number(arg(3));
+    [transfer,cells,src,dst,arg,number] var v =
+        transfer(cells[src,2],cells[src,2],number(arg(4)),cells[dst,2]);
+    [num,v] num(v);
+    [num,cells,dst] num(cells[dst+1]);
+    [put] return put("\n");
+}
+EOF
+build views "$work/views.cl" main --allow-procedures
+expect_line 59 "$work/views" 0 2 9 1
+expect_line 50 "$work/views" 2 0 0 9
+reject 1 'runtime: update-alias' "$work/views" 0 1 10 0
+reject 1 'runtime: update-alias' "$work/views" 2 1 10 0
+reject 1 'runtime: update-alias' "$work/views" 0 0 4 1
+reject 1 'runtime: argument-range' "$work/views" 0 2 10 0
+reject 1 'runtime: argument-range' "$work/views" 2 0 -1 1
+reject 1 'runtime: argument-range' "$work/views" 2 0 4 10
+reject 1 'runtime: precondition' "$work/views" 0 2 4 0
 
 # A checked command rejects the same precondition as a raw caller.
 cat > "$work/precondition.cl" <<'EOF'

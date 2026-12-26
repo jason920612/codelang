@@ -87,6 +87,8 @@ cmp clself next && cmp next third
 
 折抵範例應印出 `50`。相同版本的來源和種子會產生逐位元組一致的三代編譯器。`-o` 只建立新檔。Mac 版預設目標為 `macos-arm64`。`--self` 會逐一核對契約、副作用及豁免程序的基準。一般程式請使用 `--strict`，需要重複驗證時可加上 `--incremental`。
 
+**從 1.245.1 升級工作目錄中的編譯器**　使用本版來源執行上方兩條自舉指令。第一代 `next` 仍由舊版產碼，第二代 `third` 才採用本版的參數檢查方式。請用 `shasum -a 256 third` 比對[本版摘要](bootstrap/macos-arm64.sha256)，再用 `third` 重建一次核對產物。
+
 產碼器完成重定位後，會在記憶體內為每個 Mach-O 寫入 SHA-256 ad hoc 簽章，包含應用程式、編譯器和 `-o -` 的輸出。這種簽章供本機驗證內容完整性，沒有 Developer ID 身分或 Apple 公證。可選用 `codesign --verify --strict ./checkout` 獨立驗證，或執行 `sh tests/macos_arm64.sh ./clself` 做[完整驗收](AUDIT.md#1245-macos-arm64-自舉驗收)。編譯本身不呼叫外部簽章工具。
 
 在 Git 工作目錄中，可選用 `python3 -BS tests/macos_exemptions.py ./clself --base origin/main` [核對 Mac 豁免](AUDIT.md#待發布-mac-arm64-豁免縮減)。這會比對實際程式圖和清單，並拒絕相對於指定提交新增豁免、增加任一程序的敘述、運算式或依賴位置。省略 `--base` 時只檢查本版。

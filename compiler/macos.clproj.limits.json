@@ -120,9 +120,8 @@
 "mStream":{"statements":30,"expressions":146,"dependencySlots":116},
 "mExpr":{"statements":94,"expressions":419,"dependencySlots":354},
 "mBlock":{"statements":40,"expressions":155,"dependencySlots":163},
-"mApplication":{"statements":23,"expressions":103,"dependencySlots":103},
-"mBoundary":{"statements":52,"expressions":169,"dependencySlots":172},
-"mProgram":{"statements":25,"expressions":106,"dependencySlots":92},
+"mApplication":{"statements":23,"expressions":101,"dependencySlots":103},
+"mBoundary":{"statements":42,"expressions":168,"dependencySlots":159},
 "mExemptions":{"statements":21,"expressions":95,"dependencySlots":80},
 "machine":{"statements":65,"expressions":318,"dependencySlots":246}
 }}
