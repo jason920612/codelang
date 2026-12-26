@@ -448,7 +448,8 @@ proc beginFactor implements BeginFactor {
 // A bad name takes precedence over the limit on completed factors.
 intent ScanFactor(scan[6]: -32..4096, signal: -3..63) -> -3..1 {
     uses [];
-    requires signal != 0 && scan[4] >= 0 && scan[4] <= 16 && scan[3] >= 0 && (scan[3] < 4096 || signal <= 0);
+    requires scan[4] >= 0 && scan[4] < 17 && scan[3] >= 0 &&
+        (signal < 0 || signal > 0 && scan[3] < 4096);
     updates scan[2] = signal > 0 ? signal : scan[2];
     updates scan[4] = signal == -1 && scan[4] < 16 ? scan[4] + 1 : scan[4];
     updates scan[3] = scan[3] + (signal > 0 ? 1 : 0);
@@ -468,10 +469,9 @@ proc scanFactor implements ScanFactor {
 intent InsertFactor(scan[6]: -32..4096, entry[1]: 0..65535, power[1]: -32..32, j: 0..31,
                     name: 1..65535, before: 0..1) -> 0..65535 {
     uses [AddPower];
-    requires scan[5] >= -32 && scan[5] <= 32 && j <= scan[0] && scan[0] < 32 &&
-        (j == scan[0] || entry[0] != 0) &&
-        (j == scan[0] || entry[0] != name || (scan[5] >= -1 && scan[5] <= 1 &&
-        scan[5] != 0 && power[0] + scan[5] >= -32 && power[0] + scan[5] <= 32));
+    requires scan[5] < 33 && j < scan[0]+1 && scan[0] < 32 &&
+        (j == scan[0] || entry[0] != 0 && (entry[0] != name ||
+        (scan[5] == -1 || scan[5] == 1) && power[0] + scan[5] >= -32 && power[0] + scan[5] < 33));
     updates scan[0] = scan[0] + (j == scan[0] ? 1 : 0);
     updates entry[0] = j == scan[0] ? name : entry[0] == name || before == 1 ? entry[0] : name;
     updates power[0] = j == scan[0] ? scan[5] : entry[0] == name ? power[0] + scan[5] : before == 1 ? power[0] : scan[5];

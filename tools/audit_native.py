@@ -1782,21 +1782,26 @@ TOKEN_FUNCTIONS = ("row", "peek", "typeToken", "nextToken", "setToken", "pop")
 
 # C parses a leading zero as octal. Suppress exactly the places
 # above the most significant digit, keeping at least the units.
-def decimal_digit(index):
-    return ["span", "digits", index, ["+", index, 1]]
+def decimal_digit(index, length=1):
+    return ["span", "digits", index, ["+", index, length]]
 
 
-# The hundreds and thousands together are floor(n / 100).
-# Values through 1024 have at most the prefix "10". Buffer counts
-# stop at 512 and never reach that case.
 def count_text(key):
+    # On 0..1024 this length is one iff the place is significant.
+    # Positions end at 39, buffer counts at 512, all other counts at 1024.
+    def place(value, scale):
+        return decimal_digit(value, ["/", ["+", key, 1024 - scale], 1024])
+
+    ones = decimal_digit(["%", key, 10])
+    tens = ["/", key, 10]
+    if key == "position":
+        return ["+", place(tens, 10), ones]
     hundreds = ["/", key, 100]
-    prefix = decimal_digit(hundreds)
-    if key != "buffers":
-        prefix = ["?:", ["==", hundreds, 10], ["text", "10"], prefix]
-    high = ["?:", ["<", key, 100], ["text", ""], prefix]
-    tens = ["?:", ["<", key, 10], ["text", ""], decimal_digit(["%", ["/", key, 10], 10])]
-    return ["+", ["+", high, tens], decimal_digit(["%", key, 10])]
+    if key == "buffers":
+        prefix = place(hundreds, 100)
+    else:
+        prefix = ["+", decimal_digit(1, ["/", key, 1000]), place(["%", hundreds, 10], 100)]
+    return ["+", ["+", prefix, place(["%", tens, 10], 10)], ones]
 
 
 DECIMAL_DIGITS = ["text", "0123456789"]
@@ -1993,7 +1998,7 @@ def check_format_contracts(functions):
             place //= 10
         yield decimal_digit(["%", key, 10])
 
-    index = join(*places("position", 10))
+    index = count_text("position")
     prefix = join(choice("asText", "    struct cl_string s", "    long long v"), index,
                   ["?:", ["==", "mode", 0], ["text", " = "], ["text", ""]])
     result = join(choice("asText", "    return s", "    return v"), index, ["text", ";\n}\n"])
@@ -2892,8 +2897,8 @@ def check_factor_steps(functions):
     excess = ["||", ["==", "signal", -3], [">=", used, 16]]
     rule("scanFactor", [scan, ["signal", [-3, 63]]], [-3, 1],
          ["?:", ["==", "signal", -2], -2, ["?:", advance, 0, ["?:", excess, -3, 1]]],
-         pre=both(["!=", "signal", 0], [">=", used, 0], ["<=", used, 16], [">=", pos, 0],
-                  ["||", ["<", pos, 4096], ["<=", "signal", 0]]),
+         pre=both([">=", used, 0], ["<", used, 17], [">=", pos, 0],
+                  ["||", ["<", "signal", 0], both(advance, ["<", pos, 4096])]),
          writes=[["scan", 2, ["?:", advance, "signal", width]],
                  ["scan", 4, ["?:", done, ["+", used, 1], used]],
                  ["scan", 3, ["+", pos, ["?:", advance, 1, 0]]]])
@@ -2902,14 +2907,14 @@ def check_factor_steps(functions):
     entry, power = at("entry"), at("power")
     tail, equal, skip = ["==", "j", rows], ["==", entry, "name"], ["==", "before", 1]
     merged = ["+", power, change]
-    valid = both([">=", change, -1], ["<=", change, 1], ["!=", change, 0],
-                 [">=", merged, -32], ["<=", merged, 32])
+    valid = both(["||", ["==", change, -1], ["==", change, 1]],
+                 [">=", merged, -32], ["<", merged, 33])
     stop = ["||", tail, equal]
     rule("insertFactor", [scan, ["entry", [0, 65535], [1]], ["power", [-32, 32], [1]],
                           ["j", [0, 31]], ["name", [1, 65535]], ["before", [0, 1]]],
          [0, 65535], ["?:", stop, 0, ["?:", skip, "name", entry]],
-         pre=both([">=", change, -32], ["<=", change, 32], ["<=", "j", rows], ["<", rows, 32],
-                  ["||", tail, ["!=", entry, 0]], ["||", ["||", tail, ["!=", entry, "name"]], valid]),
+         pre=both(["<", change, 33], ["<", "j", ["+", rows, 1]], ["<", rows, 32],
+                  ["||", tail, both(["!=", entry, 0], ["||", ["!=", entry, "name"], valid])]),
          writes=[["scan", 0, ["+", rows, ["?:", tail, 1, 0]]],
                  ["entry", 0, ["?:", tail, "name", ["?:", ["||", equal, skip], entry, "name"]]],
                  ["power", 0, ["?:", tail, change, ["?:", equal, merged, ["?:", skip, power, change]]]],

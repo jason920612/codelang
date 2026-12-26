@@ -33,8 +33,8 @@ intent AccessPrefix<i64>(digits: string, entry: -1..1024, section: 0..5, total: 
     uses [WidthText];
     requires digits == "0123456789" && (entry == -1 ? section >= 4 : entry == 0 ? section < 2 : section < 4);
     ensures result == (section == 5 ? "" : section == 4 ?
-        "{\"ok\":true,\"contracted\":" + ((total < 100 ? "" : total/100 == 10 ? "10" : digits[total/100:total/100+1]) +
-        (total < 10 ? "" : digits[total/10%10:total/10%10+1]) + digits[total%10:total%10+1]) + ",\"exemptions\":[" :
+        "{\"ok\":true,\"contracted\":" + (digits[1:1+total/1000] + digits[total/100%10:total/100%10+(total+924)/1024] +
+        digits[total/10%10:total/10%10+(total+1014)/1024] + digits[total%10:total%10+1]) + ",\"exemptions\":[" :
         section == 3 ? "],\"exemptions\":[" : section == 2 ? "],\"builtins\":[" :
         section == 1 ? "],\"writes\":[" : entry > 0 ? ",\"reachableEffects\":{\"reads\":[" : "],\"reads\":[");
 }

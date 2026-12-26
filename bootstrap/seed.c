@@ -6206,7 +6206,7 @@ return ((v1 == (-2LL)) ? (-2LL) : ((v1 > (0LL)) ? (0LL) : (((v1 == (-3LL)) || (v
 static V z_scanFactor(V v0[6],V v1){
 for(int j=0;j<6;++j) if(v0[j]<-32LL||v0[j]>4096LL) cl_stop("argument-range");
 if(v1<-3LL||v1>63LL) cl_stop("argument-range");
-if(!((((((v1 != (0LL)) && (v0[(4LL)] >= (0LL))) && (v0[(4LL)] <= (16LL))) && (v0[(3LL)] >= (0LL))) && ((v0[(3LL)] < (4096LL)) || (v1 <= (0LL)))))) cl_stop("precondition");
+if(!(((((v0[(4LL)] >= (0LL)) && (v0[(4LL)] < (17LL))) && (v0[(3LL)] >= (0LL))) && ((v1 < (0LL)) || ((v1 > (0LL)) && (v0[(3LL)] < (4096LL))))))) cl_stop("precondition");
 return f_scanFactor(v0,v1);}
 static long long f_insertFactor(long long v0[6], long long v1[1], long long v2[1], long long v3, long long v4, long long v5) {
 long long v6=v1[(0LL)];
@@ -6243,7 +6243,7 @@ for(int j=0;j<1;++j) if(v2[j]<-32LL||v2[j]>32LL) cl_stop("argument-range");
 if(v3<0LL||v3>31LL) cl_stop("argument-range");
 if(v4<1LL||v4>65535LL) cl_stop("argument-range");
 if(v5<0LL||v5>1LL) cl_stop("argument-range");
-if(!(((((((v0[(5LL)] >= (-32LL)) && (v0[(5LL)] <= (32LL))) && (v3 <= v0[(0LL)])) && (v0[(0LL)] < (32LL))) && ((v3 == v0[(0LL)]) || (v1[(0LL)] != (0LL)))) && (((v3 == v0[(0LL)]) || (v1[(0LL)] != v4)) || (((((v0[(5LL)] >= (-1LL)) && (v0[(5LL)] <= (1LL))) && (v0[(5LL)] != (0LL))) && ((v2[(0LL)] + v0[(5LL)]) >= (-32LL))) && ((v2[(0LL)] + v0[(5LL)]) <= (32LL))))))) cl_stop("precondition");
+if(!(((((v0[(5LL)] < (33LL)) && (v3 < (v0[(0LL)] + (1LL)))) && (v0[(0LL)] < (32LL))) && ((v3 == v0[(0LL)]) || ((v1[(0LL)] != (0LL)) && ((v1[(0LL)] != v4) || ((((v0[(5LL)] == (-1LL)) || (v0[(5LL)] == (1LL))) && ((v2[(0LL)] + v0[(5LL)]) >= (-32LL))) && ((v2[(0LL)] + v0[(5LL)]) < (33LL))))))))) cl_stop("precondition");
 return f_insertFactor(v0,v1,v2,v3,v4,v5);}
 static long long f_factorCopies(long long v0, long long v1) {
 if((v1 < (0LL))){
