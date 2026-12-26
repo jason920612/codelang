@@ -86,13 +86,13 @@ intent RealSpelling(kind: string) -> string {
     ensures result == (kind == "f+" ? "+" : kind == "f-" ? "-" : kind == "f*" ? "*" :
         kind == "f/" ? "/" : kind == "fneg" ? "neg" :
         kind=="s+" ? "+" : kind=="s-" ? "-" : kind=="s*" ? "*" : kind=="s/" ? "/" :
-        kind=="sneg" ? "neg" : kind=="i:f32" ? "toF32" : kind=="s:f64" ? "toF64" : kind);
+        kind=="sneg" ? "neg" : kind=="i:f32" ? "toF32" : kind=="s:f64" ? "toF64" : kind=="s:sqrt" ? "sqrt" : kind);
 }
 fn realSpelling implements RealSpelling {
     return [kind] = kind == "f+" ? "+" : kind == "f-" ? "-" : kind == "f*" ? "*" :
         kind == "f/" ? "/" : kind == "fneg" ? "neg" :
         kind=="s+" ? "+" : kind=="s-" ? "-" : kind=="s*" ? "*" : kind=="s/" ? "/" :
-        kind=="sneg" ? "neg" : kind=="i:f32" ? "toF32" : kind=="s:f64" ? "toF64" : kind;
+        kind=="sneg" ? "neg" : kind=="i:f32" ? "toF32" : kind=="s:f64" ? "toF64" : kind=="s:sqrt" ? "sqrt" : kind;
 }
 
 // The type checker renames an operator once both operands are binary64.
@@ -282,15 +282,15 @@ fn singleOperator implements SingleOperator {
         kind=="s/" ? 14 : kind=="sneg" ? 15 : 0;
 }
 
-// Casts have one operand and never participate in paired arithmetic.
-intent RealCast(kind:string) -> 0..10 {
+// Unary real builtins never participate in paired arithmetic.
+intent RealCast(kind:string) -> 0..18 {
     uses [];
     ensures result==(kind=="toF64" ? 6 : kind=="truncI64" ? 7 : kind=="toF32" ? 8 :
-        kind=="i:f32" ? 9 : kind=="s:f64" ? 10 : 0);
+        kind=="i:f32" ? 9 : kind=="s:f64" ? 10 : kind=="sqrt" ? 17 : kind=="s:sqrt" ? 18 : 0);
 }
 fn realCast implements RealCast {
     return [kind] = kind=="toF64" ? 6 : kind=="truncI64" ? 7 : kind=="toF32" ? 8 :
-        kind=="i:f32" ? 9 : kind=="s:f64" ? 10 : 0;
+        kind=="i:f32" ? 9 : kind=="s:f64" ? 10 : kind=="sqrt" ? 17 : kind=="s:sqrt" ? 18 : 0;
 }
 
 // The integer interval is exact through 2^24 in binary32 and 2^53 in binary64.
@@ -339,6 +339,43 @@ intent RealLimit<i64>(key:-9218868437227405311..9218868437227405311) -> -1..1 {
 fn realLimit implements RealLimit {
     return [key] = key< -4890909195324358656 || key>=4890909195324358656 ? -1 :
         key== -4890909195324358656 ? 1 : 0;
+}
+
+// Append two radicand bits to a prefix q*q+r, with r<=2*q.
+// The next root is either 2*q or 2*q+1. A negative result encodes
+// the second choice and the new remainder as -1-remainder.
+intent RealRootDigit<i64>(q:0..4503599627370495, r:0..9007199254740990,
+                          pair:0..3) -> -36028797018963963..36028797018963963 {
+    uses [];
+    requires r<=2*q;
+    ensures result==(4*r+pair>4*q ? 4*q-(4*r+pair) : 4*r+pair);
+}
+proc realRootDigit implements RealRootDigit {
+    [r,pair] var tail=4*r+pair;
+    [tail,q] if (tail>4*q) { [q,tail] return 4*q-tail; }
+    [tail] return tail;
+}
+
+// After 53 digits the exact square root lies in [q,q+1).
+// An integer remainder cannot equal the halfway threshold q+1/4.
+// A carry at the top bit automatically increments the result exponent.
+intent RealRootRound<i64>(biased:-51..2046, q:4503599627370496..9007199254740991,
+                          r:0..18014398509481982) -> 0..9218868437227405311 {
+    uses [];
+    requires r<=2*q;
+    ensures result==((biased+1023)/2-1)*4503599627370496+q+(r>q ? 1 : 0);
+}
+fn realRootRound implements RealRootRound {
+    return [biased,q,r] = ((biased+1023)/2-1)*4503599627370496+q+(r>q ? 1 : 0);
+}
+
+// A square root may halve every unit exponent only when each is even.
+intent RealRootUnit(power:-32..32) -> -16..17 {
+    uses [];
+    ensures result==(power%2==0 ? power/2 : 17);
+}
+fn realRootUnit implements RealRootUnit {
+    return [power] = power%2==0 ? power/2 : 17;
 }
 
 // IEEE 754 binary64 on ordered integer keys. A key is the sign and the
@@ -473,7 +510,40 @@ unverified proc realDiv(a,b) uses [realNone,realPack,realExponent,realSignifican
 }
 
 // Code 5 negates its second operand. Conversions use only the first.
-unverified proc realApply(code,a,b) uses [singleStep,realApply,singleBridge,singleShift,realEven,realHalf,realLimit,realIntegral,realSignificand,realExponent,realNone,realPack,realSigned,abs,realAdd,realMul,realDiv] {
+unverified proc realApply(code,a,b) uses [realRootDigit,realRootRound,singleStep,realApply,singleBridge,singleShift,realEven,realHalf,realLimit,realIntegral,realSignificand,realExponent,realNone,realPack,realSigned,abs,realAdd,realMul,realDiv] {
+    // sqrt on the binary32 grid has at most 24 input bits. Even the
+    // closest nonzero distance to a squared midpoint is >= 2^-48 on
+    // [1,4), so rounding the root first to 53 bits cannot cross a tie.
+    [code] if (code==18) { [realApply,a] return realApply(8,realApply(17,a,0),0); }
+    [code] if (code==17) {
+        [a] if (a<0) { [realNone] return realNone(); }
+        [a] if (!a) { [] return 0; }
+        [realSignificand,a] var mant=realSignificand(a);
+        [realExponent,a] var power=realExponent(a);
+        [mant] while (mant<4503599627370496) {
+            [mant] mant=mant*2;
+            [power] power=power-1;
+        }
+        // Normalize the radicand into [1,4), then extract 53 bits of
+        // sqrt(mant * 2^52) without materializing the 106-bit product.
+        [power] if (power%2==0) { [mant] mant=mant*2; }
+        [] var weight=4503599627370496;
+        [] var remaining=53;
+        [] var root=0;
+        [] var rem=0;
+        [remaining] while (remaining) {
+            [weight,mant] var pair=weight ? mant/weight : 0;
+            [weight] if (weight) {
+                [mant,weight] mant=mant%weight;
+                [weight] weight=weight/4;
+            }
+            [realRootDigit,root,rem,pair] var step=realRootDigit(root,rem,pair);
+            [root,step] root=2*root+(step<0);
+            [step] rem=step<0 ? -1-step : step;
+            [remaining] remaining=remaining-1;
+        }
+        [realRootRound,power,root,rem] return realRootRound(power,root,rem);
+    }
     // Evaluate binary32 on exactly widened operands. The final narrowing
     // is part of every arithmetic operation, including intermediate ones.
     [code] if (code==16) {
@@ -680,7 +750,8 @@ buffer realUse[1025];
 unverified proc realValue(e,frame,code,at) uses [realExact,copyVal,symbolic,child,lo,hi,realSpansZero,issue,realApply,min,realNone,interval,arithmeticTerm,op,sameTermOperand,productFloor,formRow,formKind,formA,formB,realWeight,realRadius,realExponent,max,abs,realEnvelope,realAdd] {
     [symbolic,child,e,frame] var x = symbolic(child[e*8],frame,0);
     [code] var operation=code;
-    [code] if (code>=11) { [code] code=code-10; }
+    [code] if (code>=11 && code<=15) { [code] code=code-10; }
+    [code,lo,x] if (code>=17 && lo[x]<0) { [issue,at] issue(at,"sqrt-domain","negative input"); }
     [code] if (code==7 || code==8) {
         [formRow,x] var rowId=formRow[x];
         [formA,rowId] var original=formA[rowId];

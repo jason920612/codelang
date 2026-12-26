@@ -139,6 +139,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build examples/f32.cl address32 --strict -o address32` 建置單精度投影。執行 `./address32 1920 1080 0.5` 應輸出 `540`。Linux 可用 `sh tests/amd64_f32.sh ./clself` 核對單精度陣列、次正規數和跨精度轉換。
 
+用 `./clself build examples/root.cl normalX --strict -o normalX` 建置向量範例。執行 `./normalX 3 4` 應輸出 `0.6`。Linux 可用 `sh tests/amd64_sqrt.sh ./clself` 核對平方根的捨入、單位和負數分支。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop

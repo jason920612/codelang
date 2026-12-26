@@ -410,7 +410,7 @@ unverified proc evaluateGuard(e) uses [realExpr,singleOperator,realCast,freshOwn
     [realOperator,realCast,singleOperator,k] var realCode = realOperator(k)+realCast(k)+singleOperator(k);
     [realCode] if (realCode) {
         [evalValue,child,e] var left = evalValue[child[e*8]];
-        [realCode,left,evalValue,child,e] var right = realCode>=5 && realCode<=10 || realCode==15 ? left : evalValue[child[e*8+1]];
+        [realCode,left,evalValue,child,e] var right = realCode>=5 && realCode<=10 || realCode>=15 ? left : evalValue[child[e*8+1]];
         [realCode,right] if ((realCode==4 || realCode==14) && !right) { [] return 0; }
         [realApply,realCode,left,right] var folded = realApply(realCode,left,right);
         [folded,realNone] if (folded==realNone()) { [] return 0; }

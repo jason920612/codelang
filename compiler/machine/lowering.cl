@@ -373,6 +373,15 @@ unverified proc mExpr(f,e) uses [singleOperator,mSingleKey,arity,mLinkId,mLinkSl
         [mRaw] mRaw("f3 48 0f 2a c0 f3 0f 5a c0 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f");
         [mRaw] return mRaw("48 0f ba f0 3f 48 31 d0 48 29 d0");
     }
+    // Positive keys already have the IEEE bit pattern. Check the
+    // domain here too so explicitly unverified code cannot pass NaN on.
+    [k] if (k=="sqrt" || k=="s:sqrt") {
+        [mRaw] mRaw("48 85 c0");
+        [mRip] mRip("jl","bad");
+        [mRaw] mRaw("66 48 0f 6e c0");
+        [mRaw,k] mRaw(k=="sqrt" ? "f2 0f 51 c0" : "f2 0f 5a c0 f3 0f 51 c0 f3 0f 5a c0");
+        [mRaw] return mRaw("66 48 0f 7e c0");
+    }
     [k] if (k=="toF64") {
         [mRaw] mRaw("f2 48 0f 2a c0 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f");
         [mRaw] return mRaw("48 0f ba f0 3f 48 31 d0 48 29 d0");

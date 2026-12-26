@@ -31,7 +31,7 @@ unverified proc unitPair(a,b,mode,at) uses [mRecords,mVariantPair,byte,unitRule,
     [parseFactors,b,mode,at] parseFactors(b,mode,at);
     [canonicalUnit,at] return canonicalUnit(at);
 }
-unverified proc measure(e,f) uses [realCast,mRecords,mVariantName,mVariantMember,byte,realSpelling,strings,ownedText,extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
+unverified proc measure(e,f) uses [factorState,parseFactors,exponent,realRootUnit,canonicalUnit,realCast,mRecords,mVariantName,mVariantMember,byte,realSpelling,strings,ownedText,extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
     [realSpelling,op,e] var k = realSpelling(op[e]);
     [loc,e] var at = loc[e];
     [k] if (k=="text") { [] return "$string"; }
@@ -89,6 +89,18 @@ unverified proc measure(e,f) uses [realCast,mRecords,mVariantName,mVariantMember
     }
     [k,realCast] if (k=="neg" || k=="!" || realCast(k)) {
         [a] if (a=="$string") { [issue,at,k] issue(at,"type",k); }
+        [k,concreteUnit,a] if (k=="sqrt" && concreteUnit(a)) {
+            [factorState] factorState[0]=0;
+            [parseFactors,a,at] parseFactors(a,1,at);
+            [] var pos=0;
+            [pos,factorState] while (pos<factorState[0]) {
+                [exponent,pos,realRootUnit] var reduced=realRootUnit(exponent[pos]);
+                [reduced] if (reduced==17) { [issue,at,a] issue(at,"sqrt-unit",a); }
+                [exponent,pos,reduced] exponent[pos]=reduced;
+                [pos] pos=pos+1;
+            }
+            [canonicalUnit,at] return canonicalUnit(at);
+        }
         [a] return a;
     }
     [measure,child,e,f] var b = measure(child[e*8+1],f);
@@ -165,6 +177,8 @@ unverified proc classifyNode(e,f) uses [realExpr,realResultKind,realSpelling,sin
     }
     [realCast,k] var cast=realCast(k);
     [cast] if (cast) {
+        [cast,a] if ((cast==17 || cast==18) && a==2) { [op,e] op[e]="s:sqrt"; [] return 2; }
+        [cast,a] if (cast==17 && a==1) { [] return 1; }
         [cast,a] if (cast==7 && a!=0) { [] return 0; }
         [cast,a] if (cast==6 && !a) { [] return 1; }
         [cast,a] if ((cast==6 || cast==10) && a==2) { [op,e] op[e]="s:f64"; [] return 1; }

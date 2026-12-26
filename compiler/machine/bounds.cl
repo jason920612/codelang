@@ -51,7 +51,7 @@ unverified proc graphExpr(depth) uses [realCast,realUnchecked,realToken,realLite
     [readWord] if (!readWord("[")) { [make,integer,at] return make("num",integer(2),at,0,0); }
     [readWord] var k = readWord(-1);
     [realCast,k] var cast=realCast(k);
-    [cast,realUnchecked] if (cast>8 || cast && realUnchecked[0]) { [issue,at,k] issue(at,"type",k); }
+    [cast,realUnchecked] if (cast>8 && cast!=17 || cast && realUnchecked[0]) { [issue,at,k] issue(at,"type",k); }
     [cast,graphTag,k] var form = cast ? 7 : graphTag(k);
     [form] if (form>=8) { [need] need(","); }
     [form] if (form==11) {

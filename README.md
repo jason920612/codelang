@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.293/codelang-1.293-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.293/codelang-1.293-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.294/codelang-1.294-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.294/codelang-1.294-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -1465,6 +1465,20 @@ fn mix implements Mix {
 - `toF32(i)` 直接從整數捨入，絕對值至多 2²⁴ 的整數可以精確轉回。`toF32(x)` 也能將 `f64` 縮成單精度，須證明結果有限。`toF64(x)` 可精確擴大 `f32`，`truncI64(x)` 對兩種浮點數都朝零截斷。三者保留單位。
 - 小數字面值預設為 `f64`，單精度常數可寫 `toF32(0.5)`，零初始化可寫 `0.0`。十進位的宣告端點、命令列和事件文字先轉成 binary64，再縮成 binary32。這可能讓剛好靠近中點的十進位數和直接轉單精度有一格差異。例如輸入 `1.0000000596046448` 會得到 `1.0`。非有限或溢位的外部輸入會被拒絕。
 - 記憶體中每個數值位置仍占 8 位元組，保存無損擴大的單精度值。輸出使用這個值的 binary64 十進位表示。需要交換緊密排列的四位元組頂點資料時，仍須另行處理二進位布局。
+
+### 用平方根正規化向量
+
+Windows 和 Linux AMD64 的 `sqrt(x)` 接受非負、有限的 `f64` 或 `f32`，回傳相同精度的非負平方根。結果取最接近的可表示值，誤差至多半個末位單位（0.5 ulp）。編譯器保留函數名 `sqrt`。若輸入可能小於零，請先分支處理。驗證器也會拒絕開根號後帶有分數次方的單位，例如 `@Meter`。對 `@Meter*Meter/Second/Second` 開根號則得到 `@Meter/Second`。
+
+[格點向量範例](examples/root.cl)先證明長度非負，再用一公尺的格距區分零向量和可安全相除的向量。零向量的分量回傳 0。其他分量限制在 `[-1,1]`。範例的輸入為整數公尺，連續座標應另選尺度並處理極小長度。
+
+```sh
+./clself build examples/root.cl normalX --strict -o normalX
+./normalX 0 0
+./normalX 3 4
+```
+
+兩次輸出依序為 `0.0` 和 `0.6`。若要在程式內處理負數，可參考同檔的 `root64` 與 `root32`，兩者都用 `-1` 表示失敗。
 
 ### 浮點誤差契約
 
