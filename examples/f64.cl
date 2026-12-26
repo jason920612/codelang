@@ -1,6 +1,6 @@
 // Binary64 values are ranges with a point in both endpoints. Every result
 // is rounded to nearest, ties to even, and proved finite at compile time.
-intent Mix<i64>(a: -10.0..10.0, b: -10.0..10.0, t: 0.0..1.0) -> -30.0..30.0 {
+intent Mix<i64>(a: -10.0..10.0, b: -10.0..10.0, t: 0.0..1.0) -> -10.000000000000002..10.000000000000002 {
     uses [];
     ensures result == a + (b - a) * t;
 }
