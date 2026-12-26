@@ -52,26 +52,31 @@ proc mPairCounter implements MachinePairCounter {
 
 // Keep a single history bank. An object has a disjoint row of the
 // largest supported width that fits every object in the current build.
-intent MachineCacheStride(total:0..4096) -> 256..4096 {
+intent MachineCacheStride(total:0..4096) -> 256..16384 {
     uses [];
-    ensures result==(total<=256 ? 4096 : total<=512 ? 2048 :
+    ensures result==(total<=64 ? 16384 : total<=128 ? 8192 :
+        total<=256 ? 4096 : total<=512 ? 2048 :
         total<=1024 ? 1024 : total<=2048 ? 512 : 256);
 }
 fn mCacheStride implements MachineCacheStride {
-    return [total] = total<=256 ? 4096 : total<=512 ? 2048 :
+    return [total] = total<=64 ? 16384 : total<=128 ? 8192 :
+        total<=256 ? 4096 : total<=512 ? 2048 :
         total<=1024 ? 1024 : total<=2048 ? 512 : 256;
 }
 
-intent MachineCacheRow(f:1..4096, stride:256..4096) -> 0..1048320 {
+intent MachineCacheRow(f:1..4096, stride:256..16384) -> 0..1048320 {
     uses [];
     requires stride==256 || stride==512 && f<=2048 || stride==1024 && f<=1024 ||
-        stride==2048 && f<=512 || stride==4096 && f<=256;
-    ensures result==(stride==4096 ? 4096*(f-1) : stride==2048 ? 2048*(f-1) :
+        stride==2048 && f<=512 || stride==4096 && f<=256 ||
+        stride==8192 && f<=128 || stride==16384 && f<=64;
+    ensures result==(stride==16384 ? 16384*(f-1) : stride==8192 ? 8192*(f-1) :
+        stride==4096 ? 4096*(f-1) : stride==2048 ? 2048*(f-1) :
         stride==1024 ? 1024*(f-1) : stride==512 ? 512*(f-1) : 256*(f-1))
         && result+stride<=1048576;
 }
 fn mCacheRow implements MachineCacheRow {
-    return [stride,f] = stride==4096 ? (f-1)*4096 : stride==2048 ? (f-1)*2048 :
+    return [stride,f] = stride==16384 ? (f-1)*16384 : stride==8192 ? (f-1)*8192 :
+        stride==4096 ? (f-1)*4096 : stride==2048 ? (f-1)*2048 :
         stride==1024 ? (f-1)*1024 : stride==512 ? (f-1)*512 : (f-1)*256;
 }
 
@@ -154,7 +159,7 @@ proc mCountCode implements MachineCountCode {
 // A local displacement must stay inside this fragment. Reserve zero
 // for a cache miss, so an unhandled reference cannot turn into a byte.
 intent MachineMarker<i64>(record:0..288230376151711743, first:80000..262144,
-    binding:0..8589934591, imageBase:0..8395776, place:0..4090, bytes:4..4094, anchor:1..131071) -> -2004094..0 {
+    binding:0..8589934591, imageBase:0..8395776, place:0..16378, bytes:4..16382, anchor:1..131071) -> -2016382..0 {
     uses [MachineDataMarker];
     requires record%262144>=65536 && place+4<=bytes;
     ensures result == (record/262144/8388608!=0 ?
@@ -165,7 +170,7 @@ intent MachineMarker<i64>(record:0..288230376151711743, first:80000..262144,
         binding/4-imageBase-place-4-2000000 : 0)
         && (result==0 || (result>= -69632 && result<= -65537) ||
             (result>= -631070 && result<= -368930) || (result>= -108192 && result<= -100001) ||
-            (result>= -2004094 && result<= -1995906));
+            (result>= -2016382 && result<= -1983618));
 }
 proc mMarker implements MachineMarker {
     [record] var hint = record/262144/8388608;
@@ -183,7 +188,7 @@ proc mMarker implements MachineMarker {
 // A hit consumes exactly the original label budget. No mutation on a
 // miss, including the last row when the label table is already full.
 intent MachineReuseLabels(nextLabel[1]:80000..262144, used:0..182144,
-    bytes:0..4094, eligible:0..1) -> 0..1 {
+    bytes:0..16382, eligible:0..1) -> 0..1 {
     uses [];
     updates nextLabel[0] = eligible==1 && bytes!=0 && nextLabel[0]+used<=262144 ?
         nextLabel[0]+used : nextLabel[0];
@@ -774,7 +779,7 @@ unverified proc mBlock(f,i,n) uses [heapResult,memOffset,spec,updateSize,updateI
 }
 
 // Code is local to a single build session with one fixed target. Each
-// 256- to 4096-cell row holds a length, label count and bytes or relocation markers.
+// 256- to 16384-cell row holds a length, label count and bytes or relocation markers.
 // A negative cell replaces four bytes. -1..-9 encode runtime names,
 // -65537..-69632 checked calls, -100001..-108192 fresh allocations,
 // -368930..-631070 literal references, and delta-2000000 local jumps.

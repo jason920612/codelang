@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.296/codelang-1.296-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.296/codelang-1.296-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.297/codelang-1.297-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.297/codelang-1.297-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -1163,7 +1163,7 @@ printf 'second\n' | ./clself build examples/checkout.cl checkout --strict --incr
 
 - 請使用 UTF-8、LF 或 CRLF，行內容上限 4096 位元組。檔名中的空白會保留，不需要引號。結束輸入即退出。任何一輪失敗也會退出。
 - 每次成功後的 `bytes` 是該次執行檔的長度。使用 `-o -` 時，接收端應同時讀取標準輸出和標準錯誤，以免管線填滿。檢查命令的 `bytes` 固定為零。
-- Windows 和 Linux AMD64 第二輪應顯示 `native compiled=0 code_hits=2`，表示重用了兩個函數的機器碼。符合[快取條件](AUDIT.md#1254-amd64-字串與區域儲存快取)的已驗證函數可以包含字串常值、字串操作與區域陣列。每輪會重新配置私有儲存空間，並依當輪位置重算呼叫與資料位址。同一塊記憶體依專案規模分配。實作合計最多 256、512、1,024、2,048 或 4,096 個時，每個函數的機器碼快取上限依序為 4,094、2,046、1,022、510 或 254 位元組。超長片段或跨越這些級距時會重新產碼，仍可重用符合條件的證明。從舊種子升級時，先用新來源連續自舉兩次，才能對超過 1,024 個函數的專案使用增量模式。
+- Windows 和 Linux AMD64 第二輪應顯示 `native compiled=0 code_hits=2`，表示重用了兩個函數的機器碼。符合[快取條件](AUDIT.md#1254-amd64-字串與區域儲存快取)的已驗證函數可以包含字串常值、字串操作與區域陣列。每輪會重新配置私有儲存空間，並依當輪位置重算呼叫與資料位址。同一塊記憶體依專案規模分配。實作合計最多 64、128、256、512、1,024、2,048 或 4,096 個時，每個函數的機器碼快取上限依序為 16,382、8,190、4,094、2,046、1,022、510 或 254 位元組。超長片段或跨越這些級距時會重新產碼，仍可重用符合條件的證明。從舊種子升級時，先用新來源連續自舉兩次，才能對超過 1,024 個函數的專案使用增量模式。
 - Mac 版目前只重用證明。各平台都會重新連結，快取只保留在目前程序，容量用完時重新驗證或編譯。關閉程序後不留下快取檔。
 
 ### C 參考版的磁碟快取
@@ -1497,6 +1497,17 @@ Windows 和 Linux AMD64 的 `sqrt(x)` 接受非負、有限的 `f64` 或 `f32`�
 ```
 
 前三個數是向量，後三個是輸出陣列初值。結果為 `1 0.6 0.8 0.0`。每個正規化分量都已證明落在 [−1,1]。由於浮點捨入，重算長度不一定恰好為 1。
+
+### 位置、方向和旋轉
+
+[幾何專案](stdlib/geometry.clproj)把向量、角度、矩陣和四元數放在同一個右手座標系。矩陣按列連續儲存，乘在欄向量左邊。`composeAffine(a,b,out)` 先做 b 再做 a。位置會跟著平移，方向只受線性部分影響。
+
+```sh
+./clself build stdlib/geometry.clproj frameExample --strict --separate -o scene
+./scene
+```
+
+[範例](stdlib/scene.cl)把正 X 軸繞 Z 軸轉 90 度後平移 (3,4,5)，驗證位置與方向不同，並用反矩陣還原起點。執行成功輸出 `1`。四元數依 (x,y,z,w) 排列，角度用弧度。一般 4×4 矩陣可用 `mul4Row` 逐列相乘，仿射變換則一次組合 12 格。[幾何指南](stdlib/GEOMETRY.md)列出求逆、零長度、透視除數和誤差的處理方式。
 
 ### 從方向求角度
 

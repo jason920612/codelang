@@ -145,6 +145,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build stdlib/vector.cl normalize2 --strict -o unit` 建置正規化範例。執行 `./unit 3 4 0 0` 應輸出 `1 0.6 0.8`。Linux 可用 `sh tests/amd64_vector.sh ./clself` 核對向量運算、下溢界線與驗證拒絕案例。
 
+用 `./clself build stdlib/geometry.clproj frameExample --strict --separate -o scene` 建置物件變換。執行 `./scene` 應輸出 `1`。Linux 可用 `sh tests/amd64_geometry.sh ./clself` 核對矩陣、四元數、投影、逆變換和快取分配。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop
