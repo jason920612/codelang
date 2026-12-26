@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.307
+
+Windows 和 Linux AMD64 支援[分段寫入新檔](stdlib/FILES.md#逐段寫入新檔案)。寫入事件明列實際確認量，支援區塊修改、取消、精確長度檢查與換檔重試。保留已存在的目的檔。完成 [#18](https://github.com/jason920612/codelang/issues/18) 的分段檔案傳輸。[審查紀錄](AUDIT.md#1307-amd64-分段寫入新檔)
+
 ## 1.306
 
 Windows 和 Linux AMD64 支援[二進位檔案事件](stdlib/FILES.md#直接讀取二進位檔案)。從命令列提供 64 位元起始位置與路徑，以唯讀區塊分段處理。檔尾及開啟、定位、讀取、關閉失敗各有明確終止碼。這是 [#18](https://github.com/jason920612/codelang/issues/18) 的原生輸入階段。[審查紀錄](AUDIT.md#1306-amd64-二進位檔案輸入)

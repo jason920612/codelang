@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.306/codelang-1.306-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.306/codelang-1.306-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.307/codelang-1.307-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.307/codelang-1.307-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -1596,9 +1596,20 @@ Windows 和 Linux AMD64 可在參數、回傳值、區域變數、陣列與記�
 
 [範例](examples/inspect.cl)從位移零開始，逐段輸出長度、首位元組和最後一個有效位元組組成的數字，正常結束時再輸出零。[檔案事件說明](stdlib/FILES.md#直接讀取二進位檔案)列出開啟、定位、讀取和關閉失敗的處理方式。
 
+### 逐段寫入新檔案
+
+宣告 `writes [newfile(written),stdout]` 後，[處理函數](examples/copy.cl)可決定每段要寫多少位元組，下一次事件會帶回實際寫入量。目的檔已存在時會拒絕建立，舊檔保持原狀。
+
+```sh
+./clself build examples/copy.clproj copyFile --strict --separate -o copy
+./copy 0 model.bin candidate.bin
+```
+
+若已知來源應有的長度，可用[精確複製](examples/exact_copy.cl)拒絕截斷或超長資料。失敗可能留下部分檔案。只有程式成功退出後才採用新檔。[寫入契約和重試方式](stdlib/FILES.md#逐段寫入新檔案)
+
 ### 核對分段檔案傳輸
 
-[檔案狀態函式庫](stdlib/FILES.md)依主機提供的傳輸量和結果，核對檔案識別碼、讀寫方向、64 位元位移和已初始化的前綴。可區分部分傳輸、檔尾、截斷、重試、取消及失敗。這一層只處理操作結果。實際輸入可用上面的檔案事件，分段寫入仍需主機提供。
+[檔案狀態函式庫](stdlib/FILES.md)依主機提供的傳輸量和結果，核對檔案識別碼、讀寫方向、64 位元位移和已初始化的前綴。可區分部分傳輸、檔尾、截斷、重試、取消及失敗。這一層只處理操作結果。實際分段讀寫可用上面的檔案事件。
 
 ```sh
 ./clself build stdlib/files.clproj retrySave --strict --separate -o save

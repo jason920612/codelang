@@ -316,8 +316,9 @@ unverified proc mOsExit() uses [mWindows,mRaw,mApi] {
 
 // One synchronous transfer. RBX = file, RSI = address, RDI = remaining.
 // Linux may interrupt a syscall before transferring a single byte.
-unverified proc mTransfer(reading) uses [mWindows,mRaw,mApi,mRip,mFresh,mMark,mImm,mNext] {
-    [reading] var failure = reading ? "sys_file_error" : "bad";
+unverified proc mTransfer(mode) uses [mWindows,mRaw,mApi,mRip,mFresh,mMark,mImm,mNext] {
+    [mode] var reading=mode==1;
+    [mode,reading] var failure = reading ? "sys_file_error" : mode==2 ? "file_write_failed" : "bad";
     [mWindows] if (mWindows[0]) {
         [mRaw] mRaw("4889d9 4889f2 4989f8 4c8d4c2428 48c744242000000000");
         [mApi,reading] mApi(reading ? "ReadFile" : "WriteFile");

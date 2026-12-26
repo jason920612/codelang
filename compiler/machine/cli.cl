@@ -492,12 +492,22 @@ unverified proc machine() uses [read,mPackageRow,mGenericKey,mGenericReport,mVar
             [mEventPolicy] if (mEventPolicy[10]) {
                 [put] put(",\"arguments\":[\"offset\",\"path\"],\"capacity\":");
                 [num,mEventPolicy] num(mEventPolicy[11]);
-                [put] put(",\"zeroTail\":true,\"outcomes\":{\"end\":0,\"open\":-1,\"seek\":-2,\"read\":-3,\"close\":-4}");
+                [put] put(",\"zeroTail\":true,\"outcomes\":{\"end\":0,\"open\":-1,\"seek\":-2,\"read\":-3,\"close\":-4");
+                [mEventPolicy] if (mEventPolicy[12]) {
+                    [put] put(",\"create\":-5,\"write\":-6,\"finish\":-7,\"cancel\":-8");
+                }
+                [put] put("}");
             } else {
                 [put] put(",\"outcomes\":[\"line\",\"end\",\"partial\",\"invalid\",\"too-long\",\"read-error\"]");
             }
         }
-        [put] put("},\"output\":{\"sink\":\"stdout\",\"value\":\"result\"},\"invariant\":");
+        [put] put("},\"output\":{\"sink\":\"stdout\",\"value\":\"result\"");
+        [mEventPolicy] if (mEventPolicy[12]) {
+            [put] put(",\"newfile\":{\"argument\":\"destination\",\"length\":\"result\",\"written\":");
+            [quote,mEventPolicy] quote(mEventPolicy[12]);
+            [put] put(",\"exclusive\":true,\"on\":\"positive-count\",\"negative\":\"cancel\",\"progress\":\"previous-write\"}");
+        }
+        [put] put("},\"invariant\":");
         [effectRecord,mEventPolicy] effectRecord(mEventPolicy[3],1);
         [mEventPolicy] if (mEventPolicy[6]) {
             [put] put(",\"reserve\":{\"view\":"); [quote,mEventPolicy] quote(mEventPolicy[6]);
