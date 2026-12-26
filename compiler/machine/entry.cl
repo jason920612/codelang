@@ -1,14 +1,14 @@
-// Options are unique. Values 1..3 are switches and 4..7 take one argument.
-intent MachineOption(key: string) -> 0..7 {
+// Options are unique. Only values 4..7 take an argument.
+intent MachineOption(key: string) -> 0..8 {
     uses [];
     ensures result == (key=="--strict" ? 1 : key=="--allow-procedures" ? 2 :
         key=="--self" ? 3 : key=="--target" ? 4 : key=="--require-contracts" ? 5 :
-        key=="--require-effects" ? 6 : key=="-o" ? 7 : 0);
+        key=="--require-effects" ? 6 : key=="-o" ? 7 : key=="--incremental" ? 8 : 0);
 }
 fn mOption implements MachineOption {
     return [key] = key=="--strict" ? 1 : key=="--allow-procedures" ? 2 :
         key=="--self" ? 3 : key=="--target" ? 4 : key=="--require-contracts" ? 5 :
-        key=="--require-effects" ? 6 : key=="-o" ? 7 : 0;
+        key=="--require-effects" ? 6 : key=="-o" ? 7 : key=="--incremental" ? 8 : 0;
 }
 
 // RBP-relative displacements use a signed byte down to -128. Larger
@@ -30,7 +30,8 @@ proc mDisplacement implements MachineDisplacement {
 buffer mBuiltin[65536];
 buffer mHost[1];
 buffer mOutput[1];
-buffer mFlags[8];
+buffer mFlags[9];
+buffer mNextOutput[1];
 
 unverified proc mLocal(j,writing) uses [mDisplacement,mRaw,mByte,mDword] {
     [mDisplacement,j] var offset = mDisplacement(j);
@@ -245,13 +246,15 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
 // Only --self installs the binary output convention. Values 0..2 are
 // ordinary process statuses. A larger result is an exact image length.
 // Pack into the first bank in place. Its 8 MiB cover both banks' bytes.
-unverified proc mPublish() uses [mFresh,mRaw,mIf,mRR,mRip,bufIndex,mImm,mMark,mCall,mOsFrame,mWindows,mBss,mApi,mTransfer,mJump,mLit] {
+unverified proc mPublish() uses [mFresh,mRaw,mIf,mAlias,mBss,mRip,mRR,bufIndex,mImm,mMark,mCall,mFrameCode,mWindows,mApi,mTransfer,mJump,mLit] {
     [mFresh] var done = mFresh();
     [mFresh] var small = mFresh();
     [mRaw] mRaw("4883f802");
     [mIf,done] mIf(6,done);
     [mRaw] mRaw("483d00002000");
     [mIf] mIf(7,"bad");
+    [mAlias,mBss] mAlias("published_bytes",mBss(8));
+    [mRip] mRip(137,0,"published_bytes");
     [mRR] mRR(137,2,0);
     [mRip,bufIndex] mRip(141,6,71000+bufIndex["mImage"]);
     [mRR] mRR(137,7,6);
@@ -275,7 +278,7 @@ unverified proc mPublish() uses [mFresh,mRaw,mIf,mRR,mRip,bufIndex,mImm,mMark,mC
     [mIf,toStdout] mIf(4,toStdout);
     [mRR] mRR(137,14,2);
     [mCall] mCall("ptr");
-    [mOsFrame] mOsFrame();
+    [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
     [mWindows] if (mWindows[0]) {
         // UTF-8 to UTF-16, GENERIC_WRITE, no sharing, CREATE_NEW.
         [mRR] mRR(137,8,0);
@@ -314,8 +317,11 @@ unverified proc mPublish() uses [mFresh,mRaw,mIf,mRR,mRip,bufIndex,mImm,mMark,mC
         [mRaw] mRaw("4889df b803000000 0f05 4885c0");
         [mIf,failure] mIf(8,failure);
     }
+    [mWindows] if (mWindows[0]) {
+        [mRaw] mRaw("c9");
+    }
     [mRaw] mRaw("31c0");
-    [mJump] mJump("sys_exit");
+    [mJump,done] mJump(done);
     [mMark,failure] mMark(failure);
     [mRip,mLit] mRip(141,0,mLit("cannot write output, use a new file name\n"));
     [mJump] mJump("panic");
@@ -327,9 +333,17 @@ unverified proc mPublish() uses [mFresh,mRaw,mIf,mRR,mRip,bufIndex,mImm,mMark,mC
     [mMark,done] return mMark(done);
 }
 
-unverified proc mProgram(f,self) uses [mAlias,mBss,nb,listedMode,size,mCall,fnName,bufIndex,mError,mImm,mWindows,mRip,mPublish,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
+unverified proc mProgram(f,self) uses [mAlias,mBss,mWindows,mCall,mProofStore,mSession,nb,listedMode,size,fnName,bufIndex,mError,mImm,mRip,mPublish,mRaw,mIf,mMark,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
     [mAlias,mBss] mAlias("argc",mBss(8));
     [mAlias,mBss] mAlias("argv",mBss(8));
+    [self,mWindows] if (self && mWindows[0]) {
+        [mAlias,mBss] mAlias("argvText",mBss(98304));
+    }
+    [mCall] mCall("sys_init");
+    [self] if (self) {
+        [mProofStore] mProofStore();
+        [mSession] mSession();
+    }
     [mAlias,mBss] mAlias("depth",mBss(8));
     [] var b = 1;
     [b,nb] while (b<=nb[0]) {
@@ -338,9 +352,8 @@ unverified proc mProgram(f,self) uses [mAlias,mBss,nb,listedMode,size,mCall,fnNa
         }
         [b] b = b+1;
     }
-    [mCall] mCall("sys_init");
     [self] if (self) {
-        [fnName,f,size,bufIndex] if (fnName[f]!="machine" || size[bufIndex["mImage"]]!=1048576 || size[bufIndex["mImage2"]]!=1048576 || size[bufIndex["mHost"]]!=1 || size[bufIndex["mOutput"]]!=1) {
+        [fnName,f,size,bufIndex] if (fnName[f]!="machine" || size[bufIndex["mImage"]]!=1048576 || size[bufIndex["mImage2"]]!=1048576 || size[bufIndex["mHost"]]!=1 || size[bufIndex["mOutput"]]!=1 || size[bufIndex["mNextOutput"]]!=1 || size[bufIndex["currentFn"]]!=1 || size[bufIndex["pureCount"]]!=1 || size[bufIndex["proofHits"]]!=1 || size[bufIndex["incremental"]]!=1) {
             [mError] return mError("invalid self interface");
         }
         [mImm,mWindows] mImm(0,mWindows[0]);
@@ -349,6 +362,12 @@ unverified proc mProgram(f,self) uses [mAlias,mBss,nb,listedMode,size,mCall,fnNa
     [mCall,f] mCall(65536+f);
     [self] if (self) {
         [mPublish] mPublish();
+        [mRaw] mRaw("4885c0");
+        [mIf] mIf(5,"proof_exit");
+        [mRip,bufIndex] mRip(139,1,71000+bufIndex["incremental"]);
+        [mRaw] mRaw("4885c9");
+        [mIf] mIf(5,"proof_wait");
+        [mMark] mMark("proof_exit");
     }
     [mRuntime] mRuntime();
     [] var i = 1;
@@ -361,7 +380,7 @@ unverified proc mProgram(f,self) uses [mAlias,mBss,nb,listedMode,size,mCall,fnNa
     [] return 0;
 }
 
-unverified proc mCompile(f,windows,self) uses [capture,put,builtinNames,mBuiltin,finish,summarize,mInit,spec,mApplication,mProgram,nf,reached,mFunction,mLink] {
+unverified proc mCompile(f,windows,self) uses [capture,put,builtinNames,mBuiltin,finish,summarize,mInit,spec,mApplication,mProgram,nf,reached,mFunction,mAlias,mBss,mLink] {
     [] var i = 0;
     [i] while (i<21) {
         [capture] capture();
@@ -383,6 +402,9 @@ unverified proc mCompile(f,windows,self) uses [capture,put,builtinNames,mBuiltin
             [mFunction,i] mFunction(i);
         }
         [i] i = i+1;
+    }
+    [self] if (self) {
+        [mAlias,mBss] mAlias("wipe_end",mBss(8));
     }
     [mLink] return mLink();
 }
@@ -421,10 +443,11 @@ unverified proc mExemptions() uses [put,pureCount,nf,body,stTop,lhs,rhs,count,ch
 unverified proc mUsage() uses [warn] {
     [warn] warn("clself build FILE ENTRY -o NEW_FILE [--target windows-amd64|linux-amd64] [--strict|--allow-procedures [--self]]\n");
     [warn] warn("clself check|diagnose|source|graph|contracts|effects|exemptions FILE [--strict]\n");
+    [warn] warn("--incremental for check or build: one further request per input line\n");
     [] return 2;
 }
 
-unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOption,len,mFlags,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,mError,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,commandMode,reportProcs,fnIndex,pureCount,arity,exempt,fnLine,fnName,mCompile,mHost] {
+unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOption,len,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,commandMode,reportProcs,fnIndex,pureCount,arity,exempt,fnLine,fnName,mCompile,mHost] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -438,11 +461,11 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
     [i,argc] while (i<argc) {
         [arg,i] var flag = arg(i);
         [mOption,len,flag] var choice = mOption(len(flag)>4096 ? "" : flag);
-        [choice,mFlags,building] if (!choice || mFlags[choice] || !building && choice!=1 && choice!=5 && choice!=6) {
+        [choice,mFlags,building,cmd] if (!choice || mFlags[choice] || !building && choice!=1 && choice!=5 && choice!=6 && !(choice==8 && cmd=="check")) {
             [mUsage] return mUsage();
         }
         [i] i = i+1;
-        [choice] if (choice>=4) {
+        [choice] if (choice>=4 && choice<=7) {
             [i,argc,arg] if (i>=argc || !arg(i)) {
                 [mUsage] return mUsage();
             }
@@ -458,6 +481,18 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
     [mFlags] var platform = mFlags[4];
     [building,mFlags] if (building && !mFlags[7]) {
         [mUsage] return mUsage();
+    }
+    [mFlags] if (mFlags[8]) {
+        [cacheOpen] if (!cacheOpen(0)) {
+            [mError] return mError("rebuild --self to enable incremental sessions");
+        }
+        [incremental] incremental[0] = 1;
+        [mNextOutput] if (mNextOutput[0]) {
+            [building] if (!building) {
+                [mUsage] return mUsage();
+            }
+            [mFlags,mNextOutput] mFlags[7] = mNextOutput[0];
+        }
     }
     [mOutput,mFlags] mOutput[0] = mFlags[7]=="-" ? 0 : mFlags[7];
     [strict,raw,self,i,argc,platform] if (strict && raw || self && !raw || i>argc || platform && platform!="windows-amd64" && platform!="linux-amd64") {

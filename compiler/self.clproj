@@ -46,6 +46,7 @@ project [
     "machine/assembler.cl",
     "machine/images.cl",
     "machine/runtime.cl",
+    "machine/session.cl",
     "machine/lowering.cl",
     "machine/entry.cl"
 ];

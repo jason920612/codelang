@@ -30,4 +30,10 @@ sha256sum clself next third
 - 在 `build` 後面的選項加上 `--target windows-amd64` 或 `--target linux-amd64` 就能交叉編譯。從 Windows 複製到 Linux 後可能要補執行權限。
 - `--allow-procedures` 只適用於明確豁免、沒有參數的程序入口。`--self` 另外啟用編譯器的檔案輸出介面，並逐項比對自舉專案的豁免清單。一般程式請省略這兩個選項。
 - `clself` 內建檢查、診斷、程式圖、原始碼、契約和副作用輸出。如需 `context` 與 `run`，由同一顆種子執行 `clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 請使用 `.\clself.exe` 並將輸出命名為 `clc.exe`。
-- 自舉版每次重新驗證和產碼，單一輸出上限 2 MiB。它不寫入中間碼或快取。編譯器和執行期仍有未證明的部分，不適合直接用於金融實盤。
+- 單一輸出上限 2 MiB。編譯器和執行期仍有未證明的部分，不適合直接用於金融實盤。
+
+## 在同一個程序重用證明
+
+執行 `./clself check examples/checkout.cl --strict --incremental`。Windows 使用 `.\clself.exe`。第一輪立即檢查，之後每按一次 Enter 就重讀原始碼和基準。沒有修改時，第二輪會顯示 `incremental verified=0 proof_hits=2 bytes=0`。結束輸入即釋放快取。
+
+`build` 也支援 `--incremental`。第一輪使用 `-o` 指定的路徑，後續每行輸入一個新的輸出檔名。路徑用 UTF-8，空白會保留，不加引號。若使用 `-o -`，傳入空行會再次輸出二進位資料。成功後標準錯誤的 `bytes` 會列出這次執行檔的長度。工具需同時讀取兩個輸出串流。編譯器每次都產碼及連結，證明只保留在程序記憶體。任何一輪失敗都會結束程序。

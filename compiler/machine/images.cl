@@ -1,8 +1,32 @@
-// One output image per invocation. Padding, unused fields and BSS start at
+// The IAT and ILT each end both DLL lists with a zero entry. A self
+// build has one more kernel32 import and a 16-byte hint/name record.
+// The three import descriptors occupy 60 bytes. The last 12 bytes
+// of the section contain the base-relocation block.
+intent MachineImports(fields[5]: 0..1024, extra: 0..1) -> 0..0 {
+    uses [];
+    updates fields[0] = 8 * (12 + extra);
+    updates fields[1] = 512 + 16 * (12 + extra);
+    updates fields[2] = 512 + 16 * (12 + extra) + 60;
+    updates fields[3] = 512 + 16 * (12 + extra) + 60 + 192 + 16 * extra;
+    updates fields[4] = 16 * (12 + extra) + 60 + 192 + 16 * extra + 12;
+    ensures result == 0;
+}
+proc mImportLayout implements MachineImports {
+    [extra] var table: 96..104 = 96 + 8 * extra;
+    [fields,table] fields[0] = table;
+    [fields,table] fields[1] = 512 + 2 * table;
+    [fields,table] fields[2] = 572 + 2 * table;
+    [fields,extra] fields[3] = 956 + 32 * extra;
+    [fields,extra] fields[4] = 456 + 32 * extra;
+    [] return 0;
+}
+
+// One output image per round. Padding, unused fields and BSS start at
 // zero. Each verified header writer receives a cleared array of DWORDs.
 buffer mWords[16];
 buffer mSizes[7];
-buffer mApiNames[11];
+buffer mApiNames[12];
+buffer mImportSizes[5];
 
 unverified proc mRecord(n) uses [mWords,mDword] {
     [] var i = 0;
@@ -24,10 +48,12 @@ unverified proc mCString(s) uses [byte,len,mByte] {
     [mByte] return mByte(0);
 }
 
-// The import address table and its lookup copy occupy 96 bytes each.
-// Their final slots and the slot at index 9 terminate the two DLL lists.
 // For .idata only, RVA = file offset + 4096 - 512.
-unverified proc mImports() uses [mApiNames,mPos,mPutWord,mCString,mDword,mError] {
+unverified proc mImports() uses [mFlags,mImportLayout,mImportSizes,mApiNames,mPos,mPutWord,mCString,mDword,mError] {
+    [mFlags] var extra = mFlags[3]!=0;
+    [mImportLayout,mImportSizes,extra] mImportLayout(mImportSizes,extra);
+    [mImportSizes] var tableBytes = mImportSizes[0];
+    [mImportSizes] var descriptors = mImportSizes[1];
     [mApiNames] mApiNames[0] = "WriteFile";
     [mApiNames] mApiNames[1] = "GetStdHandle";
     [mApiNames] mApiNames[2] = "ExitProcess";
@@ -37,30 +63,32 @@ unverified proc mImports() uses [mApiNames,mPos,mPutWord,mCString,mDword,mError]
     [mApiNames] mApiNames[6] = "CreateFileW";
     [mApiNames] mApiNames[7] = "ReadFile";
     [mApiNames] mApiNames[8] = "CloseHandle";
-    [mApiNames] mApiNames[10] = "CommandLineToArgvW";
-    [mPos] mPos[0] = 764;
-    [mPutWord] mPutWord(704,4192);
-    [mPutWord] mPutWord(716,4348);
-    [mPutWord] mPutWord(720,4096);
+    [extra] if (extra) { [mApiNames] mApiNames[9] = "GetLastError"; }
+    [mApiNames,extra] mApiNames[10+extra] = "CommandLineToArgvW";
+    [mPos,mImportSizes] mPos[0] = mImportSizes[2];
+    [mPutWord,descriptors,tableBytes] mPutWord(descriptors,4096+tableBytes);
+    [mPutWord,descriptors,mPos] mPutWord(descriptors+12,3584+mPos[0]);
+    [mPutWord,descriptors] mPutWord(descriptors+16,4096);
     [mCString] mCString("kernel32.dll");
     [] var i = 0;
-    [i] while (i<11) {
-        [i] if (i==9) {
-            [mPutWord] mPutWord(724,4272);
-            [mPutWord,mPos] mPutWord(736,3584+mPos[0]);
-            [mPutWord] mPutWord(740,4176);
+    [i,extra] while (i<11+extra) {
+        [i,extra] if (i==9+extra) {
+            [tableBytes] var shell = 4096+tableBytes-16;
+            [mPutWord,descriptors,shell,tableBytes] mPutWord(descriptors+20,shell+tableBytes);
+            [mPutWord,descriptors,mPos] mPutWord(descriptors+32,3584+mPos[0]);
+            [mPutWord,descriptors,shell] mPutWord(descriptors+36,shell);
             [mCString] mCString("shell32.dll");
         } else {
             [mPos] mPos[0] = (mPos[0]+1)/2*2;
             [mPutWord,i,mPos] mPutWord(512+8*i,3584+mPos[0]);
-            [mPutWord,i,mPos] mPutWord(608+8*i,3584+mPos[0]);
+            [mPutWord,i,mPos,tableBytes] mPutWord(512+tableBytes+8*i,3584+mPos[0]);
             [mPos] mPos[0] = mPos[0]+2;
             [mCString,mApiNames,i] mCString(mApiNames[i]);
         }
         [i] i = i+1;
     }
     [mPos] mPos[0] = (mPos[0]+3)/4*4;
-    [mPos] if (mPos[0]!=956) { [mError] return mError("invalid import layout"); }
+    [mPos,mImportSizes] if (mPos[0]!=mImportSizes[3]) { [mError] return mError("invalid import layout"); }
     [mDword] mDword(8192);
     [mDword] mDword(12);
     [mDword] return mDword(0);
@@ -68,14 +96,14 @@ unverified proc mImports() uses [mApiNames,mPos,mPutWord,mCString,mDword,mError]
 
 unverified proc mApi(name) uses [mApiNames,mWindows,mPos,mBias,mRaw,mDword,mError] {
     [] var i = 0;
-    [i,mApiNames,name] while (i<11 && mApiNames[i]!=name) { [i] i = i+1; }
-    [mWindows,name,i] if (!mWindows[0] || !name || i==11) { [mError] return mError("invalid API"); }
+    [i,mApiNames,name] while (i<12 && mApiNames[i]!=name) { [i] i = i+1; }
+    [mWindows,name,i] if (!mWindows[0] || !name || i==12) { [mError] return mError("invalid API"); }
     [mRaw] mRaw("ff 15");
     [mDword,i,mPos,mBias] return mDword(4096+8*i-(mPos[0]+mBias[0]+4));
 }
 
-unverified proc mPE(codeSize) uses [mPos,mWords,mSizes,mZero,mDataBytes,mPage,mRecord,mError,peLayout,peDos,peCoff,peOptional,peWindows,peDirectories,peAddresses,peSection] {
-    [peLayout,mSizes,codeSize,mDataBytes,mZero,mPage] peLayout(mSizes,456,codeSize,mDataBytes[0],mZero[0],mPage[0]);
+unverified proc mPE(codeSize) uses [mImportSizes,mPos,mWords,mSizes,mZero,mDataBytes,mPage,mRecord,mError,peLayout,peDos,peCoff,peOptional,peWindows,peDirectories,peAddresses,peSection] {
+    [peLayout,mSizes,codeSize,mDataBytes,mZero,mPage,mImportSizes] peLayout(mSizes,mImportSizes[4],codeSize,mDataBytes[0],mZero[0],mPage[0]);
     [mSizes] if (mSizes[5]>2147483647 || mSizes[0]!=512 || mSizes[6]!=512) { [mError] return mError("invalid PE layout"); }
     [mPos] mPos[0] = 0;
     [peDos,mWords] peDos(mWords);
@@ -86,11 +114,11 @@ unverified proc mPE(codeSize) uses [mPos,mWords,mSizes,mZero,mDataBytes,mPage,mR
     [mRecord] mRecord(16);
     [peWindows,mWords] peWindows(mWords[0,12]);
     [mRecord] mRecord(12);
-    [peDirectories,mWords] peDirectories(mWords,4288,60,4540,12);
+    [peDirectories,mWords,mImportSizes] peDirectories(mWords,3584+mImportSizes[1],60,3584+mImportSizes[3],12);
     [mRecord] mRecord(16);
-    [peAddresses,mWords] peAddresses(mWords,4096,96);
+    [peAddresses,mWords,mImportSizes] peAddresses(mWords,4096,mImportSizes[0]);
     [mRecord] mRecord(16);
-    [peSection,mWords] peSection(mWords[0,10],0,456,4096,512,512);
+    [peSection,mWords,mImportSizes] peSection(mWords[0,10],0,mImportSizes[4],4096,512,512);
     [mRecord] mRecord(10);
     [peSection,mWords,codeSize,mSizes] peSection(mWords[0,10],1,codeSize,8192,mSizes[1],1024);
     [mRecord] mRecord(10);
