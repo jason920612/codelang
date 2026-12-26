@@ -49,6 +49,57 @@ evaluate() {
     fi
 }
 
+# With an optional C compiler, count allocations and exercise the
+# permitted failure paths. The generated program itself is unchanged.
+hosted_case() {
+    hosted_src=$1
+    hosted_name=$2
+    hosted_result=$3
+    hosted_mode=$4
+    shift 4
+    hosted_image="$work/hosted-$hosted_name"
+    if [ ! -f "$hosted_image.c" ]; then
+        native "$ref" emit-c "$hosted_src" "$hosted_name" $hosted_mode > "$hosted_image.c"
+        grep -q 'int main(' "$hosted_image.c"
+        if [ -n "$cc" ]; then
+            cp "$hosted_image.c" "$work/unit.c"
+            "$cc" -O2 -std=c11 -pedantic-errors "$work/monitor.c" -o "$hosted_image"
+        fi
+    fi
+    if [ -n "$cc" ]; then expect "$hosted_result" "$hosted_image" "$@"; fi
+}
+
+heap_monitor() {
+    cat > "$work/monitor.c" <<'SOURCE'
+#include <stdlib.h>
+static int calls, live, peak, fail_at;
+static void *counted_alloc(size_t n, size_t width) {
+    if (++calls == fail_at) return NULL;
+    void *p = calloc(n, width);
+    if (p && ++live > peak) peak = live;
+    return p;
+}
+static void counted_free(void *p) {
+    if (p) --live;
+    free(p);
+}
+#define calloc counted_alloc
+#define free counted_free
+#define main generated_main
+#include "unit.c"
+#undef main
+int main(int argc, char **argv) {
+    const char *fail = getenv("CL_FAIL_AT");
+    const char *total = getenv("CL_CALLS");
+    const char *maximum = getenv("CL_PEAK");
+    if (fail) fail_at = atoi(fail);
+    int status = generated_main(argc, argv);
+    if (live || (total && calls != atoi(total)) || (maximum && peak != atoi(maximum))) return 3;
+    return status;
+}
+SOURCE
+}
+
 # Compare the independent AMD64 and interpreted paths, with a fixed
 # expected string so a shared formatting or operand mistake also fails.
 compare_case() {
@@ -58,6 +109,9 @@ compare_case() {
     shift 3
     evaluate "$case_src" "$case_fn" "$case_want" "$@"
     expect "$case_want" "$ref" run "$case_src" "$case_fn" "$@" --strict
+    if [ "${compare_hosted:-}" = yes ]; then
+        hosted_case "$case_src" "$case_fn" "$case_want" --strict "$@"
+    fi
 }
 # The initial mapping and any permitted growth succeed in the sparse
 # interpreter. The same inputs also fit on both AMD64 acceptance hosts.
@@ -71,9 +125,12 @@ reserve_case() {
     fi
     expect "$expected" "$work/$name" "$@"
     expect "$expected" "$ref" run "$file" "$name" "$@"
+    hosted_case "$file" "$name" "$expected" "" "$@"
 }
 
 reference_heap() {
+    compare_hosted=yes
+    heap_monitor
     compare_case examples/heap.cl heapBack 0 0 0 42
     compare_case examples/heap.cl heapBack -42 1000000 999999 -42
     compare_case examples/heap.cl churn 1000 500000 1000
@@ -114,8 +171,51 @@ intent Twice(n:262144..262144) -> 66..66 { uses [Pair]; ensures result==66; }
 fn twice implements Twice { return [pair,n]=pair(n)+pair(n); }
 SOURCE
     compare_case "$work/collision.cl" twice 66 262144
+    # Both arms share local slot numbers. The first releases before a
+    # new allocation. The second returns with two active lexical scopes.
+    cat > "$work/arms.cl" <<'SOURCE'
+intent Arms(n:1..9, choice:0..1) -> 7..8 { uses []; ensures result==7+choice; }
+proc arms implements Arms {
+    [n] var outer[heap n]:0..9=0;
+    [outer] outer[0]=7;
+    [choice] if (choice==0) {
+        [n] var first[heap n]:0..9=0;
+        [first] first[0]=9;
+        [first] release first;
+        [n] var last[heap n]:0..9=0;
+        [last,outer] last[0]=outer[0];
+    } else {
+        [n] var other[heap n]:0..9=0;
+        [other,outer] other[0]=outer[0]+1;
+        [other] return other[0];
+    }
+    [outer] return outer[0];
+}
+SOURCE
+    compare_case "$work/arms.cl" arms 7 9 0
+    compare_case "$work/arms.cl" arms 8 9 1
     native "$seed" graph examples/heap_return.cl --strict > "$work/ret.json"
     expect 93 "$ref" run "$work/ret.json" take 1048576 93 --strict
+    native "$ref" emit-c "$work/ret.json" take --strict > "$work/readback.c"
+    cmp "$work/readback.c" "$work/hosted-take.c"
+    if [ -n "$cc" ]; then
+        status=0
+        CL_FAIL_AT=1 native "$work/hosted-heapBack" 4 2 42 > "$work/out" 2> "$work/log" || status=$?
+        test "$status" = 2
+        test ! -s "$work/out"
+        test "$(cat "$work/log")" = 'runtime: out of memory'
+        CL_CALLS=3 CL_PEAK=2 expect 7 "$work/hosted-arms" 9 0
+        CL_CALLS=2 CL_PEAK=2 expect 8 "$work/hosted-arms" 9 1
+        CL_CALLS=2000 CL_PEAK=2 expect 1000 "$work/hosted-churn" 500000 1000
+        CL_CALLS=1 expect 82 "$work/hosted-transfer" 1048576 82
+        CL_FAIL_AT=1 expect -1 "$work/hosted-append" 4 5 42
+        CL_FAIL_AT=2 expect 43 "$work/hosted-append" 4 5 42
+        CL_FAIL_AT=2 CL_CALLS=1 expect 14 "$work/hosted-batch" 1 6 1048576 12
+        CL_FAIL_AT=2 CL_CALLS=2 expect 48 "$work/hosted-resize" 2 8 4 16 48
+        CL_FAIL_AT=3 CL_CALLS=3 expect 91 "$work/hosted-keep" 1 2 1048576 91
+        echo 'C11 heap results, allocation failures and balanced releases passed'
+    fi
+    compare_hosted=no
     reject 'unique-intent-required' "$ref" run examples/heap_capacity.cl batch 1 6 1048576 12 --strict
     reject runtime-budget "$ref" run examples/heap_builder.cl last 100000 --strict
     test ! -s "$work/out"
@@ -295,13 +395,18 @@ proc alloc implements Alloc {
 SOURCE
         native "$ref" check "$work/nested.cl" --strict > /dev/null
         compare_case "$work/nested.cl" entry 0
+        hosted_case "$work/nested.cl" entry 0 --strict
         sed 's/\[\] return 0;/[a] return a[0];/' "$work/nested.cl" > "$work/late.cl"
         reject 'released a' "$ref" check "$work/late.cl" --strict
         awk '/^proc reflect / {body=1} {print} body && /^}/ {exit}' examples/dynamic_views.cl > "$work/view.cl"
         for op in run emit-c emit-header emit-module emit-parallel; do
-            if [ "$op" != run ]; then
+            if [ "$op" != run ] && [ "$op" != emit-c ]; then
+                reject 'reference-heap alloc' "$ref" "$op" "$work/nested.cl" entry --strict
+                test ! -s "$work/out"
                 reject reference-heap "$ref" "$op" examples/heap.cl heapBack --strict
                 test ! -s "$work/out"
+            fi
+            if [ "$op" != run ]; then
                 reject reference-float "$ref" "$op" examples/f64.cl tenths --strict
                 test ! -s "$work/out"
             fi

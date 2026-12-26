@@ -151,9 +151,8 @@
 "runPure":{"statements":162,"expressions":684,"dependencySlots":597},
 "refArray":{"statements":69,"expressions":307,"dependencySlots":265},
 "nextRoot":{"statements":73,"expressions":360,"dependencySlots":317},
-"bodyKey":{"statements":39,"expressions":135,"dependencySlots":153},
-"emitUnit":{"statements":14,"expressions":46,"dependencySlots":50},
-"loadProgram":{"statements":52,"expressions":209,"dependencySlots":199},
+"emitUnit":{"statements":113,"expressions":459,"dependencySlots":410},
+"loadProgram":{"statements":56,"expressions":235,"dependencySlots":217},
 "refWrite":{"statements":54,"expressions":203,"dependencySlots":169},
 "main":{"statements":80,"expressions":378,"dependencySlots":252}
 }}

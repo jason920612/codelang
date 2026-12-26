@@ -2,33 +2,37 @@
 // proof schedule and lane expansion. The interpreter visits the entry
 // and its callees. C output requires a representable translation unit.
 
-intent BackendScope(command:string) -> 0..2 {
+intent BackendScope(command:string) -> 0..3 {
     uses [CommandMode];
-    ensures result==(command=="run" ? 1 : command=="emit-c" || command=="emit-header" ||
+    ensures result==(command=="run" ? 1 : command=="emit-c" ? 3 : command=="emit-header" ||
         command=="emit-module" || command=="emit-parallel" ? 2 : 0);
 }
 proc backendScope implements BackendScope {
     [commandMode,command] var mode = commandMode(command,4,0);
-    [mode] return mode<7 ? 0 : mode==7 ? 1 : 2;
+    [mode] return mode<7 ? 0 : mode==7 ? 1 : mode==8 ? 3 : 2;
 }
 
 // Only the CLI requires fixed-width arguments. Checked calls can lend
 // a dynamic view or supply a private output to a heap constructor.
-intent BackendUse(scope:0..2, atEntry:0..1, heap:0..1, dynamic:0..1, floating:0..1) -> string {
+intent BackendUse(scope:0..3, atEntry:0..1, heap:0..1, dynamic:0..1, floating:0..1) -> string {
     uses [];
-    ensures result==(scope==0 ? "" : scope==1 ? (atEntry==1 && dynamic==1 ? "reference-view" : "") :
+    ensures result==(scope==0 ? "" : scope!=2 ? (atEntry==1 && dynamic==1 ? "reference-view" :
+        scope==3 && floating==1 ? "reference-float" : "") :
         heap==1 ? "reference-heap" : dynamic==1 ? "reference-view" : floating==1 ? "reference-float" : "");
 }
 proc backendUse implements BackendUse {
     [scope] if (scope==0) { [] return ""; }
-    [scope] if (scope==1) { [atEntry,dynamic] return atEntry==1 && dynamic==1 ? "reference-view" : ""; }
+    [scope] if (scope!=2) {
+        [atEntry,dynamic] if (atEntry==1 && dynamic==1) { [] return "reference-view"; }
+        [scope,floating] return scope==3 && floating==1 ? "reference-float" : "";
+    }
     [heap] if (heap==1) { [] return "reference-heap"; }
     [dynamic] if (dynamic==1) { [] return "reference-view"; }
     [floating] return floating==1 ? "reference-float" : "";
 }
 
 buffer mFlags[22];
-unverified proc loadProgram(root) uses [files,read,len,mSourceAdvance,mSourceWindow,byte,issue,lex,setToken,cursor,currentToken,tokens,readWord,field,wire,integer,need,readPure,peek,error,ns,nf,pureCount,link,resolve,mProofRange,scheduled,mProofProgress,backendScope,arg,fnIndex,stTop,heapCells,body,heapResult,spec,arity,lengthName,parameterRow,backendUse,realUse,realOutLow,fnName,fnLine] {
+unverified proc loadProgram(root) uses [files,read,len,mSourceAdvance,mSourceWindow,byte,issue,lex,setToken,cursor,currentToken,tokens,readWord,field,wire,integer,need,readPure,peek,error,ns,nf,pureCount,link,resolve,mProofRange,scheduled,mProofProgress,backendScope,arg,fnIndex,stTop,heapCells,body,heapResult,spec,arity,lengthName,parameterRow,refCBody,memOffset,backendUse,realUse,realOutLow,fnName,fnLine] {
     [files,root] files[0] = root;
     [read,root] var src = read(root);
     [len,src] var bytes = len(src);
@@ -57,8 +61,8 @@ unverified proc loadProgram(root) uses [files,read,len,mSourceAdvance,mSourceWin
     }
     [backendScope,arg] var scope = backendScope(arg(1));
     [scope] if (!scope) { [] return 0; }
-    [scope,fnIndex,arg] var entryId = scope==1 ? fnIndex[arg(3)] : 0;
-    [scope,entryId] if (scope==1 && !entryId) { [issue,arg] issue(1,"unknown-entry",arg(3)); }
+    [scope,fnIndex,arg] var entryId = scope!=2 ? fnIndex[arg(3)] : 0;
+    [scope,entryId] if (scope!=2 && !entryId) { [issue,arg] issue(1,"unknown-entry",arg(3)); }
     // readPure allocates each body and its nested blocks contiguously,
     // in definition order. Walk every statement once, including branches.
     // The interpreter only needs to check the CLI signature here.
@@ -67,8 +71,10 @@ unverified proc loadProgram(root) uses [files,read,len,mSourceAdvance,mSourceWin
     [f] while (f) {
         [spec,f] var s = spec[f];
         [heapResult,s] var heap = heapResult[s]!=0;
+        [] var guarded=0;
         [point,body,f] while (body[f] && point>=body[f]) {
             [heap,heapCells,point] heap = heap || heapCells[point];
+            [guarded,heapCells,point,memOffset] guarded=guarded || (heapCells[point] && memOffset[point]%2);
             [point] point = point-1;
         }
         [] var dynamic = 0;
@@ -76,6 +82,9 @@ unverified proc loadProgram(root) uses [files,read,len,mSourceAdvance,mSourceWin
         [j] while (j) {
             [j] j = j-1;
             [dynamic,lengthName,parameterRow,s,j] dynamic = dynamic || lengthName[parameterRow(s*8+j)];
+        }
+        [scope,body,f,heap,dynamic] if (scope==3 && body[f] && (heap || dynamic)) {
+            [refCBody,f,guarded] refCBody[f]=1+guarded;
         }
         [backendUse,scope,entryId,f,heap,dynamic,realUse,realOutLow,s] var fault =
             backendUse(scope,entryId==f,heap,dynamic,realUse[f] || realOutLow[s]);

@@ -58,7 +58,7 @@ project [
     "module.cl",
     "machine/reference_run.cl",
     "machine/reference_heap.cl",
-    "c_incremental.cl",
+    "machine/reference_c.cl",
     "machine/reference.cl",
     "machine/reference_decimal.cl",
     "commands.cl"
