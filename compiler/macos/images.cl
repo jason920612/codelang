@@ -53,8 +53,8 @@ unverified proc macHeader(codeSize,dataFile,vmSize,signature,sigSize) uses [mPos
     [mDword] mDword(16777228);
     [mDword] mDword(0);
     [mDword] mDword(2);
-    [mDword] mDword(9);
-    [mDword] mDword(520);
+    [mDword] mDword(12);
+    [mDword] mDword(672);
     [mDword] mDword(2097285);
     [mDword] mDword(0);
     [] var base = 4294967296;
@@ -92,7 +92,7 @@ unverified proc macHeader(codeSize,dataFile,vmSize,signature,sigSize) uses [mPos
     [macQword] macQword(4096);
     [macQword] macQword(16777216);
 
-    // LC_LOAD_DYLIB for process startup, then LC_CODE_SIGNATURE.
+    // LC_LOAD_DYLIB for process startup.
     [mDword] mDword(12);
     [mDword] mDword(56);
     [mDword] mDword(24);
@@ -100,8 +100,24 @@ unverified proc macHeader(codeSize,dataFile,vmSize,signature,sigSize) uses [mPos
     [mDword] mDword(65536);
     [mDword] mDword(65536);
     [macText] macText("/usr/lib/libSystem.B.dylib");
+
+    // All addresses are PC-relative. Explicitly describe empty dyld
+    // fixups and symbol tables so older dyld versions do not attempt
+    // to walk missing legacy relocation records.
     [mPos] mPos[0] = 536;
-    [mDword] mDword(29);
+    [mDword] mDword(2147483682); // LC_DYLD_INFO_ONLY
+    [mDword] mDword(48);
+    [mPos] mPos[0] = 584;
+    [mDword] mDword(2); // LC_SYMTAB
+    [mDword] mDword(24);
+    [mDword,signature] mDword(signature);
+    [mDword] mDword(0);
+    [mDword,signature] mDword(signature);
+    [mDword] mDword(0);
+    [mDword] mDword(11); // LC_DYSYMTAB
+    [mDword] mDword(80);
+    [mPos] mPos[0] = 688;
+    [mDword] mDword(29); // LC_CODE_SIGNATURE
     [mDword] mDword(16);
     [mDword,signature] mDword(signature);
     [mDword,sigSize] return mDword(sigSize);

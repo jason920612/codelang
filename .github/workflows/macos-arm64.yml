@@ -44,6 +44,11 @@ jobs:
           shasum -a 256 -c bootstrap/macos-arm64.sha256
           chmod +x clself-macos-arm64
           sh tests/macos_arm64.sh ./clself-macos-arm64
+      - name: Locate a failed compiler startup
+        if: failure() && hashFiles('clself-macos-arm64') != ''
+        run: |
+          otool -l clself-macos-arm64
+          lldb --batch -o run -k bt -k 'disassemble --pc --count 5' -- ./clself-macos-arm64 build compiler/macos.clproj machine --allow-procedures --self -o diagnostic
       - name: Package the tested seed with its sources
         run: |
           mv clself-macos-arm64 clself

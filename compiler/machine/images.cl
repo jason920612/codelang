@@ -49,8 +49,8 @@ unverified proc mCString(s) uses [byte,len,mByte] {
 }
 
 // For .idata only, RVA = file offset + 4096 - 512.
-unverified proc mImports() uses [mFlags,mImportLayout,mImportSizes,mApiNames,mPos,mPutWord,mCString,mDword,mError] {
-    [mFlags] var extra = mFlags[3]!=0;
+unverified proc mImports() uses [mFlags,bufIndex,mImportLayout,mImportSizes,mApiNames,mPos,mPutWord,mCString,mDword,mError] {
+    [mFlags,bufIndex] var extra = mFlags[3] && bufIndex["mNextOutput"];
     [mImportLayout,mImportSizes,extra] mImportLayout(mImportSizes,extra);
     [mImportSizes] var tableBytes = mImportSizes[0];
     [mImportSizes] var descriptors = mImportSizes[1];
@@ -150,7 +150,12 @@ unverified proc mELF(codeSize) uses [mPos,mWords,mZero,mDataBytes,mPage,mRecord,
     [mPos,mDataBytes] return mPos[0]+mDataBytes[0];
 }
 
-unverified proc mLink() uses [mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,dataPage] {
+unverified proc mLink() uses [mFlags,mInteractive,mSymbols,mZero,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,dataPage] {
+    // The shared assembly pass reserves a final scratch word to mark
+    // the reset boundary. The original self ABI has no reset loop.
+    [mFlags,mInteractive] if (mFlags[3] && !mInteractive[0]) {
+        [mZero,mSymbols] mZero[0] = mSymbols["wipe_end"]/4;
+    }
     [mPos,mWindows] var codeSize = mPos[0]-(mWindows[0] ? 1024 : 4096);
     [mNext,codeSize] if (mNext[0]<80000 || codeSize<=0) { [mError] return mError("empty or already linked image"); }
     [mNext] mNext[0] = -1;

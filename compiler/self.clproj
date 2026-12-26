@@ -50,6 +50,7 @@ project [
     "machine/fixups.cl",
     "machine/images.cl",
     "machine/runtime.cl",
+    "machine/interface.cl",
     "machine/session.cl",
     "machine/lowering.cl",
     "machine/options.cl",

@@ -23,6 +23,7 @@ buffer mHost[1];
 buffer mOutput[1];
 buffer mFlags[9];
 buffer mNextOutput[1];
+buffer mInteractive[1];
 
 unverified proc mLocal(j,writing) uses [mDword,armLocal] {
     [mDword,armLocal,j,writing] return mDword(armLocal(j,writing));
@@ -99,15 +100,17 @@ unverified proc macPack() uses [mFresh,mMark,mRaw,mIf] {
 
 // Only --self installs this convention. Results 0..2 are exit codes.
 // Keep the signed image size in X20 until the output has been opened.
-unverified proc mPublish() uses [mFresh,mRaw,mIf,mAlias,mBss,mRR,mRip,bufIndex,mImm,macPack,mMark,mCall,mJump,mLit] {
+unverified proc mPublish() uses [mFresh,mRaw,mIf,mInteractive,mAlias,mBss,mRR,mRip,bufIndex,mImm,macPack,mMark,mCall,mJump,mLit] {
     [mFresh] var done = mFresh();
     [mFresh] var small = mFresh();
     [mRaw] mRaw("1f0800f1");
     [mIf,done] mIf(6,done);
     [mRaw] mRaw("1f0048f1"); // cmp x0,#2097152
     [mIf] mIf(7,"bad");
-    [mAlias,mBss] mAlias("published_bytes",mBss(8));
-    [mRip] mRip(137,0,"published_bytes");
+    [mInteractive] if (mInteractive[0]) {
+        [mAlias,mBss] mAlias("published_bytes",mBss(8));
+        [mRip] mRip(137,0,"published_bytes");
+    }
     [mRR] mRR(137,20,0);
     [mRip,bufIndex] mRip(141,10,71000+bufIndex["mImage"]);
     [mRR] mRR(137,11,10);
@@ -143,7 +146,7 @@ unverified proc mPublish() uses [mFresh,mRaw,mIf,mAlias,mBss,mRR,mRip,bufIndex,m
     [mRaw] mRaw("011000d4");
     [mIf,failure] mIf(3,failure);
     [mImm] mImm(0,0);
-    [mJump,done] mJump(done);
+    [mJump,mInteractive,done] mJump(mInteractive[0] ? done : "sys_exit");
     [mMark,failure] mMark(failure);
     [mRip,mLit] mRip(141,0,mLit("cannot write output, use a new file name\n"));
     [mJump] mJump("panic");
@@ -311,11 +314,20 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
     [mReturn,f] return mReturn(f);
 }
 
-unverified proc mProgram(f,self) uses [mAlias,mBss,mCall,mProofStore,mSession,nb,listedMode,size,fnName,bufIndex,mError,mImm,mRip,mPublish,mRR,mIf,mMark,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
+unverified proc mProgram(f,self) uses [mBase,fnName,size,bufIndex,mError,mInteractive,mSessionMode,mAlias,mBss,mCall,mProofStore,mSession,nb,listedMode,mImm,mRip,mPublish,mRR,mIf,mMark,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
+    [self] if (self) {
+        [mBase,fnName,f,size,bufIndex] if (!mBase(fnName[f]=="machine",size[bufIndex["mImage"]],size[bufIndex["mImage2"]],size[bufIndex["mHost"]],size[bufIndex["mOutput"]])) {
+            [mError] return mError("invalid self interface");
+        }
+        [mInteractive,mSessionMode,size,bufIndex] mInteractive[0] = mSessionMode(size[bufIndex["mNextOutput"]],size[bufIndex["currentFn"]],size[bufIndex["pureCount"]],size[bufIndex["proofHits"]],size[bufIndex["incremental"]]);
+        [mInteractive] if (mInteractive[0]<0) {
+            [mError] return mError("invalid self session interface");
+        }
+    }
     [mAlias,mBss] mAlias("argc",mBss(8));
     [mAlias,mBss] mAlias("argv",mBss(8));
     [mCall] mCall("sys_init");
-    [self] if (self) {
+    [mInteractive] if (mInteractive[0]) {
         [mProofStore] mProofStore();
         [mSession] mSession();
     }
@@ -328,15 +340,14 @@ unverified proc mProgram(f,self) uses [mAlias,mBss,mCall,mProofStore,mSession,nb
         [b] b = b+1;
     }
     [self] if (self) {
-        [fnName,f,size,bufIndex] if (fnName[f]!="machine" || size[bufIndex["mImage"]]!=1048576 || size[bufIndex["mImage2"]]!=1048576 || size[bufIndex["mHost"]]!=1 || size[bufIndex["mOutput"]]!=1 || size[bufIndex["mNextOutput"]]!=1 || size[bufIndex["currentFn"]]!=1 || size[bufIndex["pureCount"]]!=1 || size[bufIndex["proofHits"]]!=1 || size[bufIndex["incremental"]]!=1) {
-            [mError] return mError("invalid self interface");
-        }
         [mImm] mImm(0,2);
         [mRip,bufIndex] mRip(137,0,71000+bufIndex["mHost"]);
     }
     [mCall,f] mCall(65536+f);
     [self] if (self) {
         [mPublish] mPublish();
+    }
+    [mInteractive] if (mInteractive[0]) {
         [mRR] mRR(133,0,0);
         [mIf] mIf(5,"proof_exit");
         [mRip,bufIndex] mRip(139,1,71000+bufIndex["incremental"]);
