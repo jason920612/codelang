@@ -1,3 +1,29 @@
+unverified proc mPutWord(p,x) uses [mPos,mDword] {
+    [mPos] var saved = mPos[0];
+    [mPos,p] mPos[0] = p;
+    [mDword,x] mDword(x);
+    [mPos,saved] mPos[0] = saved;
+    [] return 0;
+}
+
+unverified proc mRaw(hex) uses [byte,len,mByte,mError] {
+    [] var i = 0;
+    [] var half = -1;
+    [len,hex] var n = len(hex);
+    [i,n] while (i<n) {
+        [byte,hex,i] var c = byte(hex,i);
+        [c] if (c!=32 && (c<9 || c>13)) {
+            [c] var d = c>=48 && c<=57 ? c-48 : (c>=97 && c<=102 ? c-87 : -1);
+            [d] if (d<0) { [mError] return mError("invalid hex"); }
+            [half] if (half<0) { [d] half = d; }
+            else { [mByte,half,d] mByte(16*half+d); [] half = -1; }
+        }
+        [i] i = i+1;
+    }
+    [half] if (half>=0) { [mError] return mError("incomplete hex"); }
+    [] return 0;
+}
+
 unverified proc mImm(reg,value) uses [regBytes,mByte,mWord,mDword] {
     [regBytes,reg] var regRow = regBytes(reg);
     [mByte,regRow] mByte(regRow/4294967296%256);

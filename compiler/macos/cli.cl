@@ -1,60 +1,72 @@
-unverified proc mUsage() uses [warn] {
-    [warn] warn("clself build FILE ENTRY -o NEW_FILE [--target macos-arm64] [--strict|--allow-procedures [--self]]\n");
-    [warn] warn("clself check|diagnose|source|graph|contracts|effects|exemptions FILE [--strict]\n");
-    [warn] warn("--incremental for check or build: one further request per input line\n");
-    [] return 2;
+// Count the option itself plus its value, if any. Zero rejects an
+// unknown option or one that is unavailable for this command.
+intent ArmOptionWidth(option:0..8, building:0..1, checking:0..1) -> 0..2 {
+    uses [];
+    ensures result == (option==0 || (building==0 && option!=1 && option!=5 && option!=6 &&
+        !(option==8 && checking==1)) ? 0 : option>=4 && option<=7 ? 2 : 1);
+}
+proc armOptionWidth implements ArmOptionWidth {
+    [option] if (option==0) { [] return 0; }
+    [building] if (building==0) {
+        [option] if (option==1) { [] return 1; }
+        [option] if (option==5 || option==6) { [] return 2; }
+        [option,checking] return option==8 && checking==1 ? 1 : 0;
+    }
+    [option] return option>=4 && option<=7 ? 2 : 1;
 }
 
-unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOption,len,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,commandMode,reportProcs,fnIndex,pureCount,arity,exempt,fnLine,fnName,mCompile,mHost,mTarget] {
+intent ArmUsage() -> string {
+    uses [];
+    ensures result ==
+        "clself build FILE ENTRY -o NEW_FILE [--target macos-arm64] [--strict|--allow-procedures [--self]]\n" +
+        "clself check|diagnose|source|graph|contracts|effects|exemptions FILE [--strict]\n" +
+        "--incremental for check or build: one further request per input line\n";
+}
+fn armUsage implements ArmUsage {
+    return [] =
+        "clself build FILE ENTRY -o NEW_FILE [--target macos-arm64] [--strict|--allow-procedures [--self]]\n" +
+        "clself check|diagnose|source|graph|contracts|effects|exemptions FILE [--strict]\n" +
+        "--incremental for check or build: one further request per input line\n";
+}
+
+unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,armUsage,arg,mOption,len,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,commandMode,reportProcs,fnIndex,pureCount,arity,exempt,fnLine,fnName,mCompile,mHost,mTarget] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
     [nargs] var argc = nargs();
-    [argc] if (argc<3) {
-        [mUsage] return mUsage();
-    }
-    [arg] var cmd = arg(1);
+    [argc,arg] var cmd = argc<3 ? "" : arg(1);
     [cmd] var building = cmd=="build";
     [building] var i = 3+building;
     [i,argc] while (i<argc) {
         [arg,i] var flag = arg(i);
         [mOption,len,flag] var choice = mOption(len(flag)>4096 ? "" : flag);
-        [choice,mFlags,building,cmd] if (!choice || mFlags[choice] || !building && choice!=1 && choice!=5 && choice!=6 && !(choice==8 && cmd=="check")) {
-            [mUsage] return mUsage();
+        [armOptionWidth,choice,building,cmd] var width = armOptionWidth(choice,building,cmd=="check");
+        [width,mFlags,choice,i,argc,arg] if (!width || mFlags[choice] || width==2 && (i+1>=argc || !arg(i+1))) {
+            [warn,armUsage] warn(armUsage());
+            [] return 2;
         }
-        [i] i = i+1;
-        [choice] if (choice>=4 && choice<=7) {
-            [i,argc,arg] if (i>=argc || !arg(i)) {
-                [mUsage] return mUsage();
-            }
-            [mFlags,choice,arg,i] mFlags[choice] = arg(i);
-            [i] i = i+1;
-        } else {
-            [mFlags,choice] mFlags[choice] = 1;
-        }
+        [mFlags,choice,width,arg,i] mFlags[choice] = width==2 ? arg(i+1) : 1;
+        [i,width] i = i+width;
     }
     [mFlags] var strict = mFlags[1];
     [mFlags] var raw = mFlags[2];
     [mFlags] var self = mFlags[3];
     [mTarget,mHost,mFlags,len] var platform = mTarget(mHost[0],len(mFlags[4])>4096 ? "invalid" : mFlags[4]);
-    [building,mFlags] if (building && !mFlags[7]) {
-        [mUsage] return mUsage();
-    }
-    [mFlags] if (mFlags[8]) {
+
+    [mFlags,building] if (mFlags[8] && (!building || mFlags[7])) {
         [cacheOpen] if (!cacheOpen(0)) {
             [mError] return mError("rebuild --self to enable incremental sessions");
         }
         [incremental] incremental[0] = 1;
-        [mNextOutput] if (mNextOutput[0]) {
-            [building] if (!building) {
-                [mUsage] return mUsage();
-            }
+        [mNextOutput,building] if (building && mNextOutput[0]) {
             [mFlags,mNextOutput] mFlags[7] = mNextOutput[0];
         }
     }
     [mOutput,mFlags] mOutput[0] = mFlags[7]=="-" ? 0 : mFlags[7];
-    [strict,raw,self,i,argc,platform] if (strict && raw || self && !raw || i>argc || platform<0) {
-        [mUsage] return mUsage();
+    [strict,raw,self,i,argc,platform,building,mFlags,mNextOutput] if (strict && raw || self && !raw || i>argc ||
+        platform<0 || (building ? !mFlags[7] : mFlags[8] && mNextOutput[0])) {
+        [warn,armUsage] warn(armUsage());
+        [] return 2;
     }
     [cmd] var preview = cmd=="preview-effects" || cmd=="preview-contracts";
     [diagnostics,cmd] diagnostics[0] = cmd=="diagnose";
@@ -91,7 +103,8 @@ unverified proc machine() uses [installNames,builtinNames,nargs,mUsage,arg,mOpti
         }
         [commandMode,len,cmd] var mode = commandMode(len(cmd)>4096 ? "" : cmd,3,0);
         [mode] if (mode<0 || mode>3) {
-            [mUsage] return mUsage();
+            [warn,armUsage] warn(armUsage());
+            [] return 2;
         }
         [reportProcs,mode] reportProcs(mode);
         [mode,put] return mode==3 ? put("\n") : 0;

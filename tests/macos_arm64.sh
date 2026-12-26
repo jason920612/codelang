@@ -63,42 +63,103 @@ cmp "$project.limits.json" "$work/limits"
 # Check each strict section in isolation. A broken implementation must
 # fail its proof even without the project baselines or any raw procedures.
 check_section() {
-    sed '/^buffer /,$d; /^unverified proc /,$d' "compiler/$1.cl" > "$work/strict.cl"
+    for section in "$@"; do
+        sed '/^buffer /,$d; /^unverified proc /,$d' "compiler/$section.cl"
+    done > "$work/strict.cl"
     native "$third" check "$work/strict.cl" --strict > "$work/check"
 }
 
 break_body() {
     sed "/ $1 implements /,/^}/s|$2|$3|" "$work/strict.cl" > "$work/broken.cl"
+    if cmp -s "$work/strict.cl" "$work/broken.cl"; then
+        echo "Mutation no longer changes $1" >&2
+        exit 1
+    fi
     reject 1 "$4" "$third" build "$work/broken.cl" "$1" --strict -o "$work/invalid"
     test ! -e "$work/invalid"
 }
 
 check_section machine/bindings
 break_body mDefine ' = binding;' ' = binding-1;' 'update-value cell'
-check_section machine/symbols
+break_body mFresh 'id+1' 'id+2' 'update-value nextLabel'
+
+check_section machine/bindings machine/symbols
 break_body macLiteral 'start+n+1' 'start+n' 'update-value cursorCell'
+break_body macMark '4\*position+1' '4*position+2' 'update-value cell'
+break_body macBss '4\*offset+2' '4*offset+1' 'update-value cell'
+
 check_section macos/assembler
+break_body mInit 80000 80001 'update-value nextLabel'
 break_body a64Register 65536 65535 'proof-required A64Register'
-break_body a64AddressKind '96+reg' '95+reg' 'proof-required A64AddressKind'
 break_body a64Relocation '128+kind' '127+kind' 'proof-required A64Relocation'
+break_body a64Commit 'total\[0\]+1' 'total[0]+2' 'update-value total'
 break_body a64Base 17 16 'proof-required A64Base'
 break_body a64PageUse 1024 1023 'proof-required A64PageUse'
+break_body a64Test 65568 65567 'proof-required A64Test'
+break_body a64Pop 4165011424 4165011425 'output-range a64Pop'
+break_body armOctet '16+' '15+' 'proof-required ArmOctet'
+
 check_section macos/lowering
 break_body a64Comparison '=="==" ? 1' '=="==" ? 0' 'proof-required A64Comparison'
+break_body armSliceGuard 'b.lo bad' 'b.hs bad' 'postcondition ArmSliceGuard'
+break_body armTruth 'e0179f9a' 'e0079f9a' 'proof-required ArmTruth'
+break_body armByteAt 'b.hs bad' 'b.hi bad' 'postcondition ArmByteAt'
+break_body armIndexGuard 'b.hi bad' 'b.hs bad' 'postcondition ArmIndexGuard'
+break_body armNodeStore 1024 1023 'proof-required ArmNodeStore'
+
 check_section macos/entry
+break_body armLoad 1024 1023 'proof-required ArmLoad'
+break_body armStore 1024 1023 'proof-required ArmStore'
+break_body armIncoming 1024 1023 'output-range armIncoming'
+break_body armOverlap 420001ab 420000ab 'proof-required ArmOverlap'
 break_body armDrop 16384 16383 'output-range armDrop'
 break_body armFrame fd7bbfa9 fd7bbfa8 'postcondition ArmFrame'
+break_body armReturn store1 store0 'proof-required ArmReturn'
 break_body armCapacity 4096 4095 'proof-required ArmCapacity'
 break_body armAppend io_string io_decimal 'proof-required ArmAppend'
 break_body armPack a1ffff54 81ffff54 'postcondition ArmPack'
+break_body armInput io_integer io_string 'postcondition ArmInput'
+break_body armElementIO b.hs b.hi 'postcondition ArmElementIO'
+break_body armPublish 214081d2 204081d2 'postcondition ArmPublish'
+break_body macBuiltin rt_ rr_ 'proof-required MacBuiltin'
+
+check_section macos/runtime
+break_body armField 'code\[start:end\]' 'code[start:end+1]' 'proof-required ArmField'
+break_body armScratch 4210688 4210687 'proof-required ArmScratch'
+break_body armBranch 'b.ne' 'b.eq' 'proof-required ArmBranch'
+break_body armMemory 'store9" ? 105' 'store9" ? 104' 'proof-required ArmMemory'
+break_body armStorage 4194305 4194304 'proof-required ArmStorage'
+break_body armOutput sys_progress sys_exit 'postcondition ArmOutput'
+break_body armInteger 047c429b 047c439b 'postcondition ArmInteger'
+break_body armEscape 3f340071 3f380071 'postcondition ArmEscape'
+break_body armPool "b.hi pool_invalid" "b.lo pool_invalid" 'postcondition ArmPool'
+break_body armJoin 'b.hi bad' 'b.hs bad' 'postcondition ArmJoin'
+break_body armConsole 'b sys_exit' 'b bad' 'postcondition ArmConsole'
+
+check_section macos/session
+break_body armProofGet proof_copy proof_get 'postcondition ArmProofGet'
+break_body armRestart proof_wipe proof_line 'postcondition ArmRestart'
+
 check_section macos/images
+break_body macSignatureBytes 2097152 2097151 'proof-required MacSignatureBytes'
+break_body macDataFile +7 +6 'update-value sizeCell'
 break_body macSegmentFields 'vm%4294967296' 'vm%4294967295' 'update-value fields'
+break_body macSegmentName 47455a45 47455a46 'postcondition MacSegmentName'
 break_body macLaunch 16777216 16384 'update-value fields'
 break_body macDirectory '88+20' '88+19' 'update-value fields'
 break_body macRotate 4294967296 2147483648 'proof-required MacRotate'
 break_body macReadBig 16777216 16777215 'proof-required MacReadBig'
 break_body macBig 16777216 16777215 'proof-required MacBig'
 break_body macInitialState 1779033703 1779033702 'update-value words'
+break_body macXor 134217728 134217727 'proof-required MacXor'
+break_body macRound 'n/32' 'n/33' 'update-value pair'
+break_body macRound 2576980377 2576980376 'update-value key'
+break_body macAddFour 4294967296 4294967295 'update-value words'
+break_body macPadding 32768 32769 'proof-required MacPadding'
+
+check_section macos/cli
+break_body armOptionWidth 'option==5' 'option==4' 'proof-required ArmOptionWidth'
+break_body armUsage 'clself build' 'clself compile' 'postcondition ArmUsage'
 
 # Each lock must independently prevent publication. Corrupt only copies.
 cp -R compiler "$work/compiler"
@@ -121,6 +182,32 @@ build() {
     verify_image "$destination"
 }
 
+# A branch may use the last word. An ADRP pair needs two, and both
+# the record index and the image position must fit their fields.
+check_section macos/assembler
+build relocation "$work/strict.cl" a64Relocation --strict
+expect_line 70368643514255 "$work/relocation" 2097148 262143 15
+expect_line 70368509296638 "$work/relocation" 2097144 262143 126
+reject 2 '' "$work/relocation" 2097148 262143 126
+reject 2 '' "$work/relocation" 4097 1 15
+reject 2 '' "$work/relocation" 4096 262144 15
+reject 2 '' "$work/relocation" 4096 1 16
+build octet "$work/strict.cl" armOctet --strict
+expect_line 175 "$work/octet" 97 102
+reject 2 '' "$work/octet" 97 103
+
+# Keep whitespace in literal operands, including the empty string.
+check_section macos/runtime
+build field "$work/strict.cl" armField --strict
+expect_line ' text' "$work/field" 'lit0  text;' 5 10 59
+expect_line '' "$work/field" 'lit1 ;' 5 5 59
+reject 2 '' "$work/field" 'lit0 text' 5 9 59
+reject 2 '' "$work/field" 'lit0 text;' 6 9 59
+build scratch "$work/strict.cl" armScratch --strict
+expect_line 4097 "$work/scratch" bss3 4097
+reject 2 '' "$work/scratch" bss3 4210688
+reject 2 '' "$work/scratch" bss1 4097
+
 # The default target and the explicit target must produce the same
 # signed bytes even when the entire image is routed through stdout.
 build checkout examples/checkout.cl checkout --strict
@@ -137,6 +224,12 @@ if codesign --verify --strict "$work/tampered" 2>/dev/null; then
     exit 1
 fi
 reject 2 'clself build' "$third" build examples/checkout.cl checkout --target linux-amd64 -o "$work/invalid"
+reject 2 'clself build' "$third"
+reject 2 'clself build' "$third" check examples/checkout.cl --strict --strict
+reject 2 'clself build' "$third" check examples/checkout.cl --require-effects
+reject 2 'clself build' "$third" build examples/checkout.cl checkout -o ''
+reject 2 'clself build' "$third" build examples/checkout.cl checkout -o "$work/invalid" --target
+test ! -e "$work/invalid"
 expect_line 50 "$work/checkout" 80 30
 reject 2 '' "$work/checkout" 101 30
 

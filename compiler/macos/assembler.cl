@@ -36,14 +36,15 @@ fn a64Branch implements A64Branch {
 
 // Shared operand conventions: move, compare, test, add and subtract.
 // ADDS and SUBS leave signed overflow available for the following guard.
-// A negative result rejects an unknown opcode before emission.
-intent A64Register<i64>(opcode:0..255, dst:0..30, src:0..30) -> -1..4294967295 {
+// The input contract rejects unknown opcodes before emission.
+intent A64Register<i64>(opcode:0..255, dst:0..30, src:0..30) -> 0..4294967295 {
     uses [];
+    requires opcode==137 || opcode==57 || opcode==133 || opcode==1 || opcode==41;
     ensures result == (opcode==137 ? 2852127712+65536*src+dst :
         opcode==57 ? 3942645791+65536*src+32*dst :
         opcode==133 ? 3925868575+65536*src+32*dst :
         opcode==1 ? 2868903936+65536*src+33*dst :
-        opcode==41 ? 3942645760+65536*src+33*dst : -1);
+        3942645760+65536*src+33*dst);
 }
 proc a64Register implements A64Register {
     [src] var rm = 65536*src;
@@ -51,31 +52,18 @@ proc a64Register implements A64Register {
     [opcode] if (opcode==57) { [rm,dst] return 3942645791+rm+32*dst; }
     [opcode] if (opcode==133) { [rm,dst] return 3925868575+rm+32*dst; }
     [opcode] if (opcode==1) { [rm,dst] return 2868903936+rm+33*dst; }
-    [opcode] if (opcode==41) { [rm,dst] return 3942645760+rm+33*dst; }
-    [] return -1;
-}
-
-intent A64AddressKind(opcode:0..255, reg:0..30) -> -1..126 {
-    uses [];
-    ensures result == (opcode==141 ? 32+reg : opcode==139 ? 64+reg : opcode==137 ? 96+reg : -1);
-}
-fn a64AddressKind implements A64AddressKind {
-    return [opcode,reg] = opcode==141 ? 32+reg : opcode==139 ? 64+reg : opcode==137 ? 96+reg : -1;
+    [rm,dst] return 3942645760+rm+33*dst;
 }
 
 // Keep 7 bits for the kind and 18 for the symbol. A branch needs
 // one aligned instruction. An ADRP pair must fit both words.
-intent A64Relocation<i64>(p:0..2097152, label:-9223372036854775808..9223372036854775807,
-                          kind:0..126) -> -1..70368744177663 {
+intent A64Relocation<i64>(p:0..2097148, label:0..262143, kind:0..126) -> 0..70368744177663 {
     uses [];
-    requires kind<16 || (kind>=32 && kind%32!=31);
-    ensures result == (label<0 || label>=262144 || p%4!=0 ||
-        p>(kind<16 ? 2097148 : 2097144) ? -1 : (p*262144+label)*128+kind);
+    requires p%4==0 && (kind<16 || (kind>=32 && kind%32!=31 && p<=2097144));
+    ensures result == (p*262144+label)*128+kind;
 }
-proc a64Relocation implements A64Relocation {
-    [label,p,kind] if (label<0 || label>=262144 || p%4!=0 ||
-        p>(kind<16 ? 2097148 : 2097144)) { [] return -1; }
-    [p,label,kind] return (p*262144+label)*128+kind;
+fn a64Relocation implements A64Relocation {
+    return [p,label,kind] = (p*262144+label)*128+kind;
 }
 
 // The ADRP destination is also the base of the following instruction.
@@ -103,14 +91,88 @@ fn a64PageUse implements A64PageUse {
     return [inst,a64Base,kind] = inst+a64Base(kind)*32+kind%32;
 }
 
+// Initialize the two cursors together. Both must be zero on entry.
+intent MacInit(nextLabel[1]:0..262144, position[1]:0..2097152, platform:0..2) -> 0..0 {
+    uses [];
+    requires nextLabel[0]==0 && position[0]==0 && platform==2;
+    updates nextLabel[0] = 80000;
+    updates position[0] = 4096;
+    ensures result == 0;
+}
+proc mInit implements MacInit {
+    [nextLabel] nextLabel[0] = 80000;
+    [position] position[0] = 4096;
+    [] return 0;
+}
+
+// Publish a relocation only after checking its final offset. The
+// supplied slot must be unused and the packed record must match the cursor.
+intent A64Commit<i64>(position[1]:0..2097152, total[1]:0..524288, slotCell[1]:0..70368744177663,
+                      packed:0..70368744177663) -> 0..0 {
+    uses [];
+    requires position[0]==packed/33554432 && position[0]%4==0 &&
+        position[0]<=(packed%128<16 ? 2097148 : 2097144) && total[0]<524288 && slotCell[0]==0;
+    updates slotCell[0] = packed;
+    updates total[0] = total[0]+1;
+    updates position[0] = position[0]+(packed%128<16 ? 4 : 8);
+    ensures result == 0;
+}
+proc a64Commit implements A64Commit {
+    [slotCell,packed] slotCell[0] = packed;
+    [total] total[0] = total[0]+1;
+    [position,packed] position[0] = position[0]+(packed%128<16 ? 4 : 8);
+    [] return 0;
+}
+
+intent A64Test<i64>(reg:0..30) -> 0..4294967295 {
+    uses [];
+    ensures result == 3925868575+reg*65536+reg*32;
+}
+fn a64Test implements A64Test {
+    return [reg] = 3925868575+65568*reg;
+}
+
+intent A64Pop<i64>(reg:0..3) -> 4165011424..4165011427 {
+    uses [];
+    ensures result == 4165011424+reg;
+}
+fn a64Pop implements A64Pop {
+    return [reg] = 4165011424+reg;
+}
+
+// Darwin templates and fixed header fields use little-endian words.
+// Each pair of lowercase hexadecimal digits represents one image byte.
+intent ArmOctet(a:0..255,b:0..255) -> 0..255 {
+    uses [];
+    requires ((a>=48 && a<=57) || (a>=97 && a<=102)) &&
+             ((b>=48 && b<=57) || (b>=97 && b<=102));
+    ensures result == 16*(a<=57 ? a-48 : a-87)+(b<=57 ? b-48 : b-87);
+}
+fn armOctet implements ArmOctet {
+    let upperDigit [a] = a<=57 ? a-48 : a-87;
+    let lowerDigit [b] = b<=57 ? b-48 : b-87;
+    return [upperDigit,lowerDigit] = upperDigit*16+lowerDigit;
+}
+
 unverified proc mError(msg) uses [failAt] {
     [failAt,msg] return failAt(0,"macos-arm64",msg);
 }
 
-unverified proc mInit(platform) uses [mNext,mPos,mError] {
-    [mNext,platform] if (mNext[0] || platform!=2) { [mError] return mError("invalid initialization"); }
-    [mNext] mNext[0] = 80000;
-    [mPos] mPos[0] = 4096;
+// A fixed word contains four byte pairs. Only a single space can
+// separate adjacent words. Reject truncated words before reading them.
+unverified proc mRaw(hex) uses [len,byte,mError,mByte,armOctet] {
+    [len,hex] var n = len(hex);
+    [n] if (n%9!=8) { [mError] return mError("incomplete word"); }
+    [] var i = 0;
+    [i,n] while (i<n) {
+        [i,byte,hex] if (i && byte(hex,i-1)!=32) { [mError] return mError("invalid word separator"); }
+        [] var j = 0;
+        [j] while (j<8) {
+            [mByte,armOctet,byte,hex,i,j] mByte(armOctet(byte(hex,i+j),byte(hex,i+j+1)));
+            [j] j = j+2;
+        }
+        [i] i = i+9;
+    }
     [] return 0;
 }
 
@@ -133,61 +195,37 @@ unverified proc mImm(reg,value) uses [mDword] {
     [] return 0;
 }
 
-unverified proc mRR(opcode,dst,src) uses [a64Register,mError,mDword] {
-    [a64Register,opcode,dst,src] var word = a64Register(opcode,dst,src);
-    [word] if (word<0) { [mError] return mError("unsupported register operation"); }
-    [mDword,word] return mDword(word);
-}
-
-// Every argument and temporary occupies a 16-byte stack slot. SP stays
-// aligned even when an earlier operand is live across another call.
-unverified proc mPush(reg) uses [mDword] {
-    [mDword,reg] return mDword(4162785248+reg);
-}
-unverified proc mPop(reg) uses [mDword] {
-    [mDword,reg] return mDword(4165011424+reg);
-}
-
 // One record holds the instruction offset, symbol and relocation kind.
 // 0..13 are condition codes, 14 is B, 15 is BL. ADRP pairs encode
 // address/load/store as 32/64/96 plus the register number.
-unverified proc mRel(label,kind) uses [mPos,a64Relocation,mRefs,mRefCount,mError] {
-    [mPos] var p = mPos[0];
-    [a64Relocation,p,label,kind] var ref = a64Relocation(p,label,kind);
-    [ref] if (ref<0) { [mError] return mError("invalid instruction offset or symbol"); }
-    [mRefs,mRefCount,ref] mRefs[mRefCount[0]] = ref;
-    [mRefCount] mRefCount[0] = mRefCount[0]+1;
-    [mPos,p,kind] mPos[0] = p+(kind<16 ? 4 : 8);
-    [] return 0;
-}
-
-unverified proc mRip(opcode,reg,label) uses [a64AddressKind,mRel,mError] {
-    [a64AddressKind,opcode,reg] var kind = a64AddressKind(opcode,reg);
-    [kind,mError,mRel,label] return kind<0 ? mError("invalid address operation") : mRel(label,kind);
-}
-
-unverified proc mJump(label) uses [mRel] {
-    [mRel,label] return mRel(label,14);
-}
-
-unverified proc mCall(label) uses [mRel] {
-    [mRel,label] return mRel(label,15);
+// Kind 16 is a definition. Bind the label at the aligned cursor
+// immediately, consuming neither image bytes nor relocation slots.
+unverified proc mRel(label,kind) uses [macMark,mSymbols,mPos,a64Relocation,mRefs,mRefCount,a64Commit] {
+    [kind] if (kind==16) {
+        [macMark,label,mSymbols,mPos] return macMark(mSymbols[label,1],mPos[0]);
+    }
+    [a64Relocation,mPos,label,kind] var ref = a64Relocation(mPos[0],label,kind);
+    [a64Commit,mPos,mRefCount,mRefs,ref] return a64Commit(mPos,mRefCount,mRefs[mRefCount[0],1],ref);
 }
 
 // A conditional branch reaches only +/-1 MiB. For a possible distant
 // destination, branch over a full-range B on the inverse condition.
-unverified proc mIf(cc,label) uses [a64Condition,mSymbols,mPos,mRel,mDword,mJump,mError] {
+unverified proc mIf(cc,label) uses [a64Condition,mSymbols,mPos,mRel,mDword,mError] {
     [a64Condition,cc] var cond = a64Condition(cc);
     [cond] if (cond==15) { [mError] return mError("unsupported condition"); }
     [mSymbols,label] var sym = mSymbols[label];
     [sym,mPos] if (sym ? sym/4>=mPos[0]-1048576 : mPos[0]>=1048576) {
         [mRel,label,cond] return mRel(label,cond);
     }
-    [mDword,cond] mDword(1409286208+cond+1-2*(cond%2));
-    [mJump,label] return mJump(label);
+    [mDword,cond] mDword(1409286209+cond-2*(cond%2));
+    [mRel,label] return mRel(label,14);
 }
 
-unverified proc mPatch() uses [mRefs,mRefCount,mSymbols,mPage,mDataBytes,mPutWord,mError,a64Branch,a64Page,a64Base,a64PageUse] {
+// mLink has saved the code extent. It next starts the header at zero,
+// so patch directly at each checked relocation with no cursor restore.
+// ADRP and its page use are consecutive. A64PageUse rejects unaligned
+// loads and stores before selecting a scaled offset.
+unverified proc mPatch() uses [mRefs,mRefCount,mSymbols,mPage,mDataBytes,mPos,mDword,mError,a64Branch,a64Page,a64Base,a64PageUse] {
     [] var i = 0;
     [i,mRefCount] while (i<mRefCount[0]) {
         [mRefs,i] var ref = mRefs[i];
@@ -195,16 +233,16 @@ unverified proc mPatch() uses [mRefs,mRefCount,mSymbols,mPage,mDataBytes,mPutWor
         [ref] var kind = ref%128;
         [mSymbols,ref] var sym = mSymbols[ref/128%262144];
         [sym] if (!sym) { [mError] return mError("unresolved label"); }
+        [mPos,p] mPos[0] = p;
         [kind] if (kind<16) {
             [sym] if (sym%4!=1 || sym/4%4) { [mError] return mError("invalid branch destination"); }
-            [mPutWord,p,a64Branch,sym,kind] mPutWord(p,a64Branch((sym/4-p)/4,kind));
+            [mDword,a64Branch,sym,p,kind] mDword(a64Branch((sym/4-p)/4,kind));
         } else {
             [sym,mPage,mDataBytes] var address = sym/4 + (sym%4==1 ? 0 : mPage[0]+(sym%4==2 ? mDataBytes[0] : 0));
             [a64Base,kind] var rn = a64Base(kind);
-            [mPutWord,p,a64Page,address,rn] mPutWord(p,a64Page(address/4096-p/4096,rn));
+            [mDword,a64Page,address,p,rn] mDword(a64Page(address/4096-p/4096,rn));
             [address] var pageOff = address%4096;
-            [kind,pageOff] if (kind>=64 && pageOff%8) { [mError] return mError("unaligned load or store"); }
-            [mPutWord,p,a64PageUse,kind,pageOff] mPutWord(p+4,a64PageUse(kind,pageOff));
+            [mDword,a64PageUse,kind,pageOff] mDword(a64PageUse(kind,pageOff));
         }
         [i] i = i+1;
     }
