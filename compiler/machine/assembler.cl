@@ -18,12 +18,12 @@ unverified proc mRR(opcode,dst,src) uses [pairBytes,mByte] {
     [mByte,pair] return mByte(pair%256);
 }
 
-unverified proc mRip(opcode,reg,label) uses [regBytes,mByte,mRel] {
+unverified proc mRip(opcode,reg,label) uses [regBytes,mByte,mRel,mPos,mRefCount,mRefs] {
     [regBytes,reg] var pair = regBytes(reg)/1099511627776;
     [mByte,pair] mByte(pair/256);
     [mByte,opcode] mByte(opcode);
     [mByte,pair] mByte(pair%256);
-    [mRel,label] return mRel(label);
+    [mRel,label,mPos,mRefCount,mRefs] return mRel(mPos,mRefCount,mRefs[mRefCount[0],1],label);
 }
 
 unverified proc mPush(reg) uses [stackPrefix,regBytes,mByte] {
@@ -44,18 +44,18 @@ unverified proc mBool(cc) uses [mByte,conditionBytes,mRaw] {
     [mRaw] return mRaw("c0 0f b6 c0");
 }
 
-unverified proc mIf(cc,label) uses [mByte,conditionBytes,mRel] {
+unverified proc mIf(cc,label) uses [mByte,conditionBytes,mRel,mPos,mRefCount,mRefs] {
     [mByte] mByte(15);
     [mByte,conditionBytes,cc] mByte(conditionBytes(cc)/256);
-    [mRel,label] return mRel(label);
+    [mRel,label,mPos,mRefCount,mRefs] return mRel(mPos,mRefCount,mRefs[mRefCount[0],1],label);
 }
 
-unverified proc mJump(label) uses [mByte,mRel] {
+unverified proc mJump(label) uses [mByte,mRel,mPos,mRefCount,mRefs] {
     [mByte] mByte(233);
-    [mRel,label] return mRel(label);
+    [mRel,label,mPos,mRefCount,mRefs] return mRel(mPos,mRefCount,mRefs[mRefCount[0],1],label);
 }
 
-unverified proc mCall(label) uses [mByte,mRel] {
+unverified proc mCall(label) uses [mByte,mRel,mPos,mRefCount,mRefs] {
     [mByte] mByte(232);
-    [mRel,label] return mRel(label);
+    [mRel,label,mPos,mRefCount,mRefs] return mRel(mPos,mRefCount,mRefs[mRefCount[0],1],label);
 }

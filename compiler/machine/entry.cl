@@ -48,10 +48,10 @@ unverified proc mPrologue(f) uses [spec,mRip,mRaw,mIf,arity,mByte,mLocal] {
     }
     [] return 0;
 }
-unverified proc mReturn(f) uses [spec,mRaw,mRel] {
+unverified proc mReturn(f) uses [spec,mRaw,mRel,mPos,mRefCount,mRefs] {
     [spec,f] if (!spec[f]) {
         [mRaw] mRaw("48ff0d");
-        [mRel] mRel("depth");
+        [mRel,mPos,mRefCount,mRefs] mRel(mPos,mRefCount,mRefs[mRefCount[0],1],"depth");
     }
     [mRaw] return mRaw("c9c3");
 }
@@ -66,11 +66,11 @@ unverified proc mGuard(p,fault) uses [mImm,lower,mRR,mIf,upper] {
     [mIf,fault] return mIf(15,fault);
 }
 
-unverified proc mElements(j,p,w,reading) uses [mLocal,mRR,mImm,mFresh,mMark,mArgument,mGuard,mRaw,mSpace,mAppend,mIf] {
+unverified proc mElements(j,p,w,reading) uses [mLocal,mRR,mImm,mFresh,mMark,mArgument,mGuard,mRaw,mSpace,mAppend,mIf,mNext] {
     [mLocal,j] mLocal(j,0);
     [mRR] mRR(137,13,0);
     [mImm,w] mImm(14,w);
-    [mFresh] var again = mFresh();
+    [mFresh,mNext] var again = mFresh(mNext);
     [mMark,again] mMark(again);
     [reading] if (reading) {
         [mArgument] mArgument(0);
@@ -149,10 +149,10 @@ unverified proc mApplication(f) uses [spec,mConsoleStart,entryOffset,arity,exten
 
 // A raw caller checks the physical extent of every view. Reject overlaps
 // involving a writer before reading elements or evaluating a precondition.
-unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologue,mPush,arity,extent,parameterRow,updateCount,mLocal,mRR,mIf,mRaw,mGuard,paramUnit,mCall,mCheckedCall,mPop,mReturn] {
+unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologue,mPush,arity,extent,parameterRow,updateCount,mLocal,mRR,mIf,mRaw,mGuard,paramUnit,mCall,mCheckedCall,mPop,mReturn,mNext] {
     [spec,f] var s = spec[f];
     [outUnit,s] var isText = outUnit[s]=="$string";
-    [mFresh] var common = mFresh();
+    [mFresh,mNext] var common = mFresh(mNext);
     [isText] if (isText) {
         [mMark,f] mMark(69000+f);
         [mImm] mImm(10,1);
@@ -176,7 +176,7 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
             [s,i] var q = s*8+i;
             [extent,parameterRow,q] var other = extent[parameterRow(q)];
             [other,updateCount,p,q] if (other && (updateCount[p] || updateCount[q])) {
-                [mFresh] var apart = mFresh();
+                [mFresh,mNext] var apart = mFresh(mNext);
                 [mLocal,i] mLocal(i,0);
                 [mRR] mRR(137,1,0);
                 [mLocal,j] mLocal(j,0);
@@ -202,7 +202,7 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
         [width] if (width) {
             [mRR] mRR(137,6,0);
             [mImm,width] mImm(7,width);
-            [mFresh] var again = mFresh();
+            [mFresh,mNext] var again = mFresh(mNext);
             [mMark,again] mMark(again);
             [mRaw] mRaw("48ad");
             [mGuard,key] mGuard(key,"fault:argument-range");
@@ -234,9 +234,9 @@ unverified proc mBoundary(f) uses [spec,outUnit,mFresh,mMark,mImm,mJump,mPrologu
 // Only --self installs the binary output convention. Values 0..2 are
 // ordinary process statuses. A larger result is an exact image length.
 // Pack into the first bank in place. Its 8 MiB cover both banks' bytes.
-unverified proc mPublish() uses [mFresh,mRaw,mIf,mInteractive,mAlias,mBss,mRip,mRR,bufIndex,mImm,mMark,mCall,mFrameCode,mWindows,mApi,mTransfer,mJump,mLit] {
-    [mFresh] var done = mFresh();
-    [mFresh] var small = mFresh();
+unverified proc mPublish() uses [mFresh,mRaw,mIf,mInteractive,mAlias,mBss,mRip,mRR,bufIndex,mImm,mMark,mCall,mFrameCode,mWindows,mApi,mTransfer,mJump,mLit,mNext] {
+    [mFresh,mNext] var done = mFresh(mNext);
+    [mFresh,mNext] var small = mFresh(mNext);
     [mRaw] mRaw("4883f802");
     [mIf,done] mIf(6,done);
     [mRaw] mRaw("483d00002000");
@@ -260,9 +260,9 @@ unverified proc mPublish() uses [mFresh,mRaw,mIf,mInteractive,mAlias,mBss,mRip,m
     [mRaw] mRaw("48ad aa e2fb");
     // A zero output handle selects stdout. Otherwise create a new path
     // exclusively. The first filesystem write follows successful linking.
-    [mFresh] var toStdout = mFresh();
-    [mFresh] var failure = mFresh();
-    [mFresh] var again = mFresh();
+    [mFresh,mNext] var toStdout = mFresh(mNext);
+    [mFresh,mNext] var failure = mFresh(mNext);
+    [mFresh,mNext] var again = mFresh(mNext);
     [mRip,bufIndex] mRip(139,0,71000+bufIndex["mOutput"]);
     [mRR] mRR(133,0,0);
     [mIf,toStdout] mIf(4,toStdout);

@@ -28,7 +28,7 @@ unverified proc mOsExit() uses [mWindows,mRaw,mApi] {
 
 // One synchronous transfer. RBX = file, RSI = address, RDI = remaining.
 // Linux may interrupt a syscall before transferring a single byte.
-unverified proc mTransfer(reading) uses [mWindows,mRaw,mApi,mIf,mFresh,mMark,mImm] {
+unverified proc mTransfer(reading) uses [mWindows,mRaw,mApi,mIf,mFresh,mMark,mImm,mNext] {
     [reading] var failure = reading ? "sys_file_error" : "bad";
     [mWindows] if (mWindows[0]) {
         [mRaw] mRaw("4889d9 4889f2 4989f8 4c8d4c2428 48c744242000000000");
@@ -36,7 +36,7 @@ unverified proc mTransfer(reading) uses [mWindows,mRaw,mApi,mIf,mFresh,mMark,mIm
         [mRaw] mRaw("85c0"); [mIf,failure] mIf(4,failure);
         [mRaw] return mRaw("8b442428");
     }
-    [mFresh] var retry = mFresh();
+    [mFresh,mNext] var retry = mFresh(mNext);
     [mRaw] mRaw("4889fa 4889df");
     [mMark,retry] mMark(retry);
     [mImm,reading] mImm(0,reading ? 0 : 1);
@@ -247,8 +247,8 @@ unverified proc mPool() uses [mBss,mMark,mRip,mRaw,mIf,mCall,mJump,mImm,mParseNu
 
 // Emit one escaped byte and resume scanning. Each escape consists of
 // exactly two bytes. A nonmatching byte falls through to the next test.
-unverified proc mEscape(compareBytes,escaped) uses [mFresh,mRaw,mIf,mRip,mLit,mJump,mMark] {
-    [mFresh] var nextTest = mFresh();
+unverified proc mEscape(compareBytes,escaped) uses [mFresh,mRaw,mIf,mRip,mLit,mJump,mMark,mNext] {
+    [mFresh,mNext] var nextTest = mFresh(mNext);
     [mRaw,compareBytes] mRaw(compareBytes); [mIf,nextTest] mIf(5,nextTest);
     [mRip,mLit,escaped] mRip(141,0,mLit(escaped)); [mJump] mJump("stream_escaped");
     [mMark,nextTest] return mMark(nextTest);
@@ -444,12 +444,12 @@ unverified proc mBegin(maxBytes) uses [mAlias,mBss,mRip,mImm,mRaw] {
     [mAlias,mBss,maxBytes] mAlias("io_buffer",mBss(maxBytes+1));
     [mRip] mRip(141,7,"io_buffer"); [mImm,maxBytes] mImm(15,maxBytes); [mRaw] return mRaw("4901ff");
 }
-unverified proc mAppend(asText) uses [mCall,mFresh,mRaw,mMark,mIf,mJump] {
+unverified proc mAppend(asText) uses [mCall,mFresh,mRaw,mMark,mIf,mJump,mNext] {
     [asText] if (!asText) {
         [mCall] return mCall("io_decimal");
     }
-    [mFresh] var nextByte = mFresh();
-    [mFresh] var stopCopy = mFresh();
+    [mFresh,mNext] var nextByte = mFresh(mNext);
+    [mFresh,mNext] var stopCopy = mFresh(mNext);
     [mRaw] mRaw("4889c6"); [mMark,nextByte] mMark(nextByte);
     [mRaw] mRaw("ac 84c0"); [mIf,stopCopy] mIf(4,stopCopy);
     [mRaw] mRaw("4c39ff"); [mIf] mIf(3,"bad"); [mRaw] mRaw("aa"); [mJump,nextByte] mJump(nextByte);

@@ -8,6 +8,43 @@ fn mCacheRow implements MachineCacheRow {
     return [f] = (f-1)*1024;
 }
 
+// A local displacement must stay inside this fragment. Reserve zero
+// for a cache miss, so an unhandled reference cannot turn into a byte.
+intent MachineMarker(label:0..262143, failure:1..65535, first:80000..262144,
+    tag:0..3, destination:-1055744..2147483647, place:0..1018, bytes:4..1022) -> -2001022..0 {
+    uses [];
+    requires place+4<=bytes;
+    ensures result == (label==failure ? -1 :
+        label>65536 && label<=66560 ? -label :
+        label>=first && tag==1 && destination>=0 && destination<=bytes ?
+        destination-(place+4)-2000000 : 0)
+        && (result==0 || result== -1 || (result>= -66560 && result<= -65537) ||
+            (result>= -2001022 && result<= -1998978));
+}
+proc mMarker implements MachineMarker {
+    [label,failure] if (label==failure) { [] return -1; }
+    [label] if (label>65536 && label<=66560) { [label] return -label; }
+    [label,first,tag] if (label<first || tag!=1) { [] return 0; }
+    [destination,bytes] if (destination<0 || destination>bytes) { [] return 0; }
+    [destination,place] return destination-place-4-2000000;
+}
+
+// A hit consumes exactly the original label budget. No mutation on a
+// miss, including the last row when the label table is already full.
+intent MachineReuseLabels(nextLabel[1]:80000..262144, used:0..182144,
+    bytes:0..1022, eligible:0..1) -> 0..1 {
+    uses [];
+    updates nextLabel[0] = eligible==1 && bytes!=0 && nextLabel[0]+used<=262144 ?
+        nextLabel[0]+used : nextLabel[0];
+    ensures result == (eligible==1 && bytes!=0 && nextLabel[0]+used<=262144 ? 1 : 0);
+}
+proc mReuseLabels implements MachineReuseLabels {
+    [eligible,bytes,used,nextLabel] var ok:0..1 =
+        eligible==1 && bytes>0 && used<=262144-nextLabel[0] ? 1 : 0;
+    [nextLabel,ok,used] nextLabel[0] = ok==1 ? nextLabel[0]+used : nextLabel[0];
+    [ok] return ok;
+}
+
 // Signed x86 condition codes. Zero is not a comparison here.
 intent MachineCondition(k: string) -> 0..15 {
     uses [];
@@ -51,7 +88,7 @@ unverified proc mAddress(f,e) uses [target,child,op,val,mExpr,spec,mImm,size,mRi
 
 // Expression results live in RAX. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mIf,mBool,mCall,mJump,mMark,mPush,mPop,mImm,mRip,mFresh,mLit,mBss,mByte,mLocal,mExpr,mAddress,mCondition] {
+unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mIf,mBool,mCall,mJump,mMark,mPush,mPop,mImm,mRip,mFresh,mLit,mBss,mByte,mLocal,mExpr,mAddress,mCondition,mNext] {
     [op,e] var k = op[e];
     [spec,f] var s = spec[f];
     [val,e] var v = val[e];
@@ -67,7 +104,7 @@ unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUni
         [v] if (!v) { [mImm] return mImm(0,0); }
         // Raw literals are intern handles. Intern lazily on the first visit.
         [mBss] var cell = mBss(8);
-        [mFresh] var ready = mFresh();
+        [mFresh,mNext] var ready = mFresh(mNext);
         [mRip,cell] mRip(139,0,cell);
         [mRR] mRR(133,0,0);
         [mIf,ready] mIf(5,ready);
@@ -129,12 +166,12 @@ unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUni
     }
     [child,e] var y = child[e*8+1];
     [k] if (k=="&&" || k=="||" || k=="?:") {
-        [mFresh] var other = mFresh();
+        [mFresh,mNext] var other = mFresh(mNext);
         [mRR] mRR(133,0,0);
         [mIf,k,other] mIf(k=="||" ? 5 : 4,other);
         [mExpr,f,y] mExpr(f,y);
         [k] if (k=="?:") {
-            [mFresh] var done = mFresh();
+            [mFresh,mNext] var done = mFresh(mNext);
             [mJump,done] mJump(done);
             [mMark,other] mMark(other);
             [mExpr,f,child,e] mExpr(f,child[e*8+2]);
@@ -168,7 +205,7 @@ unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUni
         }
         [k] if (k=="/" || k=="%") {
             [s,k] var fault = s ? "bad" : k=="/" ? "fault:invalid division" : "fault:invalid remainder";
-            [mFresh] var safe = mFresh();
+            [mFresh,mNext] var safe = mFresh(mNext);
             [mRR] mRR(133,1,1);
             [mIf,fault] mIf(4,fault);
             [mRaw] mRaw("48 83 f9 ff");
@@ -196,13 +233,13 @@ unverified proc mExpr(f,e) uses [spec,op,val,target,slot,child,count,wide,outUni
 
 // Both arms start at the same lexical slot. Declarations in a nested
 // block cannot advance the parent's cursor. Proof statements emit no code.
-unverified proc mBlock(f,i,n) uses [action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mJump,mIf,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mRip,mBss,mCall,mReturn] {
+unverified proc mBlock(f,i,n) uses [action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mJump,mIf,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mRip,mBss,mCall,mReturn,mNext] {
     [i] while (i) {
         [action,i] var k = action[i];
         [rhs,i] var e = rhs[i];
         [k] if (k=="if" || k=="while") {
-            [mFresh] var branch = mFresh();
-            [mFresh] var done = mFresh();
+            [mFresh,mNext] var branch = mFresh(mNext);
+            [mFresh,mNext] var done = mFresh(mNext);
             [k] if (k=="while") { [mMark,branch] mMark(branch); }
             [mExpr,f,e] mExpr(f,e);
             [mRR] mRR(133,0,0);
@@ -265,7 +302,7 @@ unverified proc mBlock(f,i,n) uses [action,rhs,lhs,op,child,slot,target,extent,v
 // eligible together only after the preceding request succeeded.
 buffer mHistory[1048576];
 
-unverified proc mFunction(f) uses [mMark,mPos,mRefCount,mNext,mCacheRow,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mDword,mRel,mByte,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mJump,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
+unverified proc mFunction(f) uses [mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mDword,mRel,mByte,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mJump,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     [mMark,f] mMark(65536+f);
     [mPos] var start = mPos[0];
     [mRefCount] var refs = mRefCount[0];
@@ -294,8 +331,9 @@ unverified proc mFunction(f) uses [mMark,mPos,mRefCount,mNext,mCacheRow,spec,inc
             [d] d = d+1;
         }
         [cacheGet,f] var hit = cacheGet(3,f,0);
-        [hit,same,mHistory,base,labels] if (hit && same && mHistory[base] && labels+mHistory[base+1]<=262144) {
-            [mNext,labels,mHistory,base] mNext[0] = labels+mHistory[base+1];
+        [hit,same,mReuseLabels,mNext,mHistory,base] var reusable = mReuseLabels(
+            mNext,mHistory[base+1],mHistory[base],hit!=0 && same);
+        [reusable] if (reusable) {
             [] i = 1;
             [i,mHistory,base] while (i<=mHistory[base]) {
                 [mHistory,base,i] var word = mHistory[base+1+i];
@@ -303,7 +341,7 @@ unverified proc mFunction(f) uses [mMark,mPos,mRefCount,mNext,mCacheRow,spec,inc
                     [word] if (word< -1000000) {
                         [mDword,word] mDword(word+2000000);
                     } else {
-                        [mRel,word] mRel(word==-1 ? "bad" : -word);
+                        [mRel,word,mPos,mRefCount,mRefs] mRel(mPos,mRefCount,mRefs[mRefCount[0],1],word==-1 ? "bad" : -word);
                     }
                     [i] i = i+4;
                 } else {
@@ -348,13 +386,11 @@ unverified proc mFunction(f) uses [mMark,mPos,mRefCount,mNext,mCacheRow,spec,inc
                 [mRefs,refs] var record = mRefs[refs];
                 [record] var label = record%262144;
                 [record] var p = record/262144;
-                [label] var marker = label=="bad" ? -1 : -label;
-                [label,labels,mSymbols] if (label>=labels && mSymbols[label]%4==1) {
-                    [mSymbols,label,mBias,p] marker = mSymbols[label]/4-mBias[0]-p-4-2000000;
-                } else {
-                    [label] if (label!="bad" && (label<=65536 || label>66560)) {
-                        [cachePut,f] return cachePut(3,f,0,"");
-                    }
+                [mSymbols,label] var binding = mSymbols[label];
+                [mMarker,label,labels,binding,start,mBias,p,n] var marker =
+                    mMarker(label,"bad",labels,binding%4,binding/4-start-mBias[0],p-start,n);
+                [marker] if (!marker) {
+                    [cachePut,f] return cachePut(3,f,0,"");
                 }
                 [mHistory,base,p,start,marker] mHistory[base+2+p-start] = marker;
                 [refs] refs = refs+1;
