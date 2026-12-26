@@ -525,11 +525,18 @@ string(REPLACE "if (b > 4096 - a)" "if (b >= 4096 - a)" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) JoinedSize")
 string(REPLACE "side >= 0 && side < 3" "side > 0 && side < 3" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) JoinedSide")
-string(REPLACE "if (operation == 3) { [] return 2; }" "if (operation == 3) { [] return 1; }" broken "${original}")
+# A comparison must retain the right result tag. Only + concatenates.
+string(REPLACE [=[if (operation == "+") { [] return 3; }]=]
+               [=[if (operation == "+") { [] return 1; }]=] broken "${original}")
 reject("${broken}" "(proof-required|postcondition) StringRule")
-# A text comparison accepts two strings, never an integer operand or arithmetic.
-string(REPLACE "[operation] return operation < 2 ? 1 : -1;"
-               "[operation] return operation <= 2 ? 1 : -1;" broken "${original}")
+string(REPLACE [=[operation == "!=") { [] return 1; }]=]
+               [=[operation == "!=") { [] return 2; }]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) StringRule")
+string(REPLACE [=[operation == ">=" ? 2 : -1;]=]
+               [=[operation == ">=" ? 2 : 1;]=] broken "${original}")
+reject("${broken}" "(proof-required|postcondition) StringRule")
+string(REPLACE [=[operation == ">" || operation == "<="]=]
+               [=[operation == ">" || operation == "<"]=] broken "${original}")
 reject("${broken}" "(proof-required|postcondition) StringRule")
 # Change only the graph tag implementation, leaving its contract intact.
 string(FIND "${original}" "fn graphTag implements GraphTag" marker)

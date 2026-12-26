@@ -77,13 +77,13 @@ unverified proc measure(e,f) uses [strings,ownedText,extent,stringRule,issue,op,
     [k] if (k=="?:") {
         [unitPair,b,measure,child,e,f,at] return unitPair(b,measure(child[e*8+2],f),0,at);
     }
-    // A comparison has no variable slot. Distinguish equality (1)
-    // from byte order (2) and concatenation (3). Numeric plus keeps 0.
-    [k] var ordered = k=="<" || k=="<=" || k==">" || k==">=";
-    [stringRule,a,b,k,ordered] var textOp = stringRule(a=="$string",b=="$string",k=="==" || k=="!=" || ordered ? 1 : k=="+" ? 3 : 2);
+    [stringRule,a,b,k] var textOp = stringRule(a=="$string",b=="$string",k);
     [textOp] if (textOp<0) { [issue,at,k] issue(at,"type",k); }
-    [textOp] if (textOp==2) { [ownedText,f] ownedText[f] = 1; [slot,e] slot[e] = 3; [] return "$string"; }
-    [textOp] if (textOp) { [slot,e,ordered] slot[e] = ordered ? 2 : 1; [] return 0; }
+    [textOp] if (textOp) {
+        [slot,e,textOp] slot[e] = textOp;
+        [textOp] if (textOp==3) { [ownedText,f] ownedText[f] = 1; [] return "$string"; }
+        [] return 0;
+    }
     [k] if (k=="*" || k=="/") {
         [unitPair,a,b,k,at] return unitPair(a,b,k=="*" ? 1 : -1,at);
     }

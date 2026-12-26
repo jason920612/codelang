@@ -130,19 +130,22 @@ proc printableOffset implements PrintableOffset {
     [first] return first - 32;
 }
 
-// Strings have one semantic type, independent of numeric units.
-// Only matching string operands may be compared or selected.
-// Operation 0 binds, 1 compares, 2 requires numbers, 3 adds or joins.
-intent StringRule(leftText: 0..1, rightText: 0..1, operation: 0..3) -> -1..2 {
+// Binary expressions use the same tag for type checking, evaluation
+// and emission. A string operand requires a string on the other side.
+intent StringRule(leftText: 0..1, rightText: 0..1, operation: string) -> -1..3 {
     uses [];
     ensures result == (leftText == 0 && rightText == 0 ? 0 :
-        leftText == 1 && rightText == 1 && operation != 2 ? (operation == 3 ? 2 : 1) : -1);
+        leftText != rightText ? -1 :
+        operation == "==" || operation == "!=" ? 1 :
+        operation == "<" || operation == "<=" || operation == ">" || operation == ">=" ? 2 :
+        operation == "+" ? 3 : -1);
 }
 proc stringRule implements StringRule {
     [leftText,rightText] if (leftText != rightText) { [] return -1; }
     [leftText] if (leftText == 0) { [] return 0; }
-    [operation] if (operation == 3) { [] return 2; }
-    [operation] return operation < 2 ? 1 : -1;
+    [operation] if (operation == "+") { [] return 3; }
+    [operation] if (operation == "==" || operation == "!=") { [] return 1; }
+    [operation] return operation == "<" || operation == ">" || operation == "<=" || operation == ">=" ? 2 : -1;
 }
 
 // One child must be a byte length and the other a fixed, small offset.

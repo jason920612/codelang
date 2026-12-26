@@ -71,7 +71,7 @@
     "make": {"statements": 4, "expressions": 33, "dependencySlots": 30},
     "manifest": {"statements": 34, "expressions": 110, "dependencySlots": 99},
     "matchCell": {"statements": 27, "expressions": 148, "dependencySlots": 114},
-    "measure": {"statements": 62, "expressions": 325, "dependencySlots": 223},
+    "measure": {"statements": 60, "expressions": 288, "dependencySlots": 217},
     "measureBlock": {"statements": 22, "expressions": 82, "dependencySlots": 99},
     "memberPath": {"statements": 12, "expressions": 34, "dependencySlots": 45},
     "moduleHeader": {"statements": 59, "expressions": 185, "dependencySlots": 190},

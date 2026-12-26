@@ -3128,10 +3128,19 @@ def check_unit_contracts(functions):
     require(side == ["==", "result", ["?:", ["==", "side", -1], -1, ["?:", undecided, 0, 1]]],
             "incorrect side of joined byte")
     rule = contract("stringRule", [["leftText", [0, 1]], ["rightText", [0, 1]],
-                                   ["operation", [0, 3]]], [-1, 2])
-    require(rule == ["==", "result", ["?:", ["&&", ["==", "leftText", 0], ["==", "rightText", 0]], 0,
-                    ["?:", ["&&", ["&&", ["==", "leftText", 1], ["==", "rightText", 1]],
-                            ["!=", "operation", 2]], ["?:", ["==", "operation", 3], 2, 1], -1]]], "incorrect string type rule")
+                                   ["operation", ["string"]]], [-1, 3])
+
+    def matches(first, *rest):
+        test = ["==", "operation", ["text", first]]
+        for token in rest:
+            test = ["||", test, ["==", "operation", ["text", token]]]
+        return test
+
+    numeric = ["&&", ["==", "leftText", 0], ["==", "rightText", 0]]
+    text_tag = ["?:", matches("==", "!="), 1,
+           ["?:", matches("<", "<=", ">", ">="), 2, ["?:", matches("+"), 3, -1]]]
+    require(rule == ["==", "result", ["?:", numeric, 0, ["?:", ["!=", "leftText", "rightText"], -1, text_tag]]],
+            "incorrect string operator or slot")
     literal = 65536
     tag, sign, power = [0, literal], [-1, 1], [-32, 32]
     concrete = contract("concreteUnit", [["tag", tag]], [0, 65535])
@@ -3286,9 +3295,6 @@ def check_unit_storage(procedures, buffers):
     owned = ["set", at("ownedText", "f"), 1]
     marker = text("$string")
 
-    def string_rule(mode):
-        return call("stringRule", ["==", "a", marker], ["==", "b", marker], mode)
-
     bad = do("issue", "at", text("type"), "k")
     require(bodies["unitPair"] == [
         ["var", "tag", call("unitRule", "a", "b", "mode", marker)],
@@ -3392,15 +3398,14 @@ def check_unit_storage(procedures, buffers):
         guard(["||", kind("neg"), kind("!")], guard(["==", "a", marker], bad), ["return", "a"]),
         ["var", "b", measure(at("child", ["+", args, 1]))],
         guard(kind("?:"), ["return", pair("b", measure(at("child", ["+", args, 2])))]),
-        ["var", "ordered", ["||", ["||", ["||", kind("<"), kind("<=")], kind(">")], kind(">=")]],
-        ["var", "textOp", string_rule(["?:", ["||", ["||", kind("=="), kind("!=")], "ordered"], 1, ["?:", kind("+"), 3, 2]])],
+        ["var", "textOp", call("stringRule", ["==", "a", marker], ["==", "b", marker], "k")],
         guard(["<", "textOp", 0], bad),
-        guard(["==", "textOp", 2], owned, ["set", at("slot", "e"), 3], ["return", marker]),
-        guard("textOp", ["set", at("slot", "e"), ["?:", "ordered", 2, 1]], ["return", 0]),
+        guard("textOp", ["set", at("slot", "e"), "textOp"],
+              guard(["==", "textOp", 3], owned, ["return", marker]), ["return", 0]),
         guard(["||", kind("*"), kind("/")], ["return", pair("a", "b", ["?:", kind("*"), 1, -1])]),
         ["var", "merged", pair("a", "b")],
         guard(["||", ["||", kind("+"), kind("-")], kind("%")], ["return", call("concreteUnit", "merged")]),
-        ["return", 0]], "incorrect expression unit")
+        ["return", 0]], "measure: incorrect expression unit")
 
     require(bodies["measureBlock"] == [["while", "i", [
         ["var", "k", at("action", "i")], ["var", "u", measure(at("rhs", "i"))],
