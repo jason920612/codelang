@@ -137,6 +137,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build examples/project_pixel.cl pixel --strict -o pixel` 建置整數和浮點數轉換範例。執行 `./pixel 1920 1080 0.5` 應輸出 `540`。Linux 可用 `sh tests/amd64_convert.sh ./clself` 核對正負邊界、捨入及超出範圍的處理。
 
+用 `./clself build examples/f32.cl address32 --strict -o address32` 建置單精度投影。執行 `./address32 1920 1080 0.5` 應輸出 `540`。Linux 可用 `sh tests/amd64_f32.sh ./clself` 核對單精度陣列、次正規數和跨精度轉換。
+
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout
 ./clself build examples/shop/shop.clproj payable --module Checkout -o shop

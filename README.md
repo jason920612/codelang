@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.292/codelang-1.292-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.292/codelang-1.292-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.293/codelang-1.293-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.293/codelang-1.293-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -1401,7 +1401,7 @@ ensures result == (day * 24 + hour) * 60 + minute &&
 
 ## 浮點數與向量運算
 
-Windows 和 Linux AMD64 的 `clself` 支援 IEEE 754 binary64。範圍的兩個端點都寫成帶小數點的數字時，這個值就是 binary64。`f64` 代表全部有限值。[浮點範例](examples/f64.cl)在兩個數之間線性內插。
+Windows 和 Linux AMD64 的 `clself` 支援 IEEE 754 binary64 和[單精度 binary32](#用-f32-計算頂點位置)。範圍的兩個端點都寫成帶小數點的數字時，這個值就是 binary64。`f64` 代表全部有限值。[浮點範例](examples/f64.cl)在兩個數之間線性內插。
 
 ```text
 intent Mix<i64>(a: -10.0..10.0, b: -10.0..10.0, t: 0.0..1.0) -> -10.000000000000002..10.000000000000002 {
@@ -1446,7 +1446,25 @@ fn mix implements Mix {
 
 - `toF64(i)` 將有號 64 位元整數捨入至最接近的 binary64，剛好一半時取偶數。若已證明 `i` 位於閉區間 `[-2^53, 2^53]`，就能直接證明 `truncI64(toF64(i))==i`。
 - `truncI64(x)` 朝零截斷，`-1.5` 得到 `-1`。輸入須在 `[-2^63, 2^63)` 內，無法證明時回報 `overflow truncI64`。最大有號整數轉為 binary64 後等於 `2^63`，直接轉回會被拒絕。
-- 兩種運算都保留原單位。AMD64 編譯器保留這兩個函數名稱。程式圖使用單一運算元的 `["toF64","width"]` 和 `["truncI64","x"]`。可用 `./clself context examples/project_pixel.cl pixel column --links` 查詢兩種轉換和來源欄位。
+- 兩種運算都保留原單位。AMD64 編譯器保留這兩個函數名稱及 `toF32`。程式圖使用單一運算元的 `["toF64","width"]` 和 `["truncI64","x"]`。可用 `./clself context examples/project_pixel.cl pixel column --links` 查詢兩種轉換和來源欄位。
+
+### 用 f32 計算頂點位置
+
+[單精度範例](examples/f32.cl)用 `f32` 儲存座標，對兩格陣列分別縮放，再把第一格的值擴為 `f64`。投影函數則直接將整數寬高轉為單精度，證明最後的像素欄位在視窗內。
+
+```sh
+./clself build examples/f32.cl vertexScale --strict -o vertexScale
+./vertexScale 1.1 2.2 0.5
+./clself build examples/f32.cl address32 --strict -o address32
+./address32 1920 1080 0.5
+```
+
+第一個程式輸出 `0.550000011920929 0.550000011920929 1.100000023841858`，依序是回傳值和更新後的兩格。第二個輸出 `540`。
+
+- `f32` 代表全部有限 binary32 值，`f32 -64.0..64.0 @Pixel` 另有限制範圍和單位。使用 `<i64>` 意圖。四則運算每一步都取最接近的單精度值，平手取偶數。支援次正規數，正負零合併為零。可能溢位或除以零的運算要先用範圍或分支排除。
+- `toF32(i)` 直接從整數捨入，絕對值至多 2²⁴ 的整數可以精確轉回。`toF32(x)` 也能將 `f64` 縮成單精度，須證明結果有限。`toF64(x)` 可精確擴大 `f32`，`truncI64(x)` 對兩種浮點數都朝零截斷。三者保留單位。
+- 小數字面值預設為 `f64`，單精度常數可寫 `toF32(0.5)`，零初始化可寫 `0.0`。十進位的宣告端點、命令列和事件文字先轉成 binary64，再縮成 binary32。這可能讓剛好靠近中點的十進位數和直接轉單精度有一格差異。例如輸入 `1.0000000596046448` 會得到 `1.0`。非有限或溢位的外部輸入會被拒絕。
+- 記憶體中每個數值位置仍占 8 位元組，保存無損擴大的單精度值。輸出使用這個值的 binary64 十進位表示。需要交換緊密排列的四位元組頂點資料時，仍須另行處理二進位布局。
 
 ### 浮點誤差契約
 

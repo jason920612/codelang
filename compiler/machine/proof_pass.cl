@@ -352,7 +352,7 @@ buffer chosenCell[1152];
 // A trial can follow a short-circuit arm not yet checked symbolically.
 // Return success separately from the computed value. Discard an invalid
 // trial and let the symbolic pass diagnose the offending source expression.
-unverified proc evaluateGuard(e) uses [realCast,freshOwner,heapResult,spec,currentFn,trialAddress,trialAppend,lengthSlot,lengthName,mProofSite,loc,realOperator,realApply,realNone,byte,spanFits,env,argumentSlot,slot,joinedSize,len,chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,sampleAddress,firstSample,sampleAxis,target,extent,chosenCell,axes,axisSource,axisSample,varLo,varHi,applyValue,activeWidth,mathOp,tryArithmetic] {
+unverified proc evaluateGuard(e) uses [realExpr,singleOperator,realCast,freshOwner,heapResult,spec,currentFn,trialAddress,trialAppend,lengthSlot,lengthName,mProofSite,loc,realOperator,realApply,realNone,byte,spanFits,env,argumentSlot,slot,joinedSize,len,chargeSteps,steps,error,op,nextOperand,count,evaluateGuard,child,evalValue,sampleCell,sampleAddress,firstSample,sampleAxis,target,extent,chosenCell,axes,axisSource,axisSample,varLo,varHi,applyValue,activeWidth,mathOp,tryArithmetic] {
     [mProofSite,loc,e] mProofSite[0] = loc[e];
     [chargeSteps,steps] var charged = chargeSteps(steps,1);
     [charged] if (!charged) { [error] error("proof-budget"); }
@@ -397,15 +397,21 @@ unverified proc evaluateGuard(e) uses [realCast,freshOwner,heapResult,spec,curre
         [address] if (address<0) { [] return 0; }
         [chosenCell,address] var earlier = chosenCell[address];
         [sampleAxis,firstSample,axisSource,e,axes] var axis = sampleAxis(firstSample(axisSource,e),axes[0]);
-        [sampleCell,chosenCell,address,evalValue,e,axisSample,axis,varLo,d,varHi,earlier] return
+        [sampleCell,chosenCell,address,evalValue,e,axisSample,axis,varLo,d,varHi,earlier] var sampled=
             sampleCell(chosenCell[address,1],evalValue[e,1],axisSample,axis,varLo[d],varHi[d],e,earlier ? evalValue[earlier] : 0);
+        // Trial coordinates range over widened keys. Only values on the
+        // binary32 grid may witness a nonempty entry domain.
+        [sampled,realExpr,e] if (sampled && realExpr[e]==2) {
+            [evalValue,e,realApply] evalValue[e]=realApply(16,evalValue[e],0);
+        }
+        [sampled] return sampled;
     }
     // Binary64 operators evaluate on keys. An invalid trial is discarded.
-    [realOperator,realCast,k] var realCode = realOperator(k)+realCast(k);
+    [realOperator,realCast,singleOperator,k] var realCode = realOperator(k)+realCast(k)+singleOperator(k);
     [realCode] if (realCode) {
         [evalValue,child,e] var left = evalValue[child[e*8]];
-        [realCode,left,evalValue,child,e] var right = realCode>=5 ? left : evalValue[child[e*8+1]];
-        [realCode,right] if (realCode==4 && !right) { [] return 0; }
+        [realCode,left,evalValue,child,e] var right = realCode>=5 && realCode<=10 || realCode==15 ? left : evalValue[child[e*8+1]];
+        [realCode,right] if ((realCode==4 || realCode==14) && !right) { [] return 0; }
         [realApply,realCode,left,right] var folded = realApply(realCode,left,right);
         [folded,realNone] if (folded==realNone()) { [] return 0; }
         [evalValue,e,folded] evalValue[e] = folded;
@@ -424,6 +430,7 @@ unverified proc evaluateGuard(e) uses [realCast,freshOwner,heapResult,spec,curre
         [valid] if (!valid) { [] return 0; }
     }
     [code,evalValue,e,applyValue] var value = code ? evalValue[e] : applyValue(e,64);
+    [k,realExpr,e] if (k=="id" && realExpr[e]==2) { [realApply,value] value=realApply(16,value,0); }
     [activeWidth,value] if (!activeWidth[0] && (value< -2147483648 || value>2147483647)) {
         [evalValue,e,prior] evalValue[e] = prior;
         [] return 0;

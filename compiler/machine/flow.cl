@@ -357,7 +357,7 @@ unverified proc readRange(i) uses [mRecords,tokenText,viewLength,writeTarget,par
         [owner,lengthName,i] if (owner && lengthName[i]) {
             [writeTarget,parameter,owner,lengthName,i] var q = writeTarget(parameter[owner*8,8],owner,lengthName[i]);
             [viewLength,i,q,extent,realVar,lower,upper,paramUnit,indexUnit] var problem =
-                viewLength(i-16384,q,extent[16384+q],realVar[16384+q],lower[q],upper[q],paramUnit[q],indexUnit[i]);
+                viewLength(i-16384,q,extent[16384+q],realVar[16384+q]!=0,lower[q],upper[q],paramUnit[q],indexUnit[i]);
             [problem] if (problem!="") { [error,problem] error(problem); }
             [declareWidth,extent,i,viewCells,owner,json] var fits = declareWidth(extent[i,1],viewCells[owner,1],1,owner,json);
             [fits] if (!fits) { [error] error("array-size"); }
@@ -426,6 +426,11 @@ unverified proc showRange(i,s,json) uses [mRecords,mVariantMember,mVariantOutput
     [s,realOutLow,realVar,i] if (s ? realOutLow[s] : realVar[i]) {
         [s,realOutLow,realLow,i] var first = s ? realOutLow[s] : realLow[i];
         [s,realOutHigh,realHigh,i] var last = s ? realOutHigh[s] : realHigh[i];
+        [s,first,realVar,i] if (s ? first<0 : realVar[i]==2) {
+            [put,json] put(json ? "\"f32\"," : "f32 ");
+            [first] if (first<0) { [first] first= -first; }
+            [first] if (!first) { [] first="-3.4028234663852886e38"; [] last="3.4028234663852886e38"; }
+        }
         // An inferred local has no spelling and takes the full finite range.
         [first] if (!first) { [] first = "-1.7976931348623157e308"; [] last = "1.7976931348623157e308"; }
         [json] if (json) { [quote,first] quote(first); } else { [put,first] put(first); }
@@ -571,7 +576,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mVariantName,mRecordCopyTy
                 [slot,capExpr] var pos=slot[capExpr];
                 [spec,f,pos] var descriptor=spec[f]*8+pos%8;
                 [heapStorage,pos,arity,f,realVar,descriptor,lower,paramUnit,indexUnit,dest] var layout=
-                    heapStorage(pos,arity[f],realVar[16384+descriptor],lower[descriptor],paramUnit[descriptor],indexUnit[dest]);
+                    heapStorage(pos,arity[f],realVar[16384+descriptor]!=0,lower[descriptor],paramUnit[descriptor],indexUnit[dest]);
                 [layout] if (layout<0) { [issue,at,val,capExpr] issue(at,"heap-capacity",val[capExpr]); }
                 [memOffset,dest,layout] memOffset[dest]=layout;
             }

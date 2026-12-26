@@ -589,7 +589,7 @@ intent ModuleClear<i64>(children[8]:0..131071,
         slotCell[1]:-9223372036854775808..9223372036854775807,
         targetCell[1]:-9223372036854775808..9223372036854775807,
         valueCell[1]:-9223372036854775808..9223372036854775807,
-        spelling[1]:0..65535, realKind[1]:0..1) -> 0..0 {
+        spelling[1]:0..65535, realKind[1]:0..2) -> 0..0 {
     uses [];
     updates children[0] = 0;
     updates children[1] = 0;
@@ -917,14 +917,14 @@ intent GenericPath(first:0..1024, previous:0..65535, current:0..65535) -> 0..1 {
 fn mGenericPath implements GenericPath {
     return [first,previous,current] = first==0 || previous!=0 && current!=0 ? 1 : 0;
 }
-intent GenericField(schema:1..65535, kind:0..131072, indirect:0..1,
+intent GenericField(schema:1..65535, kind:0..196608, indirect:0..1,
         first:0..255, second:0..255, distinct:0..1) -> 0..1 {
     uses [];
-    ensures result==(kind==schema*2+1 && indirect==0 && distinct==1 &&
+    ensures result==(kind==schema*3+1 && indirect==0 && distinct==1 &&
         first>=65 && first<=90 && second>=65 && second<=90 ? 1 : 0);
 }
 fn mGenericField implements GenericField {
-    return [schema,kind,indirect,first,second,distinct] = kind==schema*2+1 && indirect==0 && distinct==1 &&
+    return [schema,kind,indirect,first,second,distinct] = kind==schema*3+1 && indirect==0 && distinct==1 &&
         first>=65 && first<=90 && second>=65 && second<=90 ? 1 : 0;
 }
 intent GenericName(instance:string, member:string) -> string {
@@ -974,14 +974,14 @@ intent RecordMapKey<i64>(schema:1..65535, member:1..65535) -> 65537..4294967295 
 fn mRecordMapKey implements RecordMapKey {
     return [schema,member] = schema*65536+member;
 }
-intent RecordMapKind(unit:0..65535, real:0..1, indirect:0..1) -> 0..131072 {
+intent RecordMapKind(unit:0..65535, real:0..2, indirect:0..1) -> 0..196608 {
     uses [];
-    ensures result==(indirect==1 ? 0 : 1+unit*2+real);
+    ensures result==(indirect==1 ? 0 : 1+unit*3+real);
 }
 fn mRecordMapKind implements RecordMapKind {
-    return [unit,real,indirect] = indirect==1 ? 0 : 1+unit*2+real;
+    return [unit,real,indirect] = indirect==1 ? 0 : 1+unit*3+real;
 }
-intent RecordMapSignature(fieldKind:0..131072, input:0..131072, output:0..131072,
+intent RecordMapSignature(fieldKind:0..196608, input:0..196608, output:0..196608,
         sizeHint:0..8) -> 0..1 {
     uses [];
     ensures result==(fieldKind>0 && sizeHint>0 && fieldKind==input && fieldKind==output ? 1 : 0);
@@ -1004,7 +1004,7 @@ proc mRecordLayout implements RecordLayout {
 intent RecordRetire<i64>(name[1]:0..65535, unit[1]:0..65535, indexTag[1]:0..65535,
         width[1]:0..1024, loCell[1]:-9223372036854775808..9223372036854775807,
         hiCell[1]:-9223372036854775808..9223372036854775807, position[1]:0..129048577,
-        realKind[1]:0..1) -> 0..0 {
+        realKind[1]:0..2) -> 0..0 {
     uses [];
     updates name[0] = 0;
     updates unit[0] = 0;
@@ -1760,7 +1760,7 @@ unverified proc manifest(root,limitId) uses [mGenericSource,mGenericKey,mGeneric
         [fieldIndex] if (fieldIndex==7 || fieldIndex==8) {
             [row,currentToken] var schemaLine = row(currentToken);
             [readWord] var schema = readWord(-2);
-            [schema,mRecords,mEnumIndex] if (schema=="string" || schema=="f64" || mRecords[schema] || mEnumIndex[schema]) {
+            [schema,mRecords,mEnumIndex] if (schema=="string" || schema=="f32" || schema=="f64" || mRecords[schema] || mEnumIndex[schema]) {
                 [issue,schemaLine,schema] issue(schemaLine,"record-name",schema);
             }
             // Index complete top-level names first, including unused
@@ -1780,7 +1780,7 @@ unverified proc manifest(root,limitId) uses [mGenericSource,mGenericKey,mGeneric
                 [readWord] var fieldKey = readWord(-2);
                 [] var childType = 0;
                 [readWord,tokenKind,currentToken,tokenText] if (readWord(":") && tokenKind(currentToken[0])==1 &&
-                        tokenText(currentToken[0])!="string" && tokenText(currentToken[0])!="f64") {
+                        tokenText(currentToken[0])!="string" && tokenText(currentToken[0])!="f32" && tokenText(currentToken[0])!="f64") {
                     [readWord] childType = readWord(-2);
                     [] nested = 1;
                 } else {
@@ -1991,7 +1991,7 @@ unverified proc manifest(root,limitId) uses [mGenericSource,mGenericKey,mGeneric
                     [readWord] moreFields=readWord(",");
                     [lengthName,d] if (lengthName[d]) { [issue,argLine,p,parameter] issue(argLine[p],"record-length",parameter[p]); }
                     [mEnumRange,mEnumIndex,paramUnit,p,realVar,d,lower,upper] if (!mEnumRange(
-                        mEnumIndex[paramUnit[p]]/65536,realVar[d],lower[p],upper[p])) {
+                        mEnumIndex[paramUnit[p]]/65536,realVar[d]!=0,lower[p],upper[p])) {
                         [issue,argLine,p,paramUnit] issue(argLine[p],"enum-range",paramUnit[p]);
                     }
                     [mRecordRetire,parameter,p,paramUnit,indexUnit,d,extent,lower,upper,argLine,realVar] mRecordRetire(
@@ -3071,7 +3071,7 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [mGene
                     [s] var p=s*8;
                     [mRecords,mRecordMapField,mapKey] var fieldType=mRecords[mRecordMapField(mapKey/65536,mapKey%65536)];
                     [mRecordMapKind,paramUnit,p,realVar,parameterRow] var first=mRecordMapKind(paramUnit[p],realVar[parameterRow(p)],0);
-                    [mRecordMapKind,outUnit,s,realOutLow] var output=mRecordMapKind(outUnit[s],realOutLow[s]!=0,0);
+                    [mRecordMapKind,outUnit,s,realOutLow] var output=mRecordMapKind(outUnit[s],realOutLow[s]<0 ? 2 : realOutLow[s]!=0,0);
                     [mRecordMapSignature,fieldType,first,output,arity,f] if (!mRecordMapSignature(fieldType,first,output,arity[f])) {
                         [issue,fnLine,f,fnName] issue(fnLine[f],"record-map-type",fnName[f]);
                     }
@@ -3095,7 +3095,7 @@ unverified proc loadProgram(root,entryName,windows,separate,preview) uses [mGene
                     [output,outUnit,s,paramUnit,p] var unit = output ? outUnit[s] : paramUnit[p];
                     [mEnumIndex,unit] var enumWidth = mEnumIndex[unit]/65536;
                     [mEnumRange,enumWidth,output,realOutLow,s,realVar,parameterRow,p,outLo,lower,outHi,upper] if (!mEnumRange(
-                            enumWidth,output ? realOutLow[s]!=0 : realVar[parameterRow(p)],
+                            enumWidth,output ? realOutLow[s]!=0 : realVar[parameterRow(p)]!=0,
                             output ? outLo[s] : lower[p],output ? outHi[s] : upper[p])) {
                         [issue,intentLine,s,unit] issue(intentLine[s],"enum-range",unit);
                     }

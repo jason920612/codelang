@@ -209,7 +209,14 @@ unverified proc mReturn(f) uses [spec,mRaw,mRip] {
 }
 
 // RAX holds the candidate. Use signed comparisons up to the i64 endpoints.
-unverified proc mGuard(p,fault) uses [mImm,lower,mRip,upper] {
+unverified proc mGuard(p,fault) uses [realVar,parameterRow,mSingleKey,mRaw,mImm,lower,mRip,upper] {
+    [realVar,parameterRow,p] if (realVar[parameterRow(p)]==2) {
+        // Text input rounds once after parsing. A raw caller must pass
+        // a key already on the binary32 grid, including in borrowed arrays.
+        [mRaw] mRaw("48 89 c1");
+        [mRaw,mSingleKey] mRaw(mSingleKey());
+        [fault] if (fault!="bad") { [mRip,fault] mRip("cmp rax rcx jne",fault); }
+    }
     [mImm,lower,p] mImm(1,lower[p]);
     [mRip,fault] mRip("cmp rax rcx jl",fault);
     [mImm,upper,p] mImm(1,upper[p]);

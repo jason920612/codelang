@@ -51,7 +51,7 @@ unverified proc graphExpr(depth) uses [realCast,realUnchecked,realToken,realLite
     [readWord] if (!readWord("[")) { [make,integer,at] return make("num",integer(2),at,0,0); }
     [readWord] var k = readWord(-1);
     [realCast,k] var cast=realCast(k);
-    [cast,realUnchecked] if (cast && realUnchecked[0]) { [issue,at,k] issue(at,"type",k); }
+    [cast,realUnchecked] if (cast>8 || cast && realUnchecked[0]) { [issue,at,k] issue(at,"type",k); }
     [cast,graphTag,k] var form = cast ? 7 : graphTag(k);
     [form] if (form>=8) { [need] need(","); }
     [form] if (form==11) {
@@ -76,14 +76,29 @@ unverified proc rangeEdge() uses [wire,realEdge,readWord,tokenKind,currentToken,
 // Both endpoints of a declared range, or the keyword f64 for every finite
 // value. The low bound is returned and the high bound left in realEdge[1].
 // Row zero records the output of signature s. A local row has no signature.
-unverified proc rangeBounds(d,s) uses [wide,wire,typeToken,currentToken,readWord,rangeEdge,realEdge,need,error,realVar,realLow,realHigh,realTyped,realOutLow,realOutHigh] {
+unverified proc rangeBounds(d,s) uses [tokenKind,peek,realApply,realNone,wide,wire,typeToken,currentToken,readWord,rangeEdge,realEdge,need,error,realVar,realLow,realHigh,realTyped,realOutLow,realOutHigh] {
     [wire] var json = wire[0]!=0;
     [] var lowBound = -9218868437227405311;
     [] var highBound = 9218868437227405311;
     [] var lowText = "-1.7976931348623157e308";
     [] var highText = "1.7976931348623157e308";
-    [json,typeToken,currentToken] if (!json && typeToken(currentToken,0,"f64")) { [readWord] readWord(0); }
-    else {
+    [typeToken,currentToken,json] var single=typeToken(currentToken,json,"f32");
+    [] var full=0;
+    [single] if (single) {
+        [readWord] readWord(0);
+        [json] if (json) { [need] need(","); }
+        [json,tokenKind,currentToken,peek] full=!json && tokenKind(currentToken[0])!=2 && peek(currentToken,"$string")!="-";
+        [full] if (full) {
+            [] lowBound= -5183643170566569984;
+            [] highBound=5183643170566569984;
+            [] lowText="-3.4028234663852886e38";
+            [] highText="3.4028234663852886e38";
+        }
+    } else {
+        [json,typeToken,currentToken] full=!json && typeToken(currentToken,0,"f64");
+        [full] if (full) { [readWord] readWord(0); }
+    }
+    [full] if (!full) {
         [rangeEdge] lowBound = rangeEdge();
         [realEdge] lowText = realEdge[0];
         [need,json] need(json ? "," : "..");
@@ -91,14 +106,20 @@ unverified proc rangeBounds(d,s) uses [wide,wire,typeToken,currentToken,readWord
         [realEdge] highText = realEdge[0];
         [lowText,highText] if ((lowText!=0)!=(highText!=0)) { [error] error("range"); }
     }
+    [single,full] if (single && !full) {
+        [lowText] if (!lowText) { [error] error("f32-range"); }
+        [realApply,lowBound] lowBound=realApply(8,lowBound,0);
+        [realApply,highBound] highBound=realApply(8,highBound,0);
+        [lowBound,highBound,realNone] if (lowBound==realNone() || highBound==realNone()) { [error] error("f32-range"); }
+    }
     [s,lowText,wide] if (s && lowText && !wide[s]) { [error] error("f64-width"); }
     [d] if (d) {
-        [realVar,d,lowText] realVar[d] = lowText!=0;
+        [realVar,d,single,lowText] realVar[d] = single ? 2 : lowText!=0;
         [realLow,d,lowText] realLow[d] = lowText;
         [realHigh,d,highText] realHigh[d] = highText;
         [s] if (!s) { [realTyped,d] realTyped[d] = 1; }
     } else {
-        [realOutLow,s,lowText] realOutLow[s] = lowText;
+        [realOutLow,s,single,lowText] realOutLow[s] = single ? -lowText : lowText;
         [realOutHigh,s,highText] realOutHigh[s] = highText;
     }
     [realEdge,highBound] realEdge[1] = highBound;

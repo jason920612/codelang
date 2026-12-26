@@ -1,3 +1,13 @@
+// RAX holds a finite binary64 key. Round to binary32 and widen exactly,
+// retaining a single representation for zero. RCX is preserved for guards.
+intent MachineSingleKey() -> string {
+    uses [];
+    ensures result=="48 89 c2 48 c1 fa 3f 48 31 d0 48 29 d0 48 c1 e2 3f 48 09 d0 66 48 0f 6e c0 f2 0f 5a c0 f3 0f 5a c0 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f 48 0f ba f0 3f 48 31 d0 48 29 d0";
+}
+fn mSingleKey implements MachineSingleKey {
+    return [] = "48 89 c2 48 c1 fa 3f 48 31 d0 48 29 d0 48 c1 e2 3f 48 09 d0 66 48 0f 6e c0 f2 0f 5a c0 f3 0f 5a c0 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f 48 0f ba f0 3f 48 31 d0 48 29 d0";
+}
+
 // The checked each-loop already requires an exact unit-stride store.
 // SIMD may only broadcast real literals or read that same element.
 // Other operators keep the ordinary scalar evaluation order.
@@ -248,7 +258,7 @@ unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,si
 
 // Expression results live in RAX. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [arity,mLinkId,mLinkSlot,realOperator,mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mOctetPacket,mLocal,mExpr,mAddress,mCondition,mNext] {
+unverified proc mExpr(f,e) uses [singleOperator,mSingleKey,arity,mLinkId,mLinkSlot,realOperator,mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mOctetPacket,mLocal,mExpr,mAddress,mCondition,mNext] {
     [op,e] var k = op[e];
     [spec,f] var s = spec[f];
     [val,e] var v = val[e];
@@ -351,6 +361,18 @@ unverified proc mExpr(f,e) uses [arity,mLinkId,mLinkSlot,realOperator,mEmit,mRes
     // negates the number and cannot overflow.
     // CVTSI2SD rounds to nearest even. Move the sign of the bit pattern
     // to the sign of the key. An integer always has a finite image.
+    [k] if (k=="s:f64") { [] return 0; }
+    [k] if (k=="toF32") {
+        [mRaw,mSingleKey] mRaw(mSingleKey());
+        [mImm] mImm(1,-5183643170566569984);
+        [mRip] mRip("cmp rax rcx jl","bad");
+        [mImm] mImm(1,5183643170566569984);
+        [mRip] return mRip("cmp rax rcx jg","bad");
+    }
+    [k] if (k=="i:f32") {
+        [mRaw] mRaw("f3 48 0f 2a c0 f3 0f 5a c0 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f");
+        [mRaw] return mRaw("48 0f ba f0 3f 48 31 d0 48 29 d0");
+    }
     [k] if (k=="toF64") {
         [mRaw] mRaw("f2 48 0f 2a c0 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f");
         [mRaw] return mRaw("48 0f ba f0 3f 48 31 d0 48 29 d0");
@@ -365,7 +387,7 @@ unverified proc mExpr(f,e) uses [arity,mLinkId,mLinkSlot,realOperator,mEmit,mRes
         [mRaw] mRaw("48 89 c2 48 c1 fa 3f 48 31 d0 48 29 d0 48 c1 e2 3f 48 09 d0");
         [mRaw] return mRaw("66 48 0f 6e c0 f2 48 0f 2c c0");
     }
-    [k] if (k=="fneg") { [mRaw] return mRaw("48 f7 d8"); }
+    [k] if (k=="fneg" || k=="sneg") { [mRaw] return mRaw("48 f7 d8"); }
     [k] if (k=="neg") {
         [mRaw] mRaw("48 f7 d8");
     } else {
@@ -387,14 +409,21 @@ unverified proc mExpr(f,e) uses [arity,mLinkId,mLinkSlot,realOperator,mEmit,mRes
             else { [mEmit,mRR] mEmit(mRR(57,0,1)); }
             [mEmit,mBool,cc] return mEmit(mBool(cc));
         }
-        [realOperator,k] var realCode = realOperator(k);
+        [realOperator,singleOperator,k] var realCode = realOperator(k)+singleOperator(k);
         [realCode] if (realCode) {
             // Keys in RAX and RCX become bit patterns in XMM0 and XMM1:
             // the magnitude, with the sign moved to bit 63.
             [mRaw] mRaw("48 89 c2 48 c1 fa 3f 48 31 d0 48 29 d0 48 c1 e2 3f 48 09 d0 66 48 0f 6e c0");
             [mRaw] mRaw("48 89 ca 48 c1 fa 3f 48 31 d1 48 29 d1 48 c1 e2 3f 48 09 d1 66 48 0f 6e c9");
-            [mRaw,realCode] mRaw(realCode==1 ? "f2 0f 58 c1" : realCode==2 ? "f2 0f 5c c1" :
-                realCode==3 ? "f2 0f 59 c1" : "f2 0f 5e c1");
+            [realCode] if (realCode>=11) {
+                [mRaw] mRaw("f2 0f 5a c0 f2 0f 5a c9");
+                [mRaw,realCode] mRaw(realCode==11 ? "f3 0f 58 c1" : realCode==12 ? "f3 0f 5c c1" :
+                    realCode==13 ? "f3 0f 59 c1" : "f3 0f 5e c1");
+                [mRaw] mRaw("f3 0f 5a c0");
+            } else {
+                [mRaw,realCode] mRaw(realCode==1 ? "f2 0f 58 c1" : realCode==2 ? "f2 0f 5c c1" :
+                    realCode==3 ? "f2 0f 59 c1" : "f2 0f 5e c1");
+            }
             // Back to a key. Clearing the sign first maps -0 to the one zero.
             // An infinity or a NaN has a magnitude above the largest finite one.
             [mRaw] mRaw("66 48 0f 7e c0 48 89 c2 48 c1 fa 3f 48 0f ba f0 3f");
@@ -456,6 +485,7 @@ unverified proc mHeapLeave(first,n) uses [mHeapLive,mEmit,mLocal,memOffset,mRR,m
 // scalars or elements of other arrays.
 unverified proc mLane(a,b,written,cell) uses [mPairTerm,op,val,slot,target,extent,child,count,realText,realExpr,realOperator,mStep,mLane] {
     [op,a] var k = op[a];
+    [realExpr,a,b] if (realExpr[a]==2 || b && realExpr[b]==2) { [] return 0; }
     // A missing second tree requests a pair from one certified loop.
     [b] if (!b) {
         [child,a] var index = child[a*8];
