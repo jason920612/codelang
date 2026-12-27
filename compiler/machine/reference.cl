@@ -86,6 +86,9 @@ fn refCExport implements RefCExport {
     return [mode,printer] = printer>0 && mode==11 ? 0 : mode-9;
 }
 
+// A single input has no manifest. The shared command checks only read
+// this zero-initialized policy and the explicit command-line baselines.
+buffer projectPolicy[3];
 // Real arithmetic, allocation provider, fallible reservation and public loans.
 buffer refFeatures[4];
 buffer mFlags[22];

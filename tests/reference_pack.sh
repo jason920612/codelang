@@ -19,6 +19,51 @@ for report in graph contracts effects exemptions; do
     native "$seed" "$report" "$src" --require-contracts compiler/reference_contracts.json \
         --require-effects compiler/reference_effects.json > "$work/packed"
     cmp "$work/project" "$work/packed"
+    if [ "$report" = graph ]; then
+        # Strict definitions cannot call exempt procedures. The explicit
+        # raw uses lists therefore suffice to walk the raw graph from main.
+        # Include every ledger name and visit each at most once, even in
+        # a mutually recursive group with no edge from the entry point.
+        awk '
+        NR==FNR {
+            if ($0 ~ /^"[A-Za-z_][A-Za-z0-9_]*":\{"statements":/) {
+                split($0, field, "\"")
+                raw[field[2]]=1
+            }
+            next
+        }
+        /^\{"unverified":true,"proc":"/ {
+            split($0, field, "\"")
+            name=field[6]
+            if (!(name in raw) || name in edges) exit 1
+            if (!sub(/^[^[]*"args":\[[^]]*\],"uses":\[/, "")) exit 1
+            sub(/\].*$/, "")
+            gsub(/"/, "")
+            edges[name]=$0
+        }
+        END {
+            if (!("main" in raw)) exit 1
+            seen["main"]=1
+            queue[1]="main"
+            last=1
+            for (i=1; i<=last; ++i) {
+                if (!(queue[i] in edges)) exit 1
+                n=split(edges[queue[i]], uses, ",")
+                for (j=1; j<=n; ++j) {
+                    key=uses[j]
+                    if ((key in raw) && !(key in seen)) {
+                        seen[key]=1
+                        queue[++last]=key
+                    }
+                }
+            }
+            for (key in raw) if (!(key in seen) || !(key in edges)) {
+                print "No reference entry path to " key
+                exit 1
+            }
+        }
+        ' "$project.limits.json" "$work/project"
+    fi
     if [ "$report" = exemptions ]; then cmp "$work/project" "$project.limits.json"; fi
 done
 native "$seed" build "$project" main --allow-procedures -o "$work/project-ref"

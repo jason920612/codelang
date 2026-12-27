@@ -27,7 +27,7 @@ Windows、Linux AMD64 和 macOS ARM64 皆可執行同一份 [Codelang 參考前�
 
 ## 在 Apple Silicon 執行
 
-在 [Mac 離線套件](https://github.com/jason920612/codelang/releases/download/v1.386/codelang-1.386-macos-arm64.tar.gz)根目錄直接執行下列指令。
+在 [Mac 離線套件](https://github.com/jason920612/codelang/releases/download/v1.387/codelang-1.387-macos-arm64.tar.gz)根目錄直接執行下列指令。
 
 ```sh
 ./clref run examples/heap_return.cl create 4 73 --strict
@@ -316,7 +316,7 @@ int main(void) {
 | `sh tests/backend_parity.sh portable ./clself` | 從 AMD64 產生整數程式圖，核對參考版讀回的圖、直譯結果和 C 輸出。刪除依賴、錯置契約或效果時必須拒絕。 |
 | `sh tests/backend_parity.sh cross ./clself` | 在上述程式圖驗收外，使用現有交叉編譯器產生兩個 ARM64 Mach-O，核對格式和處理器標記。 |
 | `sh tests/backend_parity.sh run ./clref` | 直接直譯原始語法，與 native 共用堆積陣列、浮點及向量的結果和拒絕案例。換成原版 `./clc` 時仍會在整數切片賦值停止。 |
-| `sh tests/reference_pack.sh ./clself` | 在 AMD64 比對完整專案與單檔的程式圖、契約、效果、豁免及產物。 |
+| `sh tests/reference_pack.sh ./clself` | 在 AMD64 比對完整專案與單檔的程式圖、契約、效果、豁免及產物，並沿 `uses` 檢查每個豁免程序都能從 `main` 到達。 |
 | `sh tests/macos_reference.sh ./clself ./clref` | 在 Mac 重建參考前端、比對摘要、執行共用數值案例、區域整數堆積陣列及兩份已簽章的整數向量程式。 |
 
 選用本機 C 編譯器時，驗收還會另外編譯獨立模組和呼叫端。Linux 已實際核對寫回、越界拒絕及原參數不變。Windows 上這個額外的 Clang 呼叫端遭安全防護攔截，尚未完成執行驗收。請保留防護設定。省略第三個參數可單獨核對原生編譯器、參考前端及 C 文字。

@@ -6,9 +6,44 @@ d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 trap 'exit 1' HUP INT TERM
 native() { PATH='' "$@"; }
-# The seed and ARM frontend retain their original table layout. The
+# The seed and ARM frontend retain their original table layout.
 # Compare bounds that follow function IDs. For markStatement normalize
 # the seed's three explicit tag arguments to AMD64's string literals.
+# Formatters moved between files. Compare each shared definition by name.
+# Signed extents and move validation have distinct strict contracts on Mac.
+compare_definitions() {
+    awk '
+    /^intent / {
+        key=$2
+        sub(/[(<].*/, "", key)
+        if ((side,key) in body) exit 1
+    }
+    /^[[:space:]]*(\/\/|$)/ {next}
+    {body[side,key]=body[side,key] $0 "\n"}
+    END {
+        n=split("ResolveExtent LocalGate LocalLimit PlaceLocal LocalInitializer ExactCapacity LocalProof", list, " ")
+        for (i=1; i<=n; i++) {
+            key=list[i]
+            if (!((1,key) in body) || (2,key) in body) exit 1
+            delete body[1,key]
+        }
+        n=split("RangeHead RangeTail ViewFault LoanFault", list, " ")
+        for (i=1; i<=n; i++) {
+            key=list[i]
+            if (!((1,key) in body) || !((2,key) in body)) exit 1
+            delete body[1,key]
+            delete body[2,key]
+        }
+        for (id in body) {
+            split(id, fields, SUBSEP)
+            key=fields[2]
+            if (body[1,key]!=body[2,key]) {
+                print "Shared definition differs: " key
+                exit 1
+            }
+        }
+    }' side=1 "$d/legacy-shared" side=2 "$d/amd-shared"
+}
 for unit in bookkeeping edge_rules format format_source trace_bindings binding_limits; do
     legacy=$unit
     if [ "$unit" = binding_limits ]; then legacy=symbols; fi
@@ -25,11 +60,16 @@ for unit in bookkeeping edge_rules format format_source trace_bindings binding_l
             /^ *\[kind,assertion,sealKind,releaseKind\] var ghost = kind == assertion || kind == sealKind || kind == releaseKind ? 1 : 0;$/d
             s/\[flowLink,ghost,skip\] flowLink\[0\] = ghost == 0 ? 0 : skip;/[flowLink,kind,skip] flowLink[0] = kind == "assert" || kind == "seal" || kind == "release" ? skip : 0;/
         }' "$d/legacy" > "$d/original"
+    elif [ "$unit" = format ] || [ "$unit" = format_source ] || [ "$unit" = binding_limits ]; then
+        cat "$d/legacy" >> "$d/legacy-shared"
+        cat "$d/reduced" >> "$d/amd-shared"
+        continue
     else
         cp "$d/legacy" "$d/original"
     fi
     cmp "$d/original" "$d/reduced"
 done
+compare_definitions
 reject() {
     reason=$1
     shift
@@ -172,14 +212,16 @@ reject 'limit' "$seed" check "$d/raw.cl"
 # One symlink keeps generated baselines and test sources outside the tree.
 ln -s "$PWD/compiler" "$d/tree"
 p="$d/expanded.clproj"
-sed '/^\];/,$d; s|^    "|    "tree/|' compiler/self.clproj > "$p"
-printf '%s\n' ', "extra.cl"];' >> "$p"
+# Use the existing last slot even when all 64 project slots are occupied.
+sed '/^\];/,$d; s|^    "|    "tree/|; s|"tree/machine/cli.cl"|"extra.cl"|' compiler/self.clproj > "$p"
+printf '%s\n' '];' >> "$p"
 awk 'BEGIN {
     for(i=1;i<=6;i++){
         print "intent ExtraCheck" i "(x:0..9)->0..9 { uses []; ensures result==x; }"
         print "fn extraCheck" i " implements ExtraCheck" i " { return [x] = x; }"
     }
 }' > "$d/extra.cl"
+cat compiler/machine/cli.cl >> "$d/extra.cl"
 native "$seed" contracts "$p" > "$d/api.json"
 native "$seed" effects "$p" > "$d/eff.json"
 native "$seed" exemptions "$p" > "$p.limits.json"

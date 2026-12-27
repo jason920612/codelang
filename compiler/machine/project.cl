@@ -52,6 +52,65 @@ fn mRecordClause implements RecordClause {
         previous==";" && kind==1 && (spelling=="ensures" || spelling=="allows") ? 1 : active;
 }
 
+// Checked declarations never use the raw suffix. After the pure
+// prefix has been verified, extra procedure labels may occupy the gap
+// below the first boundary stub (67001). Buffer IDs start at 71001.
+intent ProcedureLimit(checkedCount:0..1024) -> 1024..1408 {
+    uses [];
+    ensures result==(checkedCount<384 ? checkedCount+1024 : 1408) &&
+        result-checkedCount<=1024 && 65536+result<67001 &&
+        result*64+63<90176 && result*8+7<11272;
+}
+fn mProcedureLimit implements ProcedureLimit {
+    return [checkedCount] = checkedCount>=384 ? 1408 : checkedCount+1024;
+}
+
+// Source permits buffers between procedures. A version 2 graph puts
+// buffers first, then requires at least one explicit unverified procedure.
+// Each path enters readProcs just before the procedure name.
+unverified proc graphProcs(json) uses [mProcedureLimit,pureCount,nf,nb,nextIndex,error,bufLine,row,readWord,builtin,len,builtinNames,registerSymbol,bufIndex,bufName,issue,need,size,integer,currentToken,readProcs,peek,field] {
+    [nf,mProcedureLimit,pureCount] nf[1] = mProcedureLimit(pureCount[0]);
+    [json] if (json) { [field] field("buffers",0); [need] need("["); }
+    [json,readWord] var more = json && !readWord("]");
+    [more,json,peek,currentToken] while (json ? more : peek(currentToken,"$string")) {
+        [json,readWord] if (json || readWord("buffer")) {
+            [json] if (json) { [need] need("["); }
+            [nb,nextIndex] var b = nextIndex(nb[0],513);
+            [b] if (!b) { [error] error("limit"); }
+            [row,currentToken] var at = row(currentToken);
+            [readWord] var name = readWord(-2);
+            [] var inserted = 0;
+            [builtin,len,builtinNames,name] if (builtin(name,len(name),builtinNames)<0) {
+                [registerSymbol,bufIndex,name,bufName,b,nb,bufLine,at] inserted =
+                    registerSymbol(bufIndex[name,1],bufName[b,1],nb,bufLine[b,1],name,b,at);
+            }
+            [inserted] if (!inserted) { [issue,at,name] issue(at,"duplicate",name); }
+            [need,json] need(json ? "," : "[");
+            [size,b,integer] size[b] = integer(0);
+            [size,b] if (size[b]<1 || size[b]>1048576) { [error] error("buffer-size"); }
+            [need] need("]");
+            [json] if (json) {
+                [readWord] more = readWord(",");
+                [more] if (!more) { [need] need("]"); }
+            } else { [need] need(";"); }
+        } else {
+            [need] need("unverified"); [need] need("proc"); [readProcs] readProcs(0);
+        }
+    }
+    [json] if (json) {
+        [field] field("procedures",","); [need] need("[");
+        [] more = 1;
+        [more] while (more) {
+            [field] field("unverified","{"); [need] need("true"); [field] field("proc",",");
+            [readProcs] readProcs(1);
+            [need] need("}");
+            [readWord] more = readWord(",");
+        }
+        [need] need("]");
+    }
+    [] return 0;
+}
+
 unverified proc manifest(root,limitId) uses [quote,wordLimit,mGenericSource,mGenericKey,mGenericPath,mVariantStride,mVariantEntry,capture,put,finish,mVariantField,mVariantClaim,mVariantName,mVariantMember,edge,mRecordMapKind,mRecordMapField,lengthName,realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,mRecordMembers,readRange,bounds,nextToken,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleFile,mProjectLocks] {
     [readWord,mProjectLocks] var modular = readWord(mProjectLocks[2] ? "packages" : "modules");
     [modular,mFlags] if (!modular && (mFlags[10] || mFlags[11])) { [issue,root] issue(1,"expected-modules",root); }
