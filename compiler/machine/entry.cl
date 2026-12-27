@@ -534,14 +534,14 @@ intent MachineShaderLine(resultType:1..2,code:43..178,rowHex:string,a:string,b:s
     requires #rowHex==8 && #a==8 && #b==8 && #c==8 && #symbol<=5;
     ensures result==(resultType==2 ? "    bool v" : "    uint v")+
         (rowHex+" = "+
-        (code==43 ? "0x"+a+"u" : code==83 ? "v"+a : code==168 ? "!v"+a :
+        (code==43 ? "0x"+a+"u" : code==83 ? (a=="00023001" ? "lane" : a=="00023000" ? "v00000000" : "v"+a) : code==168 ? "!v"+a :
         code==169 ? "v"+a+" ? v"+b+" : v"+c :
         "v"+a+symbol+b)+";\n");
 }
 fn mShaderLine implements MachineShaderLine {
     return [resultType,rowHex,code,a,b,c,symbol] = (resultType==2 ? "    bool v" : "    uint v")+
         (rowHex+" = "+
-        (code==43 ? "0x"+a+"u" : code==83 ? "v"+a : code==168 ? "!v"+a :
+        (code==43 ? "0x"+a+"u" : code==83 ? (a=="00023001" ? "lane" : a=="00023000" ? "v00000000" : "v"+a) : code==168 ? "!v"+a :
         code==169 ? "v"+a+" ? v"+b+" : v"+c :
         "v"+a+symbol+b)+";\n");
 }
@@ -606,22 +606,23 @@ fn mSpvPhase implements MachineSpvPhase {
     proof { split platform at 3; }
 }
 
-// Parameter slots precede the 32 local producer rows. Only the entry
-// maps a parameter to row zero. Helpers use their private row block.
+// Parameter slots precede the 32 local producer rows. Entry and helper
+// parameters use the same row calculation for binding and references.
 // The value cell is also used for string handles outside literal rows.
 intent MachineSpvLeft<i64>(code:43..178,value:-9223372036854775808..9223372036854775807,
         source:-9223372036854775808..9223372036854775807,
-        producers[32]:0..131071,first:0..131071,params:0..8,base:0..141311) -> 0..4294967295 {
+        producers[32]:0..131071,first:0..131071,params:0..8,base:0..143359) -> 0..4294967295 {
     uses [];
     requires (code!=43 || (value>=0 && value<=4294967295)) &&
-        (code!=83 || (source>=0 && source<params+32));
+        (code!=83 || (source>=0 && source<params+32)) &&
+        (base<=141311 || base==143359 && params<=2);
     ensures result==(code==43 ? value : code!=83 ? first :
-        source<params ? (base==0 ? 0 : base+1+source) : producers[source-params]);
+        source<params ? base+1+source : producers[source-params]);
 }
 proc mSpvLeft implements MachineSpvLeft {
     [code] if (code==43) { [value] return value; }
     [code] if (code!=83) { [first] return first; }
-    [source,params] if (source<params) { [base,source] return base==0 ? 0 : base+1+source; }
+    [source,params] if (source<params) { [base,source] return base+1+source; }
     [producers,source,params] return producers[source-params];
 }
 
@@ -630,7 +631,7 @@ proc mSpvLeft implements MachineSpvLeft {
 // exact unsigned operands. The next value (2^32+1) marks booleans.
 // Both arms are emitted, even when the CPU would skip one. Take the
 // union of their bounds. The type checker requires equal arm types.
-// Return 0 to reject, 1 for uint, 2 for bool. Copy source 0 is the input.
+// Return 0 to reject, 1 for uint, 2 for bool.
 //
 // The low product omits high16(a)*high16(b)*2^32. Each remaining term
 // fits in 48 bits. This is exact whenever the upper product fits a word.
@@ -640,13 +641,13 @@ intent MachineSpvRange<i64>(spanPair[2]:0..4294967297,code:43..178,source:0..429
         a[2]:0..4294967297,b[2]:0..4294967297,c[2]:0..4294967297) -> 0..2 {
     uses [];
     updates spanPair[0]=code>=166 ? (code==169 ? (b[0]<c[0] ? b[0] : c[0]) : 0) :
-        code==43 ? source : code==83 ? (source==0 ? 0 : a[0]) :
+        code==43 ? source : code==83 ? a[0] :
         code==128 ? (a[0]+b[0]<=4294967295 ? a[0]+b[0] : 0) :
         code==130 ? (a[0]>=b[1] ? a[0]-b[1] : 0) :
         code==132 ? (a[0]%65536*b[0]+a[0]/65536*(b[0]%65536)*65536)%4294967296 :
         code==134 && b[1]>0 ? a[0]/b[1] : 0;
     updates spanPair[1]=code>=166 ? (code==169 ? (b[1]>c[1] ? b[1] : c[1]) : 4294967297) :
-        code==43 ? source : code==83 ? (source==0 ? 4294967295 : a[1]) :
+        code==43 ? source : code==83 ? a[1] :
         code==128 ? (a[1]+b[1]<=4294967295 ? a[1]+b[1] : 4294967296) :
         code==130 ? (a[1]<=4294967295 && a[0]>=b[1] && a[1]>=b[0] ? a[1]-b[0] : 4294967296) :
         code==134 ? (b[0]>0 ? a[1]/b[0] : 4294967296) :
@@ -675,8 +676,8 @@ proc mSpvRange implements MachineSpvRange {
         [] return 1;
     }
     [code] if (code==83) {
-        [spanPair,source,a] spanPair[0]=source==0 ? 0 : a[0];
-        [spanPair,source,a] spanPair[1]=source==0 ? 4294967295 : a[1];
+        [spanPair,a] spanPair[0]=a[0];
+        [spanPair,a] spanPair[1]=a[1];
         [] return 1;
     }
     [code] if (code==128) {
@@ -712,11 +713,12 @@ proc mSpvRange implements MachineSpvRange {
 
 // Constants, copies and logical NOT have four words, binary operations
 // five and OpSelect six. Type tags 1 and 2 map to uint %9 and bool %14.
-// IDs below 32 belong to the wrapper. Each result uses its source row.
+// Wrapper IDs %24 and %18 hold the input word and invocation index.
+// Their virtual rows (0x23000 and 0x23001) never become SPIR-V IDs.
 intent MachineSpvWords<i64>(words[6]:0..4294967295,code:43..178,
         rowId:1..131071,left:0..4294967295,right:0..131071,third:0..131071,resultType:1..2) -> 4..6 {
     uses [MachineSpvHeader];
-    requires (code==43 || code==83 && left<=141319 || left>0 && left<rowId &&
+    requires (code==43 || code==83 && (left>=1 && left<=141319 || left==143360 || left==143361) || left>0 && left<rowId &&
         (code>=128 && code<=134 && code%2==0 || code==137 || code>=166 && code<=172 ||
          code>172 && code%2==0)) &&
         (code<128 || code==168 ? right==0 : right>0 && right<rowId) &&
@@ -724,7 +726,7 @@ intent MachineSpvWords<i64>(words[6]:0..4294967295,code:43..178,
     updates words[0]=(code<128 || code==168 ? 4 : code==169 ? 6 : 5)*65536+code;
     updates words[1]=4+5*resultType;
     updates words[2]=rowId+32;
-    updates words[3]=code==43 ? left : left==0 ? 24 : left+32;
+    updates words[3]=code==43 ? left : left==143360 ? 24 : left==143361 ? 18 : left+32;
     updates words[4]=right==0 ? 0 : right+32;
     updates words[5]=third==0 ? 0 : third+32;
     ensures result==(code<128 || code==168 ? 4 : code==169 ? 6 : 5);
@@ -734,38 +736,39 @@ proc mSpvWords implements MachineSpvWords {
     [words,mSpvHeader,code,length] words[0]=mSpvHeader(code,length);
     [words,resultType] words[1]=4+5*resultType;
     [words,rowId] words[2]=rowId+32;
-    [words,left,code] words[3]=code==43 ? left : left==0 ? 24 : left+32;
+    [words,left,code] words[3]=code==43 ? left : left==143360 ? 24 : left==143361 ? 18 : left+32;
     [words,right] words[4]=right==0 ? 0 : right+32;
     [words,third] words[5]=third==0 ? 0 : third+32;
     [length] return length;
     proof { split code at 166; }
 }
 
-// The entry consumes one complete word. A helper may take narrower
+// The entry consumes one complete word and optionally its zero-based
+// invocation index. Both are uints. A helper may take narrower
 // word intervals. Neither case allows preconditions or event state.
 intent MachineSpvDomain<i64>(arguments:0..8,block:0..16383,guard:0..131071,event:0..1408,
         entry:0..1,invalid:0..1,outMin:-9223372036854775808..9223372036854775807,
         outMax:-9223372036854775808..9223372036854775807) -> 0..1 {
     uses [];
-    ensures result==((entry==0 || arguments==1) && block==0 && guard==0 && event==0 &&
+    ensures result==((entry==0 || arguments==1 || arguments==2) && block==0 && guard==0 && event==0 &&
         invalid==0 && outMin>=0 && outMax<=4294967295 && outMin<=outMax ? 1 : 0);
 }
 fn mSpvDomain implements MachineSpvDomain {
     return [entry,arguments,block,guard,event,invalid,outMin,outMax] =
-        (entry==0 || arguments==1) && block==0 && guard==0 && event==0 &&
+        (entry==0 || arguments==1 || arguments==2) && block==0 && guard==0 && event==0 &&
         invalid==0 && outMin>=0 && outMax<=4294967295 && outMin<=outMax ? 1 : 0;
 }
 
 // Rows 1..lastRow belong to expressions. Each helper's block holds
 // its function ID, up to eight formal parameters and one label.
-// The entry uses the fixed wrapper and input row zero as before.
-intent MachineShaderBase(lastRow:1..131071,routine:1..1024,entry:0..1) -> 0..141311 {
+// Reserve rows 0x23000 and 0x23001 above every helper for the wrapper.
+intent MachineShaderBase(lastRow:1..131071,routine:1..1024,entry:0..1) -> 1..143359 {
     uses [];
-    ensures result==(entry==1 ? 0 : lastRow+10*routine) &&
+    ensures result==(entry==1 ? 143359 : lastRow+10*routine) &&
         (entry==1 || result>lastRow+9 && result+9<=141320);
 }
 fn mShaderBase implements MachineShaderBase {
-    return [entry,lastRow,routine] = entry==1 ? 0 : lastRow+10*routine;
+    return [entry,lastRow,routine] = entry==1 ? 143359 : lastRow+10*routine;
 }
 
 intent MachineShaderParameter<i64>(spanPair[2]:-9223372036854775808..9223372036854775807,
@@ -1071,7 +1074,7 @@ unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrame
         [pos,n,valid] while (valid && pos<n) {
             [base,pos] var cell=base+pos;
             [mShaderParameter,flowMemory,mShaderBase,eTop,f,entry,pos,lower,upper,cell] valid=mShaderParameter(
-                flowMemory[entry ? 0 : 2*(mShaderBase(eTop[0],f,0)+1+pos),2],lower[cell],upper[cell],entry);
+                flowMemory[2*(mShaderBase(eTop[0],f,entry)+1+pos),2],lower[cell],upper[cell],entry);
             [valid,extent,parameterRow,realVar,paramUnit,cell] valid=valid && !extent[parameterRow(cell)] && !realVar[parameterRow(cell)] && !paramUnit[cell];
             [pos] pos=pos+1;
         }

@@ -2,6 +2,12 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.391
+
+Windows 和 Linux AMD64 的 GPU 運算入口可選填[從零起算的元素索引](stdlib/COMPUTE.md#依元素位置運算)。[棋盤格範例](examples/compute_index.cl)使用全域執行緒編號決定像素顏色。Vulkan、OpenGL、DirectX 12、Metal 與 CPU 重播均已比對，原有單參數入口仍可使用。
+
+編譯器未新增豁免，`mApplication` 的運算式上限減少三個。[驗證範圍](AUDIT.md#1391-gpu-元素索引)
+
 ## 1.390
 
 Apple Silicon 的 `clarm` 能把 [binary64](examples/f64.cl)、[binary32](examples/f32.cl) 和[混合向量](examples/vectors.cl)直接編成 ARM64 執行檔，支援十進位轉換、平方根、浮點位元轉換、陣列寫回與具名回傳。向量按來源順序逐道執行，乘法和加法分別捨入。

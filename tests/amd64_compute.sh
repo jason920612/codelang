@@ -39,6 +39,9 @@ reject_emitter '/^proc mSpvRange /,/^}/s/b\[1\]-1/b[1]/' 'update-value spanPair'
 reject_emitter '/^proc mSpvRange /,/^}/s/b\[0\]==0/b[1]==0/' 'proof-required MachineSpvRange'
 reject_emitter '/^proc mSpvRange /,/^}/s/a\[0\]\/65536/a[0]\/65537/' 'update-value spanPair'
 reject_emitter '/^proc mSpvWords /,/^}/s/left+32/left+33/' 'update-value words'
+reject_emitter '/^proc mSpvWords /,/^}/s/143361 ? 18/143361 ? 24/' 'update-value words'
+reject_emitter '/^fn mShaderLine /,/^}/s/"lane"/"v00000000"/' 'proof-required MachineShaderLine'
+reject_emitter '/^fn mShaderBase /,/^}/s/143359/143358/' 'proof-required MachineShaderBase'
 reject_emitter '/^fn mShaderBase /,/^}/s/10\*routine/9*routine/' 'postcondition MachineShaderBase'
 reject_emitter '/^fn mShaderBound /,/^}/s/256+9/256+8/' 'proof-required MachineShaderBound'
 reject_emitter '/^match mSpvSection /,/^}/s/b0000500/b2000500/' 'proof-required MachineSpvSection'
@@ -60,7 +63,8 @@ interval() {
     actual=$(native "$work/interval" 0 0 "$@" 0 0)
     [ "$expected" = "$actual" ] || { echo "Interval $*, got $actual" >&2; exit 1; }
 }
-interval '1 0 4294967295' 83 0 0 0 0 0
+interval '1 0 4294967295' 83 143360 0 4294967295 0 0
+interval '1 0 4294967295' 83 143361 0 4294967295 0 0
 interval '1 12 15' 83 17 12 15 0 0
 interval '1 13 24' 128 0 12 15 1 9
 interval '1 4294967295 4294967295' 128 0 4294967294 4294967294 1 1
@@ -155,6 +159,32 @@ fn kernel implements Kernel {
 EOF
 }
 word=0..4294967295
+# The index is an explicit full-width second parameter. A third argument
+# has no binding. The host's group limit cannot justify a narrower type.
+indexed=examples/compute_index.cl
+sed 's/\[checker,index\]/[checker]/' "$indexed" > "$casefile"
+reject 1 'missing-dependency index' "$casefile" checkerTint
+example "$word, i:0..4194239" "$word" '' i 'return [i] = i;'
+reject 1 spirv-entry "$casefile" kernel
+example "$word, i:$word, j:$word" "$word" '' j 'return [j] = j;'
+reject 1 spirv-entry "$casefile" kernel
+example "$word, i:$word" "$word" '' 'i==0 ? 0 : x/i' 'return [x,i] = i==0 ? 0 : x/i;'
+reject 1 spirv-division "$casefile" kernel
+native "$seed" build "$indexed" checkerTint --strict -o "$work/checker"
+test "$(native "$work/checker" 4294967295 8)" = 4278190080
+test "$(native "$work/checker" 0 512)" = 16777215
+test "$(native "$work/checker" 4294967295 4294967295)" = 4294967295
+for api in spirv metal hlsl; do
+    ext=$api
+    if [ "$api" = spirv ]; then ext=spv; fi
+    printf '%s\n' "$work/again.$ext" | native "$seed" build "$indexed" checkerTint --target "$api-compute" --incremental -o "$work/index.$ext" 2>"$work/stats"
+    grep -Fq 'incremental verified=0 proof_hits=2' "$work/stats"
+    cmp "$work/index.$ext" "$work/again.$ext"
+    if [ "$api" != spirv ]; then
+        grep -Fq ' = lane;' "$work/index.$ext"
+        grep -Fq ' = v00000000;' "$work/index.$ext"
+    fi
+done
 example 0..256 "$word" '' x 'return [x] = x;'
 reject 1 spirv-entry "$casefile" kernel
 example "$word" 0..4294967296 '' 'x+1' 'return [x] = x+1;'
@@ -389,6 +419,9 @@ if [ -n "${SPIRV_VAL:-}" ]; then
     done
 fi
 if [ -n "${SPIRV_DIS:-}" ]; then
+    "$SPIRV_DIS" --raw-id "$work/index.spv" > "$work/assembly"
+    grep -Eq 'OpCopyObject %9 %18$' "$work/assembly"
+    grep -Eq 'OpCopyObject %9 %24$' "$work/assembly"
     "$SPIRV_DIS" --raw-id "$work/mixed.spv" > "$work/assembly"
     for record in 'OpULessThanEqual %14' 'OpLogicalNot %14' 'OpLogicalOr %14' \
         'OpIEqual %14' 'OpINotEqual %14' 'OpSelect %14' 'OpSelect %9'; do

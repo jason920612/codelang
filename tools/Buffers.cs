@@ -64,8 +64,8 @@ public sealed partial class CodelangBuffers : IDisposable {
         readonly Queue<(Order order,Action run)>[] lanes={new(),new()};
         readonly int[] done=new int[2];
         int retired,issued;
-        readonly Entry kernel;
-        internal Replay(Entry kernel) { this.kernel=kernel; }
+        readonly CpuKernel kernel;
+        internal Replay(CpuKernel kernel) { this.kernel=kernel; }
         public void Submit(Allocation src, int start, Allocation dst, int offset, int bytes, int hazards, int groups, Order order) {
             if (order.Ticket==0) { Run(src,start,dst,offset,bytes,groups); return; }
             lanes[order.Lane].Enqueue((order,()=>Run(src,start,dst,offset,bytes,groups)));
@@ -75,7 +75,7 @@ public sealed partial class CodelangBuffers : IDisposable {
             var input=((Ram)src).Slice(start,bytes);
             var output=((Ram)dst).Slice(offset,bytes);
             if (groups==0) input.CopyTo(output);
-            else Apply(kernel,MemoryMarshal.Cast<byte,uint>(input),MemoryMarshal.Cast<byte,uint>(output));
+            else kernel.Apply(MemoryMarshal.Cast<byte,uint>(input),MemoryMarshal.Cast<byte,uint>(output));
         }
         bool Step(int lane) {
             if (!lanes[lane].TryPeek(out var job) || job.order.Wait>done[1-lane]) return false;
@@ -99,7 +99,8 @@ public sealed partial class CodelangBuffers : IDisposable {
     }
 
     internal delegate int Entry(ulong version, ulong slots, [In, Out] long[] frame);
-    readonly Entry allocate, host, transfer, dispatch, kernel, schedule, budget;
+    readonly Entry allocate, host, transfer, dispatch, schedule, budget;
+    readonly CpuKernel kernel;
     long capacity,peak;
     readonly Device driver;
     readonly HashSet<Buffer> live = new HashSet<Buffer>();
@@ -210,7 +211,7 @@ public sealed partial class CodelangBuffers : IDisposable {
         if (backend==Backend.Replay && device!=0) throw new ArgumentOutOfRangeException(nameof(device));
         if (shader!=null) {
             dispatch=Marshal.GetDelegateForFunctionPointer<Entry>(geometry);
-            kernel=Marshal.GetDelegateForFunctionPointer<Entry>(reference);
+            kernel=new CpuKernel(reference);
         }
         if (backend==Backend.OpenGL) choice.Select(1,false,"OpenGL requires one queue");
         if (backend==Backend.Replay) choice.Select(2,true);
@@ -348,12 +349,30 @@ public sealed partial class CodelangBuffers : IDisposable {
         if (snapshot==null) throw new ArgumentNullException(nameof(snapshot));
         Retire(snapshot.Storage);
     }
-    static void Apply(Entry kernel, ReadOnlySpan<uint> input, Span<uint> output) {
-        var frame=new long[2];
-        for (int i=0;i<input.Length;i++) {
-            frame[0]=input[i];
-            if (kernel(1,2,frame)!=0) throw new InvalidOperationException("CPU kernel rejected input");
-            output[i]=checked((uint)frame[1]);
+    sealed class CpuKernel {
+        readonly Entry run;
+        readonly int slots;
+        internal CpuKernel(IntPtr reference) {
+            run=Marshal.GetDelegateForFunctionPointer<Entry>(reference);
+            // GPU entries are pure and accept zero for every parameter.
+            // Only CL_LENGTH indicates a different frame shape. Probe once.
+            const int CL_LENGTH=2;
+            slots=2;
+            int status=run(1,2,new long[2]);
+            if (status==CL_LENGTH) {
+                slots=3;
+                status=run(1,3,new long[3]);
+            }
+            if (status!=0) throw new InvalidOperationException("CPU kernel ABI status "+status);
+        }
+        internal void Apply(ReadOnlySpan<uint> input, Span<uint> output) {
+            var frame=new long[slots];
+            for (int i=0;i<input.Length;i++) {
+                frame[0]=input[i];
+                if (slots==3) frame[1]=i;
+                if (run(1,(ulong)slots,frame)!=0) throw new InvalidOperationException("CPU kernel rejected input");
+                output[i]=checked((uint)frame[slots-1]);
+            }
         }
     }
     public uint[] Reference(uint[] input) {
@@ -361,7 +380,7 @@ public sealed partial class CodelangBuffers : IDisposable {
         if (kernel==null) throw new InvalidOperationException("No kernel");
         if (input==null) throw new ArgumentNullException(nameof(input));
         var output=new uint[input.Length];
-        Apply(kernel,input,output);
+        kernel.Apply(input,output);
         return output;
     }
     public int Dispatch(Buffer src, int readAfter, Buffer dst, int writeAfter, int lanes) {

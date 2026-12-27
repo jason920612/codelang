@@ -13,7 +13,7 @@ function Assert-Run([string]$Name,[long]$Answer,[int]$Builds,[switch]$Bypass) {
     $info=$null
     $actual=& $run -Compiler $cli -Backend Replay -Source $inputFile -Kernel $Name -NoCache:$Bypass -BuildInfo ([ref]$info) -Run {
         param($queue)
-        $queue.Reference([uint[]]@(255))[0]
+        $queue.Reference([uint[]]@(255,255))[1]
     }
     if ($actual -ne $Answer -or $info.Compiled -ne $Builds -or $info.ShaderHit -ne ($Builds -eq 0) -or
         $info.LibraryHits -ne (5-[Math]::Max(0,$Builds-1)) -or $info.CachedKernels -gt 8 -or $info.CacheBytes -gt 16MB) {
@@ -39,6 +39,19 @@ try {
     Assert-Run luminance 76 0
     Assert-Run invertWord 4294967040 2
     Assert-Run luminance 76 6 -Bypass
+    Assert-Run luminance 76 0
+    # The same entry name can change from one parameter to two and back.
+    # Each cached reference must retain the frame shape of its own shader.
+    [IO.File]::WriteAllText($inputFile,@'
+intent Luminance<i64>(p:0..4294967295, i:0..4294967295) -> 0..4294967295 {
+    uses [];
+    ensures result==i;
+}
+fn luminance implements Luminance { return [i] = i; }
+'@)
+    Assert-Run luminance 1 2
+    Assert-Run luminance 1 0
+    [IO.File]::WriteAllText($inputFile,$example)
     Assert-Run luminance 76 0
     # Same timestamp, path and length. Both the contract and the body changed.
     $edited=$example.Replace('*77','*76')
