@@ -106,6 +106,12 @@ printf '%s\n' 'contracts "api.json"; effects "eff.json";' >> "$p"
 printf '%s\n' "$d/again" | native "$seed" build "$p" machine --allow-procedures \
     --self --incremental -o "$d/expanded" 2>"$d/stats"
 grep -Fq 'incremental verified=0 proof_hits=' "$d/stats"
+# The compiler calls every raw procedure in this manifest. Recompile
+# those, and reuse every reachable checked body regardless of size.
+raw=$(grep -c '"statements"' "$p.limits.json")
+built=$(sed -n 's/^native compiled=\([0-9]*\) code_hits=0$/\1/p' "$d/stats")
+test "$built" -gt "$raw"
+grep -Fxq "native compiled=$raw code_hits=$((built-raw))" "$d/stats"
 cmp "$d/expanded" "$d/again"
 native "$d/expanded" build "$p" machine --allow-procedures --self -o "$d/next"
 cmp "$d/expanded" "$d/next"

@@ -22,21 +22,64 @@ fn refOperand implements RefOperand {
     return [code] = code<=4 || code>=11 && code<=14 ? 1 : 0;
 }
 
-// The entry arrays follow the last local frame. Decode all input before
-// running the body and retain the entry base for ordered write-back.
-unverified proc runPure(f,argc) uses [spec,parameterRow,entryOffset,arity,extent,realVar,arg,paramUnit,len,issue,fnLine,parameter,refInputByte,byte,part,capture,put,finish,realParse,realNone,realApply,number,lower,upper,entryCell,entryMemory,entrySlot,env,argumentSlot,entryEnd,steps,stTop,after,refFlow,refPlan,heapCells,action,yes,no,op,nextOperand,count,evalValue,child,target,childEdge,stepId,rhs,refReserve,lengthSlot,memOffset,pushFrame,error,enterCall,callParent,returnPoint,realOperator,realCast,refOperand,applyValue,refArray,parentEdge,resumePosition,resumeNode,frameArgument,nextRoot,leaveCall,enterNode,refPool,refLive,outUnit,realOutLow,refWrite,num,updateCount] {
+// A scalar consumes one word even though its declared width is zero.
+// Empty slices and the named output consume none. A bad length must
+// fail before an argv read or an allocation can take place.
+intent RefEntryCount<i64>(cells:-9223372036854775808..9223372036854775807,
+        arrayArg:0..1, owned:0..1, available:0..2147483647) -> -1..1048576 {
+    uses [];
+    requires owned<=arrayArg && (arrayArg==1 || cells==0);
+    ensures result==(cells<0 || cells>1048576 ? -1 : owned==1 ? 0 :
+        arrayArg==0 ? (available==0 ? -1 : 1) : cells>available ? -1 : cells)
+        && result<=available;
+}
+proc refEntryCount implements RefEntryCount {
+    [cells] if (cells<0 || cells>1048576) { [] return -1; }
+    [owned] if (owned==1) { [] return 0; }
+    [arrayArg,cells] var words=arrayArg==0 ? 1 : cells;
+    [words,available] return words<=available ? words : -1;
+}
+
+// Command views have stable, distinct sites outside all body statements.
+// The handle is installed even if an empty view has no input words.
+intent RefEntryOpen<i64>(port:1..7, length:0..1048576, span[1]:0..1048577,
+        live[1]:0..16390) -> 34359738368..34372321280 {
+    uses [RefLife,RefHeapBase];
+    requires span[0]==0 && live[0]<7;
+    updates span[0]=length+1;
+    updates live[0]=live[0]+1;
+    ensures result==(16383+port)*2097152 && result/2097152==16383+port && result%2097152==0;
+}
+proc refEntryOpen implements RefEntryOpen {
+    [refLife,span,live,length] var active=refLife(span,live,length,1);
+    [active,length] assert active==length+1;
+    [refHeapBase,port] return refHeapBase(16383+port);
+}
+
+// Fixed entry arrays follow the last local frame. Read views in
+// declaration order. RefEntryCount checks the absolute length bound
+// before use. FrameArgument later checks the scalar's declared range.
+unverified proc runPure(f,argc) uses [spec,parameterRow,lengthName,refEntryCount,refEntryOpen,refSpan,heapResult,arity,extent,realVar,arg,paramUnit,len,issue,fnLine,parameter,refInputByte,byte,part,capture,put,finish,realParse,realNone,realApply,number,lower,upper,entryCell,entryMemory,entrySlot,env,argumentSlot,entryEnd,steps,stTop,after,refFlow,refPlan,heapCells,action,yes,no,op,nextOperand,count,evalValue,child,target,childEdge,stepId,rhs,refReserve,lengthSlot,memOffset,pushFrame,error,enterCall,callParent,returnPoint,realOperator,realCast,refOperand,applyValue,refArray,parentEdge,resumePosition,resumeNode,frameArgument,nextRoot,leaveCall,enterNode,refPool,refLive,outUnit,realOutLow,refWrite,num,updateCount] {
     [spec,f] var s=spec[f];
-    [parameterRow,argc,entryOffset,arity,f,extent,s] if (argc!=entryOffset(4,arity[f],extent[parameterRow(s*8),8])) { [] return 2; }
+    [] var offset=4;
     [] var j=0;
     [] var base=1048576;
     [j,arity,f] while (j<arity[f]) {
         [s,j] var p=s*8+j;
         [parameterRow,p] var rowId=parameterRow(p);
-        [extent,rowId] var width=extent[rowId];
-        [parameterRow,entryOffset,j,extent,s] var offset=entryOffset(4,j,extent[parameterRow(s*8),8]);
+        [lengthName,rowId] var dynamic=lengthName[rowId]!=0;
+        [dynamic,env,argumentSlot,lengthSlot,rowId,extent] var width=dynamic ?
+            env[argumentSlot(0,lengthSlot[rowId])] : extent[rowId];
+        [refEntryCount,width,extent,rowId,heapResult,s,p,argc,offset] var words=
+            refEntryCount(width,extent[rowId]!=0,heapResult[s]==p,argc-offset);
+        [words] if (words<0) { [] return 2; }
+        [dynamic] if (dynamic) {
+            [refEntryOpen,j,width,refSpan,refLive] var handle=refEntryOpen(j,width,refSpan[16383+j,1],refLive);
+            [env,argumentSlot,j,handle] env[argumentSlot(0,j)]=handle;
+        }
         [realVar,rowId] var precision=realVar[rowId];
         [] var idx=0;
-        [idx,width] while (idx<width || !idx) {
+        [idx,words] while (idx<words) {
             [arg,offset,idx] var text=arg(offset+idx);
             [] var value=0;
             [paramUnit,p] if (paramUnit[p]=="$string") {
@@ -64,25 +107,30 @@ unverified proc runPure(f,argc) uses [spec,parameterRow,entryOffset,arity,extent
                     [value,realNone] if (value==realNone()) { [] return 2; }
                     [precision] if (precision==2) { [realApply,value] value=realApply(8,value,0); }
                 } else { [number,text] value=number(text); }
-                // Match the original entry order. Validate integer scalars
-                // in frameArgument after every array has been decoded.
+                // Keep array diagnostics ahead of integer scalar diagnostics.
                 [width,precision,value,lower,p,upper] if ((width || precision) && (value<lower[p] || value>upper[p])) {
                     [precision] if (precision) { [] return 2; }
                     [issue,fnLine,f,parameter,p] issue(fnLine[f],"argument-range",parameter[p]);
                 }
             }
-            [width] if (width) {
-                [entryCell,base,width,idx] var address=entryCell(base,width,idx);
-                [entryMemory,entrySlot,address,value] entryMemory[entrySlot(address)]=value;
-            } else { [env,argumentSlot,j,value] env[argumentSlot(0,j)]=value; }
+            [dynamic] if (dynamic) { [refArray,idx,value,j] refArray(idx,0,1,value,j); }
+            else {
+                [width] if (width) {
+                    [entryCell,base,width,idx] var address=entryCell(base,width,idx);
+                    [entryMemory,entrySlot,address,value] entryMemory[entrySlot(address)]=value;
+                } else { [env,argumentSlot,j,value] env[argumentSlot(0,j)]=value; }
+            }
             [idx] idx=idx+1;
         }
-        [width] if (width) {
+        [offset,words] offset=offset+words;
+        [dynamic,width] if (!dynamic && width) {
             [env,argumentSlot,j,base] env[argumentSlot(0,j)]=base;
             [entryEnd,base,width] base=entryEnd(base,width);
         }
         [j] j=j+1;
     }
+    [offset,argc] if (offset!=argc) { [] return 2; }
+    [refLive] var ports=refLive[0];
     [steps] steps[0]=0;
     // Keep release in execution order even though the proof schedule
     // treats it as a ghost. Each point remembers the enclosing owner.
@@ -153,7 +201,7 @@ unverified proc runPure(f,argc) uses [spec,parameterRow,entryOffset,arity,extent
                         } else {
                             [evalValue,e,applyValue,frame,k,target,extent,refArray] evalValue[e]=
                                 (k=="at" || k=="slice" || k=="id") && target[e]>0 && extent[target[e]] ?
-                                refArray(e,frame,0,0) : applyValue(e,frame);
+                                refArray(e,frame,0,0,0) : applyValue(e,frame);
                         }
                     }
                 }
@@ -197,7 +245,12 @@ unverified proc runPure(f,argc) uses [spec,parameterRow,entryOffset,arity,extent
             [e] if (!e) { [error] error("runtime-budget"); }
         }
     }
-    [refPool,refLive] if (refPool[2] || refLive[0]) { [error] error("heap-live"); }
+    [refLive,ports] if (refLive[0]!=ports) { [error] error("heap-live"); }
+    [heapResult,s] if (heapResult[s]) {
+        [heapResult,s] var resultSlot=heapResult[s];
+        [answer,env,argumentSlot,resultSlot] if (answer!=env[argumentSlot(0,resultSlot%8)]) { [error] error("heap-owner"); }
+        [env,argumentSlot,lengthSlot,parameterRow,resultSlot] answer=env[argumentSlot(0,lengthSlot[parameterRow(resultSlot)])];
+    }
     [outUnit,s] if (outUnit[s]=="$string") { [put,answer] put(answer); }
     else {
         [realOutLow,s] if (realOutLow[s]) { [refWrite,answer] refWrite(answer); }
@@ -206,21 +259,25 @@ unverified proc runPure(f,argc) uses [spec,parameterRow,entryOffset,arity,extent
     [] j=0;
     [j,arity,f] while (j<arity[f]) {
         [s,j] var p=s*8+j;
+        [parameterRow,p] var rowId=parameterRow(p);
+        [lengthName,rowId] var dynamic=lengthName[rowId]!=0;
         [updateCount,p] if (updateCount[p]) {
             [env,argumentSlot,j] base=env[argumentSlot(0,j)];
-            [parameterRow,p] var rowId=parameterRow(p);
-            [extent,rowId] var width=extent[rowId];
+            [dynamic,env,argumentSlot,lengthSlot,rowId,extent] var width=dynamic ?
+                env[argumentSlot(0,lengthSlot[rowId])] : extent[rowId];
             [] var idx=0;
             [idx,width] while (idx<width) {
-                [entryCell,base,width,idx] var current=entryCell(base,width,idx);
+                [dynamic,refArray,idx,j,entryMemory,entrySlot,entryCell,base,width] var cell=dynamic ?
+                    refArray(idx,0,0,0,j) : entryMemory[entrySlot(entryCell(base,width,idx))];
                 [put] put(" ");
-                [entryMemory,entrySlot,current] var cell=entryMemory[entrySlot(current)];
                 [realVar,rowId] if (realVar[rowId]) { [refWrite,cell] refWrite(cell); }
                 else { [num,cell] num(cell); }
                 [idx] idx=idx+1;
             }
         }
+        [dynamic] if (dynamic) { [refArray,j] refArray(0,0,2,0,j); }
         [j] j=j+1;
     }
+    [refPool,refLive] if (refPool[2] || refLive[0]) { [error] error("heap-live"); }
     [put] return put("\n");
 }

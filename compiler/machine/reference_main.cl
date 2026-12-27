@@ -11,10 +11,9 @@ proc refCOperation implements RefCOperation {
     [digits,code] return "0r"+digits[code/10:code/10+(code+1014)/1024]+digits[code%10:code%10+1];
 }
 
-// Numeric arguments share a range check. String arguments retain the
-// existing UTF-8 boundary. Count every earlier argument once in pos,
-// and only the additional cells of earlier arrays in offset.
-intent RefCRead(digits:string, pos:0..7, width:0..1024, offset:0..1024, precision:0..2) -> string {
+// A command consumes flattened parameters from left to right. The same
+// cursor handles scalars, strings, fixed arrays and empty loans.
+intent RefCRead(digits:string, pos:0..7, width:0..1024, precision:0..2) -> string {
     uses [WidthText];
     requires digits=="0123456789";
     ensures result=="    cl_key v"+digits[pos:pos+1]+(width==0 ? ";\n    " :
@@ -22,17 +21,68 @@ intent RefCRead(digits:string, pos:0..7, width:0..1024, offset:0..1024, precisio
         digits[width/10%10:width/10%10+(width+1014)/1024]+digits[width%10:width%10+1])+
         "];\n    for (int j=0; j<"+(digits[1:1+width/1000]+digits[width/100%10:width/100%10+(width+924)/1024]+
         digits[width/10%10:width/10%10+(width+1014)/1024]+digits[width%10:width%10+1])+"; ++j)\n        ")+
-        "if (!cl_number(argv[1+"+digits[pos:pos+1]+"+"+(digits[1:1+offset/1000]+digits[offset/100%10:offset/100%10+(offset+924)/1024]+
-        digits[offset/10%10:offset/10%10+(offset+1014)/1024]+digits[offset%10:offset%10+1])+
-        (width==0 ? "],&v" : "+j],&v")+digits[pos:pos+1]+(width==0 ? "," : "[j],")+digits[precision:precision+1]+",";
+        "if (at>=argc || !cl_number(argv[at++],&v"+digits[pos:pos+1]+(width==0 ? "," : "[j],")+digits[precision:precision+1]+",";
 }
 proc refCRead implements RefCRead {
     [digits,pos] var index:string=digits[pos:pos+1];
     [widthText,digits,width] var amount:string=widthText(digits,width);
-    [index,width,amount,widthText,digits,offset,precision,pos] return "    cl_key v"+index+(width==0 ? ";\n    " :
+    [index,width,amount,digits,precision] return "    cl_key v"+index+(width==0 ? ";\n    " :
         "["+amount+"];\n    for (int j=0; j<"+amount+"; ++j)\n        ")+
-        "if (!cl_number(argv[1+"+digits[pos:pos+1]+"+"+widthText(digits,offset)+(width==0 ? "],&v" : "+j],&v")+
-        index+(width==0 ? "," : "[j],")+digits[precision:precision+1]+",";
+        "if (at>=argc || !cl_number(argv[at++],&v"+index+(width==0 ? "," : "[j],")+digits[precision:precision+1]+",";
+}
+
+intent RefCText(digits:string, pos:0..7) -> string {
+    uses [];
+    requires digits=="0123456789";
+    ensures result=="    if (at>=argc) return 2;\n#ifdef _WIN32\n    char utf8"+digits[pos:pos+1]+
+        "[4097];\n    const char *v"+digits[pos:pos+1]+"=cl_text_arg(argc,at++,utf8"+digits[pos:pos+1]+
+        ");\n#else\n    const char *v"+digits[pos:pos+1]+"=argv[at++];\n#endif\n    if (!v"+digits[pos:pos+1]+
+        " || strlen(v"+digits[pos:pos+1]+")>4096) return 2;\n";
+}
+proc refCText implements RefCText {
+    [digits,pos] var id:string=digits[pos:pos+1];
+    [id] return "    if (at>=argc) return 2;\n#ifdef _WIN32\n    char utf8"+id+
+        "[4097];\n    const char *v"+id+"=cl_text_arg(argc,at++,utf8"+id+
+        ");\n#else\n    const char *v"+id+"=argv[at++];\n#endif\n    if (!v"+id+
+        " || strlen(v"+id+")>4096) return 2;\n";
+}
+
+// Each command view has a private zeroed buffer. Even an empty slice
+// needs a valid address. A named output never consumes argv elements.
+intent RefCView(digits:string, pos:1..7, sizeArg:0..6, precision:0..2, owned:0..1) -> string {
+    uses [];
+    requires digits=="0123456789" && sizeArg<pos;
+    ensures result=="    if (v"+digits[sizeArg:sizeArg+1]+"<0 || v"+digits[sizeArg:sizeArg+1]+">1048576"+
+        (owned==1 ? "" : " || v"+digits[sizeArg:sizeArg+1]+">argc-at")+") return 2;\n    cl_key *v"+
+        digits[pos:pos+1]+"=views["+digits[pos:pos+1]+"]=calloc((size_t)(v"+digits[sizeArg:sizeArg+1]+
+        " ? v"+digits[sizeArg:sizeArg+1]+" : 1),sizeof(cl_key));\n    if (!v"+digits[pos:pos+1]+") return 2;\n"+
+        (owned==1 ? "" : "    for (cl_key j=0; j<v"+digits[sizeArg:sizeArg+1]+
+        "; ++j)\n        if (!cl_number(argv[at++],&v"+digits[pos:pos+1]+"[j],"+digits[precision:precision+1]+",");
+}
+proc refCView implements RefCView {
+    [digits,pos] var id:string=digits[pos:pos+1];
+    [digits,sizeArg] var n:string=digits[sizeArg:sizeArg+1];
+    [n,owned,id] var declaration:string="    if (v"+n+"<0 || v"+n+">1048576"+
+        (owned==0 ? " || v"+n+">argc-at" : "")+") return 2;\n    cl_key *v"+
+        id+"=views["+id+"]=calloc((size_t)(v"+n+" ? v"+n+" : 1),sizeof(cl_key));\n    if (!v"+id+") return 2;\n";
+    [owned] if (owned==1) { [declaration] return declaration; }
+    [declaration,n,id,digits,precision] return declaration+("    for (cl_key j=0; j<v"+n+
+        "; ++j)\n        if (!cl_number(argv[at++],&v"+id+"[j],"+digits[precision:precision+1]+",");
+}
+
+// The outer main owns all argument storage. Returning early from
+// cl_command on decode, precondition or output failure always drops it.
+intent RefCCommand(views:0..1) -> string {
+    uses [];
+    ensures result==(views==0 ? "int main(int argc,char **argv)" :
+        "static int cl_command(int,char **,cl_key **);\nint main(int argc,char **argv) {\n    cl_key *views[8]={0};\n    int status=cl_command(argc,argv,views);\n    for (int i=7; i>=0; --i) if (views[i]) free(views[i]);\n    return status;\n}\nstatic int cl_command(int argc,char **argv,cl_key **views)")+
+        " {\n#ifdef _WIN32\n    if (_setmode(_fileno(stdout),_O_BINARY)<0) return 2;\n#endif\n    if (FLT_ROUNDS!=1) return 2;\n    int at=1;\n    (void)argv;\n";
+}
+proc refCCommand implements RefCCommand {
+    [views] var head:string=views==1 ?
+        "static int cl_command(int,char **,cl_key **);\nint main(int argc,char **argv) {\n    cl_key *views[8]={0};\n    int status=cl_command(argc,argv,views);\n    for (int i=7; i>=0; --i) if (views[i]) free(views[i]);\n    return status;\n}\nstatic int cl_command(int argc,char **argv,cl_key **views)" :
+        "int main(int argc,char **argv)";
+    [head] return head+" {\n#ifdef _WIN32\n    if (_setmode(_fileno(stdout),_O_BINARY)<0) return 2;\n#endif\n    if (FLT_ROUNDS!=1) return 2;\n    int at=1;\n    (void)argv;\n";
 }
 
 intent RefCCall(name:string, fields:string, args:0..8, asText:0..1, floating:0..1) -> string {
@@ -51,16 +101,17 @@ proc refCCall implements RefCCall {
         "printf(\"%lld\",result)<0")+") return 2;\n";
 }
 
-intent RefCWrite(digits:string, pos:0..7, width:1..1024, floating:0..1) -> string {
+intent RefCWrite(digits:string, pos:0..7, width:1..1024, floating:0..1, lengthArg:0..7) -> string {
     uses [WidthText];
     requires digits=="0123456789";
-    ensures result=="    for (int j=0; j<"+(digits[1:1+width/1000]+digits[width/100%10:width/100%10+(width+924)/1024]+
-        digits[width/10%10:width/10%10+(width+1014)/1024]+digits[width%10:width%10+1])+
+    ensures result=="    for (int j=0; j<"+(lengthArg==0 ? (digits[1:1+width/1000]+digits[width/100%10:width/100%10+(width+924)/1024]+
+        digits[width/10%10:width/10%10+(width+1014)/1024]+digits[width%10:width%10+1]) : "v"+digits[lengthArg-1:lengthArg])+
         "; ++j) if ("+(floating==1 ? "putchar(' ')==EOF || cl_write_real(v" : "printf(\" %lld\",v")+
         digits[pos:pos+1]+(floating==1 ? "[j])) return 2;\n" : "[j])<0) return 2;\n");
 }
 proc refCWrite implements RefCWrite {
-    [widthText,digits,width,floating,pos] return "    for (int j=0; j<"+widthText(digits,width)+
+    [lengthArg,widthText,digits,width] var amount:string=lengthArg>0 ? "v"+digits[lengthArg-1:lengthArg] : widthText(digits,width);
+    [amount,floating,pos,digits] return "    for (int j=0; j<"+amount+
         "; ++j) if ("+(floating==1 ? "putchar(' ')==EOF || cl_write_real(v" : "printf(\" %lld\",v")+
         digits[pos:pos+1]+(floating==1 ? "[j])) return 2;\n" : "[j])<0) return 2;\n");
 }
@@ -68,7 +119,7 @@ proc refCWrite implements RefCWrite {
 // Requested flags in OptionMode order. Strict uses the nonzero spelling
 // of --strict. The three paired options keep the original path handles.
 buffer cliFlags[4];
-unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode,len,cliFlags,commandMode,diagnostics,loadProgram,enforce,showEffects,contracts,reportProcs,put,contextMode,context,nf,localGraph,fnIndex,issue,emitModule,refCReal,runPure,eTop,op,realOperator,realCast,target,val,refCOperation,realText,strings,emitJoin,ownedText,emitSpan,pureCount,emitUnit,schedule,spec,arity,parameterRow,num,entryOffset,extent,paramUnit,textInput,refCRead,realVar,showNumber,lower,upper,pre,showExpr,refCCall,fnName,outUnit,realOutLow,updateCount,refCWrite,writeCount,realResultKind,capture,finish,refCArithmetic,refABIStart,refABIField,refABIHeader,showC,resultDeclaration,refABIRead,refABICall,refABIWrite] {
+unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode,len,cliFlags,commandMode,diagnostics,loadProgram,enforce,showEffects,contracts,reportProcs,put,contextMode,context,nf,localGraph,fnIndex,issue,emitModule,refFeatures,refCImports,refCExport,refCBody,runPure,eTop,op,realOperator,realCast,target,val,refCOperation,realText,strings,emitJoin,ownedText,emitSpan,pureCount,emitUnit,schedule,spec,arity,parameterRow,extent,paramUnit,textInput,refCText,refCCommand,refCView,refCRead,realVar,showNumber,lower,upper,pre,showExpr,refCCall,fnName,outUnit,realOutLow,updateCount,refCWrite,writeCount,realResultKind,capture,finish,refCArithmetic,refABIStart,refABIField,lengthName,lengthSlot,refViewField,refViewRead,heapResult,refViewOpen,refViewWrite,refViewScope,refABIHeader,showC,resultDeclaration,refABIRead,refABICall,refABIWrite] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -104,6 +155,8 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
     [loadProgram,arg] loadProgram(arg(2));
     [enforce,cliFlags,preview] enforce(cliFlags[0]!=0,cliFlags[2],cliFlags[3],preview);
     [preview] if (preview) { [warn] warn("candidate only: project baselines not compared\n"); }
+    [put,refCImports,refFeatures] stream put(refCImports(refFeatures[1],
+        "#ifndef CL_HEAP_API_V1\n#define CL_HEAP_API_V1\n/* Supply disjoint writable cells or return null. Never return from\n   cl_heap_failure. A failed reserve is handled by the checked caller. */\nlong long *cl_heap_acquire(unsigned long long cells);\nvoid cl_heap_release(long long *data);\n_Noreturn void cl_heap_failure(void);\n#endif\n"));
     [] var status = 0;
     [diagnostics] if (diagnostics[0]) { [showEffects] status = showEffects(-1); }
     else {
@@ -136,20 +189,22 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
                         [localGraph,f,argc,arg,links] localGraph(f,argc==5 ? arg(4) : "--locals",links);
                         [put] status = put("\n");
                     } else {
-                        [mode,emitModule,f,refCReal,runPure,argc] status = mode==7 ? runPure(f,argc) :
-                            refCReal[0] ? 0 : emitModule(f,mode-9);
+                        [mode,emitModule,f,refFeatures,runPure,argc,refCExport,refCBody] status = mode==7 ? runPure(f,argc) :
+                            refFeatures[0] || refFeatures[3] ? 0 : emitModule(f,refCExport(mode,refCBody[f]));
                     }
                 }
             }
         }
     }
-    [refCReal] if (!refCReal[0]) { [status] return status; }
+    [refFeatures] if (!refFeatures[0] && !refFeatures[3]) { [status] return status; }
 
     [fnIndex,arg] var entryId=fnIndex[arg(3)];
     [spec,entryId] var s=spec[entryId];
     [arity,entryId] var args=arity[entryId];
     [mode] var module=mode>=9;
     [writeCount,s] var writes=writeCount[s];
+    [heapResult,s] var owned=heapResult[s];
+    [refFeatures] var staged=refFeatures[3]==2;
     [outUnit,realResultKind,realOutLow,s] var resultKind=outUnit[s]=="$string" ? 3 : realResultKind(realOutLow[s]);
     [] var signature=0;
     [module] if (module) {
@@ -168,9 +223,14 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
                 [s,col] var key=s*8+col;
                 [parameterRow,key] var rowId=parameterRow(key);
                 [paramUnit,key,realVar,rowId] var precision=paramUnit[key]=="$string" ? 3 : realVar[rowId];
-                [phase,col] if (phase==3 && col) { [put] put(", "); }
-                [put,refABIField,ident,col,precision,extent,rowId,updateCount,key,writes,phase] stream put(
-                    refABIField("0123456789",ident,col,precision,extent[rowId],updateCount[key]!=0,writes,phase));
+                [phase,col,owned,key] if (phase==3 && col && key!=owned) { [put] put(", "); }
+                [lengthName,rowId] if (lengthName[rowId]) {
+                    [put,refViewField,ident,col,lengthSlot,rowId,owned,key,updateCount,phase,precision] stream put(
+                        refViewField("0123456789",ident,col,lengthSlot[rowId],key==owned ? 2 : updateCount[key]!=0,phase,precision));
+                } else {
+                    [put,refABIField,ident,col,precision,extent,rowId,updateCount,key,writes,phase] stream put(
+                        refABIField("0123456789",ident,col,precision,extent[rowId],updateCount[key]!=0,writes,phase));
+                }
                 [col] col=col+1;
             }
             [phase] if (phase==0) {
@@ -207,16 +267,26 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
     // The C implementation below is a trust boundary. Keep every
     // arithmetic step separate and canonicalize both zeros on encoding.
     [module] if (module) {
+        [put] put("#ifndef CL_REF_KEYS\n#define CL_REF_KEYS\n_Static_assert(sizeof(long long)==8 && (unsigned char)-1==255, \"unsupported integer layout\");\ntypedef long long cl_key;\nstatic inline int cl_accept(cl_key *out, cl_key x, cl_key low, cl_key high) {\n    *out=x;\n    return x>=low && x<=high;\n}\n#endif\n");
+        // AMD64 hosts use flat, 64-bit addresses. Compare byte ranges,
+        // including partial overlaps between different element sizes.
+        [refFeatures] if (refFeatures[3]) {
+            [put] put("#ifndef CL_REF_LOANS\n#define CL_REF_LOANS\n_Static_assert(sizeof(void*)==8, \"unsupported pointer layout\");\nstruct cl_loan { unsigned long long base,bytes; int writes; };\nstatic inline int cl_in_range(cl_key x, cl_key low, cl_key high) { return low<=x && x<=high; }\nstatic inline int cl_view_check(struct cl_loan *loans, int *used, const void *data,\n        cl_key n, unsigned long long length, unsigned long long width, int writes) {\n    if (n<0 || n>1048576 || (unsigned long long)n!=length || *used>=8) return 0;\n    if (!n) return 1;\n    if (!data || (width!=4 && width!=8)) return 0;\n");
+            [put] put("    const unsigned long long base=(unsigned long long)data, bytes=length*width;\n    if (bytes-1>~base) return 0;\n    for (int i=0; i<*used; ++i) {\n        const struct cl_loan old=loans[i];\n        if (!writes && !old.writes) continue;\n        if (base>=old.base ? base-old.base<old.bytes : old.base-base<bytes) return 0;\n    }\n    loans[(*used)++]=(struct cl_loan){base,bytes,writes};\n    return 1;\n}\n#endif\n");
+        }
+    }
+    [refFeatures,module] if (module && refFeatures[0]) {
         // No standard headers, decimal I/O or process termination in a
         // linked module. The integer root mirrors RealRootDigit/RealRootRound.
-        [put] put("#ifndef CL_REF_ARITHMETIC\n#define CL_REF_ARITHMETIC\n#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) || (defined(__FLT_EVAL_METHOD__) && __FLT_EVAL_METHOD__ != 0)\n#error Codelang requires strict floating-point evaluation\n#endif\n_Static_assert(sizeof(double)==8 && sizeof(float)==4 && sizeof(long long)==8 && sizeof(unsigned)==4 && (unsigned char)-1==255, \"unsupported numeric layout\");\ntypedef long long cl_key;\nstatic inline void cl_copy_bits(void *dest, const void *src, int n) {\n    unsigned char *d = dest;\n    const unsigned char *s = src;\n    for (int i=0; i<n; ++i) d[i]=s[i];\n}\n");
-        [put] put("static inline double cl_value(cl_key key) {\n    unsigned long long bits = key<0 ? (unsigned long long)(-key) | (1ULL<<63) : (unsigned long long)key;\n    double x;\n    cl_copy_bits(&x,&bits,8);\n    return x;\n}\nstatic inline cl_key cl_encode(double x) {\n    volatile double rounded = x;\n    double y = rounded;\n    unsigned long long bits;\n    cl_copy_bits(&bits,&y,8);\n    cl_key mag = (cl_key)(bits & 0x7fffffffffffffffULL);\n    return bits>>63 ? -mag : mag;\n}\nstatic inline int cl_accept(cl_key *out, cl_key x, cl_key low, cl_key high) {\n    *out=x;\n    return x>=low && x<=high;\n}\n");
+        [put] put("#ifndef CL_REF_ARITHMETIC\n#define CL_REF_ARITHMETIC\n#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) || (defined(__FLT_EVAL_METHOD__) && __FLT_EVAL_METHOD__ != 0)\n#error Codelang requires strict floating-point evaluation\n#endif\n_Static_assert(sizeof(double)==8 && sizeof(float)==4 && sizeof(long long)==8 && sizeof(unsigned)==4 && (unsigned char)-1==255, \"unsupported numeric layout\");\nstatic inline void cl_copy_bits(void *dest, const void *src, int n) {\n    unsigned char *d = dest;\n    const unsigned char *s = src;\n    for (int i=0; i<n; ++i) d[i]=s[i];\n}\n");
+        [put] put("static inline double cl_value(cl_key key) {\n    unsigned long long bits = key<0 ? (unsigned long long)(-key) | (1ULL<<63) : (unsigned long long)key;\n    double x;\n    cl_copy_bits(&x,&bits,8);\n    return x;\n}\nstatic inline cl_key cl_encode(double x) {\n    volatile double rounded = x;\n    double y = rounded;\n    unsigned long long bits;\n    cl_copy_bits(&bits,&y,8);\n    cl_key mag = (cl_key)(bits & 0x7fffffffffffffffULL);\n    return bits>>63 ? -mag : mag;\n}\n");
         [put] put("static inline int cl_rounding(void) {\n    volatile double one=1.0, half=0x1p-53, sub=0x1p-1022;\n    volatile float fone=1.0f, fhalf=0x1p-24f, fsub=0x1p-126f;\n    return one+half==1.0 && one+3*half==0x1.0000000000002p0 &&\n        fone+fhalf==1.0f && fone+3*fhalf==0x1.000004p0f &&\n        cl_encode(sub*0.5)==0x8000000000000LL && fsub*0.5f>0.0f;\n}\n");
         [put] put("static inline cl_key cl_single(double x) {\n    if (x > 0x1.fffffep127) x=0x1.fffffep127;\n    if (x < -0x1.fffffep127) x=-0x1.fffffep127;\n    volatile float y=(float)x;\n    return cl_encode(y);\n}\n");
         [put] put("static inline cl_key f_0r7(cl_key x) { return (cl_key)cl_value(x); }\nstatic inline cl_key f_0r17(cl_key x) {\n    if (!x) return 0;\n    const cl_key unit=1LL<<52;\n    int power=(int)(x/unit);\n    cl_key mant=x%unit;\n    if (power) mant+=unit;\n    else {\n        power=1;\n        while (mant<unit) { mant*=2; --power; }\n    }\n    if (power%2==0) mant*=2;\n    cl_key q=0, r=0, w=unit;\n    for (int i=0; i<53; ++i) {\n        r=r*4+(w ? mant/w : 0);\n        if (w) { mant%=w; w/=4; }\n        int take=(r>4*q);\n        if (take) r-=4*q+1;\n        q=q*2+take;\n    }\n    return ((power+1023)/2-1)*unit+q+(r>q);\n}\nstatic inline cl_key f_0r18(cl_key x) { return cl_single(cl_value(f_0r17(x))); }\n");
         [put] put("static inline cl_key f_0r19(cl_key x) {\n    float y=(float)cl_value(x);\n    unsigned bits;\n    cl_copy_bits(&bits,&y,4);\n    return bits;\n}\nstatic inline cl_key f_0r20(cl_key x) {\n    unsigned bits=(unsigned)x;\n    float y;\n    cl_copy_bits(&y,&bits,4);\n    return cl_encode(y);\n}\n");
-    } else {
-        [put] put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n#include <stdint.h>\n#include <string.h>\n#include <float.h>\n#include <math.h>\n#if defined(__FAST_MATH__) || FLT_EVAL_METHOD != 0 || FLT_RADIX != 2 || DBL_MANT_DIG != 53 || FLT_MANT_DIG != 24 || DBL_MAX_EXP != 1024 || FLT_MAX_EXP != 128\n");
+    }
+    [module] if (!module) {
+        [put] put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n#include <stdint.h>\n#include <string.h>\n#include <float.h>\n#include <math.h>\n#ifdef _WIN32\n#include <io.h>\n#include <fcntl.h>\n#endif\n#if defined(__FAST_MATH__) || FLT_EVAL_METHOD != 0 || FLT_RADIX != 2 || DBL_MANT_DIG != 53 || FLT_MANT_DIG != 24 || DBL_MAX_EXP != 1024 || FLT_MAX_EXP != 128\n");
         [put] put("#error Codelang requires binary32 and binary64 with round-to-nearest\n#endif\n_Static_assert(sizeof(double)==8 && sizeof(float)==4 && sizeof(long long)==8, \"unsupported numeric layout\");\n\ntypedef long long cl_key;\n");
         [put] put("static inline double cl_value(cl_key key) {\n    uint64_t bits = key<0 ? (uint64_t)(-key) | (UINT64_C(1)<<63) : (uint64_t)key;\n    double x;\n    memcpy(&x,&bits,8);\n    return x;\n}\n");
         [put] put("static inline cl_key cl_encode(double x) {\n    volatile double rounded = x;\n    double y = rounded;\n    uint64_t bits;\n    memcpy(&bits,&y,8);\n    cl_key mag = (cl_key)(bits & INT64_MAX);\n    if (mag >= INT64_C(9218868437227405312)) exit(2);\n");
@@ -228,13 +298,13 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
         [put] put("static inline cl_key f_0r19(cl_key x) {\n    float y = (float)cl_value(x);\n    uint32_t bits;\n    memcpy(&bits,&y,4);\n    return bits;\n}\n");
         [put] put("static inline cl_key f_0r20(cl_key x) {\n    uint32_t bits = (uint32_t)x;\n    float y;\n    memcpy(&y,&bits,4);\n    return cl_encode(y);\n}\n");
     }
-    [] var opcode=1;
+    [refFeatures] var opcode=refFeatures[0] ? 1 : 16;
     [opcode] while (opcode<=15) {
         [put,refCArithmetic,opcode] stream put(refCArithmetic("0123456789",opcode));
         [opcode] opcode=opcode+1;
     }
     [module] if (module) {
-        [put] put("#endif\n");
+        [refFeatures] if (refFeatures[0]) { [put] put("#endif\n"); }
         [strings] if (strings[0]) {
             [put] put("#ifndef CL_TEXT_HELPERS\n#define CL_TEXT_HELPERS\nstatic inline int cl_text_different(const char *a, const char *b) {\n    for (int i=0; i<=4096; ++i) {\n        if (a[i]!=b[i]) return (int)(unsigned char)a[i]-(int)(unsigned char)b[i];\n        if (!a[i]) return 0;\n    }\n    return 1;\n}\nstatic inline int cl_text_length(const char *s) {\n    for (int i=0; i<=4096; ++i) if (!s[i]) return i;\n    return -1;\n}\n#endif\n");
         }
@@ -243,7 +313,7 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
         [put] put("static int cl_read_real(const char *arg, int single, cl_key *out) {\n    const unsigned char *p=(const unsigned char *)arg;\n    while (*p==' ' || (*p>=9 && *p<=13)) ++p;\n    if (*p=='-' || *p=='+') ++p;\n");
         [put] put("    int significant=0;\n    for (int pass=0; pass<2; ++pass) {\n        if (*p<'0' || *p>'9') return 0;\n        do {\n            if (significant>=18) { if (*p!='0') return 0; }\n            else if (significant || *p!='0') ++significant;\n");
         [put] put("            ++p;\n        } while (*p>='0' && *p<='9');\n        if (pass || *p!='.') break;\n        ++p;\n    }\n    if (*p=='e' || *p=='E') {\n        ++p;\n        if (*p=='-' || *p=='+') ++p;\n        if (*p<'0' || *p>'9') return 0;\n");
-        [put] put("        do { ++p; } while (*p>='0' && *p<='9');\n    }\n    if (*p) return 0;\n    char *end;\n    double x=strtod(arg,&end);\n    if (*end || !isfinite(x) || (x==0 && significant)) return 0;\n    *out=single ? cl_single(x) : cl_encode(x);\n");
+        [put] put("        do { ++p; } while (*p>='0' && *p<='9');\n    }\n    if (*p) return 0;\n    char *end;\n    double x=strtod(arg,&end);\n    if (*end || !isfinite(x) || (x==0 && significant) || (single && !(x<0x1.ffffffp127 && x> -0x1.ffffffp127))) return 0;\n    *out=single ? cl_single(x) : cl_encode(x);\n");
         [put] put("    return 1;\n}\n");
         [put] put("static int cl_number(const char *text, cl_key *out, int type, cl_key low, cl_key high) {\n    if (type) {\n        if (!cl_read_real(text,type==2,out)) return 0;\n    } else {\n        char *end;\n");
         [put] put("        errno=0;\n        *out=strtoll(text,&end,10);\n        if (errno || end==text || *end) return 0;\n    }\n    return *out>=low && *out<=high;\n}\n");
@@ -270,40 +340,44 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
     [put,emitSpan,strings] put(emitSpan(strings[2]));
     [] var seq=0;
     [seq,pureCount] while (seq<pureCount[0]) {
-        [mode,schedule,seq,entryId] if (mode==11 && schedule[seq]==entryId) { [showC,entryId] showC(entryId,1); }
+        [mode,schedule,seq,entryId,refCBody,refCExport] if (schedule[seq]==entryId && refCExport(mode,refCBody[entryId])==2) { [showC,entryId] showC(entryId,1); }
         else { [emitUnit,schedule,seq] emitUnit(schedule[seq]); }
         [seq] seq=seq+1;
     }
     [module] if (module) {
         [put,signature] put(signature);
-        [put,resultDeclaration,fnName,entryId,resultKind,writes] stream put(
-            resultDeclaration(fnName[entryId],resultKind==3,writes,", {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}"));
-        [put] put("    if (!cl_rounding()) return r;\n");
+        [refFeatures] if (refFeatures[3]) {
+            [put,refViewScope,fnName,entryId,staged] stream put(refViewScope(fnName[entryId],0,staged));
+        } else {
+            [put,resultDeclaration,fnName,entryId,resultKind,writes] stream put(
+                resultDeclaration(fnName[entryId],resultKind==3,writes,", {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}"));
+        }
+        [refFeatures] if (refFeatures[0]) { [put] put("    if (!cl_rounding()) return r;\n"); }
     } else {
-        [put] put("int main(int argc,char **argv) {\n    if (argc!=");
-        [parameterRow,num,entryOffset,args,extent,s] num(entryOffset(1,args,extent[parameterRow(s*8),8]));
-        [put] put(" || FLT_ROUNDS!=1) return 2;\n    (void)argv;\n");
+        [put,refCCommand,refFeatures] stream put(refCCommand(refFeatures[3]==3));
     }
     [] var j=0;
-    [j,args] while (j<args) {
+    [j,args,owned] while (j<args-(owned!=0)) {
         [s,j] var p=s*8+j;
         [parameterRow,p] var cell=parameterRow(p);
-        [entryOffset,j,extent,parameterRow,s] var offset=entryOffset(1,j,extent[parameterRow(s*8),8]);
         [paramUnit,p] if (paramUnit[p]=="$string") {
             [module] if (module) { [put,textInput,j] stream put(textInput("0123456789",j,0)); }
-            else {
-                [put,textInput,j] stream put(textInput("0123456789",j,1));
-                [num,offset] num(offset);
-                [put,textInput,j] stream put(textInput("0123456789",j,4));
-                [num,offset] num(offset);
-                [put,textInput,j] stream put(textInput("0123456789",j,5));
-            }
+            else { [put,refCText,j] stream put(refCText("0123456789",j)); }
         } else {
             [module] if (module) {
-                [put,refABIRead,j,extent,cell,realVar] stream put(refABIRead("0123456789",j,extent[cell],realVar[cell]));
+                [lengthName,cell] if (lengthName[cell]) {
+                    [put,refViewRead,j,lengthSlot,cell,updateCount,p,realVar] stream put(
+                        refViewRead("0123456789",j,lengthSlot[cell],updateCount[p]!=0,realVar[cell]!=0));
+                } else {
+                    [put,refABIRead,j,extent,cell,realVar] stream put(refABIRead("0123456789",j,extent[cell],realVar[cell]));
+                }
             } else {
-                [put,refCRead,j,extent,cell,offset,realVar] stream put(
-                    refCRead("0123456789",j,extent[cell],offset-1-j,realVar[cell]));
+                [lengthName,cell] if (lengthName[cell]) {
+                    [put,refCView,j,lengthSlot,cell,realVar] stream put(
+                        refCView("0123456789",j,lengthSlot[cell],realVar[cell],0));
+                } else {
+                    [put,refCRead,j,extent,cell,realVar] stream put(refCRead("0123456789",j,extent[cell],realVar[cell]));
+                }
             }
             [put,showNumber,lower,p] stream put(showNumber(lower[p],2,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
             [put] put(",");
@@ -312,10 +386,31 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
         }
         [j] j=j+1;
     }
+    [module] if (!module) {
+        [put] put("    if (at!=argc) return 2;\n");
+        [owned] if (owned) {
+            [put,refCView,owned,lengthSlot,parameterRow] stream put(
+                refCView("0123456789",owned%8,lengthSlot[parameterRow(owned)],0,1));
+        }
+    }
+    [module,refFeatures] if (module && refFeatures[3]) {
+        [put,refViewScope,fnName,entryId,staged] stream put(refViewScope(fnName[entryId],1,staged));
+        [] j=0;
+        [j,args] while (j<args) {
+            [s,j] var p=s*8+j;
+            [parameterRow,p] var cell=parameterRow(p);
+            [lengthName,cell] if (lengthName[cell]) {
+                [put,refViewOpen,j,lengthSlot,cell,p,owned,updateCount,realVar] stream put(
+                    refViewOpen("0123456789",j,lengthSlot[cell],p==owned ? 2 : updateCount[p]!=0,realVar[cell]!=0));
+            }
+            [j] j=j+1;
+        }
+    }
     [pre,s] if (pre[s]) {
         [put,module] put(module ? "    r.status = 2;\n    if (!(" : "    if (!(");
         [showExpr,pre,s] showExpr(pre[s],2);
-        [put,module] put(module ? ")) return r;\n" : ")) return 2;\n");
+        [module] if (module) { [put,refViewScope,fnName,entryId,staged] stream put(refViewScope(fnName[entryId],2,staged)); }
+        else { [put] put(")) return 2;\n"); }
     }
     [module] if (module) {
         [put,refABICall,fnName,entryId,args,resultKind] stream put(
@@ -330,14 +425,20 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
         [updateCount,p] if (updateCount[p]) {
             [parameterRow,p] var cell=parameterRow(p);
             [module] if (module) {
-                [put,refABIWrite,j,extent,cell,realVar,writes] stream put(
-                    refABIWrite("0123456789",j,extent[cell],realVar[cell]!=0,writes));
+                [lengthName,cell] if (lengthName[cell]) {
+                    [put,refViewWrite,j,lengthSlot,cell,p,owned,realVar] stream put(
+                        refViewWrite("0123456789",j,lengthSlot[cell],p==owned,realVar[cell]));
+                } else {
+                    [put,refABIWrite,j,extent,cell,realVar,writes] stream put(
+                        refABIWrite("0123456789",j,extent[cell],realVar[cell]!=0,writes));
+                }
             } else {
-                [put,refCWrite,j,extent,cell,realVar] stream put(refCWrite("0123456789",j,extent[cell],realVar[cell]!=0));
+                [put,refCWrite,j,extent,cell,realVar,lengthName,lengthSlot] stream put(
+                    refCWrite("0123456789",j,extent[cell],realVar[cell]!=0,lengthName[cell] ? lengthSlot[cell]+1 : 0));
             }
         }
         [j] j=j+1;
     }
-    [put,module] return put(module ? "    r.status = 0;\n    return r;\n}\n" :
-        "    return putchar('\\n')==EOF || fflush(stdout) ? 2 : 0;\n}\n");
+    [module] if (module) { [put,refViewScope,fnName,entryId,staged] stream put(refViewScope(fnName[entryId],3,staged)); [] return 0; }
+    [put] return put("    return putchar('\\n')==EOF || fflush(stdout) ? 2 : 0;\n}\n");
 }

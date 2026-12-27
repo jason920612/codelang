@@ -1,0 +1,288 @@
+// Optional Vulkan 1.0 AMD64 driver. The replay path never loads Vulkan.
+// ABI definitions follow vulkan_core.h. Use one exclusive queue and one
+// persistently mapped HOST_VISIBLE | HOST_COHERENT allocation per buffer.
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using Buffers = CodelangBuffers;
+
+internal sealed class CodelangVulkan : Buffers.Device {
+    const string Lib="codelang-vulkan";
+    static CodelangVulkan() {
+        if (RuntimeInformation.ProcessArchitecture!=Architecture.X64)
+            throw new PlatformNotSupportedException("Vulkan bridge requires AMD64");
+        var module=typeof(CodelangVulkan).Assembly;
+        var lib=OperatingSystem.IsWindows() ?
+            NativeLibrary.Load("vulkan-1.dll",module,DllImportSearchPath.System32) :
+            NativeLibrary.Load("libvulkan.so.1");
+        NativeLibrary.SetDllImportResolver(module,(name,assembly,path) => name==Lib ? lib : IntPtr.Zero);
+    }
+    // Only sType is set for instance, command begin and unsignaled fence.
+    [StructLayout(LayoutKind.Sequential,Size=64)]
+    struct EmptyInfo { public uint type; }
+    [StructLayout(LayoutKind.Sequential)] struct QueueInfo {
+        public uint type; public IntPtr next; public uint flags, family, count; public IntPtr priority;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct DeviceInfo {
+        public uint type; public IntPtr next; public uint flags, count; public IntPtr queues;
+        public uint layers; public IntPtr layerNames; public uint extensions; public IntPtr extensionNames, features;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct QueueFamily {
+        public uint flags, count, timestamp, x, y, z;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct PoolInfo {
+        public uint type; public IntPtr next; public uint flags, family;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct BufferInfo {
+        public uint type; public IntPtr next; public uint flags; public ulong size;
+        public uint usage, sharing, count; public IntPtr families;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct Requirements {
+        public ulong size, alignment; public uint types;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct MemoryInfo {
+        public uint type; public IntPtr next; public ulong size; public uint index;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct CommandInfo {
+        public uint type; public IntPtr next, pool; public uint level, count;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct CopyRegion {
+        public ulong source, destination, size;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct Barrier {
+        public uint type; public IntPtr next; public uint from, to, sourceFamily, destinationFamily;
+        public IntPtr buffer; public ulong offset, size;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct SubmitInfo {
+        public uint type; public IntPtr next; public uint waits; public IntPtr semaphores, stages;
+        public uint count; public IntPtr commands; public uint signals; public IntPtr signalSemaphores;
+    }
+    [DllImport(Lib)] static extern int vkCreateInstance(in EmptyInfo info, IntPtr alloc, out IntPtr instance);
+    [DllImport(Lib)] static extern void vkDestroyInstance(IntPtr instance, IntPtr alloc);
+    [DllImport(Lib)] static extern int vkEnumeratePhysicalDevices(IntPtr instance, ref uint count, [Out] IntPtr[] devices);
+    [DllImport(Lib)] static extern void vkGetPhysicalDeviceProperties(IntPtr device, [Out] byte[] properties);
+    [DllImport(Lib)] static extern void vkGetPhysicalDeviceMemoryProperties(IntPtr device, [Out] uint[] properties);
+    [DllImport(Lib)] static extern void vkGetPhysicalDeviceQueueFamilyProperties(IntPtr device, ref uint count, [Out] QueueFamily[] families);
+    [DllImport(Lib)] static extern int vkCreateDevice(IntPtr physical, in DeviceInfo info, IntPtr alloc, out IntPtr device);
+    [DllImport(Lib)] static extern void vkDestroyDevice(IntPtr device, IntPtr alloc);
+    [DllImport(Lib)] static extern void vkGetDeviceQueue(IntPtr device, uint family, uint index, out IntPtr queue);
+    [DllImport(Lib)] static extern int vkCreateCommandPool(IntPtr device, in PoolInfo info, IntPtr alloc, out IntPtr pool);
+    [DllImport(Lib)] static extern void vkDestroyCommandPool(IntPtr device, IntPtr pool, IntPtr alloc);
+    [DllImport(Lib)] static extern int vkCreateBuffer(IntPtr device, in BufferInfo info, IntPtr alloc, out IntPtr buffer);
+    [DllImport(Lib)] static extern void vkDestroyBuffer(IntPtr device, IntPtr buffer, IntPtr alloc);
+    [DllImport(Lib)] static extern void vkGetBufferMemoryRequirements(IntPtr device, IntPtr buffer, out Requirements requirements);
+    [DllImport(Lib)] static extern int vkAllocateMemory(IntPtr device, in MemoryInfo info, IntPtr alloc, out IntPtr memory);
+    [DllImport(Lib)] static extern void vkFreeMemory(IntPtr device, IntPtr memory, IntPtr alloc);
+    [DllImport(Lib)] static extern int vkBindBufferMemory(IntPtr device, IntPtr buffer, IntPtr memory, ulong offset);
+    [DllImport(Lib)] static extern int vkMapMemory(IntPtr device, IntPtr memory, ulong offset, ulong size, uint flags, out IntPtr data);
+    [DllImport(Lib)] static extern void vkUnmapMemory(IntPtr device, IntPtr memory);
+    [DllImport(Lib)] static extern int vkAllocateCommandBuffers(IntPtr device, in CommandInfo info, out IntPtr command);
+    [DllImport(Lib)] static extern void vkFreeCommandBuffers(IntPtr device, IntPtr pool, uint count, in IntPtr command);
+    [DllImport(Lib)] static extern int vkBeginCommandBuffer(IntPtr command, in EmptyInfo info);
+    [DllImport(Lib)] static extern void vkCmdPipelineBarrier(IntPtr command, uint from, uint to, uint flags,
+        uint memoryCount, IntPtr memory, uint bufferCount, in Barrier buffer, uint imageCount, IntPtr images);
+    [DllImport(Lib)] static extern void vkCmdCopyBuffer(IntPtr command, IntPtr src, IntPtr dst, uint count, in CopyRegion region);
+    [DllImport(Lib)] static extern int vkEndCommandBuffer(IntPtr command);
+    [DllImport(Lib)] static extern int vkCreateFence(IntPtr device, in EmptyInfo info, IntPtr alloc, out IntPtr fence);
+    [DllImport(Lib)] static extern void vkDestroyFence(IntPtr device, IntPtr fence, IntPtr alloc);
+    [DllImport(Lib)] static extern int vkQueueSubmit(IntPtr queue, uint count, in SubmitInfo info, IntPtr fence);
+    [DllImport(Lib)] static extern int vkWaitForFences(IntPtr device, uint count, in IntPtr fence, uint all, ulong timeout);
+    [DllImport(Lib)] static extern int vkDeviceWaitIdle(IntPtr device);
+
+    static void Check(int result, string op) {
+        if (result!=0) throw new InvalidOperationException(op+" returned VkResult "+result);
+    }
+    sealed class Instance : IDisposable {
+        readonly IntPtr handle;
+        internal readonly IntPtr[] devices;
+        internal Instance() {
+            Check(vkCreateInstance(new EmptyInfo{type=1},0,out handle),"vkCreateInstance");
+            try {
+                uint count=0;
+                Check(vkEnumeratePhysicalDevices(handle,ref count,null),"vkEnumeratePhysicalDevices");
+                devices=new IntPtr[count];
+                if (count>0) {
+                    Check(vkEnumeratePhysicalDevices(handle,ref count,devices),"vkEnumeratePhysicalDevices");
+                    if (count!=devices.Length) throw new InvalidOperationException("Device list changed");
+                }
+            } catch { Dispose(); throw; }
+        }
+        public void Dispose() { vkDestroyInstance(handle,0); }
+    }
+    static string Describe(IntPtr physical) {
+        // First five uint32 fields, followed by deviceName[256]. Reserve
+        // space for the complete VkPhysicalDeviceProperties, including limits.
+        byte[] info=new byte[4096];
+        vkGetPhysicalDeviceProperties(physical,info);
+        uint api=BitConverter.ToUInt32(info,0);
+        int end=Array.IndexOf(info,(byte)0,20,256);
+        string name=Encoding.UTF8.GetString(info,20,end<0 ? 256 : end-20);
+        return $"{name} vendor=0x{BitConverter.ToUInt32(info,8):X4} device=0x{BitConverter.ToUInt32(info,12):X4} "+
+            $"type={BitConverter.ToUInt32(info,16)} Vulkan={(api>>22)&127}.{(api>>12)&1023}.{api&4095} "+
+            $"driver={BitConverter.ToUInt32(info,4)}";
+    }
+    static uint Family(IntPtr physical) {
+        uint count=0;
+        vkGetPhysicalDeviceQueueFamilyProperties(physical,ref count,null);
+        var families=new QueueFamily[count];
+        vkGetPhysicalDeviceQueueFamilyProperties(physical,ref count,families);
+        for (uint i=0;i<count;i++)
+            if (families[i].count>0 && (families[i].flags & 7)!=0) return i;
+        return uint.MaxValue;
+    }
+    static (uint coherent,uint cached,uint local) MemoryTypes(IntPtr physical) {
+        // memoryTypeCount, 32 pairs of flags and heap index, memoryHeapCount,
+        // 16 aligned heaps. Only the memory types are used.
+        uint[] properties=new uint[130];
+        vkGetPhysicalDeviceMemoryProperties(physical,properties);
+        uint coherent=0, cached=0, local=0;
+        for (int i=0;i<properties[0];i++) {
+            uint flags=properties[1+i*2];
+            if ((flags&6)!=6) continue;
+            coherent|=1u<<i;
+            if ((flags&8)!=0) cached|=1u<<i;
+            if ((flags&1)!=0) local|=1u<<i;
+        }
+        return (coherent,cached,local);
+    }
+    internal static string[] ListDevices() {
+        using var instance=new Instance();
+        return Array.ConvertAll(instance.devices,p =>
+            $"{Describe(p)} transferQueue={Family(p)!=uint.MaxValue} coherent={MemoryTypes(p).coherent!=0}");
+    }
+
+    readonly Instance instance;
+    readonly IntPtr device, queue, pool;
+    readonly (uint coherent,uint cached,uint local) memoryTypes;
+    public string Name { get; }
+    internal CodelangVulkan(int index) {
+        instance=new Instance();
+        try {
+            if ((uint)index>=instance.devices.Length) throw new ArgumentOutOfRangeException(nameof(index));
+            var physical=instance.devices[index];
+            Name=Describe(physical);
+            memoryTypes=MemoryTypes(physical);
+            uint family=Family(physical);
+            if (family==uint.MaxValue || memoryTypes.coherent==0) throw new NotSupportedException("Need transfer queue and host coherent memory");
+            var priority=GCHandle.Alloc(1.0f,GCHandleType.Pinned);
+            try {
+                var info=new QueueInfo{type=2,family=family,count=1,priority=priority.AddrOfPinnedObject()};
+                var pin=GCHandle.Alloc(info,GCHandleType.Pinned);
+                try {
+                    var create=new DeviceInfo{type=3,count=1,queues=pin.AddrOfPinnedObject()};
+                    Check(vkCreateDevice(physical,create,0,out var d),"vkCreateDevice");
+                    device=d;
+                } finally { pin.Free(); }
+            } finally { priority.Free(); }
+            vkGetDeviceQueue(device,family,0,out queue);
+            Check(vkCreateCommandPool(device,new PoolInfo{type=39,family=family},0,out var p),"vkCreateCommandPool");
+            pool=p;
+        } catch { Dispose(); throw; }
+    }
+
+    sealed class Mapped : Buffers.Allocation {
+        readonly IntPtr device, memory, data;
+        internal readonly IntPtr buffer;
+        internal Mapped(IntPtr device, uint coherent, uint preferred, int bytes, Buffers.Usage role) {
+            this.device=device;
+            var info=new BufferInfo{type=12,size=(ulong)bytes,usage=3|(uint)role};
+            Check(vkCreateBuffer(device,info,0,out buffer),"vkCreateBuffer");
+            try {
+                vkGetBufferMemoryRequirements(device,buffer,out var req);
+                Size=checked((long)req.size);
+                uint allowed=coherent & req.types;
+                if (allowed==0) throw new NotSupportedException("No coherent memory for this buffer");
+                if ((allowed & preferred)!=0) allowed &= preferred;
+                uint index=0;
+                while ((allowed & (1u<<(int)index))==0) index++;
+                var alloc=new MemoryInfo{type=5,size=req.size,index=index};
+                Check(vkAllocateMemory(device,alloc,0,out var mem),"vkAllocateMemory");
+                memory=mem;
+                Check(vkBindBufferMemory(device,buffer,memory,0),"vkBindBufferMemory");
+                Check(vkMapMemory(device,memory,0,req.size,0,out var address),"vkMapMemory");
+                data=address;
+            } catch { Dispose(); throw; }
+        }
+        internal override void Access(int offset, byte[] value, bool write) {
+            if (write) Marshal.Copy(value,0,data+offset,value.Length);
+            else Marshal.Copy(data+offset,value,0,value.Length);
+        }
+        public override void Dispose() {
+            if (data!=0) vkUnmapMemory(device,memory);
+            vkDestroyBuffer(device,buffer,0);
+            if (memory!=0) vkFreeMemory(device,memory,0);
+        }
+    }
+    public Buffers.Allocation Allocate(int size, Buffers.Usage role) =>
+        new Mapped(device,memoryTypes.coherent,role==Buffers.Usage.Staging ? memoryTypes.cached : memoryTypes.local,size,role);
+
+    const uint Transfer=0x1000, Host=0x4000, Read=0x800, Write=0x1000, HostRead=0x2000;
+    static void Sync(IntPtr command, IntPtr buffer, uint from, uint to) {
+        var barrier=new Barrier{type=44,from=from,to=to,buffer=buffer,size=ulong.MaxValue,
+            sourceFamily=uint.MaxValue,destinationFamily=uint.MaxValue};
+        vkCmdPipelineBarrier(command,Transfer,to==HostRead ? Host : Transfer,0,0,0,1,barrier,0,0);
+    }
+    const int DeviceLost=-4;
+    readonly Queue<(IntPtr cmd,IntPtr fence)> pending=new Queue<(IntPtr,IntPtr)>();
+    public void Copy(Buffers.Allocation src, int start, Buffers.Allocation dst, int offset, int bytes, int hazards) {
+        var source=((Mapped)src).buffer;
+        var destination=((Mapped)dst).buffer;
+        pending.EnsureCapacity(pending.Count+1);
+        var alloc=new CommandInfo{type=40,pool=pool,count=1};
+        Check(vkAllocateCommandBuffers(device,alloc,out var cmd),"vkAllocateCommandBuffers");
+        IntPtr fence=0;
+        bool queued=false;
+        try {
+            Check(vkBeginCommandBuffer(cmd,new EmptyInfo{type=42}),"vkBeginCommandBuffer");
+            if ((hazards&1)!=0) Sync(cmd,source,Write,Read);
+            uint prior=((hazards&2)!=0 ? Read : 0u) | ((hazards&4)!=0 ? Write : 0u);
+            if (prior!=0) Sync(cmd,destination,prior,Write);
+            var region=new CopyRegion{source=(ulong)start,destination=(ulong)offset,size=(ulong)bytes};
+            vkCmdCopyBuffer(cmd,source,destination,1,region);
+            // Make the result available for a host read after its fence.
+            Sync(cmd,destination,Write,HostRead);
+            Check(vkEndCommandBuffer(cmd),"vkEndCommandBuffer");
+            Check(vkCreateFence(device,new EmptyInfo{type=8},0,out var created),"vkCreateFence");
+            fence=created;
+            var pin=GCHandle.Alloc(cmd,GCHandleType.Pinned);
+            try {
+                var submit=new SubmitInfo{type=4,count=1,commands=pin.AddrOfPinnedObject()};
+                int result=vkQueueSubmit(queue,1,submit,fence);
+                // VK_ERROR_DEVICE_LOST counts as success for in-use tracking.
+                queued=result==0 || result==DeviceLost;
+                if (queued) pending.Enqueue((cmd,fence));
+                Check(result,"vkQueueSubmit");
+            } finally { pin.Free(); }
+        } finally {
+            if (!queued) {
+                if (fence!=0) vkDestroyFence(device,fence,0);
+                vkFreeCommandBuffers(device,pool,1,cmd);
+            }
+        }
+    }
+    void ReleaseFirst() {
+        var job=pending.Dequeue();
+        vkDestroyFence(device,job.fence,0);
+        vkFreeCommandBuffers(device,pool,1,job.cmd);
+    }
+    public bool FinishFirst(bool wait) {
+        var job=pending.Peek();
+        int result=vkWaitForFences(device,1,job.fence,1,wait ? ulong.MaxValue : 0);
+        if (!wait && result==2) return false;
+        Check(result,"vkWaitForFences");
+        ReleaseFirst();
+        return true;
+    }
+    public bool Drain() {
+        int result=vkDeviceWaitIdle(device);
+        if (result!=DeviceLost) Check(result,"vkDeviceWaitIdle");
+        while (pending.Count>0) ReleaseFirst();
+        return result==0;
+    }
+    public void Dispose() {
+        if (pool!=0) vkDestroyCommandPool(device,pool,0);
+        if (device!=0) vkDestroyDevice(device,0);
+        instance.Dispose();
+    }
+}

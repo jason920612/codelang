@@ -2,7 +2,10 @@
 // has only one live activation because the verified call graph is acyclic.
 // Stride 2^21 keeps even the empty one-past view of a full allocation
 // disjoint from its neighbour and from the 1,049,600 stack/entry cells.
-intent RefHeapBase<i64>(site:1..16383) -> 2097152..34357641216 {
+// Statements occupy 1..16383. Positions 1..7 of the command can
+// borrow independent sites 16384..16390, including empty arrays.
+// Position zero can never be a view as it has no earlier length.
+intent RefHeapBase<i64>(site:1..16390) -> 2097152..34372321280 {
     uses [];
     ensures result==site*2097152 && result/2097152==site && result%2097152==0;
 }
@@ -20,21 +23,21 @@ proc refReserve implements RefReserve {
 
 // Only a zero-width loan can start at the end. A closed allocation
 // has no valid offset, including zero. Length is encoded as n+1.
-intent RefHeapAddress<i64>(base:2097152..34358689792, span:0..1048577, visible:0..1048576,
-        start:-9223372036854775808..9223372036854775807, cells:0..1048576) -> -1..34359738367 {
+intent RefHeapAddress<i64>(base:2097152..34373369856, span:0..1048577, visible:0..1048576,
+        start:-9223372036854775808..9223372036854775807, cells:0..1048576) -> -1..34374418431 {
     uses [];
-    ensures result==(base%2097152+visible>=span || start<0 || start>visible-cells || base>34359738367-start ? -1 : base+start);
+    ensures result==(base%2097152+visible>=span || start<0 || start>visible-cells || base>34374418431-start ? -1 : base+start);
 }
 proc refHeapAddress implements RefHeapAddress {
-    [base,visible,span,start,cells] if (base%2097152+visible>=span || start<0 || start>visible-cells || base>34359738367-start) { [] return -1; }
+    [base,visible,span,start,cells] if (base%2097152+visible>=span || start<0 || start>visible-cells || base>34374418431-start) { [] return -1; }
     [base,start] return base+start;
 }
 
 // Live sites count empty arrays too. A transfer changes the visible
 // span at the original site and neither allocates nor drops storage.
-intent RefLife(span[1]:0..1048577, live[1]:0..16383, length:0..1048576, change:-1..1) -> 0..1048577 {
+intent RefLife(span[1]:0..1048577, live[1]:0..16390, length:0..1048576, change:-1..1) -> 0..1048577 {
     uses [];
-    requires change==1 ? span[0]==0 && live[0]<16383 :
+    requires change==1 ? span[0]==0 && live[0]<16390 :
         span[0]>0 && live[0]>0 && (change<0 || length>=span[0]-1);
     updates span[0]=change<0 ? 0 : length+1;
     updates live[0]=live[0]+change;
@@ -48,14 +51,14 @@ proc refLife implements RefLife {
 
 // Each bucket chain stores the exact logical address, not just its hash.
 // Colliding cells must remain distinct, including after unlinking a linkRow.
-intent RefBucket<i64>(address:2097152..34359738367) -> 0..131070 {
+intent RefBucket<i64>(address:2097152..34374418431) -> 0..131070 {
     uses [];
     ensures result==(address/2097152*65537+address%2097152)%131071;
 }
 fn refBucket implements RefBucket {
     return [address] = (address/2097152*65537+address%2097152)%131071;
 }
-intent RefLink<i64>(address:2097152..34359738367, successor:0..524287) -> 1099511627776..18014398509481983 {
+intent RefLink<i64>(address:2097152..34374418431, successor:0..524287) -> 1099511627776..18022095090876415 {
     uses [];
     ensures result==address*524288+successor && result/524288==address && result%524288==successor;
 }
@@ -63,19 +66,24 @@ fn refLink implements RefLink {
     return [address,successor] = address*524288+successor;
 }
 
-// A new entry costs at least two expression visits, one for the value
-// and one for the subscript. The invocation budget is one million visits.
-// Reuse a retired row before extending the high water mark.
-intent RefAcquire(pool[3]:0..524287, nextFree:0..524287) -> 1..524287 {
+// Command inputs can supply cells without an expression visit. Reuse
+// a retired row first, then fail without changing a full pool.
+intent RefAcquire(pool[3]:0..524287, nextFree:0..524287) -> 0..524287 {
     uses [];
-    requires pool[0]<524287 && pool[1]<=pool[0] && pool[2]<=pool[0] &&
+    requires pool[1]<=pool[0] && pool[2]<=pool[0] &&
         (pool[1]==0 || pool[2]<pool[0] && nextFree<=pool[0] && nextFree!=pool[1]);
-    updates pool[0]=pool[1]==0 ? pool[0]+1 : pool[0];
+    updates pool[0]=pool[1]==0 && pool[0]<524287 ? pool[0]+1 : pool[0];
     updates pool[1]=pool[1]==0 ? 0 : nextFree;
-    updates pool[2]=pool[2]+1;
-    ensures result==(pool[1]==0 ? pool[0]+1 : pool[1]);
+    updates pool[2]=pool[1]==0 && pool[0]==524287 ? pool[2] : pool[2]+1;
+    ensures result==(pool[1]!=0 ? pool[1] : pool[0]==524287 ? 0 : pool[0]+1);
 }
 proc refAcquire implements RefAcquire {
+    [pool] if (pool[1]==0 && pool[0]==524287) {
+        [pool] pool[0]=pool[0];
+        [pool] pool[1]=pool[1];
+        [pool] pool[2]=pool[2];
+        [] return 0;
+    }
     [pool] var fresh=pool[1]==0 ? 1 : 0;
     [pool,fresh] var selected=fresh==1 ? pool[0]+1 : pool[1];
     [pool,fresh] pool[0]=fresh==1 ? pool[0]+1 : pool[0];
@@ -134,8 +142,8 @@ buffer callParent[1025];
 buffer parentEdge[131072];
 buffer refFlow[32768];
 buffer refLive[1];
-buffer refSpan[16384];
-buffer refOwner[16384];
+buffer refSpan[16391];
+buffer refOwner[16391];
 buffer refPool[3];
 buffer refBuckets[131071];
 buffer refKeys[524288];
@@ -144,15 +152,25 @@ buffer refRows[524288];
 
 // mode 0 reads a cell or lends a view, 1 stores through an indexed
 // lvalue, 2 drops the owner named by a declaration (not an expression).
-unverified proc refArray(e,frame,mode,value) uses [env,frameSlot,varSlot,refSpan,refLife,refLive,error,target,op,heapCells,memOffset,slot,lengthName,argumentSlot,lengthSlot,extent,evalValue,child,elementAt,flowMemory,entryMemory,entrySlot,refHeapAddress,refOwner,refKeys,refBucket,refBuckets,refValues,refAcquire,refPool,refRows,refLink,refRecycle] {
+// For a command loan, port is its argument position and e is the
+// cell index. Ordinary expression and declaration accesses use port 0.
+unverified proc refArray(e,frame,mode,value,port) uses [env,frameSlot,varSlot,refSpan,refLife,refLive,error,target,op,heapCells,memOffset,slot,lengthName,argumentSlot,lengthSlot,extent,evalValue,child,elementAt,flowMemory,entryMemory,entrySlot,refHeapAddress,refOwner,refKeys,refBucket,refBuckets,refValues,refAcquire,refPool,refRows,refLink,refRecycle] {
     [] var base=0;
     [] var address=0;
-    [mode] if (mode==2) {
-        [env,frameSlot,frame,varSlot,e] base=env[frameSlot(frame,varSlot[e])];
-        [base] if (!base) { [] return 0; }
-        [env,frameSlot,frame,varSlot,e] env[frameSlot(frame,varSlot[e])]=0;
-        [base,refSpan] if (base<2097152 || base%2097152 || !refSpan[base/2097152]) { [error] error("heap-owner"); }
-        [refLife,refSpan,base,refLive] refLife(refSpan[base/2097152,1],refLive,0,-1);
+    [mode,port] if (mode==2 || port) {
+        [port,argumentSlot,frameSlot,frame,varSlot,e] var ownerSlot=port ? argumentSlot(0,port) : frameSlot(frame,varSlot[e]);
+        [env,ownerSlot] base=env[ownerSlot];
+        [base,port] if (!base && !port) { [] return 0; }
+        [base,refSpan,port] if (base<2097152 || base>34372321280 || base%2097152 ||
+            port && base/2097152!=16383+port || !refSpan[base/2097152]) { [error] error("heap-owner"); }
+        [mode] if (mode==2) {
+            [env,ownerSlot] env[ownerSlot]=0;
+            [refLife,refSpan,base,refLive] refLife(refSpan[base/2097152,1],refLive,0,-1);
+        } else {
+            [refSpan,base] var span=refSpan[base/2097152];
+            [refHeapAddress,base,span,e] address=refHeapAddress(base,span,span-1,e,1);
+            [address] if (address<0) { [error] error("index-range"); }
+        }
     } else {
         [target,e] var d=target[e];
         [op,e] var k=op[e];
@@ -196,6 +214,7 @@ unverified proc refArray(e,frame,mode,value) uses [env,frameSlot,varSlot,refSpan
         [mode] if (mode==1) {
             [linkRow,value] if (!linkRow && value) {
                 [refAcquire,refPool,refRows] linkRow=refAcquire(refPool,refRows[refPool[1]]);
+                [linkRow] if (!linkRow) { [error] error("runtime-budget"); }
                 [refKeys,linkRow,refLink,address,refBuckets,bucket] refKeys[linkRow]=refLink(address,refBuckets[bucket]);
                 [refBuckets,bucket,linkRow] refBuckets[bucket]=linkRow;
                 [refRows,linkRow,refOwner,home] refRows[linkRow]=refOwner[home];
@@ -245,7 +264,7 @@ unverified proc nextRoot(f,frame,e) uses [pre,spec,body,evalValue,issue,fnLine,c
         [refBranch,k,x,i,yes,no,refFlow] next=refBranch(k,x!=0,i,yes[i],no[i],refFlow[i*2]);
         [k,next] if (!next && k!="return") { [error] error("missing-return"); }
         [k] if (k=="var" || k=="set") {
-            [l,op] if (l && op[l]=="at") { [refArray,l,frame,x] refArray(l,frame,1,x); }
+            [l,op] if (l && op[l]=="at") { [refArray,l,frame,x] refArray(l,frame,1,x,0); }
             else {
                 [heapCells,i] if (heapCells[i]) {
                     [op,e] if (op[e]=="id") {
@@ -275,7 +294,7 @@ unverified proc nextRoot(f,frame,e) uses [pre,spec,body,evalValue,issue,fnLine,c
         [heapCells,i,refFlow] var leaving=heapCells[i] ? i : refFlow[i*2+1];
         [leaving,refFlow,next] while (leaving!=refFlow[next*2+1]) {
             [leaving] if (!leaving) { [error] error("heap-scope"); }
-            [refArray,leaving,frame] refArray(leaving,frame,2,0);
+            [refArray,leaving,frame] refArray(leaving,frame,2,0,0);
             [refFlow,leaving] leaving=refFlow[leaving*2+1];
         }
         [next] if (!next) { [] return 0; }
@@ -283,7 +302,7 @@ unverified proc nextRoot(f,frame,e) uses [pre,spec,body,evalValue,issue,fnLine,c
         [kind] if (kind=="release" || kind=="assert" || kind=="seal") {
             [kind] if (kind=="release") {
                 [target,rhs,next] var decl=target[rhs[next]];
-                [decl,heapCells] if (decl<16384 && heapCells[decl]) { [refArray,decl,frame] refArray(decl,frame,2,0); }
+                [decl,heapCells] if (decl<16384 && heapCells[decl]) { [refArray,decl,frame] refArray(decl,frame,2,0,0); }
             }
             [next] i=next;
             [refFlow,i] next=refFlow[i*2];

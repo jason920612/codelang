@@ -1,0 +1,66 @@
+// Exclusive allocation on an ordered queue. The four cells are capacity,
+// initialized prefix, latest use, and latest write. Times are queue serials.
+intent GpuAllocate<i64>(storage[4]:0..2147483647, op:0..2 @BufferOp,
+        bytes:0..2147483647, completed:0..2147483647) -> 0..2147483647 {
+    uses [];
+    requires storage[1]<=storage[0] && storage[3]<=storage[2] &&
+        storage[2]<=completed && (storage[1]>0 || storage[2]==0) &&
+        ((op==BufferOp.Create && storage[0]==0 && bytes>0) ||
+         (op==BufferOp.Resize && storage[0]>0 && bytes>0) ||
+         (op==BufferOp.Release && storage[0]>0 && bytes==0));
+    updates storage[0]=bytes;
+    updates storage[1]=0;
+    updates storage[2]=0;
+    updates storage[3]=0;
+    ensures result==bytes;
+}
+proc gpuAllocate implements GpuAllocate {
+    [storage,bytes] storage[0]=bytes;
+    [storage] storage[1]=0;
+    [storage] storage[2]=0;
+    [storage] storage[3]=0;
+    [bytes] return bytes;
+}
+
+// CPU reads can overlap GPU reads. A CPU write requires exclusive access.
+intent GpuHost<i64>(storage[4]:0..2147483647, mode:0..1 @BufferMode,
+        offset:0..2147483647, bytes:1..2147483647, completed:0..2147483647) -> 0..2147483647 {
+    uses [];
+    requires storage[1]<=storage[0] && storage[3]<=storage[2] &&
+        offset<=storage[1] && offset+bytes<=storage[0] &&
+        (mode==BufferMode.Read ? offset+bytes<=storage[1] && storage[3]<=completed :
+            storage[2]<=completed) && (storage[1]>0 || storage[2]==0);
+    updates storage[1]=offset+bytes>storage[1] ? offset+bytes : storage[1];
+    ensures result==offset+bytes;
+}
+proc gpuHost implements GpuHost {
+    [offset,bytes] var end=offset+bytes;
+    [storage,end] storage[1]=end>storage[1] ? end : storage[1];
+    [end] return end;
+}
+
+// RAW=1, WAR=2, WAW=4. The latest use subsumes earlier dependencies on
+// this single queue. Each transfer declares one predecessor per allocation.
+intent GpuTransfer<i64>(storage[4]:0..2147483647, mode:0..1 @BufferMode,
+        offset:0..2147483647, bytes:1..2147483647, after:0..2147483647,
+        submitted:0..2147483646) -> 0..6 {
+    uses [];
+    requires storage[1]<=storage[0] && storage[3]<=storage[2] && storage[2]<=submitted &&
+        offset<=storage[1] && offset+bytes<=storage[0] &&
+        (mode==BufferMode.Read ? after==storage[3] && offset+bytes<=storage[1] :
+            after==storage[2]) && (storage[1]>0 || storage[2]==0);
+    updates storage[1]=offset+bytes>storage[1] ? offset+bytes : storage[1];
+    updates storage[2]=submitted+1;
+    updates storage[3]=mode==BufferMode.Write ? submitted+1 : storage[3];
+    ensures result==(mode==BufferMode.Read ? (storage[3]>0 ? 1 : 0) :
+        (storage[2]>storage[3] ? 2 : 0)+(storage[3]>0 ? 4 : 0));
+}
+proc gpuTransfer implements GpuTransfer {
+    [mode,storage] var hazards=mode==BufferMode.Read ? (storage[3]>0 ? 1 : 0) :
+        (storage[2]>storage[3] ? 2 : 0)+(storage[3]>0 ? 4 : 0);
+    [offset,bytes] var end=offset+bytes;
+    [storage,end] storage[1]=end>storage[1] ? end : storage[1];
+    [storage,submitted] storage[2]=submitted+1;
+    [storage,mode,submitted] storage[3]=mode==BufferMode.Write ? submitted+1 : storage[3];
+    [hazards] return hazards;
+}

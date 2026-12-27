@@ -10,7 +10,10 @@ project=stdlib/gpu.clproj
 native "$seed" check "$project" --strict --separate
 native "$seed" context "$project" gpuStep vertex --links > "$work/links"
 grep -Fq '"kind":"requires"' "$work/links"
-for entry in gpuStep gpuCamera; do
+native "$seed" context "$project" gpuTransfer after --links > "$work/links"
+grep -Fq '"variable":"after","unverified":false' "$work/links"
+grep -Fq '"kind":"requires"' "$work/links"
+for entry in gpuStep gpuCamera gpuAllocate gpuHost gpuTransfer; do
     for target in windows-amd64 linux-amd64; do
         native "$seed" build "$project" "$entry" --strict --library --separate --target "$target" -o "$work/$entry-$target"
     done
@@ -59,3 +62,69 @@ step 5 0 0 '4 4 0 0'
 reject 0 "$layout" 0 0
 step 5 0 0 '4 4 0 0'
 echo 'GPU layout, exclusive submission, completion, resize, device loss and close passed'
+
+# Run the actual queue contracts without PowerShell, a loader or a GPU.
+for entry in gpuAllocate gpuHost gpuTransfer; do
+    native "$seed" build "$project" "$entry" --strict --separate -o "$work/$entry"
+done
+check_access() {
+    expected=$1
+    entry=$2
+    shift 2
+    status=0
+    native "$work/$entry" "$@" > "$work/out" || status=$?
+    if [ "$expected" = reject ]; then
+        [ "$status" = 2 ] && [ ! -s "$work/out" ] || {
+            echo "Expected rejection for $entry $*" >&2; exit 1
+        }
+    elif [ "$status" != 0 ] || [ "$(cat "$work/out")" != "$expected" ]; then
+        echo "Expected $expected for $entry $*" >&2; exit 1
+    fi
+}
+check_access '16 16 0 0 0' gpuAllocate 0 0 0 0 0 16 0
+check_access reject gpuAllocate 16 0 0 0 0 16 0
+check_access reject gpuHost 16 0 0 0 1 1 8 0
+check_access '8 16 8 0 0' gpuHost 16 0 0 0 1 0 8 0
+check_access reject gpuTransfer 16 8 0 0 0 0 9 0 0
+check_access '0 16 8 1 0' gpuTransfer 16 8 0 0 0 0 8 0 0
+check_access '8 16 8 1 0' gpuHost 16 8 1 0 0 0 8 0
+check_access reject gpuHost 16 8 1 0 1 0 8 0
+check_access reject gpuTransfer 16 8 1 0 1 0 8 0 1
+check_access '2 16 8 2 2' gpuTransfer 16 8 1 0 1 0 8 1 1
+check_access reject gpuTransfer 16 8 2 2 0 0 8 1 2
+check_access '1 16 8 3 2' gpuTransfer 16 8 2 2 0 0 8 2 2
+check_access reject gpuTransfer 16 8 3 2 1 8 8 2 3
+check_access '6 16 16 4 4' gpuTransfer 16 8 3 2 1 8 8 3 3
+check_access '4 16 16 5 5' gpuTransfer 16 16 4 4 1 0 8 4 4
+check_access reject gpuAllocate 16 16 5 5 1 32 4
+check_access reject gpuAllocate 16 16 5 5 2 0 4
+check_access '32 32 0 0 0' gpuAllocate 16 16 5 5 1 32 5
+check_access '0 0 0 0 0' gpuAllocate 32 0 0 0 2 0 5
+check_access reject gpuAllocate 0 0 0 0 2 0 5
+# Exhausted serial, impossible histories, and a range crossing INT_MAX.
+check_access reject gpuTransfer 16 8 0 0 0 0 8 0 2147483647
+check_access reject gpuTransfer 16 8 1 2 0 0 8 2 2
+check_access reject gpuTransfer 16 8 2 1 0 0 8 1 1
+check_access reject gpuTransfer 16 0 1 0 1 0 8 1 1
+check_access reject gpuTransfer 2147483647 2147483647 0 0 1 2147483647 1 0 0
+check_access '0 2147483647 2147483647 2147483647 2147483647' gpuTransfer 2147483647 0 0 0 1 0 2147483647 0 2147483646
+native "$seed" build "$project" gpuSequence --strict --separate -o "$work/gpuSequence"
+check_access 1 gpuSequence 25165824 2
+check_access reject gpuSequence 25165824 1
+
+# Reject broken callers during compilation, before any driver exists.
+cp "$project" stdlib/gpu.cl stdlib/gpu_camera.cl stdlib/gpu_access.cl "$work/"
+reject_sequence() {
+    sed "$1" stdlib/gpu_sequence.cl > "$work/gpu_sequence.cl"
+    status=0
+    native "$seed" build "$work/gpu.clproj" gpuSequence --strict --separate -o "$work/bad" 2>"$work/error" || status=$?
+    if [ "$status" != 1 ] || [ -e "$work/bad" ] || ! grep -Fq "$2" "$work/error"; then
+        cat "$work/error" >&2
+        echo "Expected $2 before emission" >&2
+        exit 1
+    fi
+}
+reject_sequence 's/,size,ready\]/,size]/' 'missing-dependency ready'
+reject_sequence 's/,size,ready,1)/,size,ready-1,1)/' 'precondition GpuTransfer'
+reject_sequence 's/,0,completed)/,0,completed-1)/' 'precondition GpuAllocate'
+echo 'GPU transfer replay, RAW/WAR/WAW, bounds, serial and ownership checks passed'

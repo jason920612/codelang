@@ -91,13 +91,13 @@ cmp clself next && cmp next third
 
 產碼器完成重定位後，會在記憶體內為每個 Mach-O 寫入 SHA-256 ad hoc 簽章，包含應用程式、編譯器和 `-o -` 的輸出。這種簽章供本機驗證內容完整性，沒有 Developer ID 身分或 Apple 公證。可選用 `codesign --verify --strict ./checkout` 獨立驗證，或執行 `sh tests/macos_arm64.sh ./clself` 做[完整驗收](AUDIT.md#1245-macos-arm64-自舉驗收)。編譯本身不呼叫外部簽章工具。
 
-在 Git 工作目錄中，可選用 `python3 -BS tests/macos_exemptions.py ./clself --base origin/main` [核對 Mac 豁免](AUDIT.md#待發布-mac-arm64-豁免縮減)。這會比對實際程式圖和清單，並拒絕相對於指定提交新增豁免、增加任一程序的敘述、運算式或依賴位置。省略 `--base` 時只檢查本版。
+在 Git 工作目錄中，執行 `sh tests/macos_exemptions.sh ./clself origin/main` [核對 Mac 豁免](AUDIT.md#待發布-mac-arm64-豁免縮減)。原生編譯器會重建契約和豁免清單，腳本核對每個程序的敘述、運算式和依賴位置，拒絕新增豁免或提高任何一項上限。
 
 ## 直接產生 AMD64 執行檔
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.333/codelang-1.333-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.333/codelang-1.333-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.340/codelang-1.340-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.340/codelang-1.340-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
 
 Windows PowerShell
 
@@ -155,6 +155,8 @@ Windows AMD64 可用 PowerShell 7 執行 `pwsh -File tools/Window.ps1 -Compiler 
 ### 繪製帶深度測試的立方體
 
 [GPU 標準庫](stdlib/GPU.md)提供資源階段、緩衝區界限及相機矩陣檢查。Windows AMD64 可用 `pwsh -File tools/Gpu.ps1 -Compiler .\clself.exe` 啟動旋轉立方體，加入 `-Png cube.png` 可離屏輸出。用 `./clself context stdlib/gpu.clproj gpuStep --links` 查詢受檢參數的讀寫。
+
+[Vulkan 緩衝區](stdlib/TRANSFERS.md)支援 Windows 和 Linux AMD64。用 `./clself context stdlib/gpu.clproj gpuSequence ready --links` 追蹤寫入與讀取的依賴。用 `pwsh -File tools/Buffers.ps1 -List` 列出裝置。沒有 GPU 時可執行 `pwsh -File tests/amd64_transfers.ps1 -Compiler ./clself -Backend Replay`。
 
 ### 選取物件與編輯屬性
 
@@ -1296,7 +1298,7 @@ printf 'second\n' | ./clself build examples/checkout.cl checkout --strict --incr
 
 - 請使用 UTF-8、LF 或 CRLF，行內容上限 4096 位元組。檔名中的空白會保留，不需要引號。結束輸入即退出。任何一輪失敗也會退出。
 - 每次成功後的 `bytes` 是該次執行檔的長度。使用 `-o -` 時，接收端應同時讀取標準輸出和標準錯誤，以免管線填滿。檢查命令的 `bytes` 固定為零。
-- Windows 和 Linux AMD64 第二輪應顯示 `native compiled=0 code_hits=2`，表示重用了兩個函數的機器碼。符合[快取條件](AUDIT.md#1254-amd64-字串與區域儲存快取)的已驗證函數可以包含字串常值、字串操作與區域陣列。每輪會重新配置私有儲存空間，並依當輪位置重算呼叫與資料位址。同一塊記憶體依專案規模分配。實作合計最多 64、128、256、512、1,024、2,048 或 4,096 個時，每個函數的機器碼快取上限依序為 16,382、8,190、4,094、2,046、1,022、510 或 254 位元組。超長片段或跨越這些級距時會重新產碼，仍可重用符合條件的證明。從舊種子升級時，先用新來源連續自舉兩次，才能對超過 1,024 個函數的專案使用增量模式。
+- Windows 和 Linux AMD64 第二輪應顯示 `native compiled=0 code_hits=2`，表示重用了兩個函數的機器碼。符合[快取條件](AUDIT.md#1254-amd64-字串與區域儲存快取)的已驗證函數可以包含字串常值、字串操作與區域陣列。每輪會重新配置私有儲存空間，並依當輪位置重算呼叫與資料位址。同一工作階段用固定的 8 MiB 記憶體保存前後兩輪的[機器碼片段](AUDIT.md#1336-amd64-增量機器碼快取)。每輪按實際長度共用空間，專案新增函數不會縮減其他函數的個別上限。單一片段最多 16,382 個封包，每個封包容納 1 至 7 個位元組或一筆重定位。空間不足時，下一輪會重新產生未保存的片段，仍可重用符合條件的證明。
 - Mac 版目前只重用證明。各平台都會重新連結，快取只保留在目前程序，容量用完時重新驗證或編譯。關閉程序後不留下快取檔。
 
 ### C 參考版的磁碟快取
@@ -1534,7 +1536,7 @@ ensures result == (day * 24 + hour) * 60 + minute &&
 
 ## 浮點數與向量運算
 
-在 Windows 和 Linux AMD64 上，用 `clself build compiler/reference.clproj main --allow-procedures -o clref` 建置參考前端，即可用 `./clref run examples/integer_lanes.cl prefixSum 5 --strict` 直接執行[有重疊寫入的整數向量](examples/integer_lanes.cl)，結果為 `26`。Windows 請加上 `.exe`。直譯器也能執行 `f64` 和 `f32`，例如 `./clref run examples/f64.cl tenths --strict` 會輸出 `0.30000000000000004`。用 `./clref run examples/heap_return.cl take 1048576 93 --strict` 可執行堆積陣列的建立、移動與釋放，結果為 `93`。`./clref emit-c examples/vectors.cl dot --strict > dot.c` 可輸出浮點向量內積的 C11 原始碼，支援逐次捨入與陣列寫回。`./clref emit-module examples/dynamic_views.cl reflectLocal --strict` 可匯出有固定入口、內部借用變長整數切片的獨立 C 模組。[浮點模組](tests/BACKENDS.md#在獨立-c-模組使用浮點數)直接用 C 的 `double` 和 `float` 傳入與寫回資料。詳見[後端功能對照與 C 輸出](tests/BACKENDS.md)。
+在 Windows 和 Linux AMD64 上，用 `clself build compiler/reference.clproj main --allow-procedures -o clref` 建置參考前端，即可用 `./clref run examples/integer_lanes.cl prefixSum 5 --strict` 直接執行[有重疊寫入的整數向量](examples/integer_lanes.cl)，結果為 `26`。Windows 請加上 `.exe`。直譯器也能執行 `f64` 和 `f32`，例如 `./clref run examples/f64.cl tenths --strict` 會輸出 `0.30000000000000004`。用 `./clref run examples/heap_return.cl create 4 73 --strict` 可[直接取得具名堆積回傳](tests/BACKENDS.md#命令列的變長陣列與具名堆積回傳)，輸出 `4 0 0 0 73`。`./clref emit-c examples/vectors.cl dot --strict > dot.c` 可輸出浮點向量內積的 C11 原始碼，支援逐次捨入與陣列寫回。`./clref emit-module examples/dynamic_views.cl reflect --strict` 可讓 C 呼叫端[直接借出變長整數陣列](tests/BACKENDS.md#直接借用-c-呼叫端的整數陣列)。模組在寫入前檢查長度、值域與借用重疊。C 呼叫端也可以[借用變長浮點陣列與取得堆積回傳](tests/BACKENDS.md#借用變長浮點陣列與取得堆積回傳)。[浮點模組](tests/BACKENDS.md#在獨立-c-模組使用浮點數)直接用 C 的 `double` 和 `float` 傳入與寫回資料。[堆積陣列模組](tests/BACKENDS.md#在獨立-c-模組配置堆積陣列)由宿主提供配置、釋放及失敗處理函數。詳見[後端功能對照與 C 輸出](tests/BACKENDS.md)。
 
 Windows 和 Linux AMD64 的 `clself` 支援 IEEE 754 binary64 和[單精度 binary32](#用-f32-計算頂點位置)。範圍的兩個端點都寫成帶小數點的數字時，這個值就是 binary64。`f64` 代表全部有限值。[浮點範例](examples/f64.cl)在兩個數之間線性內插。
 
@@ -1825,7 +1827,7 @@ proc countTo implements Count {
 
 - `[] var cells[4]: 0..100 = 0;` 宣告 4 個初值為零的整數。陣列由所在作用域擁有，可以在呼叫時依契約借出，不能取址或傳回給呼叫者。範圍省略時使用意圖指定的完整整數範圍。每次讀寫須能證明索引在界內，寫入值須符合宣告範圍。
 - [length.cl](examples/length.cl) 示範 `[n] var data[n]: -100..100 = 0;`。長度來自唯讀參數，依賴必須包含 `n`。參數下限可為零，上限為 1 到 1024。索引必須小於實際長度。C 以參數上限預留空間，修改上限時會使相應的 C 本體失效。
-- [heap.cl](examples/heap.cl) 示範 `[n] var data[heap n]: -100..100 = 0;`。Windows 和 Linux AMD64 的 `clself` 可直接建置，`clref` 可直譯或輸出 C11。 長度同樣來自唯讀純量參數，下限可為零，上限為 1 到 1,048,576 個元素。原生程式在執行到宣告時向作業系統取得儲存空間，內容為零。`release`、區塊結束及每個 `return` 都會歸還，迴圈每輪重新取得。索引、生命週期、`seal` 與 `release` 的證明規則和固定陣列相同，釋放後使用、越界及重複釋放均在編譯時拒絕。未加 `reserve` 且作業系統無法提供空間時，程式在標準錯誤輸出 `runtime: out of memory` 並以檢查失敗的狀態結束，不會繼續執行。呼叫固定寬度的函數時傳入視窗，例如 `mark(first[0,64], 1)`。長度不能來自區域變數。函數可[傳回具名的堆積陣列](#傳回堆積陣列)。Mac ARM64 和原版 `clc` 尚不支援這個語法。`clref run` 只為寫入的資料保留儲存格，不模擬系統配置失敗。
+- [heap.cl](examples/heap.cl) 示範 `[n] var data[heap n]: -100..100 = 0;`。Windows 和 Linux AMD64 的 `clself` 可直接建置，`clref` 可直譯或輸出 C11。長度同樣來自唯讀純量參數，下限可為零，上限為 1 到 1,048,576 個元素。原生程式在執行到宣告時向作業系統取得儲存空間，內容為零。`release`、區塊結束及每個 `return` 都會歸還，迴圈每輪重新取得。索引、生命週期、`seal` 與 `release` 的證明規則和固定陣列相同，釋放後使用、越界及重複釋放均在編譯時拒絕。原生程式與 `emit-c` 產物未加 `reserve` 且作業系統無法提供空間時，程式在標準錯誤輸出 `runtime: out of memory` 並以檢查失敗的狀態結束，不會繼續執行。呼叫固定寬度的函數時傳入視窗，例如 `mark(first[0,64], 1)`。長度不能來自區域變數。函數可[傳回具名的堆積陣列](#傳回堆積陣列)。Mac ARM64 和原版 `clc` 尚不支援這個語法。`clref run` 只為寫入的資料保留儲存格，不模擬系統配置失敗。
 - [heap_move.cl](examples/heap_move.cl) 示範 AMD64 的等長所有權移交。寫成 `[data,n] var next[move n]: -100..100 = data;` 時，`next` 取得原配置與資料，`data` 立刻失效。來源必須是仍有效的區域堆積陣列，兩邊的長度參數、索引與元素單位、數值型別及範圍都要相同。若原本已經 `seal`，移交後仍為唯讀。整個操作只轉交指標，不配置第二個陣列。JSON 程式圖用 `[["move","n"],-100,100]` 表示這項宣告。
 - [heap_reserve.cl](examples/heap_reserve.cl) 示範可復原的配置與擴容。初次配置寫成 `[reserve,n] if (reserve(n)) { [n] var data[heap n]: 0..9 = 0; ... }`。擴容寫成 `[reserve,data,m] if (reserve(data,m)) { [data,m] var next[move m]: 0..9 = data; ... }`。成功分支的第一句必須使用相同的來源和長度。兩個位置都要列出直接依賴。
 - `m` 必須是非負的唯讀整數參數，允許宣告上限超過 1,048,576。實際要求超限、比原長度小或作業系統拒絕配置時，條件為假，舊陣列仍可讀寫。成功時新陣列保留原值，新增的格子全部初始化為零，原名稱失效。擴容只接受可寫的區域擁有者，增加容量時需要同時容納新舊兩份配置。若只是移交同一份配置，直接用 `[move n]`。
@@ -1997,7 +1999,7 @@ proc reflect implements Reflect {
 
 第二個引數是含頭尾兩格的配置長度。三次輸出依序為 `0`、`73`、`73`。Windows 使用 `.\clself.exe` 和 `.\window.exe`，建置時指定 `-o window.exe`。
 
-- 長度參數須在陣列前宣告，為範圍在 0 到 1,048,576 之內的整數。切片長度與對應的純量引數必須使用同一個名稱。編譯器分別核對起點、長度、索引單位、讀寫權限和不重疊條件。程式圖寫作 `["slice","data",1,"n"]`。動態切片由受檢程式碼借出，或借用[事件程式啟動時建立的陣列](#跨事件保存堆積陣列)。普通命令列入口和豁免程序仍不能直接傳入動態切片。
+- 長度參數須在陣列前宣告，為範圍在 0 到 1,048,576 之內的整數。切片長度與對應的純量引數必須使用同一個名稱。編譯器分別核對起點、長度、索引單位、讀寫權限和不重疊條件。程式圖寫作 `["slice","data",1,"n"]`。動態切片由受檢程式碼借出，或借用[事件程式啟動時建立的陣列](#跨事件保存堆積陣列)。`clself build` 的一般原生入口和豁免程序仍不能直接傳入動態切片。使用[參考前端命令列](tests/BACKENDS.md#命令列的變長陣列與具名堆積回傳)時，可用 `./clref run examples/dynamic_views.cl reflect 3 0 27 100 --strict` 直接輸入三個元素。
 - `updates data[each]` 表示從 0 到長度之前的每一格。右側可用數值常數、本格的入口值和純數值運算，不能讀其他格或呼叫函數。這種程序只列一條更新，依上例用 `each` 從零逐格遞增，迴圈內依序寫入該格並遞增一次，最後回傳純量名稱或數值常數。漏寫最後一格會報 `update-coverage`，寫錯位置會報 `update-index`，改寫公式會報 `update-value`。
 - 歸納步開始時，前面各格已更新，本格和後面各格尚未改動。迴圈只讀本格，再依契約寫回。編譯器驗證一次任意迭代的索引、算術、值域、不變量和遞減量。呼叫端保留一筆區間與入口版本，查詢某格時才套用更新公式。一次查詢最多回溯 32 層整段更新。
 - 整段寫回限借用呼叫端自己的區域或堆積陣列。普通單格更新仍可轉借。若外層迴圈以歸納法驗證，動態切片的寫入可能使驗證器失去整個陣列的舊值，這會讓部分合法斷言無法證明。入口條件的具體見證每個動態參數最多記錄 16 個不同索引。

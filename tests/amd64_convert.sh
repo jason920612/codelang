@@ -137,6 +137,37 @@ expect 42 cut 9.223372036854776e18
 expect 3 guard 3
 refuse guard -1
 
+# Compare folded conversions with native code at every leading bit.
+# Exact powers in units of the least subnormal cover all 52 possible
+# leading positions there. Above 2^53 probe a tie and the next integer.
+{
+    echo 'intent Positions<i64>() -> 0..0 { uses []; ensures result==0; }'
+    echo 'proc positions implements Positions {'
+    echo '    [] var missed:0..0=0;'
+    bit=0
+    p=1
+    while [ "$bit" -lt 63 ]; do
+        echo "    [missed] missed=missed+(truncI64(toF64($p))==$p ? 0 : 1);"
+        if [ "$bit" -lt 52 ]; then
+            echo "    [missed] missed=missed+(truncI64(toF64($p)*5.0e-324/5.0e-324)==$p ? 0 : 1);"
+        elif [ "$bit" -ge 53 ]; then
+            spacing=$((p / 4503599627370496))
+            tie=$((p + spacing / 2))
+            echo "    [missed] missed=missed+(truncI64(toF64($tie))==$p ? 0 : 1);"
+            echo "    [missed] missed=missed+(truncI64(toF64($((tie+1))))==$((p+spacing)) ? 0 : 1);"
+        fi
+        bit=$((bit+1))
+        if [ "$bit" -lt 63 ]; then p=$((p*2)); fi
+    done
+    echo '    [missed] return missed;'
+    echo '}'
+} > "$work/positions.cl"
+native "$seed" build "$work/positions.cl" positions --strict -o "$work/positions"
+expect 0 positions
+# Above a midpoint, even a single discarded nonzero bit rounds up.
+sed "s/toF64($((tie+1))))==$((p+spacing))/toF64($((tie+1))))==$p/" "$work/positions.cl" > "$work/down.cl"
+reject 'local-range missed' "$work/down.cl"
+
 bad="$work/bad.cl"
 sed 's/\.\.9223372036854775295)/..9223372036854775296)/' "$source" > "$bad"
 reject 'overflow truncI64' "$bad"

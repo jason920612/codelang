@@ -521,8 +521,9 @@ unverified proc mError(msg) uses [failAt] {
     [failAt,msg] return failAt(0,"amd64",msg);
 }
 
-unverified proc mInit(windows) uses [mFlags,mNext,mWindows,mImports,mPos,mBias,mError] {
+unverified proc mInit(windows) uses [incremental,mCacheStart,mHistory,mFlags,mNext,mWindows,mImports,mPos,mBias,mError] {
     [mNext,windows] if (mNext[0] || windows<0 || windows>1) { [mError] return mError("invalid initialization"); }
+    [incremental,mFlags] if (incremental[0] && !mFlags[20]) { [mCacheStart,mHistory] mCacheStart(mHistory[0,2]); }
     [mNext] mNext[0] = 80000;
     [mWindows,windows] mWindows[0] = windows;
     [windows,mFlags] if (windows && !mFlags[21]) { [mImports] mImports(0); }

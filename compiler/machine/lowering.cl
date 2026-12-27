@@ -50,34 +50,94 @@ proc mPairCounter implements MachinePairCounter {
     [modrm,amount] return (((256+amount)*256+modrm)*256+131)*256+73;
 }
 
-// Keep a single history bank. An object has a disjoint row of the
-// largest supported width that fits every object in the current build.
-intent MachineCacheStride(total:0..4096) -> 256..16384 {
+// Each generation has two reserved cells, a 4096-entry directory
+// and a contiguous payload. Only directory entries with a matching
+// key from the last completed session may be read. The next session
+// starts after proof_rotate, with the old payload still intact.
+intent MachineCacheStart(cacheState[2]:0..524288) -> 0..0 {
     uses [];
-    ensures result==(total<=64 ? 16384 : total<=128 ? 8192 :
-        total<=256 ? 4096 : total<=512 ? 2048 :
-        total<=1024 ? 1024 : total<=2048 ? 512 : 256);
+    requires cacheState[0]==0 || cacheState[0]==524288;
+    updates cacheState[0]=524288-cacheState[0];
+    updates cacheState[1]=4098;
+    ensures result==0;
 }
-fn mCacheStride implements MachineCacheStride {
-    return [total] = total<=64 ? 16384 : total<=128 ? 8192 :
-        total<=256 ? 4096 : total<=512 ? 2048 :
-        total<=1024 ? 1024 : total<=2048 ? 512 : 256;
+proc mCacheStart implements MachineCacheStart {
+    [cacheState] cacheState[0]=524288-cacheState[0];
+    [cacheState] cacheState[1]=4098;
+    [] return 0;
 }
 
-intent MachineCacheRow(f:1..4096, stride:256..16384) -> 0..1048320 {
+// Directory slots start at 2. Swapping banks never changes object IDs.
+intent MachineCacheSlot(bank:0..524288, id:1..4096, previous:0..1) -> 2..528385 {
     uses [];
-    requires stride==256 || stride==512 && f<=2048 || stride==1024 && f<=1024 ||
-        stride==2048 && f<=512 || stride==4096 && f<=256 ||
-        stride==8192 && f<=128 || stride==16384 && f<=64;
-    ensures result==(stride==16384 ? 16384*(f-1) : stride==8192 ? 8192*(f-1) :
-        stride==4096 ? 4096*(f-1) : stride==2048 ? 2048*(f-1) :
-        stride==1024 ? 1024*(f-1) : stride==512 ? 512*(f-1) : 256*(f-1))
-        && result+stride<=1048576;
+    requires bank==0 || bank==524288;
+    ensures result==(previous==1 ? 524288-bank : bank)+1+id &&
+        (result<=4097 || result>=524290);
 }
-fn mCacheRow implements MachineCacheRow {
-    return [stride,f] = stride==16384 ? (f-1)*16384 : stride==8192 ? (f-1)*8192 :
-        stride==4096 ? (f-1)*4096 : stride==2048 ? (f-1)*2048 :
-        stride==1024 ? (f-1)*1024 : stride==512 ? (f-1)*512 : (f-1)*256;
+fn mCacheSlot implements MachineCacheSlot {
+    return [bank,id,previous] = (previous==1 ? 524288-bank : bank)+1+id;
+}
+
+// Allow one three-cell header per fragment. Do not subtract it
+// until checking that even a single packet would fit. The same
+// allowance applies to fresh packets and copies from the last bank.
+intent MachineCacheRoom(writeAt:4098..524288) -> 0..16382 {
+    uses [];
+    ensures result==(writeAt>=524285 ? 0 : writeAt+16385<=524288 ? 16382 : 524285-writeAt) &&
+        (result==0 || writeAt+3+result<=524288);
+}
+proc mCacheRoom implements MachineCacheRoom {
+    [writeAt] if (writeAt>=524285) { [] return 0; }
+    [writeAt] return writeAt<=507903 ? 16382 : 524285-writeAt;
+}
+
+// Publish the byte length, label budget and packet count together.
+// Unused storage can contain packet words from an earlier generation.
+intent MachineCachePublish<i64>(writeAt[1]:4098..524288, slotCell[1]:0..1048575,
+        header[3]:-2114674..144115188075855871, bank:0..524288,
+        nPackets:1..16382, sizeBytes:1..114674, labels:0..182144) -> 0..0 {
+    uses [];
+    requires (bank==0 || bank==524288) && writeAt[0]+3+nPackets<=524288;
+    updates header[0]=sizeBytes;
+    updates header[1]=labels;
+    updates header[2]=nPackets;
+    updates slotCell[0]=bank+writeAt[0];
+    updates writeAt[0]=writeAt[0]+3+nPackets;
+    ensures result==0 && bank+writeAt[0]+2+nPackets<=1048575;
+}
+proc mCachePublish implements MachineCachePublish {
+    [header,sizeBytes] header[0]=sizeBytes;
+    [header,labels] header[1]=labels;
+    [header,nPackets] header[2]=nPackets;
+    [slotCell,bank,writeAt] slotCell[0]=bank+writeAt[0];
+    [writeAt,nPackets] writeAt[0]=writeAt[0]+3+nPackets;
+    [] return 0;
+}
+
+// Read the bytes in reverse address order. The leading 1 survives
+// zero octets. Emission consumes exactly the last byte prepended.
+intent MachineCacheByte<i64>(packet:1..562949953421311, octet:0..255) -> 256..144115188075855871 {
+    uses [];
+    ensures result==packet*256+octet && result/256==packet && result%256==octet;
+}
+fn mCacheByte implements MachineCacheByte {
+    return [packet,octet] = packet*256+octet;
+}
+
+// The reference list is in emission order. A marker stands for exactly
+// four bytes. No ordinary packet may straddle the next reference.
+intent MachineCacheStep(pos:0..114673, boundary:-8388608..8388607, sizeBytes:1..114674) -> -1..7 {
+    uses [];
+    requires pos<sizeBytes;
+    ensures result==(boundary<pos || boundary>sizeBytes ? -1 :
+        boundary==pos ? (pos+4<=sizeBytes ? 0 : -1) :
+        boundary-pos<7 ? boundary-pos : 7) &&
+        (result<0 || (result==0 ? pos+4<=sizeBytes : pos+result<=boundary && boundary<=sizeBytes));
+}
+proc mCacheStep implements MachineCacheStep {
+    [pos,boundary,sizeBytes] if (boundary<pos || boundary>sizeBytes) { [] return -1; }
+    [pos,boundary] if (boundary==pos) { [pos,sizeBytes] return pos+4>sizeBytes ? -1 : 0; }
+    [pos,boundary] return boundary-pos>7 ? 7 : boundary-pos;
 }
 
 // Intern handles cannot cross requests. A checked body calls only these
@@ -159,7 +219,7 @@ proc mCountCode implements MachineCountCode {
 // A local displacement must stay inside this fragment. Reserve zero
 // for a cache miss, so an unhandled reference cannot turn into a byte.
 intent MachineMarker<i64>(record:0..288230376151711743, first:80000..262144,
-    binding:0..8589934591, imageBase:0..8395776, place:0..16378, bytes:4..16382, anchor:1..131071) -> -2016382..0 {
+    binding:0..8589934591, imageBase:0..8395776, place:0..114670, bytes:4..114674, anchor:1..131071) -> -2114674..0 {
     uses [MachineDataMarker];
     requires record%262144>=65536 && place+4<=bytes;
     ensures result == (record/262144/8388608!=0 ?
@@ -170,7 +230,7 @@ intent MachineMarker<i64>(record:0..288230376151711743, first:80000..262144,
         binding/4-imageBase-place-4-2000000 : 0)
         && (result==0 || (result>= -69632 && result<= -65537) ||
             (result>= -631070 && result<= -368930) || (result>= -108192 && result<= -100001) ||
-            (result>= -2016382 && result<= -1983618));
+            (result>= -2114674 && result<= -1885326));
 }
 proc mMarker implements MachineMarker {
     [record] var hint = record/262144/8388608;
@@ -188,7 +248,7 @@ proc mMarker implements MachineMarker {
 // A hit consumes exactly the original label budget. No mutation on a
 // miss, including the last row when the label table is already full.
 intent MachineReuseLabels(nextLabel[1]:80000..262144, used:0..182144,
-    bytes:0..16382, eligible:0..1) -> 0..1 {
+    bytes:0..114674, eligible:0..1) -> 0..1 {
     uses [];
     updates nextLabel[0] = eligible==1 && bytes!=0 && nextLabel[0]+used<=262144 ?
         nextLabel[0]+used : nextLabel[0];
@@ -826,16 +886,15 @@ unverified proc mBlock(f,i,n) uses [mFlags,mHistory,mPos,mBias,mSourcePoint,stLi
     [] return 0;
 }
 
-// Code is local to a single build session with one fixed target. Each
-// 256- to 16384-cell row holds a length, label count and bytes or relocation markers.
-// A negative cell replaces four bytes. -1..-9 encode runtime names,
-// -65537..-69632 checked calls, -100001..-108192 fresh allocations,
-// -368930..-631070 literal references, and delta-2000000 local jumps.
-// Unreachable functions never publish a key. A key and its bytes are
-// eligible together only after the preceding request succeeded.
+// Each half of this 8 MiB bank holds a directory and a variable-length
+// stream per reachable checked body. Positive packets use mEmit's 1..7
+// byte encoding. Negative words replace four bytes: -1..-9 for runtime
+// names, -65537..-69632 for checked calls, -100001..-108192 for private
+// storage, -368930..-631070 for literals and delta-2000000 for jumps.
+// Source maps use this same bank only when native reuse is disabled.
 buffer mHistory[1048576];
 
-unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mLive,mCacheStride,mCatalog,mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,mOctetPacket,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
+unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mLive,mCacheSlot,mCacheRoom,mCachePublish,mCacheByte,mCacheStep,mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     // Raw procedures are local to a single unit. They have no module
     // slot and must never index the checked link table, even on a miss.
     [mLinkId,f,spec,mLinkSlot] var objectId = mLinkId(f,spec[f] ? mLinkSlot[f] : 0);
@@ -843,19 +902,19 @@ unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mL
     [mPos] var start = mPos[0];
     [mRefCount] var refs = mRefCount[0];
     [mNext] var labels = mNext[0];
-    [mCacheStride,mCatalog,nf] var stride = mCacheStride(mCatalog[0] ? mCatalog[0] : nf[0]);
-    [mCacheRow,objectId,stride] var base = mCacheRow(objectId,stride);
     [spec,f] var s = spec[f];
     // Relative expression positions are fixed by the complete body key
     // and the original dataflow order. Bind before retiring this batch.
     [body,f,rhs,nodeExpr] var anchor = body[f] ? rhs[body[f]] : nodeExpr[f*32];
     [incremental,s,cacheOpen,mFlags] var saving = !mFlags[20] && incremental[0] && s && cacheOpen(0)==2;
+    [saving,mHistory] var bank=saving ? mHistory[0] : 0;
+    [saving,mCacheSlot,bank,objectId] var place=saving ? mCacheSlot(bank,objectId,0) : 0;
+    [saving,mHistory,bank] var dest=saving ? bank+mHistory[1] : 0;
+    [saving,mCacheRoom,mHistory] var room=saving ? mCacheRoom(mHistory[1]) : 0;
     [] var i = 0;
     [saving] if (saving) {
+        [mHistory,place] mHistory[place]=0;
         [capture] capture();
-        // Never interpret a row laid out with another stride.
-        [num,stride] num(stride);
-        [put] put(":");
         // A match and its expanded proc share a proof. Their comparison
         // nodes are allocated in different orders, so relative literal
         // offsets are interchangeable only within the same layout.
@@ -900,15 +959,19 @@ unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mL
             [d] d = d+1;
         }
         [cacheGet,objectId] var hit = cacheGet(3,objectId,0);
+        [mHistory,bank,mCacheSlot,objectId] var base=mHistory[mCacheSlot(bank,objectId,1)];
         [] var reusable = 0;
-        [hit,same,mHistory,base] if (hit && same && mHistory[base]) {
+        [hit,same,base] if (hit && same && base) {
             [mReuseLabels,mNext,mHistory,base] reusable = mReuseLabels(mNext,mHistory[base+1],mHistory[base],1);
         }
         [reusable] if (reusable) {
             [start,mHistory,base] if (start+mHistory[base]>8388608) { [mError] return mError("image too large"); }
-            [] i = 1;
-            [i,mHistory,base] while (i<=mHistory[base]) {
-                [mHistory,base,i] var word = mHistory[base+1+i];
+            [mHistory,base] var total=mHistory[base+2];
+            [room,total] var retain=total<=room;
+            [] i=0;
+            [i,total] while (i<total) {
+                [mHistory,base,i] var word = mHistory[base+3+i];
+                [retain] if (retain) { [mHistory,dest,i,word] mHistory[dest+3+i]=word; }
                 [word] if (word<0) {
                     [word] if (word< -1000000) {
                         [mEmit,mWordPacket,word] mEmit(mWordPacket(word+2000000));
@@ -925,13 +988,14 @@ unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mL
                         }
                         [mRel,symbol,mPos,mRefCount,mRefs] mRel(mPos,mRefCount,mRefs[mRefCount[0],1],symbol);
                     }
-                    [i] i = i+4;
-                } else {
-                    [mEmit,mOctetPacket,word] mEmit(mOctetPacket(word));
-                    [i] i = i+1;
-                }
+                } else { [mEmit,word] mEmit(word); }
+                [i] i = i+1;
             }
+            [mPos,start,mHistory,base] if (mPos[0]-start!=mHistory[base]) { [mError] return mError("invalid cached length"); }
             [codeHits] codeHits[0] = codeHits[0]+1;
+            [retain] if (!retain) { [cachePut,objectId] return cachePut(3,objectId,0,""); }
+            [mCachePublish,mHistory,place,dest,bank,total,base] mCachePublish(
+                mHistory[1,1],mHistory[place,1],mHistory[dest,3],bank,total,mHistory[base],mHistory[base+1]);
             [cachePut,objectId] return cachePut(3,objectId,0,"1");
         }
     }
@@ -965,39 +1029,47 @@ unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mL
             mFlags[20,1],mHistory[mFlags[20]-1,2],mPos[0],mBias[0],0,65536);
     }
     [saving] if (saving) {
-        [mHistory,base] mHistory[base] = 0;
-        [mPos,start] var n = mPos[0]-start;
-        // External calls and failure branches are linked again. Only
-        // displacements inside this fragment can be carried over.
-        [mHistory,base] mHistory[base+1] = 0;
-        [n,stride] if (n>stride-2) { [cachePut,objectId] return cachePut(3,objectId,0,""); }
-        else {
-            [labels] var scan = labels;
-            [scan,mNext] while (scan<mNext[0]) {
-                [mCountCode,mHistory,base,scan,mSymbols] scan =
-                    mCountCode(mHistory[base+1,1],scan,mSymbols[scan]%4);
+        [mPos,start] var n=mPos[0]-start;
+        [n,room] if (n>7*room) { [cachePut,objectId] return cachePut(3,objectId,0,""); }
+        // Emit whole packets between references. A failed attempt
+        // leaves the next free offset unchanged for smaller bodies.
+        [] var used=0;
+        [] i=0;
+        [i,n] while (i<n) {
+            [room,used] if (used>=room) {
+                [cachePut,objectId] return cachePut(3,objectId,0,"");
             }
-            [] i = 0;
-            [i,n] while (i<n) {
-                [mHistory,base,i,mImage,mImage2,mReadPlane,start] mHistory[base+2+i] =
-                    start+i<1048576 ? mImage[start+i] : mReadPlane(mImage2[(start+i)%1048576],(start+i)/1048576);
-                [i] i = i+1;
-            }
-            [refs,mRefCount] while (refs<mRefCount[0]) {
-                [mRefs,refs] var record = mRefs[refs];
-                [record] var label = record%262144;
-                [mRefPlace,record] var p = mRefPlace(record);
-                [mRuntimeCode,label,mMarker,record,labels,mSymbols,start,mBias,p,n,anchor] var marker =
+            [refs,mRefCount,mRefs] var record=refs<mRefCount[0] ? mRefs[refs] : 0;
+            [mCacheStep,i,record,mRefPlace,start,n] var step=mCacheStep(i,record ? mRefPlace(record)-start : n,n);
+            [step] if (step<0) { [cachePut,objectId] return cachePut(3,objectId,0,""); }
+            [] var packet=1;
+            [step] if (!step) {
+                [record] var label=record%262144;
+                [label,mRuntimeCode,mMarker,record,labels,mSymbols,start,mBias,i,n,anchor] packet=
                     label<65536 ? mRuntimeCode(label) :
-                    mMarker(record,labels,mSymbols[label],start+mBias[0],p-start,n,anchor);
-                [marker] if (!marker) {
-                    [cachePut,objectId] return cachePut(3,objectId,0,"");
+                    mMarker(record,labels,mSymbols[label],start+mBias[0],i,n,anchor);
+                [packet] if (!packet) { [cachePut,objectId] return cachePut(3,objectId,0,""); }
+                [refs] refs=refs+1;
+                [] step=4;
+            } else {
+                [start,i,step] var j=start+i+step;
+                [j,start,i] while (j>start+i) {
+                    [j] j=j-1;
+                    [packet,mCacheByte,j,mImage,mReadPlane,mImage2] packet=mCacheByte(packet,
+                        j<1048576 ? mImage[j] : mReadPlane(mImage2[j%1048576],j/1048576));
                 }
-                [mHistory,base,p,start,marker] mHistory[base+2+p-start] = marker;
-                [refs] refs = refs+1;
             }
-            [mHistory,base,n] mHistory[base] = n;
+            [mHistory,dest,used,packet] mHistory[dest+3+used]=packet;
+            [used] used=used+1;
+            [i,step] i=i+step;
         }
+        [refs,mRefCount,used] if (!used || refs!=mRefCount[0]) { [cachePut,objectId] return cachePut(3,objectId,0,""); }
+        [mHistory,dest] mHistory[dest+1]=0;
+        [labels,mNext] while (labels<mNext[0]) {
+            [mCountCode,mHistory,dest,labels,mSymbols] labels=mCountCode(mHistory[dest+1,1],labels,mSymbols[labels]%4);
+        }
+        [mCachePublish,mHistory,place,dest,bank,used,n] mCachePublish(
+            mHistory[1,1],mHistory[place,1],mHistory[dest,3],bank,used,n,mHistory[dest+1]);
         [cachePut,objectId] return cachePut(3,objectId,0,"1");
     }
     [] return 0;

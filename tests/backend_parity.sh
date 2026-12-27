@@ -237,6 +237,187 @@ SOURCE
     echo 'Interpreted heap loans, transfers, reserve and release passed'
 }
 
+# Each dynamic argument expands at its declared position. Named outputs
+# are zeroed without consuming an argument. Keep both entry paths aligned.
+command_case() {
+    command_src=$1
+    command_entry=$2
+    command_want=$3
+    shift 3
+    expect "$command_want" "$ref" run "$command_src" "$command_entry" "$@" --strict
+    hosted_case "$command_src" "$command_entry" "$command_want" --strict "$@"
+}
+command_reject() {
+    invalid_src=$1
+    invalid_entry=$2
+    shift 2
+    status=0
+    native "$ref" run "$invalid_src" "$invalid_entry" "$@" --strict > "$work/out" 2> "$work/log" || status=$?
+    case "$status" in 1|2) ;; *) echo "Interpreter accepted invalid $invalid_entry" >&2; exit 1 ;; esac
+    test ! -s "$work/out"
+    if [ -n "$cc" ]; then
+        status=0
+        native "$work/hosted-$invalid_entry" "$@" > "$work/out" || status=$?
+        test "$status" = 2 && test ! -s "$work/out" || { echo "C rejection or cleanup failed: $invalid_entry" >&2; exit 1; }
+    fi
+}
+reference_command_views() {
+    compare_hosted=yes
+    command_case examples/dynamic_views.cl reflect '3 100 73 0' 3 0 27 100
+    command_case examples/dynamic_views.cl reflect 0 0
+    command_case examples/dynamic_views.cl mark '0 17 42' 2 17 18 42 43
+    command_case examples/simd_slice.cl shift '3 0.0 1.125 2.0' 3 -2 0.25 2
+    command_case examples/heap_return.cl create '4 0 0 0 73' 4 73
+    command_case tests/amd64_module_views.cl ends 100 3 0 0 71 2 29 0
+    command_case tests/amd64_module_views.cl assign '1.5 38 38 1 2 38' 38 7 3 1 2 3 1.5
+    command_case tests/amd64_module_storage.cl adjust '1.0 1.0 1.0 1.5 4.0' 2 1 2 3 4 0.5
+    command_case tests/amd64_module_storage.cl snapshot '2 0.0 3.5' 2 3.5 0.0
+    command_case tests/amd64_module_storage.cl paint '3 0.0 0.0 1.25' 3 1.25
+    command_case tests/amd64_module_storage.cl init 0 0
+    command_case tests/amd64_command_views.cl tagged 'ok' 0 ok
+    command_case tests/amd64_command_views.cl tagged 'tag 73 0' 2 27 100 tag
+    command_case tests/amd64_command_views.cl seven '21 21' 1 1 2 3 4 5 6 7
+    native "$ref" graph tests/amd64_command_views.cl --strict > "$work/command.json"
+    expect '21 21' "$ref" run "$work/command.json" seven 1 1 2 3 4 5 6 7 --strict
+    native "$ref" emit-c "$work/command.json" seven --strict | cmp - "$work/hosted-seven.c"
+    command_reject examples/dynamic_views.cl reflect -1
+    command_reject examples/dynamic_views.cl reflect 0 7
+    command_reject examples/dynamic_views.cl reflect 3 1 2
+    command_reject examples/dynamic_views.cl reflect 2 1 101
+    command_reject examples/dynamic_views.cl mark 2 0 1 2
+    command_reject examples/heap_return.cl create 2 73 0 0
+    command_reject examples/heap_return.cl create 1048577 1
+    command_reject tests/amd64_module_views.cl ends 1048576 0
+    command_reject tests/amd64_module_storage.cl adjust 1 1 2 0
+    command_reject tests/amd64_module_storage.cl adjust 1 1e100 2 1
+    command_reject tests/amd64_command_views.cl tagged 0
+    # Cross the 1024-cell fixed boundary, then return the largest legal
+    # sparse array. Check every element without retaining it in the shell.
+    set -- 1025
+    while [ "$#" -le 1025 ]; do set -- "$@" 71; done
+    command_case tests/amd64_module_views.cl ends 100 "$@" 1 29
+    native "$ref" run examples/heap_return.cl create 1048576 93 --strict > "$work/large"
+    awk 'NR!=1 || NF!=1048577 || $1!=1048576 || $NF!=93 {exit 1}
+         {for (i=2;i<NF;i++) if ($i!="0") exit 1} END {if (NR!=1) exit 1}' "$work/large"
+    if [ -n "$cc" ]; then
+        native "$work/hosted-create" 1048576 93 | cmp - "$work/large"
+        for failed in 1 2; do
+            status=0
+            CL_FAIL_AT=$failed native "$work/hosted-adjust" 1 1 2 1 > "$work/out" || status=$?
+            test "$status" = 2 && test ! -s "$work/out" || exit 1
+        done
+    fi
+    # A full sparse pool must not advance. A retired row at the same
+    # high-water mark is reusable without extending the pool.
+    sed -n '/^intent RefAcquire(/,/^proc refAcquire /p; /^proc refAcquire /,/^}/ { /^proc refAcquire /!p; }' \
+        compiler/machine/reference_heap.cl > "$work/acquire.cl"
+    native "$seed" build "$work/acquire.cl" refAcquire --strict -o "$work/acquire"
+    expect '0 524287 0 524287' "$work/acquire" 524287 0 524287 0
+    expect '42 524287 0 524287' "$work/acquire" 524287 42 524286 0
+    echo 'Variable command arrays, ordered write-back, heap results and sparse pool boundaries passed'
+}
+
+# These closures have disjoint internal names. Combine them to check that
+# shared helpers are guarded, even when a later module adds reserve.
+reference_heap_modules() {
+    for op in emit-header emit-module emit-parallel; do
+        output="$work/heap_impl.c"
+        if [ "$op" = emit-header ]; then output="$work/heap_api.h"; fi
+        : > "$output"
+        for unit in heap:heapBack heap:churn heap_return:take heap_builder:last \
+                dynamic_views:window simd_slice:probe heap_capacity:resize \
+                heap_capacity:batch nested:entry; do
+            src="examples/${unit%:*}.cl"
+            entry=${unit#*:}
+            opts=--strict
+            case "$unit" in
+                heap_capacity:*) opts= ;;
+                nested:*) src="$work/nested.cl" ;;
+            esac
+            native "$ref" "$op" "$src" "$entry" $opts > "$work/heap-unit.c"
+            grep -Fq 'cl_heap_acquire' "$work/heap-unit.c"
+            if grep -Eq '#include|calloc|free\(|exit\(|stderr|size_t' "$work/heap-unit.c"; then
+                echo "Hosted dependency in $op for $entry" >&2
+                exit 1
+            fi
+            cat "$work/heap-unit.c" >> "$output"
+        done
+        if [ -n "$cc" ] && [ "$op" != emit-header ]; then
+            "$cc" -std=c11 -O2 -ffreestanding -nostdinc -fno-builtin -pedantic-errors \
+                -c "$output" -o "$work/heap.o"
+            "$cc" -std=c11 -O2 -I"$work" tests/amd64_module_heap.c "$work/heap.o" -o "$work/heap-call"
+            native "$work/heap-call"
+        fi
+    done
+    echo 'Freestanding heap modules and host declarations passed'
+}
+
+reference_view_modules() {
+    for op in emit-header emit-module emit-parallel; do
+        output="$work/views_impl.c"
+        if [ "$op" = emit-header ]; then output="$work/views_api.h"; fi
+        : > "$output"
+        for symbol in reflect mark ends assign; do
+            case "$symbol" in
+                reflect|mark) src=examples/dynamic_views.cl ;;
+                *) src=tests/amd64_module_views.cl ;;
+            esac
+            native "$ref" "$op" "$src" "$symbol" --strict > "$work/unit.c"
+            if [ "$symbol" = reflect ] || [ "$symbol" = mark ]; then
+                native "$ref" "$op" "$work/views.json" "$symbol" --strict | cmp - "$work/unit.c"
+                if grep -Eq 'cl_rounding|cl_encode|double' "$work/unit.c"; then exit 1; fi
+            fi
+            if grep -Eq 'cl_heap_|cl_zero|#include|calloc|free\(' "$work/unit.c"; then exit 1; fi
+            cat "$work/unit.c" >> "$output"
+        done
+        grep -Fq 'struct cl_arg_mark_2 { const long long *data; unsigned long long length; };' "$output"
+        grep -Fq 'struct cl_arg_mark_1 { long long *data; unsigned long long length; };' "$output"
+        grep -Fq '_V10_V00_mark' "$output"
+        if [ -n "$cc" ] && [ "$op" != emit-header ]; then
+            "$cc" -std=c11 -O2 -ffreestanding -nostdinc -fno-builtin -pedantic-errors \
+                -c "$output" -o "$work/views.o"
+            "$cc" -std=c11 -O2 -I"$work" tests/amd64_module_views.c "$work/views.o" -o "$work/views-call"
+            native "$work/views-call"
+        fi
+    done
+    echo 'Freestanding public integer views and checked borrowing passed'
+}
+
+# Public conversion and result storage use explicit, typed host callbacks.
+reference_storage_modules() {
+    for src in examples/simd_slice.cl examples/heap_return.cl tests/amd64_module_storage.cl; do
+        native "$ref" graph "$src" --strict > "$work/$(basename "$src").json"
+    done
+    for op in emit-header emit-module emit-parallel; do
+        output="$work/storage_impl.c"
+        if [ "$op" = emit-header ]; then output="$work/storage_api.h"; fi
+        : > "$output"
+        for symbol in shift create adjust snapshot paint init; do
+            case "$symbol" in
+                shift) src=examples/simd_slice.cl ;;
+                create) src=examples/heap_return.cl ;;
+                *) src=tests/amd64_module_storage.cl ;;
+            esac
+            native "$ref" "$op" "$src" "$symbol" --strict > "$work/storage-unit.c"
+            native "$ref" "$op" "$work/$(basename "$src").json" "$symbol" --strict | cmp - "$work/storage-unit.c"
+            if grep -Eq '#include|calloc|free\(|exit\(|stderr|size_t' "$work/storage-unit.c"; then exit 1; fi
+            cat "$work/storage-unit.c" >> "$output"
+        done
+        grep -Fq 'struct cl_arg_shift_1 { double *data; unsigned long long length; };' "$output"
+        grep -Fq 'struct cl_arg_snapshot_1 { const double *data; unsigned long long length; };' "$output"
+        grep -Fq 'struct cl_result_create cl_api_create(long long input0, long long input1);' "$output"
+        grep -Fq '_F10_D10_' "$output"
+        grep -Fq '_D00_D20_snapshot' "$output"
+        if [ -n "$cc" ] && [ "$op" != emit-header ]; then
+            "$cc" -std=c11 -O2 -ffreestanding -nostdinc -fno-builtin -pedantic-errors \
+                -c "$output" -o "$work/storage.o"
+            "$cc" -std=c11 -O2 -I"$work" tests/amd64_module_storage.c "$work/storage.o" -o "$work/storage-call"
+            native "$work/storage-call"
+        fi
+    done
+    echo 'Public floating views, typed results and failed allocation cleanup passed'
+}
+
 # The C caller supplies and receives typed numbers, never internal keys.
 # Compare headers separately from definitions to cover the link layout.
 reference_modules() {
@@ -657,21 +838,11 @@ SOURCE
         native "$ref" check "$work/nested.cl" --strict > /dev/null
         compare_case "$work/nested.cl" entry 0
         hosted_case "$work/nested.cl" entry 0 --strict
+        reference_heap_modules
         sed 's/\[\] return 0;/[a] return a[0];/' "$work/nested.cl" > "$work/late.cl"
         reject 'released a' "$ref" check "$work/late.cl" --strict
         awk '/^proc reflect / {body=1} {print} body && /^}/ {exit}' examples/dynamic_views.cl > "$work/view.cl"
-        for op in run emit-c emit-header emit-module emit-parallel; do
-            if [ "$op" != run ] && [ "$op" != emit-c ]; then
-                reject 'reference-heap alloc' "$ref" "$op" "$work/nested.cl" entry --strict
-                test ! -s "$work/out"
-                reject reference-heap "$ref" "$op" examples/heap.cl heapBack --strict
-                test ! -s "$work/out"
-                reject reference-heap "$ref" "$op" examples/simd_slice.cl probe --strict
-                test ! -s "$work/out"
-            fi
-            reject reference-view "$ref" "$op" "$work/view.cl" reflect --strict
-            test ! -s "$work/out"
-        done
+        reference_command_views
         compare_hosted=numeric
         hosted_case examples/vectors.cl halve '0 4 -3 500 -500' --strict 9 -7 1000 -1000
         compare_hosted=no
@@ -697,27 +868,29 @@ SOURCE
             test ! -s "$work/out"
             reject 'contract-mismatch' "$ref" "$op" "$work/mixed.cl" halve --strict --require-contracts "$work/wrong-contracts.json"
             test ! -s "$work/out"
-            if [ "$op" != emit-c ]; then
-                reject 'reference-heap alloc' "$ref" "$op" "$work/mixed.cl" entry --strict
-                test ! -s "$work/out"
-            fi
+            native "$ref" "$op" "$work/nested.cl" entry --strict > "$work/isolated"
+            native "$ref" "$op" "$work/mixed.cl" entry --strict | cmp - "$work/isolated"
+            native "$ref" "$op" "$work/mixed-graph.json" entry --strict | cmp - "$work/isolated"
+            reject 'contract-mismatch' "$ref" "$op" "$work/mixed.cl" entry --strict --require-contracts "$work/wrong-contracts.json"
+            test ! -s "$work/out"
         done
-        # Public arguments stay fixed. The internal call borrows a
-        # subrange of a local array without pulling in an allocator.
         views=examples/dynamic_views.cl
         native "$ref" graph "$views" --strict > "$work/views.json"
+        reference_view_modules
+        reference_storage_modules
+        # A fixed entry may also lend a subrange without an allocator.
         for op in emit-header emit-module emit-parallel; do
             native "$ref" "$op" "$views" reflectLocal --strict > "$work/loan-$op.c"
             native "$ref" "$op" "$work/views.json" reflectLocal --strict | cmp - "$work/loan-$op.c"
-            if grep -Eq 'calloc|free\(|f_window|f_adjacent|cl_take|stdlib.h' "$work/loan-$op.c"; then
+            if grep -Eq 'calloc|free\(|f_window|f_adjacent|cl_heap_|cl_zero|cl_take|stdlib.h' "$work/loan-$op.c"; then
                 echo 'Hosted dependency in freestanding slice output' >&2
                 exit 1
             fi
             if [ "$op" != emit-header ]; then
                 grep -Fq 'static long long f_reflect(long long v0, long long *v1)' "$work/loan-$op.c"
             fi
-            reject 'reference-heap window' "$ref" "$op" "$views" window --strict
-            test ! -s "$work/out"
+            native "$ref" "$op" "$views" window --strict > "$work/window.c"
+            native "$ref" "$op" "$work/views.json" window --strict | cmp - "$work/window.c"
         done
         if [ -n "$cc" ]; then
             cat > "$work/caller.c" <<'SOURCE'

@@ -37,12 +37,17 @@ for target in linux-amd64 windows-amd64; do
     native "$seed" build "$work/app.clproj" entry --separate --target "$target" -o "$work/$target"
     size=$(wc -c < "$work/$target")
     test "$size" -gt 7340032 && test "$size" -le 8388608 || exit 1
-    printf '%s\n' "$work/$target.warm" | native "$seed" build "$work/app.clproj" entry --separate --incremental \
+    # The pool fills partway through the 150 large functions. Partial
+    # writes must leave room for the small caller at the very end.
+    # A third request reads the generation built by replaying the second.
+    printf '%s\n' "$work/$target.warm" "$work/$target.again" | \
+        native "$seed" build "$work/app.clproj" entry --separate --incremental \
         --target "$target" -o "$work/$target.cold" 2>"$work/log"
-    grep -Fq 'native compiled=150 code_hits=1' "$work/log"
-    grep -Fq 'incremental verified=0 proof_hits=151' "$work/log"
+    test "$(grep -Fc 'native compiled=87 code_hits=64' "$work/log")" = 2
+    test "$(grep -Fc 'incremental verified=0 proof_hits=151' "$work/log")" = 2
     cmp "$work/$target" "$work/$target.cold"
     cmp "$work/$target" "$work/$target.warm"
+    cmp "$work/$target" "$work/$target.again"
     echo "$target $size bytes"
 done
 test "$(native "$work/linux-amd64.warm" 0.5)" = ready

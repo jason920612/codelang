@@ -57,11 +57,12 @@ sha256sum clself next third
 
 `checkout` 應輸出 `50`。若來源與套件相同，三個同平台編譯器的 SHA-256 應一致。可以另行比對儲存庫中的 `bootstrap/rebuilt.sha256`。第一次執行請先確認種子的來源可信。
 
-**AMD64 自舉來源合計已超過 1 MiB。** 可直接使用本版種子或先比對 `bootstrap/amd64-stage1.sha256` 後使用固定的 1.262 種子。較舊的種子需要分階段升級。
+**AMD64 自舉來源已超過 1 MiB 和 1,024 個實作。** 可直接使用本版種子。持有 1.331 種子者可從第 4 步開始。更早的種子請從適用的步驟開始，每一步都使用該版本對應的完整來源。
 
 1. 若只有 1.244.1，先用 1.248 的來源自舉兩代，核對 `bootstrap/amd64-stage0.sha256`。
 2. 從 1.248 升級時，先用 [1.262 的來源](https://github.com/jason920612/codelang/releases/tag/v1.262)執行上方兩次建置。第一代仍有 1 MiB 限制。第二代可讀取 2 MiB，摘要應符合 `bootstrap/amd64-stage1.sha256`。
-3. 將第二代作為種子，切換到本版來源並使用新的輸出檔名再建置兩次，核對 `bootstrap/rebuilt.sha256`。
+3. 從 1.262 升級時，使用 [1.331 的來源](https://github.com/jason920612/codelang/releases/tag/v1.331)連續建置兩次。第二代支援超過 1,024 個實作的混合專案，摘要應符合 `bootstrap/amd64-stage2.sha256`。
+4. 核對 1.331 種子的摘要後，切換到本版來源。用新的輸出檔名再建置兩次，將第二代與 `bootstrap/rebuilt.sha256` 比對。
 
 AMD64 `clself` 的單檔與 JSON 程式圖各以 2 MiB 為限。一般專案和模組專案每輪最多選取 1,024 份來源，預設合計最多 2 MiB 和 1,024 個有契約的實作。`--separate` 的限制見下方分批建置說明。每份輸入最多 1,048,576 個 LF。詞元表、運算式表和文字池仍有各自的上限。Linux 可用 `sh tests/amd64_input.sh ./clself` 核對讀入大小、行號與記憶體共用規則，用 `sh tests/amd64_capacity.sh ./clself` 核對運算式容量。
 
@@ -93,7 +94,7 @@ Windows 使用 `.\clself.exe`，Linux 使用 `./clself`。先查詢直接呼叫�
 
 `build` 也支援 `--incremental`。第一輪使用 `-o` 指定的路徑，後續每行輸入一個新的輸出檔名。路徑用 UTF-8，空白會保留，不加引號。若使用 `-o -`，傳入空行會再次輸出二進位資料。成功後標準錯誤的 `bytes` 會列出這次執行檔的長度。工具需同時讀取兩個輸出串流。任何一輪失敗都會結束程序。
 
-AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數量 `code_hits`。未修改折抵範例時，第二輪應顯示 `native compiled=0 code_hits=2`。使用 `examples/delivery.clproj` 和入口 `delivery` 時，第二輪應顯示 `native compiled=0 code_hits=1`。從舊種子升級須連續自舉兩代才能啟用新功能。Linux 可執行 `sh tests/amd64_session.sh ./clself` 比對函數呼叫，再以 `sh tests/amd64_resources.sh ./clself` 檢查字串、區域陣列及事件處理。Mac 版只重用證明。每輪都會連結，快取不寫入磁碟。
+AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數量 `code_hits`。未修改折抵範例時，第二輪應顯示 `native compiled=0 code_hits=2`。使用 `examples/delivery.clproj` 和入口 `delivery` 時，第二輪應顯示 `native compiled=0 code_hits=1`。前後兩輪共用 8 MiB 的機器碼快取。片段裝不下時，下一輪會重新產碼。若開啟 `--symbols`，這塊記憶體用於記錄符號，只重用證明。Linux 可執行 `sh tests/amd64_session.sh ./clself` 比對函數呼叫，再以 `sh tests/amd64_resources.sh ./clself` 檢查字串、區域陣列及事件處理。Mac 版只重用證明。每輪都會連結，快取不寫入磁碟。
 
 Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件碼、區域變數位移、指令寫入、64 位元立即數、十進位讀入與跳脫字元的編碼。腳本使用套件內的自舉編譯器與來源，無須外部組譯器。
 
@@ -178,6 +179,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 用 `./clself build examples/window_replay.clproj windowStep --strict --separate -o replay` 重播相機輸入。Windows AMD64 可用 PowerShell 7 執行 `pwsh -File tools/Window.ps1 -Compiler .\clself.exe` 開啟[互動視窗](tools/WINDOW.md)。
 
 用 `./clself check stdlib/gpu.clproj --strict --separate` 檢查繪圖契約。Windows AMD64 可用 `pwsh -File tools/Gpu.ps1 -Compiler .\clself.exe -Png cube.png` 產生[離屏畫格](stdlib/GPU.md)。
+
+[緩衝區傳輸](stdlib/TRANSFERS.md)可用 `./clself build stdlib/gpu.clproj gpuSequence --strict --separate -o sequence` 建置，`./sequence 25165824 2` 回傳 1。若已安裝 PowerShell 7.4 或更新版本，可執行 `pwsh -File tests/amd64_transfers.ps1 -Compiler ./clself -Backend Replay`。有 Vulkan 驅動時可改用 `-Backend Vulkan`。
 
 Windows AMD64 可用 `pwsh -File tools/Inspector.ps1 -Compiler .\clself.exe` 開啟[場景與屬性欄](tools/INSPECTOR.md)。兩平台可用 `examples/inspector_replay.clproj` 重播相同的事件。
 

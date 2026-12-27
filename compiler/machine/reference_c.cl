@@ -1,4 +1,36 @@
-// Only the hosted C command can introduce a dependency on calloc/free.
+// A module publishes its host dependency in both the header and body.
+// The hosted CLI uses the standard allocator. No heap helpers or imports
+// are emitted for an unused definition or a direct integer loan.
+intent RefCImports(provider:0..3, declarations:string) -> string {
+    uses [];
+    ensures result==(provider==2 ? declarations : "");
+}
+fn refCImports implements RefCImports {
+    return [provider,declarations] = provider==2 ? declarations : "";
+}
+
+// Consume the provider and growth flags together on the first emitted
+// procedure. All subsequent visits return an empty string. Allocation
+// failure during reserve must leave the old storage and its contents intact.
+intent RefCStorage(flags[2]:0..3, linked:string, hosted:string, growth:string) -> string {
+    uses [];
+    requires (flags[0]==0 || flags[0]>=2) && flags[1]<=1 &&
+        #linked<=1024 && #hosted<=1024 && #growth<=1024;
+    updates flags[0]=0;
+    updates flags[1]=0;
+    ensures result==(flags[0]==0 ? "" :
+        (flags[0]==2 ? linked : hosted)+(flags[1]==1 ? growth : ""));
+}
+proc refCStorage implements RefCStorage {
+    [flags] var provider=flags[0];
+    [flags] var guarded=flags[1];
+    [flags] flags[0]=0;
+    [flags] flags[1]=0;
+    [provider] if (provider==0) { [] return ""; }
+    [provider,linked,hosted,guarded,growth] return
+        (provider==3 ? hosted : linked)+(guarded==0 ? "" : growth);
+}
+
 // Every array expression still uses vN, whether its base is a pointer,
 // a fixed local array or a caller-owned window.
 intent RefCLoan(digits:string, position:0..7, writes:0..16) -> string {
@@ -13,17 +45,17 @@ proc refCLoan implements RefCLoan {
 }
 
 // Moving and releasing clear the old pointer. At lexical scope exit
-// free(NULL) is defined, so branch joins need no extra liveness tests.
+// cl_drop ignores a null pointer. Only a live allocation reaches the host.
 intent RefCDrop(digits:string, position:0..63, moving:0..1, leaving:0..1) -> string {
     uses [WidthText];
     requires digits=="0123456789" && moving+leaving<=1;
-    ensures result==(moving==1 ? "" : "free(v"+(digits[position/10:position/10+(position+1014)/1024]+digits[position%10:position%10+1])+");\n")+
-        (leaving==1 ? "" : "v"+(digits[position/10:position/10+(position+1014)/1024]+digits[position%10:position%10+1])+"=NULL;\n");
+    ensures result==(moving==1 ? "" : "cl_drop(v"+(digits[position/10:position/10+(position+1014)/1024]+digits[position%10:position%10+1])+");\n")+
+        (leaving==1 ? "" : "v"+(digits[position/10:position/10+(position+1014)/1024]+digits[position%10:position%10+1])+"=0;\n");
 }
 proc refCDrop implements RefCDrop {
     [widthText,digits,position] var index:string=widthText(digits,position);
-    [moving,index,leaving] return (moving==0 ? "free(v"+index+");\n" : "")+
-        (leaving==0 ? "v"+index+"=NULL;\n" : "");
+    [moving,index,leaving] return (moving==0 ? "cl_drop(v"+index+");\n" : "")+
+        (leaving==0 ? "v"+index+"=0;\n" : "");
 }
 
 // A checked move reuses the pointer. A guarded allocation consumes
@@ -33,29 +65,29 @@ intent RefCOpen(digits:string, dest:0..63, length:0..7, fromSlot:0..63, moving:0
     requires digits=="0123456789";
     ensures result=="long long *v"+(digits[dest/10:dest/10+(dest+1014)/1024]+digits[dest%10:dest%10+1])+"="+
         (guarded==1 ? "cl_next;\n" : moving==1 ? "v"+(digits[fromSlot/10:fromSlot/10+(fromSlot+1014)/1024]+digits[fromSlot%10:fromSlot%10+1])+";\n" :
-        "calloc((size_t)(v"+digits[length:length+1]+"?v"+digits[length:length+1]+
-        ":1),sizeof(long long));\nif(!v"+(digits[dest/10:dest/10+(dest+1014)/1024]+digits[dest%10:dest%10+1])+") { fputs(\"runtime: out of memory\\n\",stderr); exit(2); }\n");
+        "cl_zero(v"+digits[length:length+1]+");\nif(!v"+
+        (digits[dest/10:dest/10+(dest+1014)/1024]+digits[dest%10:dest%10+1])+") cl_heap_failure();\n");
 }
 proc refCOpen implements RefCOpen {
     [widthText,digits,dest] var name:string=widthText(digits,dest);
     [digits,length] var amount:string=digits[length:length+1];
     [name,guarded,moving,widthText,digits,fromSlot,amount] return "long long *v"+name+"="+
         (guarded==1 ? "cl_next;\n" : moving==1 ? "v"+widthText(digits,fromSlot)+";\n" :
-        "calloc((size_t)(v"+amount+"?v"+amount+":1),sizeof(long long));\nif(!v"+name+") { fputs(\"runtime: out of memory\\n\",stderr); exit(2); }\n");
+        "cl_zero(v"+amount+");\nif(!v"+name+") cl_heap_failure();\n");
 }
 
 intent RefCGuard(digits:string, fromSlot:-1..63, previous:0..7, priorRoom:0..7, length:0..7, room:0..7) -> string {
     uses [WidthText];
     requires digits=="0123456789";
-    ensures result=="if((cl_next=cl_take("+(fromSlot<0 ? "NULL,0,0" :
+    ensures result=="if((cl_next=cl_take("+(fromSlot<0 ? "0,0,0" :
         "&v"+(digits[fromSlot/10:fromSlot/10+(fromSlot+1014)/1024]+digits[fromSlot%10:fromSlot%10+1])+",v"+digits[previous:previous+1]+",v"+digits[priorRoom:priorRoom+1])+
-        ",v"+digits[length:length+1]+",v"+digits[room:room+1]+"))!=NULL)";
+        ",v"+digits[length:length+1]+",v"+digits[room:room+1]+"))!=0)";
 }
 proc refCGuard implements RefCGuard {
-    [fromSlot,widthText,digits,previous,priorRoom] var original:string=fromSlot<0 ? "NULL,0,0" :
+    [fromSlot,widthText,digits,previous,priorRoom] var original:string=fromSlot<0 ? "0,0,0" :
         "&v"+widthText(digits,fromSlot)+",v"+digits[previous:previous+1]+",v"+digits[priorRoom:priorRoom+1];
     [original,digits,length,room] return "if((cl_next=cl_take("+original+",v"+digits[length:length+1]+
-        ",v"+digits[room:room+1]+"))!=NULL)";
+        ",v"+digits[room:room+1]+"))!=0)";
 }
 
 // A branch at binding depth 0..47 gets a distinct pair of cells.
@@ -99,22 +131,17 @@ buffer refCOuter[64];
 
 // The native reference host has no persistent C fragment cache. Leave
 // ordinary units on the common printer. This walk emits pointers for
-// borrowed parameters and, for hosted code alone, manages heap storage.
-unverified proc emitUnit(f) uses [refCBody,showC,put,spec,outUnit,functionHead,fnName,arity,parameterRow,lengthName,refCLoan,updateCount,moduleArgument,extent,paramUnit,body,refCBlocks,refCDrop,varSlot,refCOuter,refCFinish,no,after,refCDepth,action,rhs,yes,heapCells,memOffset,op,target,refCGuard,lengthSlot,showExpr,refCEnter,heapResult,num,refCOpen,slot,callHead,count,child,varUnit,lhs,bindingText] {
+// borrowed parameters and manages heap storage for both C targets.
+unverified proc emitUnit(f) uses [refFeatures,refCStorage,refCBody,showC,put,spec,outUnit,functionHead,fnName,arity,parameterRow,lengthName,refCLoan,updateCount,moduleArgument,extent,paramUnit,body,refCBlocks,refCDrop,varSlot,refCOuter,refCFinish,no,after,refCDepth,action,rhs,yes,heapCells,memOffset,op,target,refCGuard,lengthSlot,showExpr,refCEnter,heapResult,num,refCOpen,slot,callHead,count,child,varUnit,lhs,bindingText] {
     [refCBody,f] if (refCBody[f]<=0) {
         [refCBody,f,showC] return refCBody[f]<0 ? 0 : showC(f,0);
     }
-    [refCBody,f] if (refCBody[f]==2 && !refCBody[0]) {
-        // Allocation failure must leave both source and capacity intact.
-        // A move within the same reservation cannot fail. Unused cells
-        // are zero because no write beyond the visible length is legal.
-        [refCBody] refCBody[0]=1;
-        [put] put("static long long *cl_take(long long **old, long long n, long long cap, long long m, long long room) {\n");
-        [put] put("    if (n>m || m>room || cap>room || room>1048576) return NULL;\n");
-        [put] put("    if (old && cap==room) { long long *p=*old; *old=NULL; return p; }\n");
-        [put] put("    long long *p=calloc((size_t)(room?room:1),sizeof *p);\n");
-        [put] put("    if (p && old) {\n        for (long long i=0;i<n;i++) p[i]=(*old)[i];\n");
-        [put] put("        free(*old);\n        *old=NULL;\n    }\n    return p;\n}\n");
+    [refFeatures] if (refFeatures[1]) {
+        [refCStorage,refFeatures] var definitions=refCStorage(refFeatures[1,2],
+            "#ifndef CL_HEAP_STORAGE_V1\n#define CL_HEAP_STORAGE_V1\nstatic inline long long *cl_zero(long long room) {\n    unsigned long long n=(unsigned long long)(room ? room : 1);\n    long long *p=cl_heap_acquire(n);\n    if (p) for (unsigned long long i=0; i<n; ++i) p[i]=0;\n    return p;\n}\nstatic inline void cl_drop(long long *p) {\n    if (p) cl_heap_release(p);\n}\n#endif\n",
+            "static inline long long *cl_zero(long long room) {\n    return calloc((size_t)(room ? room : 1),sizeof(long long));\n}\nstatic inline void cl_drop(long long *p) { free(p); }\nstatic _Noreturn void cl_heap_failure(void) {\n    fputs(\"runtime: out of memory\\n\",stderr);\n    exit(2);\n}\n",
+            "#ifndef CL_HEAP_RESERVE_V1\n#define CL_HEAP_RESERVE_V1\nstatic inline long long *cl_take(long long **old, long long n, long long cap, long long m, long long room) {\n    if (n>m || m>room || cap>room || room>1048576) return 0;\n    if (old && cap==room) { long long *p=*old; *old=0; return p; }\n    long long *p=cl_zero(room);\n    if (p && old) {\n        for (long long i=0; i<n; ++i) p[i]=(*old)[i];\n        cl_drop(*old);\n        *old=0;\n    }\n    return p;\n}\n#endif\n");
+        [put,definitions] put(definitions);
     }
     [spec,f] var s=spec[f];
     [outUnit,s] var asText=outUnit[s]=="$string";

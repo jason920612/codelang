@@ -1,0 +1,182 @@
+// Optional ABI host for stdlib/gpu_access.cl. Keep one queue per instance.
+// Only the verified entries may authorize access or update a buffer's state.
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public sealed class CodelangBuffers : IDisposable {
+    [Flags] public enum Usage : uint { Staging=0, Uniform=16, Storage=32, Index=64, Vertex=128 }
+    public sealed class Buffer {
+        internal long[] State = new long[4];
+        internal Allocation Data;
+        internal bool Retired;
+        public Usage Role { get; }
+        public int Capacity => (int)State[0];
+        public int Initialized => (int)State[1];
+        public int LastUse => (int)State[2];
+        public int LastWrite => (int)State[3];
+        internal Buffer(Usage role) { Role=role; }
+    }
+    internal abstract class Allocation : IDisposable {
+        internal long Size;
+        internal abstract void Access(int offset, byte[] data, bool write);
+        public abstract void Dispose();
+    }
+    internal interface Device : IDisposable {
+        string Name { get; }
+        Allocation Allocate(int size, Usage role);
+        void Copy(Allocation src, int start, Allocation dst, int offset, int bytes, int hazards);
+        bool FinishFirst(bool wait);
+        bool Drain();
+    }
+    sealed class Ram : Allocation {
+        byte[] data;
+        internal Ram(int bytes) { data=new byte[bytes]; Size=bytes; }
+        internal override void Access(int offset, byte[] value, bool write) {
+            if (write) value.CopyTo(data,offset);
+            else Array.Copy(data,offset,value,0,value.Length);
+        }
+        internal static void Copy(Ram src, int start, Ram dst, int offset, int count) =>
+            Array.Copy(src.data,start,dst.data,offset,count);
+        public override void Dispose() { data=null; }
+    }
+    sealed class Replay : Device {
+        public string Name => "CPU replay";
+        public Allocation Allocate(int size, Usage role) => new Ram(size);
+        public void Copy(Allocation src, int start, Allocation dst, int offset, int bytes, int hazards) =>
+            Ram.Copy((Ram)src,start,(Ram)dst,offset,bytes);
+        public bool FinishFirst(bool wait) => true;
+        public bool Drain() => true;
+        public void Dispose() {}
+    }
+
+    delegate int Entry(ulong version, ulong slots, [In, Out] long[] frame);
+    readonly Entry allocate, host, transfer;
+    readonly Device driver;
+    readonly HashSet<Buffer> live = new HashSet<Buffer>();
+    readonly List<Buffer> deferred = new List<Buffer>();
+    readonly int owner=Environment.CurrentManagedThreadId;
+    bool closed, failed;
+    public string Name => driver.Name;
+    public int Submitted { get; private set; }
+    public int Completed { get; private set; }
+    public int LastHazards { get; private set; }
+    public long AllocatedBytes { get; private set; }
+    public int PendingReleases => deferred.Count;
+    public static string[] ListDevices() => CodelangVulkan.ListDevices();
+
+    // The caller owns all three shared libraries until Dispose returns.
+    public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, bool replay, int device) {
+        allocate=Marshal.GetDelegateForFunctionPointer<Entry>(allocation);
+        host=Marshal.GetDelegateForFunctionPointer<Entry>(cpu);
+        transfer=Marshal.GetDelegateForFunctionPointer<Entry>(gpu);
+        if (replay && device!=0) throw new ArgumentOutOfRangeException(nameof(device));
+        driver=replay ? (Device)new Replay() : new CodelangVulkan(device);
+    }
+    void Check(Buffer b=null) {
+        if (owner!=Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong queue thread");
+        if (closed || failed) throw new ObjectDisposedException("queue");
+        if (b!=null && (!live.Contains(b) || b.Retired)) throw new ObjectDisposedException("buffer");
+    }
+    // Both sides of a copy are planned privately. No state is published
+    // until both calls and the single driver submission have succeeded.
+    long[] Plan(Buffer b, Entry entry, params long[] args) {
+        if (b==null) throw new ArgumentNullException(nameof(b));
+        Check(b);
+        var frame=new long[5+args.Length];
+        Array.Copy(b.State,frame,4);
+        args.CopyTo(frame,4);
+        int status=entry(1,(ulong)frame.Length,frame);
+        if (status!=0) throw new ArgumentException("GPU contract rejected access, ABI status "+status);
+        return frame;
+    }
+    public Buffer Create(int bytes, Usage role) {
+        Check();
+        if (((uint)role & ~240u)!=0) throw new ArgumentOutOfRangeException(nameof(role));
+        var b=new Buffer(role);
+        live.Add(b);
+        try { Replace(b,bytes,0); }
+        catch { live.Remove(b); throw; }
+        return b;
+    }
+    void Replace(Buffer b, int bytes, int op) {
+        var next=Plan(b,allocate,op,bytes,Completed);
+        Allocation fresh;
+        try { fresh=op==2 ? null : driver.Allocate(bytes,b.Role); }
+        catch (InvalidOperationException) { failed=true; throw; }
+        var old=b.Data;
+        b.Data=fresh;
+        b.State=next;
+        AllocatedBytes+=(fresh?.Size ?? 0)-(old?.Size ?? 0);
+        old?.Dispose();
+        if (op==2) live.Remove(b);
+    }
+    public void Resize(Buffer b, int bytes) => Replace(b,bytes,1);
+    public void Release(Buffer b) => Replace(b,0,2);
+    public void Retire(Buffer b) {
+        if (b==null) throw new ArgumentNullException(nameof(b));
+        Check(b);
+        if (b.LastUse<=Completed) { Release(b); return; }
+        deferred.Add(b);
+        b.Retired=true;
+    }
+    public void Upload(Buffer b, int offset, byte[] data) {
+        if (data==null) throw new ArgumentNullException(nameof(data));
+        var next=Plan(b,host,1,offset,data.Length,Completed);
+        b.Data.Access(offset,data,true);
+        b.State=next;
+    }
+    public byte[] Read(Buffer b, int offset, int bytes) {
+        var next=Plan(b,host,0,offset,bytes,Completed);
+        var data=new byte[bytes];
+        b.Data.Access(offset,data,false);
+        b.State=next;
+        return data;
+    }
+    public int Copy(Buffer src, int start, int readAfter, Buffer dst, int offset, int writeAfter, int bytes) {
+        if (src==dst) throw new ArgumentException("Copy requires distinct allocations");
+        var read=Plan(src,transfer,0,start,bytes,readAfter,Submitted);
+        var write=Plan(dst,transfer,1,offset,bytes,writeAfter,Submitted);
+        int hazards=(int)(read[9]|write[9]);
+        try { driver.Copy(src.Data,start,dst.Data,offset,bytes,hazards); }
+        catch { failed=true; throw; }
+        src.State=read;
+        dst.State=write;
+        LastHazards=hazards;
+        return ++Submitted;
+    }
+    int Finish(int serial, bool wait) {
+        Check();
+        if (serial<0 || serial>Submitted) throw new ArgumentOutOfRangeException(nameof(serial));
+        while (Completed<serial) {
+            try { if (!driver.FinishFirst(wait)) break; }
+            catch { failed=true; throw; }
+            Completed++;
+        }
+        for (int i=deferred.Count-1;i>=0;i--) {
+            var b=deferred[i];
+            if (b.LastUse>Completed) continue;
+            b.Retired=false;
+            Release(b);
+            deferred.RemoveAt(i);
+        }
+        return Completed;
+    }
+    public int Poll() => Finish(Submitted,false);
+    public int Wait(int serial) => Finish(serial,true);
+    public void Dispose() {
+        if (closed) return;
+        if (owner!=Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong queue thread");
+        // A failed wait without a device-loss notification gives no right
+        // to destroy in-use resources. Keep the queue sealed and retryable.
+        failed=true;
+        bool healthy=driver.Drain();
+        closed=true;
+        foreach (var b in live) { b.Data.Dispose(); b.Data=null; }
+        live.Clear();
+        deferred.Clear();
+        AllocatedBytes=0;
+        driver.Dispose();
+        if (!healthy) throw new InvalidOperationException("Device lost during queue shutdown");
+    }
+}

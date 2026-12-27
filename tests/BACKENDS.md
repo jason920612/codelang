@@ -40,9 +40,31 @@
 ./clref run examples/heap_capacity.cl resize 2 8 4 7 48
 ```
 
-`resize` 的 `allows` 容許不同配置結果，故省略 `--strict`。直譯器按長度及容量判定 `reserve`。符合限制的請求一律成功，不模擬作業系統配置失敗。未寫入的格子讀為零。移動保留原資料，`release`、離開區塊與提前返回均回收原有儲存格。命令列入口需要固定的參數佈局。請從受檢的呼叫端傳入變長借用和具名堆積輸出，直接指定這類入口會報 `reference-view`。
+`resize` 的 `allows` 容許不同配置結果，故省略 `--strict`。直譯器按長度及容量判定 `reserve`。符合限制的請求一律成功，不模擬作業系統配置失敗。未寫入的格子讀為零。移動保留原資料，`release`、離開區塊與提前返回均回收原有儲存格。
 
 直譯器每次執行最多求值一百萬次，超限報 `runtime-budget`。例如 `heap_builder.cl` 的 `last 100000` 逐格填值會超限，這類工作可改用 `clself build`。
+
+### 命令列的變長陣列與具名堆積回傳
+
+`clref run` 與 `clref emit-c` 產生的命令程式都按宣告順序讀取參數。先給長度，再在每個陣列的位置依序給出該長度的元素。長度為零時直接接下一個參數。若有具名回傳，最後的輸出陣列由程式配置並清零，不要在命令列傳入初值。缺少或多出參數、元素超出範圍及不符合前置條件都會被拒絕。
+
+```sh
+./clref run examples/dynamic_views.cl reflect 3 0 27 100 --strict
+./clref run examples/simd_slice.cl shift 3 -2 0.25 2 --strict
+./clref run examples/heap_return.cl create 4 73 --strict
+./clref emit-c examples/heap_return.cl create --strict > create-command.c
+```
+
+| 入口 | 標準輸出 |
+| --- | --- |
+| [reflect](../examples/dynamic_views.cl) | `3 100 73 0` |
+| [shift](../examples/simd_slice.cl) | `3 0.0 1.125 2.0` |
+| [create](../examples/heap_return.cl) | `4 0 0 0 73` |
+
+第一個值是函數結果，後面依參數順序列出更新後的可寫陣列。具名堆積回傳的第一個值為長度，接著是所有元素。若選擇編譯 `create-command.c`，用 `4 73` 執行便可得到同一行輸出。產生的程式自行管理陣列，無須提供獨立模組的配置回呼。Windows 上這些入口使用 LF 結尾。
+
+每個陣列仍須符合契約，且最多 1,048,576 格。命令列輸入還受作業系統的引數大小限制。直譯器共用 524,287 筆稀疏儲存列，首次寫入非零值才需要一列，釋放整個陣列後可再用。列數或求值預算耗盡時報 `runtime-budget`。這些命令使用 AMD64 參考前端。`clself build` 的一般原生入口仍須有固定的參數佈局。
+
 ## 產生可獨立執行的 C11 程式
 
 ```sh
@@ -91,7 +113,93 @@ C 呼叫端可用 `struct cl_arg_halve_0 input = {{9, -7, 1000, -1000}};` 建立
 
 在 C 端引入 `reflect.h` 後呼叫 `cl_api_reflectLocal(0,27)`，結果的 `status` 為 0，`value` 為 27。把長度改成 4，`value` 為 73。長度 5 超出契約範圍，`status` 為 1，`value` 為 0。相同的標頭也能搭配 `emit-parallel`。這個範例不需要堆積配置器。
 
-`run`、`emit-c` 和三個模組輸出命令都要求固定長度的公開參數。把 `reflect` 直接用作入口會報 `reference-view`。獨立模組可在內部借用變長切片，入口或其依賴若需要堆積配置則回報 `reference-heap`。拒絕均發生於輸出前。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
+### 直接借用 C 呼叫端的整數陣列
+
+`emit-header`、`emit-module` 和 `emit-parallel` 也可直接匯出 [reflect](../examples/dynamic_views.cl)。在 C 端用 `data` 指向第一個借出的元素，用 `length` 傳入元素個數。下面的程式只更新中間兩格。
+
+```sh
+./clref emit-header examples/dynamic_views.cl reflect --strict > reflect.h
+./clref emit-module examples/dynamic_views.cl reflect --strict > reflect.c
+```
+
+```c
+#include "reflect.h"
+
+int main(void) {
+    long long data[] = {-1, 27, 90, -2};
+    struct cl_arg_reflect_1 span = {data + 1, 2};
+    struct cl_result_reflect r = cl_api_reflect(2, span);
+    return r.status || r.value != 2 || data[0] != -1 || data[1] != 73 ||
+           data[2] != 10 || data[3] != -2;
+}
+```
+
+- `length` 的型別是 `unsigned long long`，須與契約指定的整數參數相等。長度為零可用空指標。其他情況須提供整段有效且對齊的 `long long` 陣列，在呼叫期間保持存活，並避免其他執行緒同時修改。C 模組無法從指標判斷實際容量。
+- 唯讀借用使用 `const long long *`。兩段唯讀借用可重疊。若任一段可寫，非空範圍須分離，相鄰範圍可以共用同一個底層陣列。模組不持有借用的記憶體，也不會為借用呼叫配置器。
+- 長度、空指標、元素範圍或重疊檢查失敗時，`status` 為 1。前置條件不成立時為 2。上述拒絕都發生在第一筆寫入之前。`status` 為 0 時，變長陣列直接原地更新，固定長度陣列的更新仍放在結果結構中。可寫參數有多個時，固定陣列欄位按原參數位置編號。參見[混合參數範例](amd64_module_views.cl)和 [C 呼叫端](amd64_module_views.c)。
+
+### 借用變長浮點陣列與取得堆積回傳
+
+`emit-header`、`emit-module` 和 `emit-parallel` 都支援 [shift](../examples/simd_slice.cl) 的變長浮點陣列與 [create](../examples/heap_return.cl) 的具名堆積回傳。兩種入口都需要下節的宿主配置介面。[完整 C 呼叫端](amd64_module_storage.c)示範了轉換、失敗及所有權移交。
+
+```sh
+./clref emit-header examples/simd_slice.cl shift --strict > shift.h
+./clref emit-module examples/simd_slice.cl shift --strict > shift.c
+./clref emit-header examples/heap_return.cl create --strict > create.h
+./clref emit-module examples/heap_return.cl create --strict > create.c
+```
+
+```c
+#include "shift.h"
+#include "create.h"
+
+int example(void) {
+    double a[] = {-2.0, 0.25, 2.0};
+    struct cl_arg_shift_1 span = {a, 3};
+    struct cl_result_shift s = cl_api_shift(3, span);
+    if (s.status || s.value != 3 || a[1] != 1.125) return 1;
+
+    struct cl_result_create r = cl_api_create(4, 73);
+    if (r.status) return 2;
+    int invalid = r.value != 4 || r.data[0] != 0 || r.data[3] != 73;
+    cl_heap_release(r.data);
+    return invalid;
+}
+```
+
+- 變長參數的 `data` 指向對應的 `double` 或 `float` 陣列，唯讀借用加上 `const`。`length` 是元素個數。空借用允許空指標且不配置空間。每份非空浮點借用需要一個等長的轉換區塊，成功後才寫回可寫陣列。所有借用均按 AMD64 的平面位址檢查位元組範圍，包含不同元素寬度的部分重疊。
+- 在 `-> heap data` 的入口，最後一個具名陣列由模組配置並清零。C 端呼叫時省略該參數。成功後 `value` 為邏輯長度，`data` 是呼叫端擁有的陣列。長度為零仍持有一格，須按下表釋放一次。複製回傳結構不會複製陣列。
+- `status` 為 1 表示輸入或浮點環境不合規，2 表示前置條件失敗，3 表示公開介面的轉換或回傳空間配置失敗。這些情況都會保留呼叫端輸入，回收已配置的暫存區塊，具名結果的 `data` 為空指標。程序本體內一般堆積配置失敗仍呼叫 `cl_heap_failure`。
+- 宿主須讓借用的輸入在整次呼叫期間保持有效、對齊、可按宣告型別存取，配置回呼也不得修改輸入。所有配置區塊須與借用及其餘存活的區塊分離。陣列實際容量及釋放責任由宿主保證。
+
+| 具名結果元素 | 產生結果的宿主配置函數 | 呼叫端釋放方式 |
+| --- | --- | --- |
+| `long long` | `cl_heap_acquire` | `cl_heap_release(r.data)` |
+| `double` | `double *cl_heap_acquire_f64(unsigned long long cells)` | `cl_heap_release_f64(r.data)` |
+| `float` | `float *cl_heap_acquire_f32(unsigned long long cells)` | `cl_heap_release_f32(r.data)` |
+
+浮點結果需要額外一個符合元素型別的回傳區塊。只需實作標頭中宣告的介面，配置失敗回傳空指標。在命令列也可[直接傳入陣列或取得回傳結果](#命令列的變長陣列與具名堆積回傳)。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
+
+## 在獨立 C 模組配置堆積陣列
+
+```sh
+./clref emit-header examples/heap.cl heapBack --strict > heap.h
+./clref emit-module examples/heap.cl heapBack --strict > heap.c
+```
+
+呼叫端引入 `heap.h`，另行編譯 `heap.c`，並在連結時提供下列三個 C11 函數。當入口需要浮點切片轉換、具名堆積回傳，或可達的程序配置堆積陣列時，標頭會宣告這些函數。單純借用整數陣列不需要配置器。完整的驗收宿主見 [amd64_module_heap.c](amd64_module_heap.c)，其中的 `heap_api.h` 由[驗收腳本](backend_parity.sh)合併多個入口的標頭產生。
+
+| 宿主函數 | 宿主須保證的行為 |
+| --- | --- |
+| `long long *cl_heap_acquire(unsigned long long cells)` | 取得 1 至 1,048,576 格可讀寫、依 `long long` 對齊且與其他存活區塊不重疊的空間。單位是元素。失敗時回傳空指標。 |
+| `void cl_heap_release(long long *data)` | 收回一個仍有效的區塊。模組不會傳入空指標。 |
+| `_Noreturn void cl_heap_failure(void)` | 一般配置失敗時終止執行，不可返回。模組不會自動展開呼叫堆疊。若宿主另行恢復執行，須自行清理所有中斷的呼叫仍持有的區塊。 |
+
+模組會將取得的空間清零，邏輯長度為零時只要一格。呼叫 `cl_api_heapBack(4,2,42)` 會取得四格並在返回前釋放，結果為 `status == 0`、`value == 42`。輸入範圍和前置條件在配置前檢查。
+
+[resize](../examples/heap_capacity.cl) 使用 `reserve`，允許多種結果，匯出時請省略 `--strict`。容量相同可以沿用原區塊。擴容失敗時保留原資料，執行程式明列的備援分支，不呼叫 `cl_heap_failure`。例如 `cl_api_resize(3,4,4,8,40)` 成功回傳 42，第二次配置失敗回傳 40，第一次配置失敗回傳 −1。
+
+`emit-parallel` 沿用同一份標頭。需要管理陣列生命週期的程序按原順序執行。若多個執行緒同時呼叫配置器，宿主須確保上述介面可並行使用。
 
 ## 在獨立 C 模組使用浮點數
 
@@ -162,4 +270,4 @@ sh tests/backend_parity.sh reference ./clself.exe '/c/Program Files/LLVM/bin/cla
 
 兩端均核對浮點切片重疊寫入，要求每一格讀到前一格更新後的數值，並拒絕不等寬切片。Windows 和 Linux 原生自舉與直譯均不需要 C 編譯器。
 
-如要另外執行輸出的 C，可在 `reference`、`portable` 或 `cross` 指令末尾加上本機 C 編譯器路徑。未指定時不呼叫外部編譯器。`reference` 指定 C 編譯器時另會核對十進位讀寫、平方根、單精度轉換與向量運算，計算配置次數、同時存活份數和回收餘額，並讓指定配置失敗以驗收回復行為。也會從獨立的 C 呼叫端核對固定入口的範圍檢查，以及模組內部借用空切片和非空切片的結果。浮點模組另核對跨型別寫回、平方根、標頭不相容、快速數學選項與範圍拒絕。原生記憶體回收另見 [AMD64 堆積驗收](amd64_heap.sh)。
+如要另外執行輸出的 C，可在 `reference`、`portable` 或 `cross` 指令末尾加上本機 C 編譯器路徑。未指定時不呼叫外部編譯器。`reference` 指定 C 編譯器時另會核對十進位讀寫、平方根、單精度轉換與向量運算，計算配置次數、同時存活份數和回收餘額，並讓指定配置失敗以驗收回復行為。也會從獨立的 C 呼叫端核對固定入口的範圍檢查，以及模組內部借用空切片和非空切片的結果。直接公開的變長整數參數另核對長度、值域、寫入前拒絕、重疊、相鄰與最大長度。變長浮點參數和具名回傳另核對不同元素寬度的重疊、逐次配置失敗、釋放與所有權移交。浮點模組另核對跨型別寫回、平方根、標頭不相容、快速數學選項與範圍拒絕。原生記憶體回收另見 [AMD64 堆積驗收](amd64_heap.sh)。
