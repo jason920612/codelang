@@ -322,27 +322,6 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,literalId,tex
     }
     [resolveRead,v,loc,e] return resolveRead(v,loc[e],1);
 }
-// Compare against the original store chain. Each subsequent backlink
-// must predate the read we just replayed. Slot zero has no predecessor.
-// Value reads keep proven bounds. Comparisons and uniqueness use the
-// resolved source directly, including when no path facts are present.
-unverified proc resolveRead(v,at,retain) uses [readCount,facts,readSlot,formA,identity,liveHistory,readHead,storedCell,readOwner,readIndex,copyRead,lo,hi,copyVal,narrow,checked] {
-    [v] var source = v;
-    [readCount,retain,facts,readSlot,formA,identity,v] var j = readCount[0] && (!retain || facts[0]) ?
-        readSlot(formA[identity[v]],readCount[0]) : -1;
-    [j,liveHistory,readHead] while (j>=0 && liveHistory(readHead[j])) {
-        [storedCell,readOwner,j,readIndex,readHead,at,source] source =
-            storedCell(readOwner[j],readIndex[j],readHead[j],at,source);
-        [readSlot,formA,identity,source,j] j = readSlot(formA[identity[source]],j);
-    }
-    [retain,source,v,copyRead,identity,lo,hi] if (retain && source!=v &&
-        copyRead(identity[v],identity[source],lo[v],hi[v],lo[source],hi[source])) {
-        [copyVal,source] source = copyVal(source,0);
-        [narrow,lo,source,hi,v] narrow(lo[source,1],hi[source,1],lo[v],hi[v]);
-    }
-    [retain,source,identity,v,checked,at] return !retain ? source :
-        identity[source]==identity[v] ? v : checked(source,at);
-}
 // Each region records a possible loop write, independently of the
 // actual store executed when proving a step. The table belongs to one
 // proof path. An unbounded base or full table hides the entire array under

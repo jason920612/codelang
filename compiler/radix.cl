@@ -155,6 +155,68 @@ proc readSlot implements ReadSlot {
     [backlink] return -backlink - 1;
 }
 
+// A gap excludes an alias. Overlap alone never proves one.
+// A negative answer requires further evidence about the two indices.
+intent IndexBounds<i64>(loA: -9223372036854775808..9223372036854775807,
+                        hiA: -9223372036854775808..9223372036854775807,
+                        loB: -9223372036854775808..9223372036854775807,
+                        hiB: -9223372036854775808..9223372036854775807) -> -1..1 {
+    uses [];
+    ensures result == (hiA < loB || hiB < loA ? 0 :
+        loA == hiA && loB == hiB && loA == loB ? 1 : -1);
+}
+proc indexBounds implements IndexBounds {
+    [loA,hiA,loB,hiB] if (loA == hiA && loB == hiB) {
+        [loA,loB] return loA == loB ? 1 : 0;
+    }
+    [loA,hiA,loB,hiB] return loA > hiB || loB > hiA ? 0 : -1;
+}
+
+// Only an exact order settles equality. With an inclusive or unknown
+// order, -2 authorizes a lookup of both live roots and -1 skips it.
+intent IndexOrder(side: -2..3, leftId: 1..32767, rightId: 1..32767, last: 32..32767) -> -2..1 {
+    uses [];
+    ensures result == (side == 0 ? 1 : side == -1 || side == 1 ? 0 :
+        leftId >= 33 && rightId >= 33 && leftId <= last && rightId <= last ? -2 : -1);
+}
+proc indexOrder implements IndexOrder {
+    [side] if (side >= -1 && side <= 1) { [side] return side == 0 ? 1 : 0; }
+    [leftId,rightId,last] return leftId < 33 || rightId < 33 || leftId > last || rightId > last ? -1 : -2;
+    proof { split side at 2; }
+}
+
+// Both backlinks must belong to the live read prefix. Return their
+// two ten-bit slots, or -1 if no snapshot comparison is possible.
+intent ReadPair(active: 0..1024, leftId: 1..32767, rightId: 1..32767,
+                a: -1024..32767, b: -1024..32767) -> -1..1048575 {
+    uses [ReadSlot];
+    ensures result == (active >= 2 && leftId != rightId &&
+        a >= -active && a < 0 && b >= -active && b < 0 ? (-1-a)*1024+(-1-b) : -1) &&
+        (result == -1 || result/1024 == -1-a && result%1024 == -1-b &&
+            result/1024 < active && result%1024 < active);
+}
+proc readPair implements ReadPair {
+    [active,leftId,rightId] if (active < 2 || leftId == rightId) { [] return -1; }
+    [readSlot,a,active] var x = readSlot(a,active);
+    [x] if (x < 0) { [] return -1; }
+    [readSlot,b,active] var y = readSlot(b,active);
+    [x,y] return y < 0 ? -1 : x*1024+y;
+    proof { split active at 2; }
+}
+
+// The caller compares indices only for two reads of the same snapshot.
+// An unresolved pair can be separated only by an answer that rules out
+// equality. This works for each of the six predicates.
+intent ReadExclusion(alignment: -1..1, used: 0..32, predicate: 1..6 @Predicate, answer: 0..1) -> 0..1 {
+    uses [Relation];
+    ensures result == (alignment == -1 && used < 32 &&
+        (predicate == 2 || predicate == 3 || predicate == 6 ? answer == 0 : answer == 1) ? 1 : 0);
+}
+proc readExclusion implements ReadExclusion {
+    [alignment,used] if (alignment >= 0 || used == 32) { [] return 0; }
+    [answer,relation,predicate] return answer != relation(predicate,0) ? 1 : 0;
+}
+
 // A store selects stores[head]. A loop region selects
 // regionHistory[-1-head]. Zero and whole-array masks end the chain.
 intent LiveHistory(head: -16383..32767) -> 0..1 {

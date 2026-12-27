@@ -1424,7 +1424,7 @@ def check_windows(procedures):
 LOOKUP_FUNCTIONS = ("sharedOperand", "operandProbe", "followAffine", "matchBases", "sameTerms", "fixedEnd", "stepOrder", "unitStep", "adjacentRow", "adjacentOrder",
                     "orderRoute", "equalValue", "rootMatch", "initialOrder", "operandRow", "orderEndpoint", "nextWalk",
                     "composeOrder", "mergeOrder", "followRange", "mergeRange",
-                    "readBucket", "readCandidate", "readStart",
+                    "readBucket", "readCandidate", "readStart", "indexBounds", "indexOrder", "readPair", "readExclusion",
                     "sameSnapshot", "readSlot", "liveHistory", "copyRead", "recordRead", "publishRead", "resetPath")
 
 
@@ -1456,6 +1456,14 @@ def check_lookup_rules(functions):
                         *[[k, [33, 32767]] for k in "abcd"]], [0, 32767],
          ["&&", ["<", "result", "limit"], ["==", "result", pick]], full_post=True)
     rule("rootMatch", values, [-1, 1], ["?:", disjoint, 0, ["?:", same, 1, -1]], uses=["SameValue"], width="i64")
+    # A current interval has no identity evidence. Only the saved root
+    # comparison may use matching identities to settle overlapping ranges.
+    rule("indexBounds", values[2:], [-1, 1], ["?:", disjoint, 0, ["?:", fixed, 1, -1]], width="i64")
+    strict = ["||", ["==", "side", -1], ["==", "side", 1]]
+    live = ["&&", ["&&", ["&&", [">=", "leftId", 33], [">=", "rightId", 33]],
+                   ["<=", "leftId", "last"]], ["<=", "rightId", "last"]]
+    rule("indexOrder", [["side", [-2, 3]], ["leftId", row], ["rightId", row], ["last", [32, 32767]]],
+         [-2, 1], ["?:", ["==", "side", 0], 1, ["?:", strict, 0, ["?:", live, -2, -1]]])
     exact = ["&&", ["&&", ["==", "unknownA", 0], ["==", "unknownB", 0]], ["==", "baseA", "baseB"]]
     rule("matchBases", [["unknownA", bit], ["unknownB", bit], ["baseA", full], ["baseB", full]], bit,
          ["?:", exact, 1, 0], width="i64")
@@ -1616,6 +1624,23 @@ def check_lookup_rules(functions):
     slot = ["?:", valid, ["-", -1, "backlink"], -1]
     rule("readSlot", [["backlink", backlink], ["active", size]], [-1, 1023],
          ["&&", ["==", "result", slot], ["<", "result", "active"]], full_post=True)
+    eligible = ["&&", [">=", "active", 2], ["!=", "leftId", "rightId"]]
+    for link in ("a", "b"):
+        eligible = ["&&", ["&&", eligible, [">=", link, ["-", "active"]]], ["<", link, 0]]
+    x, y = ["-", -1, "a"], ["-", -1, "b"]
+    first, second = ["/", "result", 1024], ["%", "result", 1024]
+    decoded = ["&&", ["&&", ["&&", ["==", first, x], ["==", second, y]],
+                       ["<", first, "active"]], ["<", second, "active"]]
+    packed = ["?:", eligible, ["+", ["*", x, 1024], y], -1]
+    rule("readPair", [["active", size], ["leftId", row], ["rightId", row], ["a", backlink], ["b", backlink]],
+         [-1, 1048575], ["&&", ["==", "result", packed], ["||", ["==", "result", -1], decoded]],
+         uses=["ReadSlot"], full_post=True)
+    equal = ["||", ["||", ["==", "predicate", 2], ["==", "predicate", 3]], ["==", "predicate", 6]]
+    exclude = ["&&", ["&&", ["==", "alignment", -1], ["<", "used", 32]],
+               ["?:", equal, ["==", "answer", 0], ["==", "answer", 1]]]
+    rule("readExclusion", [["alignment", [-1, 1]], ["used", [0, 32]],
+                           ["predicate", [1, 6, "Predicate"]], ["answer", bit]],
+         bit, ["?:", exclude, 1, 0], uses=["Relation"])
     offset = ["-", -1, "head"]
     region = ["&&", [">=", offset, 0], ["<", offset, 8191]]
     rule("liveHistory", [["head", [-16383, 32767]]], bit, ["?:", ["||", [">=", "head", 1], region], 1, 0])
@@ -6714,8 +6739,8 @@ def check_exclusions(bodies):
     count = at("disjointCount")
     left, right = at("readIndex", "x"), at("readIndex", "y")
     eq = ["||", kind("=="), kind("!=")]
-    def slot(row):
-        return call("readSlot", at("formA", root(row)), at("readCount"))
+    pair = call("readPair", at("readCount"), root("a"), root("b"),
+                at("formA", root("a")), at("formA", root("b")))
     shared = call("sameSnapshot", at("readOwner", "x"), at("readHead", "x"),
                   at("readOwner", "y"), at("readHead", "y"))
     equal = call("relation", "predicate", 0)
@@ -6723,15 +6748,14 @@ def check_exclusions(bodies):
     require(reads[:3] == [
         ["set", "a", call("resolveRead", "a", "at", 0)], ["set", "b", call("resolveRead", "b", "at", 0)],
         guard(conjunction(eq, call("sameTermOperand", "a", "b", -2)), ["return", kind("!=")])]
-        and reads[4:8] == [
-        ["var", "x", ["?:", conjunction([">=", at("readCount"), 2], ["!=", root("a"), root("b")]), slot("a"), -1]],
-        ["var", "y", ["?:", [">=", "x", 0], slot("b"), -1]],
-        ["var", "alignment", ["?:", conjunction([">=", "y", 0], shared),
+        and reads[4:9] == [
+        ["var", "pair", ["?:", ["<", at("readCount"), 2], -1, pair]],
+        ["var", "x", ["/", "pair", 1024]], ["var", "y", ["%", "pair", 1024]],
+        ["var", "alignment", ["?:", conjunction([">=", "pair", 0], shared),
                               call("matchCell", left, right, "at"), 0]],
         guard(["==", "alignment", 1], ["return", equal])]
-        and reads[10:] == [
-        ["var", "j", count],
-        guard(conjunction(["<", "alignment", 0], ["<", "j", 32], ["!=", "answer", equal]),
+        and reads[11:] == [
+        guard(call("readExclusion", "alignment", count, "predicate", "answer"),
               ["do", call("recordDistinct", *pairs, left, right)]),
         ["return", "answer"]], "compareReads: invalid exclusion evidence")
 
@@ -7255,11 +7279,11 @@ def check_contract_import(procedures):
     eq = ["||", ["==", "k", ["text", "=="]], ["==", "k", ["text", "!="]]]
     undecided = ["==", call("orderAnswer", "predicate", call("knownOrder", "a", "b", 0)), 2]
     require(len(reads) == 13 and reads[3] == ["var", "predicate", predicate] and
-            reads[8][:2] == ["if", ["&&", ["&&", eq, ["||", either("a"), either("b")]], undecided]]
-            and not reads[8][3] and reads[9] == ["var", "answer", call("compareValues", "a", "b",
+            reads[9][:2] == ["if", ["&&", ["&&", eq, ["||", either("a"), either("b")]], undecided]]
+            and not reads[9][3] and reads[10] == ["var", "answer", call("compareValues", "a", "b",
                                                                         "predicate", "at", "e", "demand")],
             "incorrect choice trigger")
-    start, visit = strip(reads[8][2])
+    start, visit = strip(reads[9][2])
     require(start == ["var", "pos", 0] and visit[:2] == ["while", ["<", "pos", 2]],
             "incomplete choice traversal")
     current, split, advance = strip(visit[2])
@@ -11213,19 +11237,18 @@ def check_equation_projection(procedures):
             ["set", "j", 0], ["while", ["<", "j", "used"], apply], advance("commit")]],
         ["return", 1]], "projectEquations: unsupported range restriction")
 
-    live = combine("&&", [">=", "rootA", 33], [">=", "rootB", 33],
-                   ["<=", "rootA", at("top")], ["<=", "rootB", at("top")])
     def resolve(x, y, a, b):
         return call("rootMatch", x, y, at("lo", a), at("hi", a), at("lo", b), at("hi", b))
 
     roots = resolve("rootA", "rootB", "rootA", "rootB")
+    bounds = call("indexBounds", at("lo", "a"), at("hi", "a"), at("lo", "b"), at("hi", "b"))
+    ordered = call("indexOrder", call("knownOrder", "a", "b", 0), "rootA", "rootB", at("top"))
+    settled = ["if", [">=", "match", 0], [["return", "match"]], []]
     require(bodies["matchCell"][:8] == [
-        ["if", combine("&&", ["==", at("lo", "a"), at("hi", "a")], ["==", at("lo", "b"), at("hi", "b")]),
-         [["return", ["==", at("lo", "a"), at("lo", "b")]]], []],
-        reject(call("sameTermOperand", "a", "b", -2)), ["var", "side", call("knownOrder", "a", "b", 0)],
-        ["if", ["<=", ["*", "side", "side"], 1], [["return", ["==", "side", 0]]], []],
+        ["var", "match", bounds], settled,
         ["var", "rootA", at("identity", "a")], ["var", "rootB", at("identity", "b")],
-        ["if", live, [["var", "resolved", roots], ["if", [">=", "resolved", 0], [["return", "resolved"]], []]], []],
+        ["set", "match", ["?:", call("sameTermOperand", "a", "b", -2), 0, ordered]],
+        ["if", ["==", "match", -2], [["set", "match", roots]], []], settled,
         ["if", combine("&&", ["||", at("opaque", "a"), at("opaque", "b")],
                        call("sameTermOperand", "a", "b", 0)), [["return", 1]], []]],
         "matchCell: incorrect saved index identity")
@@ -11237,7 +11260,7 @@ def check_equation_projection(procedures):
     unresolved = ["<", "match", 0]
     require(bodies["matchCell"][8:] == [
         ["var", "savedTop", at("top")], ["var", "diff", call("add", "a", "b", -1, "at")],
-        ["var", "match", relative],
+        ["set", "match", relative],
         ["if", ["&&", unresolved, at("facts")], [
             ["var", "x", refined("a")], ["var", "y", refined("b")],
             ["set", "match", resolve(at("identity", "x"), at("identity", "y"), "x", "y")]], []],

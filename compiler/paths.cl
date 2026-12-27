@@ -257,3 +257,115 @@ unverified proc verifyOne(f,s) uses [parameterRow,beginProof,proofStart,steps,ac
     [witness] if (witness[0]!=1) { [issue,intentLine,s,intentName,witness] issue(intentLine[s],witness[0] ? "domain-unproved" : "empty-domain",intentName[s]); }
     [] return 0;
 }
+
+// Compare against the original store chain. Each subsequent backlink
+// must predate the read we just replayed. Slot zero has no predecessor.
+// Value reads keep proven bounds. Comparisons and uniqueness use the
+// resolved source directly, including when no path facts are present.
+unverified proc resolveRead(v,at,retain) uses [readCount,facts,readSlot,formA,identity,liveHistory,readHead,storedCell,readOwner,readIndex,copyRead,lo,hi,copyVal,narrow,checked] {
+    [v] var source = v;
+    [readCount,retain,facts,readSlot,formA,identity,v] var j = readCount[0] && (!retain || facts[0]) ?
+        readSlot(formA[identity[v]],readCount[0]) : -1;
+    [j,liveHistory,readHead] while (j>=0 && liveHistory(readHead[j])) {
+        [storedCell,readOwner,j,readIndex,readHead,at,source] source =
+            storedCell(readOwner[j],readIndex[j],readHead[j],at,source);
+        [readSlot,formA,identity,source,j] j = readSlot(formA[identity[source]],j);
+    }
+    [retain,source,v,copyRead,identity,lo,hi] if (retain && source!=v &&
+        copyRead(identity[v],identity[source],lo[v],hi[v],lo[source],hi[source])) {
+        [copyVal,source] source = copyVal(source,0);
+        [narrow,lo,source,hi,v] narrow(lo[source,1],hi[source,1],lo[v],hi[v]);
+    }
+    [retain,source,identity,v,checked,at] return !retain ? source :
+        identity[source]==identity[v] ? v : checked(source,at);
+}
+
+// A comparison such as i % 4 == j can establish aliasing without a
+// linear difference. Consult the exact order before projecting offsets.
+unverified proc matchCell(a,b,at) uses [indexBounds,indexOrder,opaque,sameTermOperand,inRange,knownOrder,identity,rootMatch,top,add,classifyOffset,lo,hi,facts,checked,refine,copyVal] {
+    // Consult the current bounds before searching saved exclusions.
+    [indexBounds,lo,hi,a,b] var match = indexBounds(lo[a],hi[a],lo[b],hi[b]);
+    [match] if (match>=0) { [match] return match; }
+    // The caller still selects the array owner and the write version.
+    [identity,a] var rootA = identity[a];
+    [identity,b] var rootB = identity[b];
+    [sameTermOperand,indexOrder,knownOrder,a,b,rootA,rootB,top] match =
+        sameTermOperand(a,b,-2) ? 0 : indexOrder(knownOrder(a,b,0),rootA,rootB,top[0]);
+    [match] if (match== -2) {
+        [rootMatch,lo,rootA,hi,rootB] match = rootMatch(rootA,rootB,lo[rootA],hi[rootA],lo[rootB],hi[rootB]);
+    }
+    [match] if (match>=0) { [match] return match; }
+    // A concrete offset and the same offset from an equal, opaque base
+    // can name the same cell even if neither row has an affine difference.
+    [opaque,a,b,sameTermOperand] if ((opaque[a] || opaque[b]) && sameTermOperand(a,b,0)) { [] return 1; }
+    // No allocated value escapes this comparison. A later guard can
+    // constrain the two operands separately after their original read.
+    [top] var savedTop = top[0];
+    [add,a,b,at] var diff = add(a,b,-1,at);
+    [classifyOffset,lo,diff,hi] match = classifyOffset(lo[diff],hi[diff]);
+    [match,facts] if (match<0 && facts[0]) {
+        [checked,refine,copyVal,a,at] var x = checked(refine(copyVal(a,0),at),at);
+        [checked,refine,copyVal,b,at] var y = checked(refine(copyVal(b,0),at),at);
+        [rootMatch,identity,x,y,lo,hi] match = rootMatch(identity[x],identity[y],lo[x],hi[x],lo[y],hi[y]);
+    }
+    // As with a call's region proof, an intermediate name can separate
+    // two cells even when neither endpoint alone is tightly bounded.
+    [match,facts] if (match<0 && facts[0]>=2) {
+        [inRange,diff] inRange(diff,0,0);
+        [classifyOffset,lo,diff,hi] match = classifyOffset(lo[diff],hi[diff]);
+    }
+    [top,savedTop] top[0] = savedTop;
+    [match] return match;
+}
+
+// Read identities retain a direct link to the version at the original
+// read. A copy remains usable even across a subsequent write.
+unverified proc compareReads(a,b,k,at,e,demand) uses [recordDistinct,resetForm,formRow,choiceSite,activeCall,choiceInfo,choiceKind,choiceCount,groupRow,groupOffset,choiceRows,formB,formKind,facts,recordChoice,direction,addOrder,orderCount,orderLeft,orderRight,orderDir,choiceRow,knownOrder,orderAnswer,formA,comparisonCode,byte,sameSnapshot,resolveRead,compareValues,sameTermOperand,relation,readHead,readCount,identity,readPair,readExclusion,readOwner,matchCell,readIndex,disjointCount,disjointLeft,disjointRight] {
+    [resolveRead,a,at] a = resolveRead(a,at,0);
+    [resolveRead,b,at] b = resolveRead(b,at,0);
+    [k,sameTermOperand,a,b] if ((k=="==" || k=="!=") && sameTermOperand(a,b,-2)) { [k] return k=="!="; }
+    [comparisonCode,byte,k] var predicate = comparisonCode(byte(k,0),byte(k,1));
+    [readCount,readPair,identity,a,b,formA] var pair = readCount[0]<2 ? -1 :
+        readPair(readCount[0],identity[a],identity[b],formA[identity[a]],formA[identity[b]]);
+    [pair] var x = pair/1024;
+    [pair] var y = pair%1024;
+    // Only unknown aliasing can yield new information about the indices.
+    [pair,x,y,sameSnapshot,readOwner,readHead,matchCell,readIndex,at] var alignment =
+        pair>=0 && sameSnapshot(readOwner[x],readHead[x],readOwner[y],readHead[y]) ?
+        matchCell(readIndex[x],readIndex[y],at) : 0;
+    [alignment] if (alignment==1) { [relation,predicate] return relation(predicate,0); }
+    // Split retained alternatives only for unresolved equality questions.
+    // Satisfying the contract requires one of the alternatives.
+    // A single equality edge records the choice for the entire path.
+    [k,formKind,identity,a,b,orderAnswer,predicate,knownOrder] if ((k=="==" || k=="!=") &&
+        (formKind[identity[a]]=="choice" || formKind[identity[b]]=="choice") &&
+        orderAnswer(predicate,knownOrder(a,b,0))==2) {
+        [] var pos = 0;
+        [pos] while (pos<2) {
+            [identity,pos,a,b] var current = identity[pos ? b : a];
+            [formKind,current,facts] while (formKind[current]=="choice" && facts[0]<32) {
+                [facts] var next = facts[0]+1;
+                [formA,current] var tag = formA[current];
+                [formB,current] var payload = formB[current];
+                [choiceCount,tag,payload] var amount = choiceCount(tag,payload);
+                [recordChoice,facts,choiceInfo,next,choiceKind,direction,choiceSite,activeCall,e,amount] recordChoice(
+                    facts,choiceInfo[next*3,3],choiceKind[next,1],direction[next,1],choiceSite(activeCall[0],e),0,amount-1,3);
+                [amount,choiceRow,current,tag,payload,direction,next,groupRow,choiceRows,groupOffset] var picked =
+                    amount==2 ? choiceRow(current,tag,payload,direction[next]) :
+                    groupRow(choiceRows[groupOffset(tag),8],current,amount,direction[next]);
+                [addOrder,orderCount,orderLeft,orderRight,orderDir,current,picked]
+                    addOrder(orderCount,orderLeft,orderRight,orderDir,current,picked,0,0);
+                [resetForm,formRow,formKind,formA,formB,current] resetForm(
+                    formRow[current,1],formKind[current,1],formA[current,1],formB[current,1],current);
+                [identity,picked] current = identity[picked];
+            }
+            [pos] pos = pos+1;
+        }
+    }
+    [compareValues,a,b,predicate,at,e,demand] var answer = compareValues(a,b,predicate,at,e,demand);
+    [readExclusion,alignment,disjointCount,predicate,answer] if (readExclusion(alignment,disjointCount[0],predicate,answer)) {
+        [recordDistinct,disjointCount,disjointLeft,disjointRight,readIndex,x,y] recordDistinct(
+            disjointCount,disjointLeft,disjointRight,readIndex[x],readIndex[y]);
+    }
+    [answer] return answer;
+}

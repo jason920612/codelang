@@ -147,45 +147,6 @@ buffer disjointCount[1];
 buffer disjointLeft[32];
 buffer disjointRight[32];
 
-// A comparison such as i % 4 == j can establish aliasing without a
-// linear difference. Consult the exact order before projecting offsets.
-unverified proc matchCell(a,b,at) uses [opaque,sameTermOperand,inRange,knownOrder,identity,rootMatch,top,add,classifyOffset,lo,hi,facts,checked,refine,copyVal] {
-    // Literal indices need no scan of the exclusions saved by a lookup.
-    [lo,hi,a,b] if (lo[a]==hi[a] && lo[b]==hi[b]) { [lo,a,b] return lo[a]==lo[b]; }
-    [sameTermOperand,a,b] if (sameTermOperand(a,b,-2)) { [] return 0; }
-    [knownOrder,a,b] var side = knownOrder(a,b,0);
-    // knownOrder ranges from -2 through 3. Only -1, 0 and 1 are exact.
-    [side] if (side*side<=1) { [side] return side==0; }
-    // Follow live value identities, never the current binding of a name.
-    // The caller still selects the array owner and write version.
-    [identity,a] var rootA = identity[a];
-    [identity,b] var rootB = identity[b];
-    [rootA,rootB,top] if (rootA>=33 && rootB>=33 && rootA<=top[0] && rootB<=top[0]) {
-        [rootMatch,lo,rootA,hi,rootB] var resolved = rootMatch(rootA,rootB,lo[rootA],hi[rootA],lo[rootB],hi[rootB]);
-        [resolved] if (resolved>=0) { [resolved] return resolved; }
-    }
-    // A concrete offset and the same offset from an equal, opaque base
-    // can name the same cell even if neither row has an affine difference.
-    [opaque,a,b,sameTermOperand] if ((opaque[a] || opaque[b]) && sameTermOperand(a,b,0)) { [] return 1; }
-    // No allocated value escapes this comparison. A later guard can
-    // constrain the two operands separately after their original read.
-    [top] var savedTop = top[0];
-    [add,a,b,at] var diff = add(a,b,-1,at);
-    [classifyOffset,lo,diff,hi] var match = classifyOffset(lo[diff],hi[diff]);
-    [match,facts] if (match<0 && facts[0]) {
-        [checked,refine,copyVal,a,at] var x = checked(refine(copyVal(a,0),at),at);
-        [checked,refine,copyVal,b,at] var y = checked(refine(copyVal(b,0),at),at);
-        [rootMatch,identity,x,y,lo,hi] match = rootMatch(identity[x],identity[y],lo[x],hi[x],lo[y],hi[y]);
-    }
-    // As with a call's region proof, an intermediate name can separate
-    // two cells even when neither endpoint alone is tightly bounded.
-    [match,facts] if (match<0 && facts[0]>=2) {
-        [inRange,diff] inRange(diff,0,0);
-        [classifyOffset,lo,diff,hi] match = classifyOffset(lo[diff],hi[diff]);
-    }
-    [top,savedTop] top[0] = savedTop;
-    [match] return match;
-}
 unverified proc snapshotCell(d,x,head,at) uses [readBucket,readCandidate,readStart,publishRead,readHint,lo,hi,recordRead,formA,sameSnapshot,readHead,matchCell,readCount,chargeSteps,steps,error,readOwner,readIndex,checked,refine,copyVal,readValue,varLo,varHi,interval] {
     [readBucket,d,lo,x,hi] var bucket = readBucket(d,lo[x],hi[x]);
     [readCandidate,readHint,bucket,head,readCount] var j = readCandidate(readHint[bucket%64],bucket,head,readCount);
@@ -211,58 +172,6 @@ unverified proc snapshotCell(d,x,head,at) uses [readBucket,readCandidate,readSta
         readOwner[j,1],readIndex[j,1],readHead[j,1],readCount,d,x,head,active);
     [v] return v;
 }
-// Read identities retain a direct link to the version at the original
-// read. A copy remains usable even across a subsequent write.
-unverified proc compareReads(a,b,k,at,e,demand) uses [recordDistinct,resetForm,formRow,choiceSite,activeCall,choiceInfo,choiceKind,choiceCount,groupRow,groupOffset,choiceRows,formB,formKind,facts,recordChoice,direction,addOrder,orderCount,orderLeft,orderRight,orderDir,choiceRow,knownOrder,orderAnswer,formA,comparisonCode,byte,sameSnapshot,resolveRead,compareValues,sameTermOperand,relation,readHead,readCount,identity,readSlot,readOwner,matchCell,readIndex,disjointCount,disjointLeft,disjointRight] {
-    [resolveRead,a,at] a = resolveRead(a,at,0);
-    [resolveRead,b,at] b = resolveRead(b,at,0);
-    [k,sameTermOperand,a,b] if ((k=="==" || k=="!=") && sameTermOperand(a,b,-2)) { [k] return k=="!="; }
-    [comparisonCode,byte,k] var predicate = comparisonCode(byte(k,0),byte(k,1));
-    [readCount,identity,a,b,readSlot,formA] var x = readCount[0]>=2 && identity[a]!=identity[b] ?
-        readSlot(formA[identity[a]],readCount[0]) : -1;
-    [x,readSlot,formA,identity,readCount,b] var y = x>=0 ? readSlot(formA[identity[b]],readCount[0]) : -1;
-    // Only unknown aliasing can yield new information about the indices.
-    [x,y,sameSnapshot,readOwner,readHead,matchCell,readIndex,at] var alignment =
-        y>=0 && sameSnapshot(readOwner[x],readHead[x],readOwner[y],readHead[y]) ?
-        matchCell(readIndex[x],readIndex[y],at) : 0;
-    [alignment] if (alignment==1) { [relation,predicate] return relation(predicate,0); }
-    // Split retained alternatives only for unresolved equality questions.
-    // Satisfying the contract requires one of the alternatives.
-    // A single equality edge records the choice for the entire path.
-    [k,formKind,identity,a,b,orderAnswer,predicate,knownOrder] if ((k=="==" || k=="!=") &&
-        (formKind[identity[a]]=="choice" || formKind[identity[b]]=="choice") &&
-        orderAnswer(predicate,knownOrder(a,b,0))==2) {
-        [] var pos = 0;
-        [pos] while (pos<2) {
-            [identity,pos,a,b] var current = identity[pos ? b : a];
-            [formKind,current,facts] while (formKind[current]=="choice" && facts[0]<32) {
-                [facts] var next = facts[0]+1;
-                [formA,current] var tag = formA[current];
-                [formB,current] var payload = formB[current];
-                [choiceCount,tag,payload] var amount = choiceCount(tag,payload);
-                [recordChoice,facts,choiceInfo,next,choiceKind,direction,choiceSite,activeCall,e,amount] recordChoice(
-                    facts,choiceInfo[next*3,3],choiceKind[next,1],direction[next,1],choiceSite(activeCall[0],e),0,amount-1,3);
-                [amount,choiceRow,current,tag,payload,direction,next,groupRow,choiceRows,groupOffset] var picked =
-                    amount==2 ? choiceRow(current,tag,payload,direction[next]) :
-                    groupRow(choiceRows[groupOffset(tag),8],current,amount,direction[next]);
-                [addOrder,orderCount,orderLeft,orderRight,orderDir,current,picked]
-                    addOrder(orderCount,orderLeft,orderRight,orderDir,current,picked,0,0);
-                [resetForm,formRow,formKind,formA,formB,current] resetForm(
-                    formRow[current,1],formKind[current,1],formA[current,1],formB[current,1],current);
-                [identity,picked] current = identity[picked];
-            }
-            [pos] pos = pos+1;
-        }
-    }
-    [compareValues,a,b,predicate,at,e,demand] var answer = compareValues(a,b,predicate,at,e,demand);
-    [disjointCount] var j = disjointCount[0];
-    [alignment,j,answer,relation,predicate] if (alignment<0 && j<32 && answer!=relation(predicate,0)) {
-        [recordDistinct,disjointCount,disjointLeft,disjointRight,readIndex,x,y] recordDistinct(
-            disjointCount,disjointLeft,disjointRight,readIndex[x],readIndex[y]);
-    }
-    [answer] return answer;
-}
-
 // Each contract has at most 16 exact writes. Count both the individual
 // clauses and the distinct borrowed parameters that they may modify.
 buffer updateSize[1025];
