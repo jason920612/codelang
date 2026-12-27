@@ -143,14 +143,14 @@ proc movePair implements MovePair {
 intent Length(s:string) -> 0..4096 { uses []; ensures result==#s; }
 fn lengthOf implements Length { return [s] = #s; }
 buffer cells[4];
-unverified proc machine() uses [arg,number,cells,movePair,lengthOf,num] {
+unverified proc machine() uses [arg,number,cells,movePair,lengthOf,num,decode] {
     [arg,number] var i=number(arg(1));
     [arg,number] var j=number(arg(2));
     [cells,arg,number] cells[1]=number(arg(3));
     [cells,arg,number] cells[3]=number(arg(3));
     [cells] cells[0]=5;
     [cells] cells[2]=6;
-    [cells,i,j,movePair,lengthOf,arg] var v=movePair(cells[i,2],cells[j,2],lengthOf(arg(4)));
+    [cells,i,j,movePair,lengthOf,arg,decode] var v=movePair(cells[i,2],cells[j,2],lengthOf(decode(arg(4))));
     [num,cells,j,v] num(10*v+cells[j+1]);
     [] return 0;
 }
@@ -158,6 +158,14 @@ EOF
 native "$seed" build "$d/guard.cl" machine --allow-procedures -o "$d/guard"
 test "$(native "$d/guard" 0 2 9 pass)" = 95
 test "$(native "$d/guard" 2 0 8 pass)" = 86
+# All five escapes decode to one byte each. The ten source bytes would
+# exceed the checked length range if the raw argument were forwarded.
+test "$(native "$d/guard" ' +0' +02 09 '\\\"\n\r\t')" = 95
+reject 'runtime: invalid escape' "$d/guard" 0 2 9 '\x'
+reject 'runtime: invalid escape' "$d/guard" 0 2 9 '\'
+for n in '-' '5x' '9223372036854775808' '-9223372036854775809' '99999999999999999999'; do
+    reject 'runtime: integer range or syntax' "$d/guard" 0 2 "$n" pass
+done
 # Physical bounds precede overlap, then element ranges, then the predicate.
 reject 'runtime: buffer bounds' "$d/guard" -1 2 10 ''
 reject 'runtime: buffer bounds' "$d/guard" 0 3 10 ''

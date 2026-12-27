@@ -22,10 +22,11 @@ fn mBorrowSource implements MachineBorrowSource {
 }
 
 // AMD64 runtime emitted by the compiler. Each mRaw group is one or more
-// fixed instructions. Every external address and every branch is linked
-// independently. mRip uses checked instruction names. For a memory
-// operation the named register is the destination of a load or LEA,
-// or the source of a store. A fused test or comparison precedes Jcc.
+// fixed instructions. Internal short branches are bound within checked
+// blocks. External references are linked independently. mRip uses
+// checked instruction names. The named register is the destination of
+// a load or LEA, or the source of a store. A fused test or comparison
+// precedes Jcc.
 // Scratch arguments use RAX, RCX, RDX. RBP and RSP survive every call.
 
 // Save the caller's variable stack depth. Windows requires a 16-byte
@@ -49,98 +50,128 @@ fn mCharacterWidth implements MachineCharacterWidth {
     return [fromLine,windows] = fromLine==0 ? 1+windows : 1;
 }
 
-// Each row emits one nonempty packet, optionally preceded by a
-// label and followed by one relative branch. The leading 1 bounds
-// the number of emitted bytes. Only the three reads depend on width.
-intent MachineNumberPacket<i64>(step:0..13, wideInput:0..1) -> 256..144115188075855871 {
+// A rel8 displacement is measured from the first byte after it. Both
+// endpoints are offsets within the same block of at most 128 bytes.
+// Decode the signed octet again to check the destination before use.
+intent MachineRel8(nextByte:1..128, destination:0..128, digits:string) -> string {
     uses [];
-    ensures result==((step==0 || step==5 || step==10) ? (wideInput==1 ? 72838811143288591 : 500274704594447) :
-        step==1 ? 18938243 :
-        step==2 ? 286948979069325 :
-        step==3 ? 329825634519369 :
-        step==4 ? 19790211 :
-        step==6 ? 114737 :
-        step==7 ? 292442229238147 :
-        step==8 ? 4475349832 :
-        step==9 ? 29894984 :
-        step==11 ? 5066228545 :
-        step==12 ? 30996296 :
-        451);
+    requires #digits==16 && digits=="0123456789abcdef";
+    ensures result==digits[(destination<nextByte ? 256+destination-nextByte : destination-nextByte)/16:(destination<nextByte ? 256+destination-nextByte : destination-nextByte)/16+1]+
+        digits[(destination<nextByte ? 256+destination-nextByte : destination-nextByte)%16:(destination<nextByte ? 256+destination-nextByte : destination-nextByte)%16+1] && #result==2;
 }
-proc mNumberPacket implements MachineNumberPacket {
-    [step] if (step==0 || step==5 || step==10) {
-        // MOVZX ECX,word [RSI] and ADD RSI,2
-        [wideInput] if (wideInput==1) { [] return ((((((256+2)*256+198)*256+131)*256+72)*256+14)*256+183)*256+15; }
-        // MOVZX ECX,byte [RSI] and INC RSI
-        [] return (((((256+198)*256+255)*256+72)*256+14)*256+182)*256+15;
-    }
-    // CMP ECX, space
-    [step] if (step==1) { [] return ((256+32)*256+249)*256+131; }
-    // LEA EDX,[RCX-9] and CMP EDX,4
-    [step] if (step==2) { [] return (((((256+4)*256+250)*256+131)*256+247)*256+81)*256+141; }
-    // MOV R8,RCX and CMP ECX, plus
-    [step] if (step==3) { [] return (((((256+43)*256+249)*256+131)*256+200)*256+137)*256+73; }
-    // CMP ECX, minus
-    [step] if (step==4) { [] return ((256+45)*256+249)*256+131; }
-    // XOR EAX,EAX
-    [step] if (step==6) { [] return (256+192)*256+49; }
-    // SUB ECX, zero digit and CMP ECX,9
-    [step] if (step==7) { [] return (((((256+9)*256+249)*256+131)*256+48)*256+233)*256+131; }
-    // IMUL RAX,RAX,10
-    [step] if (step==8) { [] return (((256+10)*256+192)*256+107)*256+72; }
-    // SUB RAX,RCX
-    [step] if (step==9) { [] return ((256+200)*256+41)*256+72; }
-    // CMP R8D, minus
-    [step] if (step==11) { [] return (((256+45)*256+248)*256+131)*256+65; }
-    // NEG RAX
-    [step] if (step==12) { [] return ((256+216)*256+247)*256+72; }
-    // RET
-    [] return 256+195;
+proc mRel8 implements MachineRel8 {
+    [nextByte,destination] var bits=destination<nextByte ? 256+destination-nextByte : destination-nextByte;
+    [nextByte,destination,bits] assert nextByte+(bits<128 ? bits : bits-256)==destination;
+    [digits,bits] return digits[bits/16:bits/16+1]+digits[bits%16:bits%16+1];
 }
 
-intent MachineNumberLabel(step:0..13, wideInput:0..1) -> string {
-    uses [];
-    ensures result==(step==0 ? (wideInput==1 ? "wide_integer" : "io_integer") :
-        step==5 ? (wideInput==1 ? "wide_sign" : "io_sign") :
-        step==6 ? (wideInput==1 ? "wide_first" : "io_first") :
-        step==7 ? (wideInput==1 ? "wide_digit" : "io_digit") :
-        step==13 ? (wideInput==1 ? "wide_done" : "io_done") : "");
+// Accept ASCII whitespace and an optional sign. Check the digit before
+// multiplying, and keep the accumulator nonpositive so INT64_MIN fits.
+// Only the three character reads differ between bytes and UTF-16.
+// A successful parse returns directly. Every error jumps to the one
+// external failure branch immediately following this block.
+intent MachineParseNumber(wideInput:0..1) -> string {
+    uses [MachineRel8];
+    ensures result==(wideInput==1 ?
+        "0fb70e4883c60283f92074f48d51f783fa0476ec4989c883f92b740583f92d75070fb70e4883c60231c083e93083f9097723486bc00a701d4829c870180fb70e4883c6024885c975e14183f82d740548f7d87001c3" :
+        "0fb60e48ffc683f92074f58d51f783fa0476ed4989c883f92b740583f92d75060fb60e48ffc631c083e93083f9097722486bc00a701c4829c870170fb60e48ffc64885c975e24183f82d740548f7d87001c3") &&
+        #result==2*(82+3*wideInput);
 }
-proc mNumberLabel implements MachineNumberLabel {
-    [step] if (step==0) { [wideInput] return wideInput==1 ? "wide_integer" : "io_integer"; }
-    [step] if (step==5) { [wideInput] return wideInput==1 ? "wide_sign" : "io_sign"; }
-    [step] if (step==6) { [wideInput] return wideInput==1 ? "wide_first" : "io_first"; }
-    [step] if (step==7) { [wideInput] return wideInput==1 ? "wide_digit" : "io_digit"; }
-    [step] if (step==13) { [wideInput] return wideInput==1 ? "wide_done" : "io_done"; }
-    [] return "";
+proc mParseNumber implements MachineParseNumber {
+    [] var digits: string="0123456789abcdef";
+    [wideInput] var loadChar: string=wideInput==1 ? "0fb70e4883c602" : "0fb60e48ffc6";
+    [loadChar] var space: string=loadChar+"83f92074";
+    [] var control: string="8d51f783fa0476";
+    [] var plus: string="4989c883f92b74";
+    [] var minus: string="83f92d75";
+    [loadChar] var init: string=loadChar+"31c0";
+    [] var checkDigit: string="83e93083f90977";
+    [] var timesTen: string="486bc00a70";
+    [] var subtract: string="4829c870";
+    [loadChar] var nextChar: string=loadChar+"4885c975";
+    [] var checkSign: string="4183f82d74";
+    [] var negate: string="48f7d870";
+
+    // Each branch ends with one displacement byte. A sign consumes
+    // one more character. A digit goes straight to the XOR at clear.
+    [space] var afterSpace=#space/2+1;
+    [afterSpace,control] var afterControl=afterSpace+#control/2+1;
+    [afterControl,plus] var afterPlus=afterControl+#plus/2+1;
+    [afterPlus,minus] var consumeSign=afterPlus+#minus/2+1;
+    [consumeSign,loadChar] var clear=consumeSign+#loadChar/2;
+    [consumeSign,init] var firstDigit=consumeSign+#init/2;
+    [firstDigit,checkDigit] var scale=firstDigit+#checkDigit/2+1;
+    [scale,timesTen] var take=scale+#timesTen/2+1;
+    [take,subtract] var more=take+#subtract/2+1;
+    [more,nextChar] var applySign=more+#nextChar/2+1;
+    [applySign,checkSign] var flip=applySign+#checkSign/2+1;
+    [flip,negate] var success=flip+#negate/2+1;
+    [success] var failure=success+1;
+    [failure,wideInput] assert failure==82+3*wideInput;
+    [mRel8,digits,space,afterSpace,control,afterControl,plus,afterPlus,consumeSign,minus,clear,init]
+        var prefixCode: string=space+mRel8(afterSpace,0,digits)+control+mRel8(afterControl,0,digits)+
+            plus+mRel8(afterPlus,consumeSign,digits)+minus+mRel8(consumeSign,clear,digits)+init;
+    // JA rejects a non-digit. JO follows both IMUL and SUB.
+    [mRel8,digits,checkDigit,scale,failure,timesTen,take,subtract,more,nextChar,applySign,firstDigit]
+        var loopCode: string=checkDigit+mRel8(scale,failure,digits)+timesTen+mRel8(take,failure,digits)+
+            subtract+mRel8(more,failure,digits)+nextChar+mRel8(applySign,firstDigit,digits);
+    // Only a positive result needs NEG. Its overflow also rejects +2^63.
+    [mRel8,digits,checkSign,flip,success,negate,failure]
+        var endCode: string=checkSign+mRel8(flip,success,digits)+negate+mRel8(success,failure,digits)+"c3";
+    [prefixCode,firstDigit,loopCode,applySign,endCode,failure] assert
+        #prefixCode==firstDigit*2 && #loopCode==(applySign-firstDigit)*2 && #endCode==(failure-applySign)*2;
+    [prefixCode,loopCode,endCode] return prefixCode+loopCode+endCode;
 }
 
-// -2 falls through. -1 selects the caller's failure destination.
-// No internal jump can land between instructions in a packet.
-intent MachineNumberTarget(step:0..13) -> -2..13 {
-    uses [];
-    ensures result==(step==1 || step==2 ? 0 : step==3 ? 5 : step==4 ? 6 :
-        step==10 ? 7 : step==11 ? 13 : step>=7 && step<=9 || step==12 ? -1 : -2)
-        && (result<0 || result==0 || result==5 || result==6 || result==7 || result==13);
+// Decode one escape after a backslash. CMP sets ZF only for a known
+// escape. MOV and JMP preserve it until the caller's JNE. A literal
+// quote or backslash goes straight to the end without changing AL.
+intent MachineDecodeEscape() -> string {
+    uses [MachineRel8];
+    ensures result=="ac3c5c741a3c2274163c6e7504b00aeb0e3c727504b00deb063c747502b009";
 }
-proc mNumberTarget implements MachineNumberTarget {
-    [step] if (step==0 || step==5 || step==6 || step==13) { [] return -2; }
-    [step] if (step<=2) { [] return 0; }
-    [step] if (step<=4) { [step] return step+2; }
-    [step] return step==10 ? 7 : step==11 ? 13 : -1;
+proc mDecodeEscape implements MachineDecodeEscape {
+    [] var digits: string="0123456789abcdef";
+    [] var slash: string="ac3c5c74";
+    [] var quoted: string="3c2274";
+    [] var lf: string="3c6e75";
+    [] var lineFeed: string="b00aeb";
+    [] var cr: string="3c7275";
+    [] var carriage: string="b00deb";
+    [] var tab: string="3c7475";
+    [] var horizontal: string="b009";
+    [slash] var afterSlash=#slash/2+1;
+    [afterSlash,quoted] var afterQuote=afterSlash+#quoted/2+1;
+    [afterQuote,lf] var afterLF=afterQuote+#lf/2+1;
+    [afterLF,lineFeed] var tryCR=afterLF+#lineFeed/2+1;
+    [tryCR,cr] var afterCR=tryCR+#cr/2+1;
+    [afterCR,carriage] var tryTab=afterCR+#carriage/2+1;
+    [tryTab,tab] var afterTab=tryTab+#tab/2+1;
+    [afterTab,horizontal] var done=afterTab+#horizontal/2;
+    [mRel8,digits,slash,afterSlash,done,quoted,afterQuote,lf,afterLF,tryCR,lineFeed,
+        cr,afterCR,tryTab,carriage,tab,afterTab,horizontal]
+        return slash+mRel8(afterSlash,done,digits)+quoted+mRel8(afterQuote,done,digits)+
+            lf+mRel8(afterLF,tryCR,digits)+lineFeed+mRel8(tryCR,done,digits)+
+            cr+mRel8(afterCR,tryTab,digits)+carriage+mRel8(tryTab,done,digits)+
+            tab+mRel8(afterTab,done,digits)+horizontal;
 }
 
-intent MachineNumberBranch(step:0..13) -> string {
-    uses [];
-    ensures result==(step==1 || step==3 || step==11 ? "je" : step==2 ? "jbe" :
-        step==4 ? "jne" : step==7 ? "ja" : step==10 ? "test rcx jne" :
-        step==8 || step==9 || step==12 ? "jo" : "");
+// Both converters have room for 4096 bytes plus NUL. On Linux save the
+// destination in RDX. LOOPNE consumes RCX without changing ZF. The caller
+// rejects a nonzero last byte, including in the last available position.
+intent MachineArgumentSetup(windows:0..1) -> string {
+    uses [MachineRel8,MachineWideArgs];
+    ensures result==(windows==1 ?
+        "55 4889e5 4883e4f0 4883ec40 4889c7 b9e9fd0000 ba80000000 4989f0 49c7c1ffffffff 4889442420 c744242801100000 31c0 4889442430 4889442438" :
+        "4889c24889c7b901100000acaa84c0e0fa");
 }
-proc mNumberBranch implements MachineNumberBranch {
-    [step] if (step==0 || step==5 || step==6 || step==13) { [] return ""; }
-    [step] if (step==1 || step==3 || step==11) { [] return "je"; }
-    [step] if (step<=4) { [step] return step==2 ? "jbe" : "jne"; }
-    [step] return step==7 ? "ja" : step==10 ? "test rcx jne" : "jo";
+proc mArgumentSetup implements MachineArgumentSetup {
+    [windows] if (windows==1) { [mWideArgs] return mWideArgs(); }
+    [] var setup: string="4889c24889c7b901100000";
+    [] var copyByte: string="acaa84c0e0";
+    [setup] var start=#setup/2;
+    [copyByte,start] var nextByte=start+#copyByte/2+1;
+    [setup,copyByte,mRel8,nextByte,start] return setup+copyByte+mRel8(nextByte,start,"0123456789abcdef");
 }
 
 // The four ranges belong to the pool, stream, checked calls and
@@ -556,25 +587,6 @@ unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mA
     [mWindows,mApi] return mWindows[0] ? mApi("ExitProcess") : 0;
 }
 
-// Accept ASCII whitespace, an optional sign, then at least one decimal
-// digit. Accumulate negatively so the signed minimum remains representable.
-// Windows event programs need both UTF-16 argv and byte-stream decoders.
-unverified proc mParseNumber(isWide,problem) uses [mMark,mEmit,mRip,mNumberLabel,mNumberPacket,mNumberTarget,mNumberBranch] {
-    [] var step = 0;
-    [step] while (step<14) {
-        [mNumberLabel,step,isWide] var label = mNumberLabel(step,isWide);
-        [label] if (label) { [mMark,label] mMark(label); }
-        [mEmit,mNumberPacket,step,isWide] mEmit(mNumberPacket(step,isWide));
-        [mNumberTarget,step] var dest = mNumberTarget(step);
-        [dest] if (dest!= -2) {
-            [mRip,mNumberBranch,step,dest,problem,mNumberLabel,isWide] mRip(
-                mNumberBranch(step),dest<0 ? problem : mNumberLabel(dest,isWide));
-        }
-        [step] step = step+1;
-    }
-    [] return 0;
-}
-
 unverified proc mFault(group,shared) uses [mFaultStart,mFaultSymbol,mFaultText,mMark,mRip,mLit] {
     [mFaultStart,group] var index = mFaultStart(group);
     [mFaultStart,group] var stop = mFaultStart(group+1);
@@ -589,7 +601,7 @@ unverified proc mFault(group,shared) uses [mFaultStart,mFaultSymbol,mFaultText,m
 
 // Pool handle zero is the empty string. Each record is a 32-bit offset
 // and 32-bit length. The tail is the offset of the last terminating NUL.
-unverified proc mPool(borrowed) uses [mBss,mMark,mRip,mRaw,mImm,mParseNumber,mFault] {
+unverified proc mPool(borrowed) uses [mBss,mMark,mRip,mRaw,mImm,mParseNumber,mDecodeEscape,mFault] {
     [mBss] var bytesArea = mBss(4194304);
     [mBss] var recordsArea = mBss(524288);
     [mBss] var bucketsArea = mBss(524284);
@@ -640,7 +652,8 @@ unverified proc mPool(borrowed) uses [mBss,mMark,mRip,mRaw,mImm,mParseNumber,mFa
     [mMark] mMark("pool_zero"); [mRaw] mRaw("31c0 c3");
 
     [mMark] mMark("rt_number"); [mRip] mRip("call","ptr"); [mRaw] mRaw("4889c6");
-    [mParseNumber] mParseNumber(0,"pool_number");
+    [mRaw,mParseNumber] mRaw(mParseNumber(0));
+    [mRip] mRip("jmp","pool_number");
     // Decode up to 4096 bytes. The intern entry takes an explicit length.
     [mBss] var decoded = mBss(4096);
     [mMark] mMark("rt_decode"); [mRip] mRip("call","ptr"); [mRaw] mRaw("4889c6");
@@ -649,12 +662,8 @@ unverified proc mPool(borrowed) uses [mBss,mMark,mRip,mRaw,mImm,mParseNumber,mFa
     [mRaw] mRaw("3c20"); [mRip] mRip("jb","pool_literal");
     [mRaw] mRaw("81f900100000"); [mRip] mRip("jae","pool_literal");
     [mRaw] mRaw("3c5c"); [mRip] mRip("jne","pool_put");
-    [mRaw] mRaw("ac 3c5c"); [mRip] mRip("je","pool_put");
-    [mRaw] mRaw("3c22"); [mRip] mRip("je","pool_put");
-    [mRaw] mRaw("3c6e"); [mRip] mRip("jne","pool_cr"); [mRaw] mRaw("b00a"); [mRip] mRip("jmp","pool_put");
-    [mMark] mMark("pool_cr"); [mRaw] mRaw("3c72"); [mRip] mRip("jne","pool_tab"); [mRaw] mRaw("b00d");
-    [mRip] mRip("jmp","pool_put");
-    [mMark] mMark("pool_tab"); [mRaw] mRaw("3c74"); [mRip] mRip("jne","pool_escape"); [mRaw] mRaw("b009");
+    [mRaw,mDecodeEscape] mRaw(mDecodeEscape());
+    [mRip] mRip("jne","pool_escape");
     [mMark] mMark("pool_put"); [mRaw] mRaw("aa ffc1"); [mRip] mRip("jmp","pool_decode");
     [mMark] mMark("pool_decoded"); [mRip,decoded] mRip("lea rax",decoded); [mRip] mRip("jmp","intern");
 
@@ -909,7 +918,7 @@ unverified proc mAppend(asText,window,asReal) uses [mReal,mRip,mRaw,mNext,mSymbo
     }
     [mRip] return mRip("call","io_decimal");
 }
-unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mSymbols,mPos,mBias,mDecimalCode,mEmit,mLocal,mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mOsExit,mIoReturn,mWideArgs,mParseNumber,mStrings,mFlags] {
+unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mSymbols,mPos,mBias,mDecimalCode,mEmit,mLocal,mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mOsExit,mIoReturn,mArgumentSetup,mParseNumber,mStrings,mFlags] {
     // The newline has its own reserved slot.
     [mRaw] mRaw("c6070a 48ffc7"); [mRip] mRip("call","io_flush");
     [mFlags] if (mFlags[9]) {
@@ -963,19 +972,21 @@ unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mSymbol
     // Keep each decoded argument independent. Include the terminator
     // in the conversion limit on both operating systems.
     [mMark] mMark("io_string");
+    [mRaw,mArgumentSetup,mWindows] mRaw(mArgumentSetup(mWindows[0]));
     [mWindows] if (mWindows[0]) {
-        [mRaw,mWideArgs] mRaw(mWideArgs());
         [mApi] mApi("WideCharToMultiByte"); [mRip] mRip("test eax je","bad");
     } else {
-        [mRaw] mRaw("4889c2 4889c7 b901100000");
-        [mMark] mMark("io_more"); [mRaw] mRaw("ac aa 84c0"); [mRip] mRip("je","io_copied");
-        [mRaw] mRaw("ffc9"); [mRip] mRip("jne","io_more"); [mRip] mRip("jmp","bad");
-        [mMark] mMark("io_copied");
+        [mRip] mRip("jne","bad");
     }
     [mRaw,mIoReturn,mWindows] mRaw(mIoReturn(mWindows[0],0));
-    [mParseNumber,mWindows] mParseNumber(mWindows[0],"bad");
+    // Windows event programs also read narrow text from the stream.
+    [mMark,mWindows] mMark(mWindows[0] ? "wide_integer" : "io_integer");
+    [mRaw,mParseNumber,mWindows] mRaw(mParseNumber(mWindows[0]));
+    [mRip] mRip("jmp","bad");
     [mWindows,mFlags] if (mWindows[0] && mFlags[9]) {
-        [mParseNumber] mParseNumber(0,"bad");
+        [mMark] mMark("io_integer");
+        [mRaw,mParseNumber] mRaw(mParseNumber(0));
+        [mRip] mRip("jmp","bad");
     }
 
     // Print signed results from 24 bytes of temporary stack space.

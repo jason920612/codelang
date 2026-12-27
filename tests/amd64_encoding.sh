@@ -14,7 +14,7 @@ native() { PATH='' "$@"; }
     sed '/^unverified proc mMark/,$d' compiler/machine/amd64_symbols.cl
     sed '/^unverified proc mTransfer/,$d' compiler/machine/runtime.cl
 } > "$work/ops.cl"
-for entry in mIncoming mTracksDepth mReturn mOsExit mRR mPush mPop mBool mBranch mRipHead mMoveHead mMoveStart mMoveTail mPacketSize mPacketRoom mImageIndex mImageStep mLocal mSlotLoad mViewSetup mIndexGuard mPushParam mTextExit mViewEnd mMandatory mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
+for entry in mIncoming mTracksDepth mReturn mOsExit mRR mPush mPop mBool mBranch mRipHead mMoveHead mMoveStart mMoveTail mPacketSize mPacketRoom mImageIndex mImageStep mLocal mSlotLoad mViewSetup mIndexGuard mPushParam mTextExit mViewEnd mMandatory mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mRel8 mParseNumber mEscapeProbe mEscapeText; do
     native "$seed" build "$work/ops.cl" "$entry" --strict -o "$work/$entry"
 done
 
@@ -216,26 +216,117 @@ check 1840f003e80 mInputProbe 3
 check 1830fee394c mInputProbe 4
 check 1850fe6394c mInputProbe 5
 check 1850ff68545 mInputProbe 6
-# Raw byte and UTF-16 input differ at exactly three reads. Every
-# relative target is a defined row or an explicit failure destination.
-row=0
-for bytes in read 120f983 104fa83f7518d 12bf983c88949 12df983 read 1c031 \
-             109f98330e983 10ac06b48 1c82948 read 12df88341 1d8f748 1c3; do
-    if [ "$bytes" = read ]; then
-        check 1c6ff480eb60f mNumberPacket "$row" 0
-        check 102c683480eb70f mNumberPacket "$row" 1
-    else
-        check "$bytes" mNumberPacket "$row" 0
-        check "$bytes" mNumberPacket "$row" 1
-    fi
-    row=$((row+1))
+# Check the arithmetic model against the actual front-end rules. Keep
+# the additional proof out of the compiler and its application builds.
+sed -n '/^intent SubtractionFits</,/^intent IntegerToken(/{ /^intent IntegerToken(/!p; }
+        /^intent DecimalStep</,/^intent WitnessProduct</{ /^intent WitnessProduct</!p; }' compiler/numbers.cl > "$work/arithmetic.cl"
+cat tests/decimal_equivalence.cl >> "$work/arithmetic.cl"
+native "$seed" check "$work/arithmetic.cl" --strict >"$work/verified"
+grep -Fq 'VERIFIED decimalAgreement implements DecimalAgreement' "$work/verified"
+sed '/^proc decimalAgreement /,/^}/s/var scaled=x\*10/var scaled=x*9/' "$work/arithmetic.cl" > "$work/broken.cl"
+if native "$seed" check "$work/broken.cl" --strict >"$work/out" 2>"$work/err"; then exit 1; fi
+grep -Fq 'assertion proof required' "$work/err"
+
+# Decode the original fourteen decimal operations as a single block.
+# Derive each signed displacement from named instruction boundaries.
+for width in 0 1; do
+    awk -v wide="$width" '
+        function mark(name) {label[name]=length(hex)/2}
+        function emit(code) {hex=hex code}
+        function jump(op,dest) {
+            emit(op "00")
+            at[++n]=length(hex)/2
+            target[n]=dest
+        }
+        BEGIN {
+            load=wide ? "0fb70e4883c602" : "0fb60e48ffc6"
+            mark("start"); emit(load)
+            emit("83f920"); jump("74","start")
+            emit("8d51f783fa04"); jump("76","start")
+            emit("4989c883f92b"); jump("74","sign")
+            emit("83f92d"); jump("75","clear")
+            mark("sign"); emit(load)
+            mark("clear"); emit("31c0")
+            mark("digit"); emit("83e93083f909"); jump("77","error")
+            emit("486bc00a"); jump("70","error")
+            emit("4829c8"); jump("70","error")
+            emit(load "4885c9"); jump("75","digit")
+            emit("4183f82d"); jump("74","done")
+            emit("48f7d8"); jump("70","error")
+            mark("done"); emit("c3"); mark("error")
+            for(i=1;i<=n;i++) {
+                if(!(target[i] in label)) exit 1
+                delta=label[target[i]]-at[i]
+                if(delta< -128 || delta>127) exit 1
+                hex=substr(hex,1,2*at[i]-2) sprintf("%02x",(256+delta)%256) substr(hex,2*at[i]+1)
+            }
+            print hex
+        }' > "$work/expected$width"
+    native "$work/mParseNumber" "$width" > "$work/actual"
+    cmp "$work/expected$width" "$work/actual"
 done
-row=0
-for edge in '-2:' '0:je' '0:jbe' '5:je' '6:jne' '-2:' '-2:' '-1:ja' '-1:jo' '-1:jo' \
-            '7:test rcx jne' '13:je' '-1:jo' '-2:'; do
-    test "$(native "$work/mNumberTarget" "$row"):$(native "$work/mNumberBranch" "$row")" = "$edge"
-    row=$((row+1))
+digits=0123456789abcdef
+test "$(native "$work/mRel8" 128 0 "$digits")" = 80
+test "$(native "$work/mRel8" 1 128 "$digits")" = 7f
+test "$(native "$work/mRel8" 1 0 "$digits")" = ff
+test "$(native "$work/mRel8" 128 128 "$digits")" = 00
+reject_encoding mRel8 'bits%16:bits%16+1' 'bits%16:bits%16' MachineRel8
+reject_encoding mParseNumber 'afterPlus,consumeSign,digits' 'afterPlus,clear,digits' MachineParseNumber
+reject_encoding mParseNumber 'scale,failure,digits' 'scale,take,digits' MachineParseNumber
+reject_encoding mParseNumber '0fb70e' '0fb60e' MachineParseNumber
+reject_encoding mDecodeEscape 'b00deb' 'b00aeb' MachineDecodeEscape
+reject_encoding mArgumentSetup 'b901100000' 'b900100000' MachineArgumentSetup
+
+# Check both CLI and event drivers. On Windows an event image has both
+# widths. Each error trampoline must reach the same exit with status 2.
+cat > "$work/integer.cl" <<'EOF'
+intent Echo<i64>(x:-9223372036854775808..9223372036854775807) -> -9223372036854775808..9223372036854775807 {
+    uses [];
+    ensures result==x;
+}
+fn echo implements Echo { return [x] = x; }
+EOF
+for arch in windows-amd64 linux-amd64; do
+    native "$seed" build "$work/integer.cl" echo --strict --events --target "$arch" -o "$work/event-$arch"
+    od -An -v -tu1 "$work/event-$arch" | awk -v arch="$arch" \
+        -v narrow="$(cat "$work/expected0")" -v wide="$(cat "$work/expected1")" '
+        { for(i=1;i<=NF;i++) {b[n++]=$i; hex=hex sprintf("%02x",$i)} }
+        function check(code,   p,dest) {
+            p=index(hex,code)
+            if(p%2!=1) exit 1
+            p=(p-1+length(code))/2
+            if(b[p]!=233) exit 1
+            dest=p+5+b[p+1]+b[p+2]*256+b[p+3]*65536+b[p+4]*16777216
+            if(dest>=2147483648) dest-=4294967296
+            if(dest<0 || dest>=p || substr(hex,2*dest+1,14)!=bad) exit 1
+            return dest
+        }
+        END {
+            windows=(arch=="windows-amd64")
+            bad=windows ? "48c7c102000000" : "48c7c702000000"
+            fail=check(narrow)
+            if(windows ? check(wide)!=fail : index(hex,wide)!=0) exit 1
+        }'
 done
+native "$seed" build "$work/integer.cl" echo --strict -o "$work/integer"
+for v in -9223372036854775808 -1 0 1 9223372036854775807; do
+    test "$(native "$work/integer" "$v")" = "$v"
+    test "$(printf '%s\n' "$v" | native "$work/event-linux-amd64")" = "$v"
+done
+test "$(native "$work/integer" "$(printf '\t\n\v\f\r +00042')")" = 42
+test "$(native "$work/integer" -0)" = 0
+for v in '' ' ' '+' '-' '+-1' '0x10' '1 ' '1z' '9223372036854775808' '-9223372036854775809' '99999999999999999999'; do
+    status=0
+    native "$work/integer" "$v" > "$work/out" || status=$?
+    test "$status" = 2 && test ! -s "$work/out" || exit 1
+done
+native "$seed" build examples/strings.cl welcome --strict -o "$work/name"
+arg=$(printf '%04096d' 1)
+test "$(native "$work/name" "$arg")" = "$arg"
+status=0
+native "$work/name" "$arg+" > "$work/out" || status=$?
+test "$status" = 2 && test ! -s "$work/out" || exit 1
+
 row=0
 for pair in '0d:\r' '0a:\n' '09:\t' '22:\"' '5c:\\'; do
     check "1850f${pair%:*}3c" mEscapeProbe "$row"

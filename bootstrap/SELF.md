@@ -169,6 +169,8 @@ AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數�
 
 Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件碼、區域變數位移、指令寫入、字串跨區與容量邊界、64 位元立即數、十進位讀寫與跳脫字元的編碼，以及 PE 和 ELF 的浮點數入口位置。腳本使用套件內的自舉編譯器與來源，無須外部組譯器。
 
+同一支腳本會將 `tests/decimal_equivalence.cl` 和 `compiler/numbers.cl` 的運算規則合在一起驗證，並核對位元組及 UTF-16 兩種十進位讀取器的跳轉。若要檢查編譯器內部的數字、跳脫字元處理和錯誤回傳，可執行 `sh tests/amd64_procedures.sh ./clself`。
+
 若要獨立比對嵌入的浮點數讀寫程式與 `compiler/machine/real_io.s`，可在有 GNU binutils 的 Linux AMD64 主機執行 `sh tools/real_io.sh ./clself`。這是選用的開發者檢查。腳本比對所有位元組和兩個符號的位置，不會修改契約。編譯器和產生的程式都無須安裝這套工具。
 
 執行 `sh tests/amd64_scale.sh ./clself` 可核對整數乘法證明。這個腳本會直接編譯共用的縮放契約，檢查正負倍率、整列十六個係數、超限時保留完整數值，以及編譯器能否拒絕錯誤的寫入。
