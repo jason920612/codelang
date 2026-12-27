@@ -22,7 +22,6 @@ project [
     "call_mask.cl",
     "symbols.cl",
     "unit_rules.cl",
-    "format.cl",
     "format_source.cl",
     "macos/lanes.cl",
     "macos/heap.cl",

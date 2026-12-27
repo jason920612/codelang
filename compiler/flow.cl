@@ -41,10 +41,12 @@ unverified proc showRange(i,json) uses [formalPosition,typed,varUnit,rangeHead,r
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[16384];
-unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,resolveExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,placeLocal,accessState,transition,bindingFault,bindBranches,beginBinding,localGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,resolveExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,placeLocal,localInitializer,accessState,transition,bindingFault,bindBranches,beginBinding,localGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
+    [f] var start = f*64;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
+        [deps,i] var list = deps[i];
         [exits] if (exits) { [issue,at,fnName,f] issue(at,"dead-node",fnName[f]); }
         [action,i] var k = action[i];
         [k] if (k=="do") { [issue,at] issue(at,"unused-result","call"); }
@@ -53,10 +55,10 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
         // Resolve it before deciding whether an initializer is scalar.
         [lengthName,i] var key = lengthName[i];
         [key] if (key) {
-            [has,deps,i,key,at] has(deps[i],key,at,1,0);
+            [has,list,key,at] has(list,key,at,1,0);
             [spec,f] var base = spec[f]*8;
-            [resolveExtent,extent,i,lengthSlot,localIndex,local,f,arity,key,nameSlots,declSlot,lower,base,upper,paramUnit,indexUnit] var status =
-                resolveExtent(extent[i,1],lengthSlot[i,1],localIndex(local[f*64,64],arity[f],key,nameSlots[key/2]),
+            [resolveExtent,extent,i,lengthSlot,localIndex,local,start,arity,f,key,nameSlots,declSlot,lower,base,upper,paramUnit,indexUnit] var status =
+                resolveExtent(extent[i,1],lengthSlot[i,1],localIndex(local[start,64],arity[f],key,nameSlots[key/2]),
                     declSlot[0,8],lower[base,8],upper[base,8],paramUnit[base,8],indexUnit[i]);
             [status] if (status!="") {
                 [issue,at,status,key] issue(at,status,key);
@@ -68,15 +70,15 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
         [l] if (l) {
             [op,l] if (op[l]=="id") {
                 [val,l] var subject = val[l];
-                [transition,slot,l,target,accessState,declSlot,localIndex,local,f,n,subject,nameSlots,transfer,k] var fault =
+                [transition,slot,l,target,accessState,declSlot,localIndex,local,start,n,subject,nameSlots,transfer,k] var fault =
                     transition(slot[l,1],target[l,1],accessState,declSlot,
-                        localIndex(local[f*64,64],n,subject,nameSlots[subject/2]),transfer,k=="seal");
+                        localIndex(local[start,64],n,subject,nameSlots[subject/2]),transfer,k=="seal");
                 // Missing dependencies precede released and read-only errors.
-                [transfer,target,l] if (transfer && target[l]) { [has,deps,i,subject,at] has(deps[i],subject,at,1,0); }
+                [transfer,target,l] if (transfer && target[l]) { [has,list,subject,at] has(list,subject,at,1,0); }
                 [fault] if (fault) { [issue,at,bindingFault,fault,subject] issue(at,bindingFault(fault),subject); }
             } else {
                 [transfer] if (transfer) { [issue,at] issue(at,"resource","array name required"); }
-                [bindName,l,f,deps,i] bindName(l,f,-1-deps[i],0);
+                [bindName,l,f,list] bindName(l,f,-1-list,0);
                 [extent,target,l] var d = extent[target[l]] ? target[l] : 0;
                 [requireWrite,loanCount,d,updateCount,accessState,slot,l] var allowed = requireWrite(
                     loanCount,d,d>=16384 ? updateCount[d-16384] : 0,accessState[slot[l]]);
@@ -85,32 +87,42 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
                 }
             }
         }
-        [localGate,writeRoot,i,k,width,l,op] var branch = localGate(writeRoot,i,k,width,op[l]=="id",0);
+        // Only a declaration has a name in this column. Materialize its
+        // default element range before comparing a moved owner's type.
+        // Publish the name only after all initializer edges were checked.
+        [variable,i] var name = variable[i];
+        [] var invalid = "";
+        [name] if (name) {
+            [prepareLocal,typed,i,varLo,varHi,wide,spec,f,name,fnIndex,varSlot,n] invalid = prepareLocal(
+                typed[i,1],varLo[i,1],varHi[i,1],wide[spec[f]],name=="result" || fnIndex[name],varSlot[i,1],n);
+        }
+        [localGate,writeRoot,i,k,width,l,op] var branch = localGate(writeRoot,i,k,width,op[l]);
         [transfer] if (!transfer) {
-            [bindName,value,i,f,deps,branch,k] if (bindName(value,f,-1-deps[i],0)!=(branch || k=="assert")) { [issue,at,k] issue(at,"type",k); }
+            [bindName,value,i,f,list,branch,k,width] if (bindName(value,f,-1-list,width== -1048577 ? i : 0)!=(branch || k=="assert")) { [issue,at,k] issue(at,"type",k); }
             [writeRoot] writeRoot[0] = 0;
         }
-        [has,deps,i,at] has(deps[i],0,at,0,0);
-        [k] if (k=="var") {
-            [variable,i] var name = variable[i];
-            [prepareLocal,typed,i,varLo,varHi,wide,spec,f,name,fnIndex,varSlot,n] var invalid = prepareLocal(
-                typed[i,1],varLo[i,1],varHi[i,1],wide[spec[f]],name=="result" || fnIndex[name],varSlot[i,1],n);
+        [has,list,at] has(list,0,at,0,0);
+        [name] if (name) {
             [invalid] if (invalid!="") {
                 [issue,invalid,at,varLine,i,name] issue(invalid=="range" ? at : varLine[i],invalid,invalid=="range" ? "i32" : name);
             }
-            [addLocal,local,f,n,name,nameSlots] n = addLocal(local[f*64,64],n,name,nameSlots[name/2,1]);
-            [n,width,op,value,val] if (!n || width && (op[value]!="num" || val[value])) {
+            [addLocal,local,start,n,name,nameSlots] n = addLocal(local[start,64],n,name,nameSlots[name/2,1]);
+            [n,width,op,value,val,localInitializer] if (!localInitializer(n,width,op[value],val[value])) {
                 [issue,n,at,varLine,i,name] issue(n ? at : varLine[i],n ? "zero-initializer" : "duplicate",name);
             }
-            [placeLocal,declSlot,accessState,memOffset,i,cellsUsed,f,n,width,used] used = placeLocal(
-                declSlot,accessState,memOffset[i,1],cellsUsed[f,1],n,width,i,used);
+            // Only a move consumes an existing slot. Its allocation keeps the
+            // original declaration for snapshots, length and write history.
+            [placeLocal,declSlot,accessState,memOffset,i,cellsUsed,f,n,width,slot,value,used] used = placeLocal(
+                declSlot,accessState,memOffset[i,1],cellsUsed[f,1],n,width,width== -1048577 ? slot[value] : i,used);
             [used] if (used<0) { [issue,at,name] issue(at,"array-size",name); }
         }
         [k] if (k=="while") {
-            [bindName,invExpr,i,f,invDeps] if (!bindName(invExpr[i],f,-1-invDeps[i],0)) { [issue,at] issue(at,"type","invariant"); }
-            [has,invDeps,i,at] has(invDeps[i],0,at,0,0);
-            [bindName,rankExpr,i,f,rankDeps] if (bindName(rankExpr[i],f,-1-rankDeps[i],0)) { [issue,at] issue(at,"type","decreases"); }
-            [has,rankDeps,i,at] has(rankDeps[i],0,at,0,0);
+            // Bind before checking the complete edge set. An invalid
+            // type terminates at the loop header via issue().
+            [has,bindName,invExpr,invDeps,i,f,at,issue] has(invDeps[i],0,
+                bindName(invExpr[i],f,-1-invDeps[i],0) ? at : issue(at,"type","invariant"),0,0);
+            [has,bindName,rankExpr,rankDeps,i,f,at,issue] has(rankDeps[i],0,
+                bindName(rankExpr[i],f,-1-rankDeps[i],0) ? issue(at,"type","decreases") : at,0,0);
         }
         [planFlow,statementAfter,i,executable,after,tail,k] var resume = planFlow(statementAfter[i,1],i,
             executable(after[i],statementAfter[after[i]]),tail,k=="while");
@@ -431,14 +443,15 @@ unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updat
 }
 // A direct statement supplies i,v. A forwarded write also supplies the
 // call, owner, translated index and binding from the caller's frame.
-unverified proc checkStore(i,v,e,d,x,binding) uses [writeBorrow,issue,loc,lhs,target,inRange,varLo,varHi,stLine,parameter,variable,extent,env,varSlot,lastStore,proveWindow,recordWrite,remainingWrites,stores,nextIndex,regionCount,spec,currentFn,error] {
+unverified proc checkStore(i,v,e,d,x,binding) uses [writeBorrow,issue,loc,lhs,target,inRange,varLo,varHi,stLine,parameter,variable,val,extent,env,varSlot,lastStore,proveWindow,recordWrite,remainingWrites,stores,nextIndex,regionCount,spec,currentFn,error] {
     [e] if (e) {
         [writeBorrow,i,d,x,binding] if (!writeBorrow(i,d,x,binding)) { [issue,loc,e] issue(loc[e],"update-context","borrow"); }
     } else {
         [lhs,i] var l = lhs[i];
         [l,target,i] d = l ? target[l] : i;
         [inRange,v,varLo,d,varHi] if (!inRange(v,varLo[d],varHi[d])) {
-            [issue,stLine,i,d,parameter,variable] issue(stLine[i],d>=16384?"update-value":"local-range",d>=16384?parameter[d-16384]:variable[d]);
+            // The allocation owns the bounds, but a write names its current owner.
+            [issue,stLine,i,d,l,val,variable] issue(stLine[i],d>=16384?"update-value":"local-range",l ? val[l] : variable[i]);
         }
         [extent,d] if (!extent[d]) { [env,varSlot,d,v] env[varSlot[d]] = v; }
         else {
@@ -450,8 +463,7 @@ unverified proc checkStore(i,v,e,d,x,binding) uses [writeBorrow,issue,loc,lhs,ta
         // nextIndex selects the unused row zero when the table is full.
         [recordWrite,remainingWrites,lastStore,d,stores,nextIndex,regionCount,spec,currentFn,x,v] var ok = recordWrite(
             remainingWrites,lastStore[d,1],stores[nextIndex(regionCount[1],32768),1],regionCount[1,1],spec[currentFn[0]],d,x,v);
-        [ok] if (ok<0) { [error] error("proof-budget"); }
-        [ok] if (!ok) { [issue,stLine,i,parameter,d] issue(stLine[i],"update-multiple",parameter[d-16384]); }
+        [ok,error,issue,stLine,i,parameter,d] return ok<0 ? error("proof-budget") : ok ? 0 : issue(stLine[i],"update-multiple",parameter[d-16384]);
     }
     [] return 0;
 }
@@ -490,24 +502,20 @@ unverified proc proveLoop(i) uses [loopTurn,storeRow,regionCount,error,loopKind,
     }
     [error] return error("proof-budget");
 }
-unverified proc proveBlock(i) uses [issue,stLine,action,proveLoop,symbolic,rhs,proveBlock,lo,yes,no,checkStore,after] {
+unverified proc proveBlock(i) uses [localProof,extent,issue,stLine,action,proveLoop,symbolic,rhs,proveBlock,lo,yes,no,checkStore,after] {
     [i] while (i) {
-        [action,i] var k = action[i];
-        [k] if (k=="while") {
-            [proveLoop,i] var loopOut = proveLoop(i);
-            [loopOut] if (loopOut) { [loopOut] return loopOut; }
-        } else {
-            [k] if (k!="seal" && k!="release") {
+        [localProof,action,i,extent] var k = localProof(action[i],extent[i]);
+        [] var out = 0;
+        [k] if (k==1) { [proveLoop,i] out = proveLoop(i); }
+        else {
+            [k] if (k) {
                 [symbolic,rhs,i] var v = symbolic(rhs[i],0,0);
-                [k] if (k=="return") { [v] return v; }
-                [k,lo,v] if (k=="assert" && !lo[v]) { [issue,stLine,i] issue(stLine[i],"assertion","proof required"); }
-                [k] if (k=="if") {
-                    [proveBlock,lo,v,yes,i,no] var out = proveBlock(lo[v] ? yes[i] : no[i]);
-                    [out] if (out) { [out] return out; }
-                }
-                [k] if (k=="var" || k=="set") { [checkStore,i,v] checkStore(i,v,0,0,0,0); }
+                [k,lo,v] if (k==3 && !lo[v]) { [issue,stLine,i] issue(stLine[i],"assertion","proof required"); }
+                [k,v,proveBlock,lo,yes,i,no] out = k==2 ? v : k==4 ? proveBlock(lo[v] ? yes[i] : no[i]) : 0;
+                [k] if (k==5) { [checkStore,i,v] checkStore(i,v,0,0,0,0); }
             }
         }
+        [out] if (out) { [out] return out; }
         [after,i] i = after[i];
     }
     [] return 0;

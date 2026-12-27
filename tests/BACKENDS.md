@@ -16,7 +16,8 @@ Windows、Linux AMD64 和 macOS ARM64 皆可執行同一份 [Codelang 參考前�
 | --- | --- | --- | --- | --- |
 | [heap.cl](../examples/heap.cl) 的堆積陣列 | 已執行 | 直接執行 `heapBack` 和 `churn` | 已在 Windows 與 Linux 執行，核對配置及回收次數 | 已執行 `heapBack` 和 `churn` |
 | [heap_regions.cl](../examples/heap_regions.cl) 的高位索引 | 已執行 | 已執行 | 未單獨驗收 | 已執行 `across` |
-| [變長借用](../examples/dynamic_views.cl)、[移動](../examples/heap_move.cl)與[堆積回傳](../examples/heap_return.cl) | 可直接執行 `reflect`、`create` | 拒絕變長參數、移交及堆積回傳 | 已在 Windows 與 Linux 執行，包含容量不足和配置失敗 | 已驗收直接入口與受檢呼叫端 |
+| [區域整數陣列移交](../examples/heap_move.cl) | 已執行 | 可直接編譯 `transfer` 和 `preserve` | 已在 Windows 與 Linux 執行 | 已執行 `transfer` |
+| [變長借用](../examples/dynamic_views.cl)與[堆積回傳](../examples/heap_return.cl) | 可直接執行 `reflect`、`create` | 拒絕變長參數及堆積回傳 | 已在 Windows 與 Linux 執行，包含容量不足和配置失敗 | 已驗收直接入口與受檢呼叫端 |
 | [f64.cl](../examples/f64.cl) 的 binary64 | 已執行 | 讀取範圍時拒絕 | 已在 Windows 與 Linux 執行，含次正規數與同值取偶 | 已執行 `tenths`、`mix` 與 `speed` |
 | [f32.cl](../examples/f32.cl) 的 binary32 | 已執行 | 拒絕 `f32` 型別 | 已在 Windows 與 Linux 執行，含轉型、位元與寫回 | 已執行轉換、除法和陣列寫回 |
 | [vectors.cl](../examples/vectors.cl) 的混合型別向量 | 已執行 | 先拒絕浮點範圍 | 四個入口均在 Windows 與 Linux 執行 | 四個入口均已執行 |
@@ -26,7 +27,7 @@ Windows、Linux AMD64 和 macOS ARM64 皆可執行同一份 [Codelang 參考前�
 
 ## 在 Apple Silicon 執行
 
-在 [Mac 離線套件](https://github.com/jason920612/codelang/releases/download/v1.385/codelang-1.385-macos-arm64.tar.gz)根目錄直接執行下列指令。
+在 [Mac 離線套件](https://github.com/jason920612/codelang/releases/download/v1.386/codelang-1.386-macos-arm64.tar.gz)根目錄直接執行下列指令。
 
 ```sh
 ./clref run examples/heap_return.cl create 4 73 --strict
@@ -56,7 +57,14 @@ Mac 也能直接編譯區域整數堆積陣列。以下兩個程式依序輸出 
 ./churn 500000 1000
 ```
 
-Mac 原生產碼仍不支援浮點、堆積所有權移交、擴容、堆積回傳或變長檢視。即使指定整數入口 `halve`，同一檔案的浮點宣告也會讓整份 `vectors.cl` 無法產生 Mach-O。需要直接使用整份檔案時，請用上方的 `clref run`。若要獨立重建直譯器，參照[Mac 參考直譯器](../bootstrap/SELF.md#mac-參考直譯器)。
+`transfer` 連續移交兩次，第二次保留唯讀狀態。下例以最大長度執行，輸出 `73`。`preserve` 另驗證移交前讀取的值與移交後一致，即使編譯時無法判斷兩個索引是否相同。
+
+```sh
+./clself build examples/heap_move.cl transfer --strict -o transfer
+./transfer 1048576 73
+```
+
+Mac 原生產碼仍不支援浮點、擴容、堆積回傳或變長檢視。即使指定整數入口 `halve`，同一檔案的浮點宣告也會讓整份 `vectors.cl` 無法產生 Mach-O。需要直接使用整份檔案時，請用上方的 `clref run`。若要獨立重建直譯器，參照[Mac 參考直譯器](../bootstrap/SELF.md#mac-參考直譯器)。
 
 ## 直接執行堆積陣列、浮點和向量
 

@@ -8,21 +8,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 native() { PATH='' "$@"; }
-reject() {
-    sed "$2" "$src" > "$work/bad.cl"
-    code=0
-    native "$seed" check "$work/bad.cl" > "$work/out" 2> "$work/error" || code=$?
-    if [ "$code" != 1 ] || ! grep -Fq "$1" "$work/error"; then
-        echo "expected $1" >&2
-        cat "$work/error" >&2
-        exit 1
-    fi
-}
+sh tests/heap_transfer.sh "$seed"
 native "$seed" graph "$src" > "$work/tree.json"
-grep -Fq '[["move","n"],0,100]' "$work/tree.json"
-native "$seed" source "$work/tree.json" > "$work/restored.cl"
-native "$seed" graph "$work/restored.cl" > "$work/again.json"
-cmp "$work/tree.json" "$work/again.json"
 native "$seed" context "$src" transfer --links > "$work/links"
 grep -Fq '"depends":["initial","n"],"reads":[1,4],"writes":[5]' "$work/links"
 for target in linux-amd64 windows-amd64; do
@@ -43,17 +30,6 @@ native "$seed" build "$work/run.cl" transfer --strict -o "$work/run"
 cmp "$work/linux-amd64" "$work/run"
 # One 8 MiB allocation fits. Two do not.
 test "$(ulimit -v 15000; native "$work/linux-amd64" 1048576 73)" = 73
-reject 'released initial' '/var owned/a\    [initial] release initial;'
-reject 'released initial' '/var owned/a\    [initial,n] var next[move n]: 0..100 = initial;'
-reject 'released initial' '/var owned/a\    [initial,n,item] assert initial[n-1] == item;'
-reject 'read-only frozen' '/var frozen/a\    [frozen] frozen[0] = 1;'
-reject 'released frozen' '/release frozen/a\    [frozen] release frozen;'
-reject 'missing-dependency initial' 's/\[initial,n\] var owned/[n] var owned/'
-reject 'array-range initial' 's/var owned\[move n\]: 0\.\.100/var owned[move n]: 0..101/'
-reject 'move-source initial' 's/1\.\.1048576/1..100/;s/initial\[heap n\]/initial[n]/'
-reject 'move-length initial' 's/1048576, item/1048576, m:1..1048576, item/;s/initial,n\] var owned\[move n/initial,m] var owned[move m/'
-reject 'state-merge initial' '/var owned/i\    [n] if(n==1) { [initial,n] var next[move n]: 0..100 = initial; }'
-reject 'assertion' '/var adopted/a\    [adopted,index] adopted[index] = 2;'
 # A conditional transfer must clear the source only on its own path.
 cat > "$work/path.cl" <<'EOF'
 intent Path<i64>(n:0..1000000, x:-2.0..2.0) -> -2.0..2.0 {

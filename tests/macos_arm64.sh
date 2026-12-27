@@ -107,6 +107,10 @@ break_body macLiteral 'start+n+1' 'start+n' 'update-value cursorCell'
 break_body macDefine '4\*position\[0\]+1' '4*position[0]+2' 'update-value cell'
 break_body macDefine '4\*offset+2' '4*offset+1' 'update-value cell'
 
+check_section macos/heap
+break_body armWidthForm 'moveId ? -2' 'moveId ? 2' 'proof-required ArmWidthForm'
+break_body armWidthName 'form<0 ? -1048577' 'form<0 ? -1048576' 'update-value width'
+
 check_section macos/assembler
 break_body mInit 80000 80001 'update-value nextLabel'
 break_body a64Address 'binding/4' 'binding/8' 'proof-required A64Address'
@@ -149,6 +153,7 @@ break_body armAction '"while"' '"do"' 'proof-required ArmAction'
 break_body armFinish 00f9 40f9 'proof-required ArmFinish'
 break_body armFinish e10741f8 e00741f8 'proof-required ArmFinish'
 break_body armFinish 'bl copy' 'bl span' 'proof-required ArmFinish'
+break_body armFinish 'bl heap_move' 'bl heap_alloc' 'proof-required ArmFinish'
 break_body armNodeStore 1024 1023 'proof-required ArmNodeStore'
 
 check_section macos/entry
@@ -229,6 +234,7 @@ break_body armSystemRuntime 'interactive==0' 'interactive==1' 'postcondition Arm
 break_body armRuntime 011000d4 011100d4 'proof-required ArmRuntime'
 break_body armRuntime 'label intern' 'label insert' 'postcondition ArmRuntime'
 break_body armRuntime 'label stream_write' 'label stream_raw' 'proof-required ArmRuntime'
+break_body armRuntime 'e007bfa9 c0035fd6' 'e007bfa9 c0035fd5' 'proof-required ArmRuntime'
 
 check_section macos/session
 break_body armSession 'store0@ mHost' 'store0@ mOutput' 'proof-required ArmSession'
@@ -563,6 +569,8 @@ build store "$work/strict.cl" armFinish --strict
 encoding="${offsets}0123456789abcdef"
 expect_line 'hex a0ff00f9;' "$work/store" 2 0 63 0 1 "$encoding" 0 0
 expect_line 'hex a01f40f9;bl heap_alloc;hex a0ff00f9;' "$work/store" 2 0 63 0 1 "$encoding" -1048576 7
+expect_line 'bl heap_move;hex a0ff00f9;' "$work/store" 2 0 63 0 1 "$encoding" -1048577 7
+reject 2 '' "$work/store" 2 0 63 0 1 "$encoding" -1048578 7
 expect_line 'hex a00300f9;hex 018080d2 1f8400f8 210400f1 c1ffff54;' "$work/store" 2 0 0 0 1 "$encoding" 1024 0
 expect_line 'b heap_return;' "$work/store" 4 0 64 0 1 "$encoding" 0 0
 expect_line 'bl heap_release;' "$work/store" 7 0 64 0 1 "$encoding" 0 0
@@ -600,6 +608,13 @@ reject 2 '' "$work/scratch" bss1 4097
 
 # Named heap locals round-trip through the same graph as the AMD64
 # reader. Check cold and incremental emission with the host tools hidden.
+sh tests/heap_transfer.sh "$third"
+sed '/var owned/s/.*/& [owned] owned[0]=101;/' examples/heap_move.cl > "$work/over.cl"
+reject 1 'local-range owned' "$third" check "$work/over.cl" --strict
+sed 's/100 = initial;/100 = initial[0,1];/' examples/heap_move.cl > "$work/slice-move.cl"
+reject 1 'move-source initial' "$third" check "$work/slice-move.cl" --strict
+sed 's/\[frozen,n\] var saved/[] var result/' examples/heap_move.cl > "$work/missing.cl"
+reject 1 'missing-dependency frozen' "$third" check "$work/missing.cl" --strict
 heap=examples/heap.cl
 build back "$heap" heapBack --strict
 expect_line 0 "$work/back" 0 0 42
@@ -989,4 +1004,7 @@ expect_line 50 "$work/clc" run examples/checkout.cl checkout 80 30 --strict
 native "$work/clc" graph "$project" > "$work/front.json"
 native "$third" graph "$project" > "$work/self.json"
 cmp "$work/front.json" "$work/self.json"
+# The complete compiler graph must fit back through the single-file reader.
+native "$third" graph "$work/self.json" > "$work/again.json"
+cmp "$work/self.json" "$work/again.json"
 echo 'macOS arm64 bootstrap and runtime checks passed'

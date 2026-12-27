@@ -34,6 +34,10 @@ sh tools/arm64-graph.sh "$ref" "$seed" examples/heap.cl heapBack "$work/back"
 native "$seed" build examples/heap.cl heapBack --strict -o "$work/direct"
 cmp "$work/back" "$work/direct"
 test "$(native "$work/back" 1000000 999999 -42)" = -42
+sh tools/arm64-graph.sh "$ref" "$seed" examples/heap_move.cl transfer "$work/moved"
+native "$seed" build examples/heap_move.cl transfer --strict -o "$work/native-moved"
+cmp "$work/moved" "$work/native-moved"
+test "$(native "$work/moved" 1048576 73)" = 73
 test "$(native "$ref" run examples/heap_regions.cl across 1048576 1 --strict)" = 7
 
 # The bridge must not omit unreachable declarations to force a mixed

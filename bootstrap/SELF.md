@@ -147,9 +147,9 @@ Linux 和 macOS 可執行 `sh tests/match_rows.sh ./clself`，核對運算式的
 
 ## AMD64 堆積陣列
 
-`[n] var data[heap n]: 0..9 = 0;` 的長度來自唯讀參數，上限 1,048,576 個元素。空間在宣告時向作業系統取得，在 `release`、區塊結束和 `return` 歸還。Linux 可執行 `sh tests/amd64_heap.sh ./clself` 驗收。Mac 可用 `./clself build examples/heap.cl heapBack --strict -o back` 直接建置。`./back 1000000 999999 42` 會輸出 `42`。以下移交、擴容及變長檢視範例的原生產碼限於 AMD64。
+`[n] var data[heap n]: 0..9 = 0;` 的長度來自唯讀參數，上限 1,048,576 個元素。空間在宣告時向作業系統取得，在 `release`、區塊結束和 `return` 歸還。Linux 可執行 `sh tests/amd64_heap.sh ./clself` 驗收。Mac 可用 `./clself build examples/heap.cl heapBack --strict -o back` 直接建置。`./back 1000000 999999 42` 會輸出 `42`。以下擴容、堆積回傳及變長檢視範例的原生產碼限於 AMD64。
 
-同一個程序裡可寫 `[data,n] var next[move n]: 0..9 = data;` 把原配置移交給新名稱，舊名稱隨即失效。Linux 可用 `sh tests/amd64_move.sh ./clself` 驗收唯讀權限、生命週期與受限記憶體下的移交。
+同一個程序裡可寫 `[data,n] var next[move n]: 0..9 = data;` 把原配置移交給新名稱，舊名稱隨即失效。Mac 和 Linux 可用 `sh tests/heap_transfer.sh ./clself` 核對整數陣列移交、程式圖往返及增量編譯。Linux 可用 `sh tests/amd64_move.sh ./clself` 驗收唯讀權限、生命週期與受限記憶體下的移交。
 
 要在配置失敗時保留舊資料，可用 `./clself build examples/heap_reserve.cl append -o append` 建置範例。配置成功時 `./append 2 3 52` 回傳 `54`，要求過大的 `./append 2 1048577 52` 則在原陣列修改舊值並回傳 `53`。Linux 可用 `sh tests/amd64_reserve.sh ./clself` 驗收初次配置與擴容失敗。
 

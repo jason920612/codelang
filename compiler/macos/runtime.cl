@@ -348,7 +348,7 @@ intent ArmRuntime(section:0..3) -> string {
         "label stream_nested;lit0 runtime: nested capture\n;b panic;label stream_no_capture;lit0 runtime: no active capture\n;b panic;label stream_capacity;lit0 runtime: capture capacity\n;b panic;label stream_control;lit0 runtime: invalid text character\n;b panic;label stream_source;lit0 runtime: expected text up to 1 MiB without NUL\n;b panic;label length;hex e40300aa 000080d2;label length_more;hex 85686038 bf000071;b.eq length_done;" +
         "hex 00040091 1f0440f1;b.ls length_more;b bad;label length_done;hex c0035fd6;label compare;hex e40300aa;label compare_more;hex 82144038 23144038 400003eb;b.ne compare_done;hex 7f000071;b.ne compare_more;label compare_done;hex c0035fd6;label copy;lit1 ;label join;hex fe0f1ff8;hex e60300aa;bl length;hex e70300aa e00301aa;bl length;hex fe0741f8;hex e400008b 9f0440f1;b.hi bad;hex e40303aa ff0000f1;b.eq join_right;label join_left;hex c5144038 85140038 e70400f1;b.ne join_left;label join_right;hex 25144038 85140038 bf000071;b.ne join_right;hex e00303aa c0035fd6;label span;hex fe0f1ff8;hex e60300aa;bl length;hex fe0741f8;hex 5f0000eb;b.hi bad;hex 420001eb;b.lo bad;hex c600018b e00303aa 5f0000f1;b.eq span_done;label span_more;hex c5144038 65140038 420400f1;b.ne span_more;label span_done;hex 7f000039 c0035fd6;" :
         section==3 ? "hex e10bbfa9 e00f1ff8 080100aa;" :
-        "label heap_alloc;hex 0202a0d2 1f0002eb;b.hi bad;hex 1f0000f1 01149f9a e10f018b e90301aa;hex 000080d2 620080d2 430082d2 04008092 050080d2 b01880d2 011000d4;b.hs heap_failed;hex 1f0000f1;b.eq heap_failed;hex e027bfa9 c0035fd6;label heap_failed;lit1 runtime: out of memory\n;hex 400080d2 e20280d2;bl sys_write;b bad;label heap_release;hex e9030091;label heap_find;hex 3f011deb;b.hs heap_done;hex 2205c1a8 5f0000eb;b.ne heap_find;hex 3f011ff8;b heap_unmap;label heap_drop;hex ff633deb;b.hs bad;hex e007c1a8 1f0000f1;b.eq heap_done;label heap_unmap;hex 300980d2 011000d4;b.hs bad;label heap_done;hex c0035fd6;label heap_return;hex ea0300aa;label heap_walk;hex ff633deb;b.hs heap_exit;hex e007c1a8 1f0000f1;b.eq heap_walk;hex 300980d2 011000d4;b.hs bad;b heap_walk;label heap_exit;hex e0030aaa bf030891 fd7bc1a8 c0035fd6;");
+        "label heap_alloc;hex 0202a0d2 1f0002eb;b.hi bad;hex 1f0000f1 01149f9a e10f018b e90301aa;hex 000080d2 620080d2 430082d2 04008092 050080d2 b01880d2 011000d4;b.hs heap_failed;hex 1f0000f1;b.eq heap_failed;hex e027bfa9 c0035fd6;label heap_failed;lit1 runtime: out of memory\n;hex 400080d2 e20280d2;bl sys_write;b bad;label heap_move;hex 230080d2;b heap_scan;label heap_release;hex 030080d2;label heap_scan;hex e9030091;label heap_find;hex 3f011deb;b.hs heap_absent;hex 2205c1a8 5f0000eb;b.ne heap_find;hex 3f011ff8 7f0000f1;b.eq heap_unmap;hex e007bfa9 c0035fd6;label heap_absent;hex 7f0000f1;b.ne bad;b heap_done;label heap_drop;hex ff633deb;b.hs bad;hex e007c1a8 1f0000f1;b.eq heap_done;label heap_unmap;hex 300980d2 011000d4;b.hs bad;label heap_done;hex c0035fd6;label heap_return;hex ea0300aa;label heap_walk;hex ff633deb;b.hs heap_exit;hex e007c1a8 1f0000f1;b.eq heap_walk;hex 300980d2 011000d4;b.hs bad;b heap_walk;label heap_exit;hex e0030aaa bf030891 fd7bc1a8 c0035fd6;");
 }
 proc armRuntime implements ArmRuntime {
     [section] if (section==0) {
@@ -453,8 +453,13 @@ proc armRuntime implements ArmRuntime {
         "hex 000080d2 620080d2 430082d2 04008092 050080d2 b01880d2 011000d4;b.hs heap_failed;" +
         // Store (base,bytes) in one aligned stack entry. Zero marks a released entry.
         "hex 1f0000f1;b.eq heap_failed;hex e027bfa9 c0035fd6;label heap_failed;lit1 runtime: out of memory\n;hex 400080d2 e20280d2;bl sys_write;b bad;" +
-        // Scan this frame only. A frame array has no heap entry.
-        "label heap_release;hex e9030091;label heap_find;hex 3f011deb;b.hs heap_done;hex 2205c1a8 5f0000eb;b.ne heap_find;hex 3f011ff8;b heap_unmap;" +
+        // X3 distinguishes move from release. Scan only the current frame.
+        "label heap_move;hex 230080d2;b heap_scan;label heap_release;hex 030080d2;label heap_scan;hex e9030091;" +
+        // X9 advances past the pair. Leave an empty entry at the old depth.
+        "label heap_find;hex 3f011deb;b.hs heap_absent;hex 2205c1a8 5f0000eb;b.ne heap_find;hex 3f011ff8 7f0000f1;b.eq heap_unmap;" +
+        // STP X0,X1,[SP,#-16]! reuses the original pointer and byte count.
+        // Only release may name a frame array with no mapping to find.
+        "hex e007bfa9 c0035fd6;label heap_absent;hex 7f0000f1;b.ne bad;b heap_done;" +
         // A normal lexical exit pops exactly one entry, even after release.
         "label heap_drop;hex ff633deb;b.hs bad;hex e007c1a8 1f0000f1;b.eq heap_done;" +
         // munmap(base,bytes). All failures take the existing fault path.

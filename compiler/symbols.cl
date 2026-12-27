@@ -402,14 +402,18 @@ proc writeTarget implements WriteTarget {
 // window is either the full extent or the literal slice width. A zero
 // required width denotes a scalar context, including text indexing.
 intent ViewFault(k: string, descriptor: 0..24583, status: 0..3,
-                 physical: -1048576..1024, required: 0..1024, window: -1048576..1024) -> string {
+                 physical: -1048576..1024, required: -1048577..1024, window: -1048576..1024) -> string {
     uses [];
     ensures result == (status == 3 && descriptor > 0 && descriptor < 16384 ? "released" :
+        required < 0 ? (k!="id" || physical>=0 || descriptor==0 || descriptor>=16384 || status==0 ? "move-source" : "") :
         required > 0 ? (window!=required && window!= -required || physical<required && physical> -required ? "array-length" : "") :
         k != "at" && physical != 0 ? "type" : "");
 }
 proc viewFault implements ViewFault {
     [status,descriptor] if (status == 3 && descriptor > 0 && descriptor < 16384) { [] return "released"; }
+    [required] if (required < 0) {
+        [k,physical,descriptor,status] return k=="id" && physical<0 && descriptor>0 && descriptor<16384 && status!=0 ? "" : "move-source";
+    }
     [required] if (required == 0) { [physical,k] return physical == 0 || k == "at" ? "" : "type"; }
     [required,window,physical] return window!=required && window!= -required || physical<required && physical> -required ? "array-length" : "";
 }
@@ -420,11 +424,18 @@ intent LoanFault<i64>(actualLow: -9223372036854775808..9223372036854775807,
               actualHigh: -9223372036854775808..9223372036854775807,
               minimum: -9223372036854775808..9223372036854775807,
               maximum: -9223372036854775808..9223372036854775807,
-              actual: 0..65535, required: 0..65535) -> string {
+              actual: 0..65535, required: 0..65535, view: 1..24583, sameLength: 0..1) -> string {
     uses [];
-    ensures result == (actualLow < minimum || actualHigh > maximum ? "array-range" : actual != required ? "index-unit" : "");
+    ensures result == (view<16384 ? (sameLength==0 ? "move-length" : actual!=required ? "index-unit" :
+        actualLow!=minimum || actualHigh!=maximum ? "array-range" : "") :
+        actualLow < minimum || actualHigh > maximum ? "array-range" : actual != required ? "index-unit" : "");
 }
 proc loanFault implements LoanFault {
+    [view] if (view<16384) {
+        [sameLength] if (sameLength==0) { [] return "move-length"; }
+        [actual,required] if (actual!=required) { [] return "index-unit"; }
+        [actualLow,minimum,actualHigh,maximum] return actualLow==minimum && actualHigh==maximum ? "" : "array-range";
+    }
     [actualLow,minimum,actualHigh,maximum] if (actualLow < minimum || maximum < actualHigh) { [] return "array-range"; }
     [actual,required] return required == actual ? "" : "index-unit";
 }
@@ -472,13 +483,13 @@ proc actionError implements ActionError {
 // Local descriptors use zero for a scalar, positive widths for frame
 // storage and negative bounds for heap storage. Only the latter may
 // exceed 1024 cells. The live length always comes from the parameter.
-intent ResolveExtent<i64>(width[1]: -1048576..1024, position[1]: -1..7, j: -1..7,
+intent ResolveExtent<i64>(width[1]: -1048577..1024, position[1]: -1..7, j: -1..7,
     descriptors[8]: 0..24583, minimum[8]: -9223372036854775808..9223372036854775807,
     maximum[8]: -9223372036854775808..9223372036854775807, units[8]: 0..65535, index: 0..65535) -> string {
     uses [];
-    requires width[0]<=0 && width[0]>=-1;
+    requires width[0]== -1048577 || width[0]== -1 || width[0]==0;
     updates position[0] = j;
-    updates width[0] = j >= 0 && descriptors[j] == 0 && minimum[j] >= 0 && maximum[j] >= 1 && maximum[j] <= (width[0]<0 ? 1048576 : 1024) &&
+    updates width[0] = width[0]!= -1048577 && j >= 0 && descriptors[j] == 0 && minimum[j] >= 0 && maximum[j] >= 1 && maximum[j] <= (width[0]<0 ? 1048576 : 1024) &&
         (units[j] == 0 || units[j] == index) ? (width[0]<0 ? -maximum[j] : maximum[j]) : width[0];
     ensures result == (j < 0 ? "unknown-value" : descriptors[j] != 0 ? "array-length" :
         minimum[j] < 0 || maximum[j] < 1 || maximum[j] > (width[0]<0 ? 1048576 : 1024) ? "array-size" :
@@ -491,36 +502,52 @@ proc resolveExtent implements ResolveExtent {
         descriptors[j] != 0 ? "array-length" :
         minimum[j] <= -1 || maximum[j] <= 0 || maximum[j] >= (width[0]<0 ? 1048576 : 1024)+1 ? "array-size" :
         units[j] != 0 && units[j] != index ? "index-unit" : "";
-    [width,maximum,status,j] width[0] = status == "" ? (width[0]<0 ? -maximum[j] : maximum[j]) : width[0];
+    [width,maximum,status,j] width[0] = status == "" && width[0]!= -1048577 ? (width[0]<0 ? -maximum[j] : maximum[j]) : width[0];
     [status] return status;
 }
 
+// Only contracted bodies reach this gate. The raw 'do' form is
+// rejected before binding. Index stores may never publish a write root.
 intent LocalGate(root[1]: 0..16383, site: 1..16383, k: string,
-                 width: -1048576..1024, direct: 0..1, raw: 0..1) -> 0..1 {
+                 width: -1048577..1024, targetKind: string) -> 0..1 {
     uses [];
-    updates root[0] = k == "return" || k == "var" && width == 0 || k == "set" && direct == 1 ||
-        raw == 1 && k == "do" ? site : 0;
+    updates root[0] = k == "return" || k == "var" && width == 0 || k == "set" && targetKind == "id" ? site : 0;
     ensures result == (k == "if" || k == "while" ? 1 : 0);
 }
 proc localGate implements LocalGate {
-    [root,site,k,width,direct,raw] root[0] = k == "do" ? (raw == 1 ? site : 0) :
-        k == "return" || k == "var" && width == 0 || k == "set" && direct == 1 ? site : 0;
+    [root,site,k,width,targetKind] root[0] =
+        k == "return" || k == "var" && width == 0 || k == "set" && targetKind == "id" ? site : 0;
     [k] return k == "if" || k == "while" ? 1 : 0;
 }
 
+// A move passes the old slot as site. All other declarations pass
+// their statement number. The access contract always names two
+// distinct cells. For a fresh declaration the second one is unchanged.
 intent PlaceLocal<i64>(declared[64]: 0..24583, access[64]: 0..3 @Access,
     offsetCell[1]: 0..1024 @Cells, cellPeak[1]: 0..1024 @Cells, sizeInSlots: 1..64,
-    width: -1048576..1024 @Cells, i: 1..16383, used: 0..1024 @Cells) -> -1..1024 @Cells {
+    width: -1048577..1024 @Cells, site: 0..16383, used: 0..1024 @Cells) -> -1..1024 @Cells {
     uses [ReserveCells];
-    updates declared[sizeInSlots - 1] = i;
-    updates access[sizeInSlots - 1] = width == 0 ? 0 : 1;
+    requires width== -1048577 ? site<sizeInSlots-1 && declared[site]>0 && declared[site]<16384 &&
+        (access[site]==1 || access[site]==2) : site>0;
+    updates declared[sizeInSlots-1] = width== -1048577 ? declared[site] : site;
+    updates access[sizeInSlots-1] = width== -1048577 ? access[site] : width==0 ? 0 : 1;
+    updates access[width== -1048577 ? site : sizeInSlots==1 ? 63 : 0] =
+        width== -1048577 ? 3 : access[sizeInSlots==1 ? 63 : 0];
     updates offsetCell[0] = width <= 0 ? offsetCell[0] : used;
     updates cellPeak[0] = width > 0 && used + width <= 1024 && used + width > cellPeak[0] ? used + width : cellPeak[0];
     ensures result == (width<=0 ? used : used + width > 1024 ? -1 : used + width);
 }
 proc placeLocal implements PlaceLocal {
-    [declared,sizeInSlots,i] declared[sizeInSlots - 1] = i;
-    [access,sizeInSlots,width] access[sizeInSlots - 1] = width == 0 ? 0 : 1;
+    [width] if (width== -1048577) {
+        [declared,site,sizeInSlots] declared[sizeInSlots-1]=declared[site];
+        [access,site,sizeInSlots] access[sizeInSlots-1]=access[site];
+        [access,site] access[site]=3;
+    } else {
+        [declared,sizeInSlots,site] declared[sizeInSlots-1]=site;
+        [access,sizeInSlots,width] access[sizeInSlots-1]=width==0 ? 0 : 1;
+        [sizeInSlots] var keep=sizeInSlots==1 ? 63 : 0;
+        [access,keep] access[keep]=access[keep];
+    }
     [width] if (width <= 0) {
         [offsetCell] offsetCell[0] = offsetCell[0];
         [cellPeak] cellPeak[0] = cellPeak[0];
@@ -549,4 +576,27 @@ intent LocalLimit(available: -1048576..1024, width: 1..1024) -> -1..1048575 {
 }
 fn localLimit implements LocalLimit {
     return [sliceLimit,available,width] = sliceLimit(available<0 ? -available : available,width);
+}
+
+// A transferred array needs an owner, not a numeric initializer.
+intent LocalInitializer<i64>(countSlots:0..64, width:-1048577..1024,
+        kind:string, payload:-9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result==(countSlots==0 || width!=0 && width!= -1048577 && (kind!="num" || payload!=0) ? 0 : 1);
+}
+fn localInitializer implements LocalInitializer {
+    return [countSlots,width,kind,payload] = countSlots>0 &&
+        (width==0 || width== -1048577 || kind=="num" && payload==0) ? 1 : 0;
+}
+
+// Neither a move nor an access annotation evaluates a scalar RHS.
+// Only an actual declaration initializes its own cell history.
+intent LocalProof(k:string,width:-1048577..1024) -> 0..5 {
+    uses [];
+    ensures result==(k=="while" ? 1 : k=="return" ? 2 : k=="assert" ? 3 : k=="if" ? 4 :
+        k=="set" || k=="var" && width!= -1048577 ? 5 : 0);
+}
+fn localProof implements LocalProof {
+    return [k,width] = k=="while" ? 1 : k=="return" ? 2 : k=="assert" ? 3 : k=="if" ? 4 :
+        k=="set" || k=="var" && width!= -1048577 ? 5 : 0;
 }

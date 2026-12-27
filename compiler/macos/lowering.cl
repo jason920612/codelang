@@ -129,13 +129,13 @@ fn armAction implements ArmAction {
 // declarations load the immutable count from its argument slot.
 // A fixed local is cleared on every visit, after saving its address.
 intent ArmFinish(k:2..7,indexed:0..1,j:0..64,isText:0..1,signature:0..1024,
-                 table:string,width: -1048576..1024,source:0..7) -> string {
+                 table:string,width: -1048577..1024,source:0..7) -> string {
     uses [ArmReturn];
     requires table=="03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff0123456789abcdef" && (k>=4 || indexed==1 || j<64);
     ensures result == (k==4 ? (signature==0 ? "load1 depth;hex 210400d1;store1 depth;hex bf030891 fd7bc1a8 c0035fd6;" :
         "b heap_return;") : k==7 ? "bl heap_release;" : k>4 ? "" :
         indexed==1 ? "hex e10741f8 200000f9;" :
-        (width<0 ? "hex a0"+table[2*source:2*source+2]+"40f9;bl heap_alloc;" :
+        (width== -1048577 ? "bl heap_move;" : width<0 ? "hex a0"+table[2*source:2*source+2]+"40f9;bl heap_alloc;" :
         isText==1 ? "bss3 4097;bl copy;" : "")+"hex a0"+table[2*j:2*j+2]+"00f9;"+
         (width>0 ? "hex "+table[128+width%8*2:128+width%8*2+1]+"1"+
         table[128+width/128:128+width/128+1]+table[128+width/8%16:128+width/8%16+1]+"80d2 1f8400f8 210400f1 c1ffff54;" : ""));
@@ -144,7 +144,7 @@ proc armFinish implements ArmFinish {
     [k] if (k==4) { [signature,armReturn] return signature==0 ? armReturn(2) : "b heap_return;"; }
     [k] if (k>4) { [k] return k==7 ? "bl heap_release;" : ""; }
     [indexed] if (indexed==1) { [] return "hex e10741f8 200000f9;"; }
-    [width,table,source,isText] var before:string = width<0 ? "hex a0"+table[2*source:2*source+2]+"40f9;bl heap_alloc;" :
+    [width,table,source,isText] var before:string = width== -1048577 ? "bl heap_move;" : width<0 ? "hex a0"+table[2*source:2*source+2]+"40f9;bl heap_alloc;" :
         isText==1 ? "bss3 4097;bl copy;" : "";
     [before,table,j,width] return before+"hex a0"+table[2*j:2*j+2]+"00f9;"+
         (width>0 ? "hex "+table[128+width%8*2:128+width%8*2+1]+"1"+
