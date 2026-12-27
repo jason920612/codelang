@@ -237,6 +237,86 @@ SOURCE
     echo 'Interpreted heap loans, transfers, reserve and release passed'
 }
 
+# Each dynamic argument expands at its declared position. Named outputs
+# are zeroed without consuming an argument. Keep both entry paths aligned.
+command_case() {
+    command_src=$1
+    command_entry=$2
+    command_want=$3
+    shift 3
+    expect "$command_want" "$ref" run "$command_src" "$command_entry" "$@" --strict
+    hosted_case "$command_src" "$command_entry" "$command_want" --strict "$@"
+}
+command_reject() {
+    invalid_src=$1
+    invalid_entry=$2
+    shift 2
+    status=0
+    native "$ref" run "$invalid_src" "$invalid_entry" "$@" --strict > "$work/out" 2> "$work/log" || status=$?
+    case "$status" in 1|2) ;; *) echo "Interpreter accepted invalid $invalid_entry" >&2; exit 1 ;; esac
+    test ! -s "$work/out"
+    if [ -n "$cc" ]; then
+        status=0
+        native "$work/hosted-$invalid_entry" "$@" > "$work/out" || status=$?
+        test "$status" = 2 && test ! -s "$work/out" || { echo "C rejection or cleanup failed: $invalid_entry" >&2; exit 1; }
+    fi
+}
+reference_command_views() {
+    compare_hosted=yes
+    command_case examples/dynamic_views.cl reflect '3 100 73 0' 3 0 27 100
+    command_case examples/dynamic_views.cl reflect 0 0
+    command_case examples/dynamic_views.cl mark '0 17 42' 2 17 18 42 43
+    command_case examples/simd_slice.cl shift '3 0.0 1.125 2.0' 3 -2 0.25 2
+    command_case examples/heap_return.cl create '4 0 0 0 73' 4 73
+    command_case tests/amd64_module_views.cl ends 100 3 0 0 71 2 29 0
+    command_case tests/amd64_module_views.cl assign '1.5 38 38 1 2 38' 38 7 3 1 2 3 1.5
+    command_case tests/amd64_module_storage.cl adjust '1.0 1.0 1.0 1.5 4.0' 2 1 2 3 4 0.5
+    command_case tests/amd64_module_storage.cl snapshot '2 0.0 3.5' 2 3.5 0.0
+    command_case tests/amd64_module_storage.cl paint '3 0.0 0.0 1.25' 3 1.25
+    command_case tests/amd64_module_storage.cl init 0 0
+    command_case tests/amd64_command_views.cl tagged 'ok' 0 ok
+    command_case tests/amd64_command_views.cl tagged 'tag 73 0' 2 27 100 tag
+    command_case tests/amd64_command_views.cl seven '21 21' 1 1 2 3 4 5 6 7
+    native "$ref" graph tests/amd64_command_views.cl --strict > "$work/command.json"
+    expect '21 21' "$ref" run "$work/command.json" seven 1 1 2 3 4 5 6 7 --strict
+    native "$ref" emit-c "$work/command.json" seven --strict | cmp - "$work/hosted-seven.c"
+    command_reject examples/dynamic_views.cl reflect -1
+    command_reject examples/dynamic_views.cl reflect 0 7
+    command_reject examples/dynamic_views.cl reflect 3 1 2
+    command_reject examples/dynamic_views.cl reflect 2 1 101
+    command_reject examples/dynamic_views.cl mark 2 0 1 2
+    command_reject examples/heap_return.cl create 2 73 0 0
+    command_reject examples/heap_return.cl create 1048577 1
+    command_reject tests/amd64_module_views.cl ends 1048576 0
+    command_reject tests/amd64_module_storage.cl adjust 1 1 2 0
+    command_reject tests/amd64_module_storage.cl adjust 1 1e100 2 1
+    command_reject tests/amd64_command_views.cl tagged 0
+    # Cross the 1024-cell fixed boundary, then return the largest legal
+    # sparse array. Check every element without retaining it in the shell.
+    set -- 1025
+    while [ "$#" -le 1025 ]; do set -- "$@" 71; done
+    command_case tests/amd64_module_views.cl ends 100 "$@" 1 29
+    native "$ref" run examples/heap_return.cl create 1048576 93 --strict > "$work/large"
+    awk 'NR!=1 || NF!=1048577 || $1!=1048576 || $NF!=93 {exit 1}
+         {for (i=2;i<NF;i++) if ($i!="0") exit 1} END {if (NR!=1) exit 1}' "$work/large"
+    if [ -n "$cc" ]; then
+        native "$work/hosted-create" 1048576 93 | cmp - "$work/large"
+        for failed in 1 2; do
+            status=0
+            CL_FAIL_AT=$failed native "$work/hosted-adjust" 1 1 2 1 > "$work/out" || status=$?
+            test "$status" = 2 && test ! -s "$work/out" || exit 1
+        done
+    fi
+    # A full sparse pool must not advance. A retired row at the same
+    # high-water mark is reusable without extending the pool.
+    sed -n '/^intent RefAcquire(/,/^proc refAcquire /p; /^proc refAcquire /,/^}/ { /^proc refAcquire /!p; }' \
+        compiler/machine/reference_heap.cl > "$work/acquire.cl"
+    native "$seed" build "$work/acquire.cl" refAcquire --strict -o "$work/acquire"
+    expect '0 524287 0 524287' "$work/acquire" 524287 0 524287 0
+    expect '42 524287 0 524287' "$work/acquire" 524287 42 524286 0
+    echo 'Variable command arrays, ordered write-back, heap results and sparse pool boundaries passed'
+}
+
 # These closures have disjoint internal names. Combine them to check that
 # shared helpers are guarded, even when a later module adds reserve.
 reference_heap_modules() {
@@ -762,14 +842,7 @@ SOURCE
         sed 's/\[\] return 0;/[a] return a[0];/' "$work/nested.cl" > "$work/late.cl"
         reject 'released a' "$ref" check "$work/late.cl" --strict
         awk '/^proc reflect / {body=1} {print} body && /^}/ {exit}' examples/dynamic_views.cl > "$work/view.cl"
-        for op in run emit-c; do
-            reject 'reference-view create' "$ref" "$op" examples/heap_return.cl create --strict
-            test ! -s "$work/out"
-            reject 'reference-view shift' "$ref" "$op" examples/simd_slice.cl shift --strict
-            test ! -s "$work/out"
-            reject reference-view "$ref" "$op" "$work/view.cl" reflect --strict
-            test ! -s "$work/out"
-        done
+        reference_command_views
         compare_hosted=numeric
         hosted_case examples/vectors.cl halve '0 4 -3 500 -500' --strict 9 -7 1000 -1000
         compare_hosted=no

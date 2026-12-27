@@ -144,11 +144,11 @@
 "moduleSignature":{"statements":11,"expressions":58,"dependencySlots":57},
 "moduleHeader":{"statements":59,"expressions":185,"dependencySlots":188},
 "emitModule":{"statements":61,"expressions":228,"dependencySlots":227},
-"runPure":{"statements":162,"expressions":684,"dependencySlots":597},
-"refArray":{"statements":69,"expressions":307,"dependencySlots":265},
-"nextRoot":{"statements":73,"expressions":360,"dependencySlots":317},
+"runPure":{"statements":182,"expressions":776,"dependencySlots":674},
+"refArray":{"statements":77,"expressions":354,"dependencySlots":287},
+"nextRoot":{"statements":73,"expressions":363,"dependencySlots":317},
 "emitUnit":{"statements":108,"expressions":454,"dependencySlots":404},
 "loadProgram":{"statements":59,"expressions":252,"dependencySlots":240},
 "refWrite":{"statements":54,"expressions":203,"dependencySlots":169},
-"main":{"statements":247,"expressions":956,"dependencySlots":817}
+"main":{"statements":246,"expressions":956,"dependencySlots":815}
 }}

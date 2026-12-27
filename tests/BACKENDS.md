@@ -40,9 +40,31 @@
 ./clref run examples/heap_capacity.cl resize 2 8 4 7 48
 ```
 
-`resize` 的 `allows` 容許不同配置結果，故省略 `--strict`。直譯器按長度及容量判定 `reserve`。符合限制的請求一律成功，不模擬作業系統配置失敗。未寫入的格子讀為零。移動保留原資料，`release`、離開區塊與提前返回均回收原有儲存格。命令列入口需要固定的參數佈局。請從受檢的呼叫端傳入變長借用和具名堆積輸出，直接指定這類入口會報 `reference-view`。
+`resize` 的 `allows` 容許不同配置結果，故省略 `--strict`。直譯器按長度及容量判定 `reserve`。符合限制的請求一律成功，不模擬作業系統配置失敗。未寫入的格子讀為零。移動保留原資料，`release`、離開區塊與提前返回均回收原有儲存格。
 
 直譯器每次執行最多求值一百萬次，超限報 `runtime-budget`。例如 `heap_builder.cl` 的 `last 100000` 逐格填值會超限，這類工作可改用 `clself build`。
+
+### 命令列的變長陣列與具名堆積回傳
+
+`clref run` 與 `clref emit-c` 產生的命令程式都按宣告順序讀取參數。先給長度，再在每個陣列的位置依序給出該長度的元素。長度為零時直接接下一個參數。若有具名回傳，最後的輸出陣列由程式配置並清零，不要在命令列傳入初值。缺少或多出參數、元素超出範圍及不符合前置條件都會被拒絕。
+
+```sh
+./clref run examples/dynamic_views.cl reflect 3 0 27 100 --strict
+./clref run examples/simd_slice.cl shift 3 -2 0.25 2 --strict
+./clref run examples/heap_return.cl create 4 73 --strict
+./clref emit-c examples/heap_return.cl create --strict > create-command.c
+```
+
+| 入口 | 標準輸出 |
+| --- | --- |
+| [reflect](../examples/dynamic_views.cl) | `3 100 73 0` |
+| [shift](../examples/simd_slice.cl) | `3 0.0 1.125 2.0` |
+| [create](../examples/heap_return.cl) | `4 0 0 0 73` |
+
+第一個值是函數結果，後面依參數順序列出更新後的可寫陣列。具名堆積回傳的第一個值為長度，接著是所有元素。若選擇編譯 `create-command.c`，用 `4 73` 執行便可得到同一行輸出。產生的程式自行管理陣列，無須提供獨立模組的配置回呼。Windows 上這些入口使用 LF 結尾。
+
+每個陣列仍須符合契約，且最多 1,048,576 格。命令列輸入還受作業系統的引數大小限制。直譯器共用 524,287 筆稀疏儲存列，首次寫入非零值才需要一列，釋放整個陣列後可再用。列數或求值預算耗盡時報 `runtime-budget`。這些命令使用 AMD64 參考前端。`clself build` 的一般原生入口仍須有固定的參數佈局。
+
 ## 產生可獨立執行的 C11 程式
 
 ```sh
@@ -156,7 +178,7 @@ int example(void) {
 | `double` | `double *cl_heap_acquire_f64(unsigned long long cells)` | `cl_heap_release_f64(r.data)` |
 | `float` | `float *cl_heap_acquire_f32(unsigned long long cells)` | `cl_heap_release_f32(r.data)` |
 
-浮點結果需要額外一個符合元素型別的回傳區塊。只需實作標頭中宣告的介面，配置失敗回傳空指標。`run` 和 `emit-c` 的命令列入口仍要求固定長度，直接指定上述入口會報 `reference-view`。可透過 [probe](../examples/simd_slice.cl) 或 [take](../examples/heap_return.cl) 呼叫。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
+浮點結果需要額外一個符合元素型別的回傳區塊。只需實作標頭中宣告的介面，配置失敗回傳空指標。在命令列也可[直接傳入陣列或取得回傳結果](#命令列的變長陣列與具名堆積回傳)。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
 
 ## 在獨立 C 模組配置堆積陣列
 

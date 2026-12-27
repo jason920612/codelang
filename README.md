@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.338/codelang-1.338-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.338/codelang-1.338-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.339/codelang-1.339-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.339/codelang-1.339-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
 
 Windows PowerShell
 
@@ -1530,7 +1530,7 @@ ensures result == (day * 24 + hour) * 60 + minute &&
 
 ## 浮點數與向量運算
 
-在 Windows 和 Linux AMD64 上，用 `clself build compiler/reference.clproj main --allow-procedures -o clref` 建置參考前端，即可用 `./clref run examples/integer_lanes.cl prefixSum 5 --strict` 直接執行[有重疊寫入的整數向量](examples/integer_lanes.cl)，結果為 `26`。Windows 請加上 `.exe`。直譯器也能執行 `f64` 和 `f32`，例如 `./clref run examples/f64.cl tenths --strict` 會輸出 `0.30000000000000004`。用 `./clref run examples/heap_return.cl take 1048576 93 --strict` 可執行堆積陣列的建立、移動與釋放，結果為 `93`。`./clref emit-c examples/vectors.cl dot --strict > dot.c` 可輸出浮點向量內積的 C11 原始碼，支援逐次捨入與陣列寫回。`./clref emit-module examples/dynamic_views.cl reflect --strict` 可讓 C 呼叫端[直接借出變長整數陣列](tests/BACKENDS.md#直接借用-c-呼叫端的整數陣列)。模組在寫入前檢查長度、值域與借用重疊。C 呼叫端也可以[借用變長浮點陣列與取得堆積回傳](tests/BACKENDS.md#借用變長浮點陣列與取得堆積回傳)。[浮點模組](tests/BACKENDS.md#在獨立-c-模組使用浮點數)直接用 C 的 `double` 和 `float` 傳入與寫回資料。[堆積陣列模組](tests/BACKENDS.md#在獨立-c-模組配置堆積陣列)由宿主提供配置、釋放及失敗處理函數。詳見[後端功能對照與 C 輸出](tests/BACKENDS.md)。
+在 Windows 和 Linux AMD64 上，用 `clself build compiler/reference.clproj main --allow-procedures -o clref` 建置參考前端，即可用 `./clref run examples/integer_lanes.cl prefixSum 5 --strict` 直接執行[有重疊寫入的整數向量](examples/integer_lanes.cl)，結果為 `26`。Windows 請加上 `.exe`。直譯器也能執行 `f64` 和 `f32`，例如 `./clref run examples/f64.cl tenths --strict` 會輸出 `0.30000000000000004`。用 `./clref run examples/heap_return.cl create 4 73 --strict` 可[直接取得具名堆積回傳](tests/BACKENDS.md#命令列的變長陣列與具名堆積回傳)，輸出 `4 0 0 0 73`。`./clref emit-c examples/vectors.cl dot --strict > dot.c` 可輸出浮點向量內積的 C11 原始碼，支援逐次捨入與陣列寫回。`./clref emit-module examples/dynamic_views.cl reflect --strict` 可讓 C 呼叫端[直接借出變長整數陣列](tests/BACKENDS.md#直接借用-c-呼叫端的整數陣列)。模組在寫入前檢查長度、值域與借用重疊。C 呼叫端也可以[借用變長浮點陣列與取得堆積回傳](tests/BACKENDS.md#借用變長浮點陣列與取得堆積回傳)。[浮點模組](tests/BACKENDS.md#在獨立-c-模組使用浮點數)直接用 C 的 `double` 和 `float` 傳入與寫回資料。[堆積陣列模組](tests/BACKENDS.md#在獨立-c-模組配置堆積陣列)由宿主提供配置、釋放及失敗處理函數。詳見[後端功能對照與 C 輸出](tests/BACKENDS.md)。
 
 Windows 和 Linux AMD64 的 `clself` 支援 IEEE 754 binary64 和[單精度 binary32](#用-f32-計算頂點位置)。範圍的兩個端點都寫成帶小數點的數字時，這個值就是 binary64。`f64` 代表全部有限值。[浮點範例](examples/f64.cl)在兩個數之間線性內插。
 
@@ -1993,7 +1993,7 @@ proc reflect implements Reflect {
 
 第二個引數是含頭尾兩格的配置長度。三次輸出依序為 `0`、`73`、`73`。Windows 使用 `.\clself.exe` 和 `.\window.exe`，建置時指定 `-o window.exe`。
 
-- 長度參數須在陣列前宣告，為範圍在 0 到 1,048,576 之內的整數。切片長度與對應的純量引數必須使用同一個名稱。編譯器分別核對起點、長度、索引單位、讀寫權限和不重疊條件。程式圖寫作 `["slice","data",1,"n"]`。動態切片由受檢程式碼借出，或借用[事件程式啟動時建立的陣列](#跨事件保存堆積陣列)。普通命令列入口和豁免程序仍不能直接傳入動態切片。
+- 長度參數須在陣列前宣告，為範圍在 0 到 1,048,576 之內的整數。切片長度與對應的純量引數必須使用同一個名稱。編譯器分別核對起點、長度、索引單位、讀寫權限和不重疊條件。程式圖寫作 `["slice","data",1,"n"]`。動態切片由受檢程式碼借出，或借用[事件程式啟動時建立的陣列](#跨事件保存堆積陣列)。`clself build` 的一般原生入口和豁免程序仍不能直接傳入動態切片。使用[參考前端命令列](tests/BACKENDS.md#命令列的變長陣列與具名堆積回傳)時，可用 `./clref run examples/dynamic_views.cl reflect 3 0 27 100 --strict` 直接輸入三個元素。
 - `updates data[each]` 表示從 0 到長度之前的每一格。右側可用數值常數、本格的入口值和純數值運算，不能讀其他格或呼叫函數。這種程序只列一條更新，依上例用 `each` 從零逐格遞增，迴圈內依序寫入該格並遞增一次，最後回傳純量名稱或數值常數。漏寫最後一格會報 `update-coverage`，寫錯位置會報 `update-index`，改寫公式會報 `update-value`。
 - 歸納步開始時，前面各格已更新，本格和後面各格尚未改動。迴圈只讀本格，再依契約寫回。編譯器驗證一次任意迭代的索引、算術、值域、不變量和遞減量。呼叫端保留一筆區間與入口版本，查詢某格時才套用更新公式。一次查詢最多回溯 32 層整段更新。
 - 整段寫回限借用呼叫端自己的區域或堆積陣列。普通單格更新仍可轉借。若外層迴圈以歸納法驗證，動態切片的寫入可能使驗證器失去整個陣列的舊值，這會讓部分合法斷言無法證明。入口條件的具體見證每個動態參數最多記錄 16 個不同索引。

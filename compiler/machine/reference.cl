@@ -47,25 +47,25 @@ fn refViewKind implements RefViewKind {
         prior>0 ? prior : loan;
 }
 
-// Only libraries may accept a loan at the public boundary. They
-// require a checked closure even without file-wide --strict.
+// Library calls borrow host storage. A hosted command instead
+// creates private views from argv, using the numeric entry printer.
+// Only libraries require a checked closure without file-wide --strict.
 intent BackendUse(scope:0..3, atEntry:0..1, dynamic:0..2, skipped:0..1,
         heap:0..1, guarded:0..1, flags[3]:0..3) -> string {
     uses [];
     updates flags[0]=scope>=2 && (heap==1 || scope==2 && atEntry==1 && dynamic==2) ? scope : flags[0];
     updates flags[1]=scope>=2 && guarded==1 ? 1 : flags[1];
-    updates flags[2]=scope==2 && atEntry==1 ? dynamic : flags[2];
-    ensures result==(scope==0 ? "" : scope==2 && skipped==1 ? "unverified-forbidden" :
-        atEntry==1 && dynamic!=0 && scope!=2 ? "reference-view" : "");
+    updates flags[2]=scope==2 && atEntry==1 ? dynamic :
+        scope==3 && atEntry==1 && dynamic!=0 ? 3 : flags[2];
+    ensures result==(scope==2 && skipped==1 ? "unverified-forbidden" : "");
 }
 proc backendUse implements BackendUse {
     [scope,atEntry] var exporting=scope==2 && atEntry==1 ? 1 : 0;
     [flags,scope,heap,exporting,dynamic] flags[0]=scope>1 && heap==1 || exporting==1 && dynamic==2 ? scope : flags[0];
     [flags,scope,guarded] flags[1]=scope>1 && guarded==1 ? 1 : flags[1];
-    [flags,exporting,dynamic] flags[2]=exporting==1 ? dynamic : flags[2];
-    [scope] if (scope==0) { [] return ""; }
-    [scope,skipped] if (scope==2 && skipped==1) { [] return "unverified-forbidden"; }
-    [atEntry,dynamic,scope] return atEntry==1 && dynamic!=0 && scope!=2 ? "reference-view" : "";
+    [flags,exporting,dynamic,scope,atEntry] flags[2]=exporting==1 ? dynamic :
+        scope==3 && atEntry==1 && dynamic>0 ? 3 : flags[2];
+    [scope,skipped] return skipped==1 && scope==2 ? "unverified-forbidden" : "";
 }
 
 // The shared parallel printer schedules dataflow nodes only. An entry
