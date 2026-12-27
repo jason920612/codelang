@@ -1,6 +1,6 @@
 # 受檢的索引繪圖與 GPU 生命週期
 
-[Vulkan、OpenGL 緩衝區與無裝置重播](TRANSFERS.md)支援 Windows、Linux AMD64 上的非同步複製與顯式讀寫依賴。同一條佇列可以執行以 Codelang 編寫的 [SPIR-V 運算著色器](COMPUTE.md)。 Windows 上另可使用 [DirectX 12](COMPUTE.md#directx-12)，沿用相同的傳輸、派送和延遲釋放 API。
+[Vulkan、OpenGL 緩衝區與無裝置重播](TRANSFERS.md)支援 Windows、Linux AMD64 上的非同步複製與顯式讀寫依賴。同一條佇列可以執行以 Codelang 編寫的 [SPIR-V 運算著色器](COMPUTE.md)。Windows 上另可使用 [DirectX 12](COMPUTE.md#directx-12)，沿用相同的傳輸、派送和延遲釋放 API。各後端都能設定[緩衝區容量預算](TRANSFERS.md#緩衝區容量預算)，查詢目前用量、峰值和剩餘額度。
 
 [動態網格與多畫格繪圖](SCENE.md)支援兩個 AMD64 平台的 OpenGL 4.3。可以建立和局部修改網格，使用貼圖、材質、相機與光照，在三個離屏目標之間輪替。以下的立方體範例另提供 Windows 互動視窗。
 

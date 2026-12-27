@@ -1,7 +1,7 @@
 project modules [
     Device "gpu.cl" uses [] exports [gpuStep],
     Projection "gpu_camera.cl" uses [] exports [gpuCamera],
-    Transfers "gpu_access.cl" uses [] exports [gpuAllocate,gpuHost,gpuTransfer,gpuDispatch],
+    Transfers "gpu_access.cl" uses [] exports [gpuAllocate,gpuBudget,gpuHost,gpuTransfer,gpuDispatch],
     OpenGL "gpu_gl.cl" uses [] exports [gpuGlPlan],
     DirectX "gpu_dx.cl" uses [] exports [gpuDxPlan],
     Metal "gpu_metal.cl" uses [] exports [gpuMetalPlan],

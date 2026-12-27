@@ -34,7 +34,7 @@ sh tests/amd64_gpu.sh ./clself
 }
 ```
 
-輸出 `10,20,30,40`。Vulkan 裝置清單列出本次列舉的索引、名稱、供應商與裝置編號、裝置類型、API 與驅動版本、傳輸和運算佇列及記憶體能力。重新列舉時順序可能變動。預設選第 0 個裝置。選不到指定裝置、找不到可用記憶體類型或配置失敗時回報錯誤。每個區塊在建立它的執行緒上提交，預設使用一條佇列。離開時等待尚在執行的工作並清理所有資源。只使用傳輸時，Vulkan 和 CPU 重播載入三個臨時函式庫，OpenGL、DirectX 12 和 Metal 各額外載入一個後端契約。雙佇列再載入一個排程契約。離開區塊後清理臨時檔案，同一程序可[重用建置產物](COMPUTE.md#著色器快取)。
+輸出 `10,20,30,40`。Vulkan 裝置清單列出本次列舉的索引、名稱、供應商與裝置編號、裝置類型、API 與驅動版本、傳輸和運算佇列及記憶體能力。重新列舉時順序可能變動。預設選第 0 個裝置。選不到指定裝置、找不到可用記憶體類型或配置失敗時回報錯誤。每個區塊在建立它的執行緒上提交，預設使用一條佇列。離開時等待尚在執行的工作並清理所有資源。只使用傳輸時，Vulkan 和 CPU 重播載入三個臨時函式庫，OpenGL、DirectX 12 和 Metal 各額外載入一個後端契約。選擇雙佇列時再載入佇列規劃和排程契約。設定容量預算時額外載入一個契約。離開區塊後清理臨時檔案，同一程序可[重用建置產物](COMPUTE.md#著色器快取)。
 
 | 呼叫 | 規則 |
 | --- | --- |
@@ -48,6 +48,26 @@ sh tests/amd64_gpu.sh ./clself
 | `Poll()`、`Wait(serial)` | 查詢連續完成的序號，或等到指定序號。兩者都回收已完成的命令、圍欄和到期的延遲釋放。 |
 | `Resize(buffer, bytes)` | 等待由呼叫端明確完成。閒置時先配置新空間，成功才替換。原內容及依賴紀錄清空。 |
 | `Release(buffer)`、`Retire(buffer)` | 前者要求最後使用已完成。後者立即禁止後續存取，最後使用完成後才釋放。兩者均拒絕重複釋放。 |
+
+## 緩衝區容量預算
+
+用 `-BufferBudgetBytes` 限制一個佇列同時持有的緩衝區容量。單位為位元組，接受 0 到 9,223,372,036,854,775,807。指定 0 會拒絕所有正容量請求。省略時沿用原有流程，略過預算契約的建置與載入，以下四個屬性均為空值。
+
+```powershell
+./tools/Buffers.ps1 -Compiler ./clself -Backend Replay -BufferBudgetBytes 64 -Run {
+    param($q)
+    $b=$q.Create(24,'Storage')
+    $q.Resize($b,40)
+    $q | Select-Object CapacityBytes,PeakCapacityBytes,RemainingBufferBytes
+    $q.Release($b)
+}
+```
+
+這裡 `BufferBudgetBytes` 是 64。替換時舊的 24 位元組要保留到新的 40 位元組配置成功，因此峰值 `PeakCapacityBytes` 是 64。完成後 `CapacityBytes` 為 40，`RemainingBufferBytes` 為 24。若嘗試將最初的 24 擴為 41，會在呼叫驅動前收到 `Buffer capacity budget exceeded`，原本的資料、依賴、容量和峰值都會保留。
+
+所有後端共用 [gpuBudget](gpu_access.cl) 的容量判斷。網格頂點及索引、非同步上傳及讀回暫存都計入。延遲釋放的緩衝區要等 `Wait` 或 `Poll` 確認已完成並回收後才歸還額度。已完成的讀回快照仍佔用額度，直到 `Receive` 或 `Discard`。可用 [amd64_gpu_budget.ps1](../tests/amd64_gpu_budget.ps1) 以相同的後端、裝置和 Metal 命令驗收。
+
+此限制只計入應用要求的緩衝區容量。驅動對齊、同步傳輸內部的暫存、貼圖、畫格和其他程序用量均在範圍外。原有 `AllocatedBytes` 依後端的配置紀錄計算，可能包含 Vulkan 對齊。即使仍有額度，裝置也可能無法配置。
 
 ## 顯式依賴與同步
 

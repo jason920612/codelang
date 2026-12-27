@@ -22,6 +22,36 @@ proc gpuAllocate implements GpuAllocate {
     [bytes] return bytes;
 }
 
+// Plan the live capacity and the high-water mark before touching a driver.
+// During replacement the old allocation remains live until the new one
+// succeeds. A rejected request must preserve both counters.
+intent GpuBudget<i64>(usage[2]:0..9223372036854775807, limit:0..9223372036854775807,
+        prior:0..2147483647, bytes:0..2147483647) -> 0..1 {
+    uses [];
+    // At most INT32_MAX live handles of at most INT32_MAX bytes each.
+    requires usage[0]<=4611686014132420609 && prior<=usage[0] &&
+        usage[0]<=usage[1] && usage[1]<=limit;
+    updates usage[0]=bytes>limit-usage[0] ? usage[0] : usage[0]-prior+bytes;
+    updates usage[1]=bytes>limit-usage[0] ? usage[1] :
+        usage[0]+bytes>usage[1] ? usage[0]+bytes : usage[1];
+    ensures result==(bytes<=limit-usage[0] ? 1 : 0);
+}
+proc gpuBudget implements GpuBudget {
+    [usage,limit,bytes] if (bytes>limit-usage[0]) {
+        [usage] usage[0]=usage[0];
+        [usage] usage[1]=usage[1];
+        [] return 0;
+    }
+    [usage,bytes] var simultaneous=usage[0]+bytes;
+    [simultaneous,usage] usage[1]=simultaneous>usage[1] ? simultaneous : usage[1];
+    [usage,bytes,prior] usage[0]=usage[0]-prior+bytes;
+    [simultaneous,limit] assert simultaneous<=limit;
+    [usage,limit] assert usage[1]<=limit;
+    [usage,simultaneous] assert usage[1]>=simultaneous;
+    [usage,simultaneous] assert usage[0]<=simultaneous;
+    [] return 1;
+}
+
 // CPU reads can overlap GPU reads. A CPU write requires exclusive access.
 intent GpuHost<i64>(storage[4]:0..2147483647, mode:0..1 @BufferMode,
         offset:0..2147483647, bytes:1..2147483647, completed:0..2147483647) -> 0..2147483647 {

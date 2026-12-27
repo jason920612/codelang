@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory,ParameterSetName='Run')][string]$Compiler,
     [ValidateSet('Replay','Vulkan','OpenGL','DirectX12','Metal')][string]$Backend='Vulkan',
     [Parameter(ParameterSetName='Run')][int]$Device=0,
+    [Parameter(ParameterSetName='Run')][ValidateRange(0,[long]::MaxValue)][long]$BufferBudgetBytes,
     [Parameter(ParameterSetName='Run')][switch]$NoCache,
     [Parameter(ParameterSetName='Run')][ref]$BuildInfo,
     [Parameter(ParameterSetName='Run')][switch]$Graphics,
@@ -27,7 +28,7 @@ if (-not ('CodelangBuffers' -as [type])) {
     $files='GpuBuild.cs','Buffers.cs','Vulkan.cs','VulkanCompute.cs','DirectX12.cs','Metal.cs','GlContext.cs','OpenGL.cs','Mesh.cs','OpenGLDraw.cs'
     Add-Type -Path ($files | ForEach-Object { Join-Path $PSScriptRoot $_ })
 }
-if (-not ('CodelangGpuBuild' -as [type]) -or ![CodelangBuffers].GetProperty('QueueFallback')) {
+if (-not ('CodelangGpuBuild' -as [type]) -or ![CodelangBuffers].GetProperty('BufferBudgetBytes')) {
     throw 'Start a new PowerShell process to use the updated GPU host'
 }
 if ($List) {
@@ -42,6 +43,7 @@ if ($Graphics -and ($Backend -ne 'OpenGL' -or $Source)) { throw 'Use -Graphics w
 $target=if ($Backend -eq 'DirectX12') { 'hlsl-compute' } elseif ($Backend -eq 'Metal') { 'metal-compute' } else { 'spirv-compute' }
 $gpuRoot=Join-Path (Split-Path -Parent $PSScriptRoot) 'stdlib'
 $names='gpuAllocate','gpuHost','gpuTransfer'
+if ($PSBoundParameters.ContainsKey('BufferBudgetBytes')) { $names+='gpuBudget' }
 if ($Parallel -or $PreferParallel) { $names+='gpuQueuePlan','gpuSchedule' }
 if ($Source) { $names+='gpuDispatch' }
 if ($Backend -eq 'OpenGL') { $names+='gpuGlPlan' }
@@ -67,6 +69,7 @@ $work=[IO.Directory]::CreateTempSubdirectory('codelang-buffers-').FullName
 $ext=if ($IsWindows) { '.dll' } else { '.so' }
 $libs=@{}
 $entry=@{gpuQueuePlan=[IntPtr]::Zero;gpuSchedule=[IntPtr]::Zero;gpuDispatch=[IntPtr]::Zero;reference=[IntPtr]::Zero;gpuGlPlan=[IntPtr]::Zero;gpuDxPlan=[IntPtr]::Zero;gpuMetalPlan=[IntPtr]::Zero}
+$entry.gpuBudget=[IntPtr]::Zero
 $queue=$null
 try {
     foreach ($name in $names) {
@@ -78,7 +81,7 @@ try {
     }
     $queue=[CodelangBuffers]::new($entry.gpuAllocate,$entry.gpuHost,$entry.gpuTransfer,$Backend,$Device,
         $entry.gpuDispatch,$entry.reference,$binary,$entry.gpuGlPlan,$entry.gpuDxPlan,$entry.gpuMetalPlan,$MetalCommand,$entry.gpuSchedule,
-        $entry.gpuQueuePlan,$PreferParallel.IsPresent)
+        $entry.gpuQueuePlan,$PreferParallel.IsPresent,$entry.gpuBudget,$BufferBudgetBytes)
     if ($Graphics) {
         $queue.EnableGraphics($entry.gpuMeshRange,$entry.gpuSurface,$entry.gpuCamera,$entry.gpuQuad,$entry.gpuCurve,$entry.gpuRevolve,
             (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mesh.vert') -Raw),

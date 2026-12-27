@@ -99,7 +99,8 @@ public sealed partial class CodelangBuffers : IDisposable {
     }
 
     internal delegate int Entry(ulong version, ulong slots, [In, Out] long[] frame);
-    readonly Entry allocate, host, transfer, dispatch, kernel, schedule;
+    readonly Entry allocate, host, transfer, dispatch, kernel, schedule, budget;
+    long capacity,peak;
     readonly Device driver;
     readonly HashSet<Buffer> live = new HashSet<Buffer>();
     readonly List<Buffer> deferred = new List<Buffer>();
@@ -114,6 +115,12 @@ public sealed partial class CodelangBuffers : IDisposable {
     public int LastWait { get; private set; }
     public int LastHazards { get; private set; }
     public long AllocatedBytes { get; private set; }
+    // Optional requested-capacity budget. Driver padding and unrelated
+    // graphics resources are outside the buffer contract.
+    public long? BufferBudgetBytes { get; }
+    public long? CapacityBytes => budget==null ? null : capacity;
+    public long? PeakCapacityBytes => budget==null ? null : peak;
+    public long? RemainingBufferBytes => BufferBudgetBytes-capacity;
     public int PendingReleases => deferred.Count;
     public enum Backend { Vulkan, OpenGL, Replay, DirectX12, Metal }
     public static string[] ListDevices() => ListDevices(Backend.Vulkan);
@@ -182,7 +189,19 @@ public sealed partial class CodelangBuffers : IDisposable {
         : this(allocation,cpu,gpu,backend,device,geometry,reference,shader,glPlan,dxPlan,metalPlan,metalCommand,scheduling,0,false) {}
     public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, Backend backend, int device,
             IntPtr geometry, IntPtr reference, byte[] shader, IntPtr glPlan, IntPtr dxPlan,
-            IntPtr metalPlan, string[] metalCommand, IntPtr scheduling, IntPtr planner, bool preferParallel) {
+            IntPtr metalPlan, string[] metalCommand, IntPtr scheduling, IntPtr planner, bool preferParallel)
+        : this(allocation,cpu,gpu,backend,device,geometry,reference,shader,glPlan,dxPlan,metalPlan,metalCommand,
+            scheduling,planner,preferParallel,0,0) {}
+    public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, Backend backend, int device,
+            IntPtr geometry, IntPtr reference, byte[] shader, IntPtr glPlan, IntPtr dxPlan,
+            IntPtr metalPlan, string[] metalCommand, IntPtr scheduling, IntPtr planner, bool preferParallel,
+            IntPtr budgetPlan,long bufferBudgetBytes) {
+        if (bufferBudgetBytes<0 || (budgetPlan==0 && bufferBudgetBytes!=0))
+            throw new ArgumentOutOfRangeException(nameof(bufferBudgetBytes));
+        if (budgetPlan!=0) {
+            budget=Marshal.GetDelegateForFunctionPointer<Entry>(budgetPlan);
+            BufferBudgetBytes=bufferBudgetBytes;
+        }
         var choice=new QueueChoice(scheduling!=0,planner,preferParallel);
         var scheduler=scheduling==0 ? null : Marshal.GetDelegateForFunctionPointer<Entry>(scheduling);
         allocate=Marshal.GetDelegateForFunctionPointer<Entry>(allocation);
@@ -235,6 +254,16 @@ public sealed partial class CodelangBuffers : IDisposable {
     }
     void Replace(Buffer b, int bytes, int op, Func<Allocation> factory=null) {
         var next=Plan(b,allocate,op,bytes,Completed);
+        // A resize must fit before freeing the old buffer. Keep the proposed
+        // counters private until the driver has completed the replacement.
+        long[] proposed=null;
+        if (budget!=null) {
+            proposed=new long[]{capacity,peak,BufferBudgetBytes.Value,b.Capacity,bytes,0};
+            int status=budget(1,(ulong)proposed.Length,proposed);
+            if (status!=0) throw new InvalidOperationException("GPU budget contract rejected state, ABI status "+status);
+            if (proposed[5]!=1)
+                throw new InvalidOperationException($"Buffer capacity budget exceeded: requested {bytes}, remaining {RemainingBufferBytes}");
+        }
         Allocation fresh;
         try { fresh=op==2 ? null : factory!=null ? factory() : driver.Allocate(bytes,b.Role); }
         catch (InvalidOperationException) { failed=true; throw; }
@@ -245,6 +274,7 @@ public sealed partial class CodelangBuffers : IDisposable {
         AllocatedBytes+=(fresh?.Size ?? 0)-(old?.Size ?? 0);
         try { old?.Dispose(); }
         catch { failed=true; throw; }
+        if (proposed!=null) { capacity=proposed[0]; peak=proposed[1]; }
         if (op==2) live.Remove(b);
     }
     public void Resize(Buffer b, int bytes) => Replace(b,bytes,1);
@@ -404,6 +434,7 @@ public sealed partial class CodelangBuffers : IDisposable {
         foreach (var b in live) { b.Data.Dispose(); b.Data=null; }
         live.Clear();
         deferred.Clear();
+        capacity=0;
         AllocatedBytes=0;
         driver.Dispose();
         if (!healthy) throw new InvalidOperationException("Device lost during queue shutdown");

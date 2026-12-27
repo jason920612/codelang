@@ -16,7 +16,7 @@ grep -Fq '"kind":"requires"' "$work/links"
 native "$seed" context "$project" gpuTransfer after --links > "$work/links"
 grep -Fq '"variable":"after","unverified":false' "$work/links"
 grep -Fq '"kind":"requires"' "$work/links"
-for entry in gpuStep gpuCamera gpuAllocate gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuQuad gpuCurve gpuRevolve; do
+for entry in gpuStep gpuCamera gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuQuad gpuCurve gpuRevolve; do
     for target in windows-amd64 linux-amd64; do
         native "$seed" build "$project" "$entry" --strict --library --separate --target "$target" -o "$work/$entry-$target"
     done
@@ -67,7 +67,7 @@ step 5 0 0 '4 4 0 0'
 echo 'GPU layout, exclusive submission, completion, resize, device loss and close passed'
 
 # Run the actual queue contracts without PowerShell, a loader or a GPU.
-for entry in gpuAllocate gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuQuad; do
+for entry in gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuQuad; do
     native "$seed" build "$project" "$entry" --strict --separate -o "$work/$entry"
 done
 check_access() {
@@ -204,6 +204,24 @@ check_access reject gpuDispatch 0 4194241 1 1
 check_access reject gpuDispatch 0 0 1 1
 check_access reject gpuDispatch 0 1 0 1
 check_access reject gpuDispatch 0 1 1 0
+# Refusing a request must also tell the host not to allocate it.
+sed -n '/^intent GpuBudget</,/^}/p; /^proc gpuBudget /,/^}/p' stdlib/gpu_access.cl |
+    sed 's/\[\] return 0;/[] return 1;/' > "$work/unsafe.cl"
+status=0
+native "$seed" check "$work/unsafe.cl" --strict 2>"$work/error" || status=$?
+[ "$status" = 1 ] && grep -Fq 'proof-required GpuBudget' "$work/error" || {
+    echo 'Expected strict rejection of an over-budget approval' >&2; exit 1
+}
+# The sum includes the old allocation until the driver swaps buffers.
+check_access '1 32 64' gpuBudget 32 32 64 32 32
+check_access '0 32 32' gpuBudget 32 32 64 32 33
+check_access '1 0 64' gpuBudget 32 64 64 32 0
+check_access '1 8 64' gpuBudget 0 64 64 0 8
+check_access '0 0 0' gpuBudget 0 0 0 0 1
+check_access '1 4611686014132420609 4611686016279904256' gpuBudget 4611686014132420609 4611686014132420609 9223372036854775807 2147483647 2147483647
+check_access reject gpuBudget 10 10 20 11 1
+check_access reject gpuBudget 10 9 20 1 1
+check_access reject gpuBudget 10 20 19 1 1
 check_access '16 16 0 0 0' gpuAllocate 0 0 0 0 0 16 0
 check_access reject gpuAllocate 16 0 0 0 0 16 0
 check_access reject gpuHost 16 0 0 0 1 1 8 0
