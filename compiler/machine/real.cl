@@ -446,6 +446,8 @@ proc realPack implements RealPack {
     [realOffset,e,w] var offset=realOffset(e,w);
     [realEven,w,realQuantum,offset,sticky] var q=realEven(w,realQuantum(offset),sticky);
     [realJoin,offset,q] return realJoin(offset,q);
+    // A zero word returns before computing the exponent and rounding.
+    proof { split w at 1; }
 }
 
 // The product discards 50 bits. The ratio appends 56. Both scales
@@ -737,6 +739,8 @@ proc realIntegral implements RealIntegral {
     [mant,biased] return mant*(biased==1075 ? 1 : biased==1076 ? 2 : biased==1077 ? 4 :
         biased==1078 ? 8 : biased==1079 ? 16 : biased==1080 ? 32 : biased==1081 ? 64 :
         biased==1082 ? 128 : biased==1083 ? 256 : biased==1084 ? 512 : 1024);
+    // Every finite magnitude below one truncates to zero.
+    proof { split biased at 1023; }
 }
 
 // A binary64 key of 1086*2^52 represents 2^63. Its negative is
@@ -828,6 +832,8 @@ proc realToken implements RealToken {
     [next,digit] if (digit(next)==0) { [] return -1; }
     [prior] if (prior==0) { [] return -1; }
     [form] return form==2 ? 2 : 1;
+    // Integer modes reject decimal tokens before inspecting any digits.
+    proof { split mode at 4; }
 }
 // Once a point is recognized, an overflow in the integer prefix is
 // immaterial. In an unchecked body, preserve the spelling for a diagnostic

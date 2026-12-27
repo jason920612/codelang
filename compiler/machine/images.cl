@@ -83,6 +83,8 @@ proc mImportName implements MachineImportName {
     [mImportOffset,index,extra,name] assert mImportOffset(index,extra)+
         (index==9+extra ? 0 : 2)+#name+1<=mImportOffset(index+1,extra);
     [name] return name;
+    // The optional GetLastError entry shifts the suffix from slot nine.
+    proof { split index at 9; }
 }
 
 // A PE32+ thunk is a complete 64-bit little-endian entry. An RVA
@@ -386,7 +388,8 @@ fn mTextPacket implements MachineTextPacket {
         first+2>=#text ? (((platform<2 ? 256 : 1)*256+text[first+1])*256+text[first]) :
         first+3>=#text ? ((((platform<2 ? 256 : 1)*256+text[first+2])*256+text[first+1])*256+text[first]) :
         (((256+text[first+3])*256+text[first+2])*256+text[first+1])*256+text[first]);
-    proof { split platform at 2; }
+    // Beyond 4092 the precondition permits only the end of the string.
+    proof { split first at 4093; }
 }
 
 // An image owns a fresh label space. Refuse another start without

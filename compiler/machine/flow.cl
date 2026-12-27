@@ -168,6 +168,8 @@ proc viewLength implements ViewLength {
     [width,real] if (width!=0 || real!=0) { [] return "array-length"; }
     [minimum,maximum] if (minimum<0 || maximum>1048576) { [] return "array-size"; }
     [unit,index] return unit!=0 && unit!=index ? "index-unit" : "";
+    // A negative minimum cannot denote a valid length.
+    proof { split minimum at 0; }
 }
 intent ViewTail(named:string, unit:string) -> string {
     uses [ShowUnit];

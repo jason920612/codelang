@@ -350,4 +350,32 @@ fail_with 1 build "$work/pair.cl" later --strict --proof-steps 8 --proof-costs -
 grep -Fq 'function=later kind=failed steps=2 paths=1 used=8 limit=8 scope=project error=proof-budget' "$work/err"
 test ! -e "$work/rejected"
 native "$seed" check "$work/pair.cl" --strict --proof-steps 9 > "$work/exact"
+
+# A proof split changes the step ledger, even though its two exhaustive
+# subdomains must still compile to the same program. A bad split must
+# fail even immediately after a cache hit.
+sed -n '/^intent MachineTextPacket/,/^}/p; /^fn mTextPacket /,/^}/p' compiler/machine/images.cl > "$work/current"
+sed 's/split first at 4093/split platform at 2/' "$work/current" > "$work/text.cl"
+native "$seed" build "$work/text.cl" mTextPacket --strict --proof-costs --incremental \
+    -o "$work/platform" <"$work/request" 2>"$work/reply" &
+pid=$!
+exec 3>"$work/request" 4<"$work/reply"
+read_round 1 0
+baseline=$(awk '$3=="function=mTextPacket" {split($5,x,"=");print x[2]}' "$work/round")
+cp "$work/current" "$work/text.cl"
+printf '%s\n' "$work/offset" >&3
+read_round 1 0
+grep 'function=mTextPacket kind=fresh' "$work/round" > "$work/offset.cost"
+actual=$(awk '{split($5,x,"=");print x[2]}' "$work/offset.cost")
+test "$actual" -lt "$baseline"
+cmp "$work/platform" "$work/offset"
+printf '%s\n' "$work/reused" >&3
+read_round 0 1
+grep 'function=mTextPacket kind=cache' "$work/round" | sed 's/kind=cache/kind=fresh/' | cmp - "$work/offset.cost"
+cmp "$work/offset" "$work/reused"
+sed 's/split first at 4093/split first at 4097/' "$work/current" > "$work/text.cl"
+rejected_round 'invalid-proof first'
+native "$seed" check "$work/current" --strict --proof-steps "$actual" > "$work/exact"
+fail_with 1 check "$work/current" --strict --proof-steps "$((actual-1))"
+grep -Fq 'proof-budget' "$work/err"
 echo 'AMD64 proof cost, module budget and cache accounting passed'
