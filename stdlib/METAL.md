@@ -20,13 +20,63 @@ od -An -tu4 gray.bin
 
 輸出為 `76`。輸入與輸出均為無標頭、小端序無號 32 位元陣列。宿主只接受 1 至 4,194,240 個完整元素，使用預設裝置，拒絕覆寫既有檔案。每次派送一個核心，等待指令完成才取回資料。可把 `luminance` 換成 `swapRB` 或 `invertWord`。
 
+## 從 AMD64 使用同一套佇列
+
+在可信任的 Mac 準備本版 [MetalHost.swift](../tools/MetalHost.swift)。以具備 Swift、Metal 和統一記憶體的 Mac 為例，可以在個人目錄將它建成一個可重用的程式。以下指令假設 `MetalHost.swift` 已放在該目錄，並使用新的輸出名稱。
+
+```sh
+swiftc MetalHost.swift -o metal-host
+```
+
+在 Windows 或 Linux AMD64 用 PowerShell 7.4 以上執行。下例使用已設定好主機身分與公鑰登入的 SSH 別名 `my-mac`。換成自己的別名。Linux 把執行檔改為 `./clself`。
+
+```powershell
+$mac = @('ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+         'my-mac', './metal-host --queue')
+./tools/Buffers.ps1 -List -Backend Metal -MetalCommand $mac
+./tools/Buffers.ps1 -Compiler ./clself.exe -Source examples/compute.cl -Kernel luminance `
+    -Backend Metal -MetalCommand $mac -Device 0 -Run {
+        param($q)
+        $source = $q.Create(8,'Storage')
+        $result = $q.Create(8,'Storage')
+        $q.Upload($source,0,[byte[]](255,0,0,0,0,255,0,0))
+        $ticket = $q.Dispatch($source,0,$result,0,2)
+        $q.Retire($source)
+        $null = $q.Wait($ticket)
+        $bytes = $q.Read($result,0,8)
+        [BitConverter]::ToUInt32($bytes,0),[BitConverter]::ToUInt32($bytes,4) -join ','
+    }
+```
+
+輸出為 `76,149`。裝置編號依 Mac 上[此次列舉](https://developer.apple.com/documentation/metal/mtlcopyalldevices%28%29)為準。選不到編號或裝置缺少統一記憶體時會拒絕。清單列出單一緩衝區上限和建議工作集大小。佇列另將每個緩衝區限制在 2,147,483,647 位元組內。
+
+`-MetalCommand` 是使用者指定的可執行檔與引數陣列。只用可信任的命令、核心與對端。每個 `-Run` 區塊啟動一個子程序，透過標準輸入及輸出交換二進位資料。標準輸出必須保留給協定。這條連線會傳送產生的 Metal 原始碼、命令和上傳的內容。遠端沒有常駐服務，也不需要專案原始碼或私鑰。宿主不會替呼叫者選擇主機。每次請求的回應期限為兩分鐘。中斷時請重新建立佇列，切勿假設尚未收到回應的工作已完成。
+
+### 佇列如何檢查操作
+
+- AMD64 執行 [gpuAllocate、gpuHost、gpuTransfer 和 gpuDispatch](gpu_access.cl) 的受檢實作，沿用[共用規則](TRANSFERS.md#顯式依賴與同步)。每次確認兩邊的讀寫前序和範圍後，[gpuMetalPlan](gpu_metal.cl) 再選擇操作並產生四個傳輸參數。傳回提交序號代表 Mac 已提交命令，完成進度另由 `Poll` 或 `Wait` 更新。
+- macOS 的[原生緩衝區複製](https://developer.apple.com/documentation/metal/mtlblitcommandencoder/copy%28from%3Asourceoffset%3Ato%3Adestinationoffset%3Asize%3A%29)需要來源偏移、目的偏移與長度都為四的倍數。契約對齊時選擇原生複製。其餘範圍用逐位元組的運算核心，每組 64 個執行緒，最多 65,535 組，較長範圍按整個網格的寬度跨步。核心在首次使用時建立，之後重用。
+- [AMD64 宿主](../tools/Metal.cs)檢查回應的協定標記、請求編號及長度。Mac 端檢查配置和已初始化前綴、兩個角色、依賴種類、群組數和提交序號。採用一條命令佇列，每次複製或運算送出一份[保留資源參照的命令緩衝區](https://developer.apple.com/documentation/metal/mtlcommandqueue/makecommandbuffer%28%29)。只有連續確認成功的區段能推進完成序號。中間發生錯誤時不會跳過那筆。
+- `Upload`、`Read` 會同步傳輸。可以在兩者之間多次 `Copy` 或 `Dispatch`，把中間結果留在 Mac 上。`Retire` 將緩衝區標為不可再用，完成後才送出釋放。正常關閉先排空佇列。網格繪圖仍使用 OpenGL。
+
+### 共用介面驗收
+
+```powershell
+./tests/amd64_transfers.ps1 -Compiler ./clself.exe -Backend Metal -MetalCommand $mac
+./tests/amd64_compute.ps1 -Compiler ./clself.exe -Backend Metal -MetalCommand $mac
+./tests/amd64_gpu_backends.ps1 -Compiler ./clself.exe -MetalCommand $mac -DirectXDevice 0
+./tools/TransferGrid.ps1 -Compiler ./clself.exe -Backend Metal -MetalCommand $mac
+```
+
+第三行需要 Vulkan 和 OpenGL。Linux 省略 `-DirectXDevice 0`。跨後端驗收會將局部修改和兩次運算的結果逐位元組比對。傳輸驗收另含偏移 3 至偏移 5 的 4,194,305 位元組複製，比單輪網格可處理的資料多 65 位元組。運算驗收另含連續 65 次派送，兩個配置分別比有效範圍多一及三個位元組。詳見[相容性表](GPU.md#相容性實測)及[含網路的往返時間](TRANSFERS.md#驗收與限制)。
+
 ## 緩衝區與同步
 
 入口為 `codelang_compute`。綁定 0 是唯讀的 `uint` 陣列，綁定 1 是相異的寫入陣列，兩者偏移均為零。綁定 2 傳入 16 位元組的 `uint4`，依序為有效元素數、來源容量和目的容量（均為位元組）、保留值零。宿主從兩個 `MTLBuffer.length` 取得容量，每次交換讀寫角色後重新綁定。工作群組為 `64 × 1 × 1`，群組數為 `(lanes+63)/64` 的整數商。每個執行緒先檢查元素數及兩個容量，再按相同索引讀寫。
 
 [兩次派送的契約](gpu_sequence.cl)以兩個相異配置模擬上傳、A 到 B、B 到 A、讀回。第二次必須等第一次寫入 B 及讀取 A 的序號。讀回須有第二次派送完成的證據。第一輪結果留在 B，第二輪在 A。驗收以 `gpuPair` 取得群組數並在宿主重現這個順序。傳入契約的完成序號是模型假設，實際完成由宿主等待並檢查指令狀態。採用 Metal 的[循序派送](https://developer.apple.com/documentation/metal/mtlcommandbuffer/makecomputecommandencoder%28%29)與[資源相依追蹤](https://developer.apple.com/documentation/metal/mtlhazardtrackingmode/tracked)，兩次派送之間不做 CPU 等待。
 
-## 重現比對
+## 離線驗收資料
 
 在 Windows 或 Linux AMD64 上使用 PowerShell 7.4 以上和新的輸出資料夾。這一步建立一份可傳送的驗收資料，包含來源快照、群組數、輸入、三份 Metal 原始碼及同源 AMD64 CPU 的兩輪結果。完成後可刪除整個驗收資料夾。一般編譯不會產生這批資料。
 
@@ -42,4 +92,4 @@ swift tools/MetalHost.swift --verify cases
 
 [產生器](../tests/amd64_metal.ps1)和宿主逐一比對 1、63、64、65、1,048,579 個元素的兩輪結果，並檢查兩邊各 256 位元組的尾端未被改寫。輸入包含零、純紅綠藍、全一、最高位元及固定種子的隨機資料。[各平台結果](GPU.md#相容性實測)分開列出硬體及軟體環境。
 
-[形式化驗證](../AUDIT.md)涵蓋選定函數的契約、指定範圍內的整數運算判定、拼出識別字與敘述的規則、派送模型的讀寫前序和範圍。編譯器走訪與輸出、外部宿主、容量及序號的真實性、驅動和裝置仍須信任。Metal 目前只提供上述運算與驗收流程，尚未接入 [Buffers.ps1](../tools/Buffers.ps1) 的通用佇列或網格繪圖。
+[形式化驗證](../AUDIT.md)涵蓋選定函數的契約、指定範圍內的整數運算判定、拼出識別字與敘述的規則、派送模型的讀寫前序和範圍。編譯器走訪與輸出、外部宿主、容量及序號的真實性、驅動和裝置仍須信任。佇列契約另覆蓋三種操作的選擇、參數及容量限制。連線協定、逐位元組複製核心、實際命令提交和資源釋放仍須信任。

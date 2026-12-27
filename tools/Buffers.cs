@@ -68,12 +68,14 @@ public sealed partial class CodelangBuffers : IDisposable {
     public int LastHazards { get; private set; }
     public long AllocatedBytes { get; private set; }
     public int PendingReleases => deferred.Count;
-    public enum Backend { Vulkan, OpenGL, Replay, DirectX12 }
+    public enum Backend { Vulkan, OpenGL, Replay, DirectX12, Metal }
     public static string[] ListDevices() => ListDevices(Backend.Vulkan);
-    public static string[] ListDevices(Backend backend) => backend switch {
+    public static string[] ListDevices(Backend backend) => ListDevices(backend,null);
+    public static string[] ListDevices(Backend backend,string[] metalCommand) => backend switch {
         Backend.Vulkan => CodelangVulkan.ListDevices(),
         Backend.OpenGL => CodelangOpenGL.ListDevices(),
         Backend.DirectX12 => CodelangDirectX12.ListDevices(),
+        Backend.Metal => CodelangMetal.ListDevices(metalCommand),
         Backend.Replay => new[]{"CPU replay"},
         _ => throw new ArgumentOutOfRangeException(nameof(backend))
     };
@@ -88,7 +90,11 @@ public sealed partial class CodelangBuffers : IDisposable {
             IntPtr geometry, IntPtr reference, byte[] shader, IntPtr glPlan)
         : this(allocation,cpu,gpu,backend,device,geometry,reference,shader,glPlan,0) {}
     public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, Backend backend, int device,
-            IntPtr geometry, IntPtr reference, byte[] shader, IntPtr glPlan, IntPtr dxPlan) {
+            IntPtr geometry, IntPtr reference, byte[] shader, IntPtr glPlan, IntPtr dxPlan)
+        : this(allocation,cpu,gpu,backend,device,geometry,reference,shader,glPlan,dxPlan,0,null) {}
+    public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, Backend backend, int device,
+            IntPtr geometry, IntPtr reference, byte[] shader, IntPtr glPlan, IntPtr dxPlan,
+            IntPtr metalPlan, string[] metalCommand) {
         allocate=Marshal.GetDelegateForFunctionPointer<Entry>(allocation);
         host=Marshal.GetDelegateForFunctionPointer<Entry>(cpu);
         transfer=Marshal.GetDelegateForFunctionPointer<Entry>(gpu);
@@ -101,6 +107,7 @@ public sealed partial class CodelangBuffers : IDisposable {
             Backend.Vulkan => new CodelangVulkan(device,shader),
             Backend.OpenGL => new CodelangOpenGL(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(glPlan)),
             Backend.DirectX12 => new CodelangDirectX12(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(dxPlan)),
+            Backend.Metal => new CodelangMetal(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(metalPlan),metalCommand),
             Backend.Replay => new Replay(kernel),
             _ => throw new ArgumentOutOfRangeException(nameof(backend))
         };
@@ -140,7 +147,8 @@ public sealed partial class CodelangBuffers : IDisposable {
         b.Data=fresh;
         b.State=next;
         AllocatedBytes+=(fresh?.Size ?? 0)-(old?.Size ?? 0);
-        old?.Dispose();
+        try { old?.Dispose(); }
+        catch { failed=true; throw; }
         if (op==2) live.Remove(b);
     }
     public void Resize(Buffer b, int bytes) => Replace(b,bytes,1);

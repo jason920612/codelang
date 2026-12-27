@@ -4,7 +4,7 @@
 
 [動態網格與多畫格繪圖](SCENE.md)支援兩個 AMD64 平台的 OpenGL 4.3。可以建立和局部修改網格，使用貼圖、材質、相機與光照，在三個離屏目標之間輪替。以下的立方體範例另提供 Windows 互動視窗。
 
-[Apple GPU 運算](METAL.md)使用相同的像素函數。AMD64 主機負責驗證與產生 Metal 原始碼，Mac 負責載入與執行。
+[Apple GPU 運算](METAL.md)使用相同的像素函數。AMD64 主機負責驗證與產生 Metal 原始碼，Mac 負責載入與執行。 兩個 AMD64 平台也能用[共用佇列](METAL.md#從-amd64-使用同一套佇列)控制 Mac 上的緩衝區、運算及延遲釋放。
 
 ## 相容性實測
 
@@ -16,14 +16,14 @@
 | Windows AMD64 | NVIDIA RTX 4060，610.47 | OpenGL 4.6 | 通過 1.344 | 通過 1.343 |
 | Linux AMD64，WSL | Mesa llvmpipe，LLVM 21.1.8，軟體 | Vulkan 1.4.335 | 通過 1.342 | 尚未實作 |
 | Linux AMD64，WSL | Mesa llvmpipe，26.0.8，軟體 | OpenGL 4.5 | 通過 1.342 | 通過 1.343 |
-| macOS 27.2，ARM64 | Apple A18 Pro | Metal | 通過 1.344 | 尚未實作 |
+| macOS 27.2，ARM64 | Apple A18 Pro | Metal，Windows 和 Linux AMD64 呼叫 | 通過 1.346 | 尚未實作 |
 | Windows 或 Linux AMD64 | AMD、Intel 實體 GPU | Vulkan、OpenGL | 未測 | 未測 OpenGL |
 | Linux AMD64 | NVIDIA 實體 GPU | Vulkan、OpenGL | 未測 | 未測 OpenGL |
 | Windows AMD64 | NVIDIA RTX 4060 | DirectX 12 | 通過 1.345 | 尚未實作 |
 | Windows AMD64 | Microsoft Basic Render Driver，軟體 | DirectX 12 | 通過 1.345 | 尚未實作 |
 | Windows AMD64 | AMD、Intel 實體 GPU | DirectX 12 | 未測 | 尚未實作 |
 
-[Vulkan 與 OpenGL 運算](COMPUTE.md)使用同一份 SPIR-V。Windows 已在兩個 DirectX 12 裝置分別與 Vulkan 及 OpenGL 交叉核對局部編輯結果。[Metal 運算](METAL.md)由 AMD64 編譯器產生原始碼，再由 Mac 載入。兩個 AMD64 平台的三份 Metal 和三份 HLSL 產物逐位元組一致。Linux 本次核對三份 SPIR-V 和三份 Metal 產物與前版一致，表中軟體驅動數據沿用實際執行版本。CPU 重播另見[資源與傳輸](TRANSFERS.md)。[場景量測](SCENE.md#百萬頂點量測)列出每秒畫格、容量及傳輸時間。其餘平台與硬體組合均未驗收。
+[Vulkan 與 OpenGL 運算](COMPUTE.md)使用同一份 SPIR-V。Windows 已在兩個 DirectX 12 裝置分別與 Vulkan 及 OpenGL 交叉核對局部編輯結果。[Metal 運算](METAL.md)由 AMD64 編譯器產生原始碼，再由 Mac 載入。兩個 AMD64 平台的三份 Metal 和三份 HLSL 產物逐位元組一致。使用同一個 `swapRB` 串接局部複製與再次派送，在 Windows 上用 Vulkan、OpenGL、DirectX 12 和 Mac 上的 Metal 逐位元組比對，結果一致。Linux WSL 使用 Mesa 軟體 Vulkan、OpenGL 及同一台 Mac 的 Metal，結果也一致。兩個 AMD64 呼叫端對 Metal 各自完成全量運算比對。表中其餘數據沿用實際執行版本。CPU 重播另見[資源與傳輸](TRANSFERS.md)。[場景量測](SCENE.md#百萬頂點量測)列出每秒畫格、容量及傳輸時間。其餘平台與硬體組合均未驗收。
 
 ## Windows 立方體範例
 

@@ -1,10 +1,11 @@
 param([Parameter(Mandatory)][string]$Compiler,
-    [ValidateSet('Replay','Vulkan','OpenGL','DirectX12')][string]$Backend='Replay',[int]$Device=0)
+    [ValidateSet('Replay','Vulkan','OpenGL','DirectX12','Metal')][string]$Backend='Replay',[int]$Device=0,
+    [string[]]$MetalCommand)
 $ErrorActionPreference='Stop'
 $run=Join-Path $PSScriptRoot '../tools/Buffers.ps1'
 $file=Join-Path $PSScriptRoot '../examples/compute.cl'
 foreach ($fn in 'luminance','swapRB','invertWord') {
-    & $run -Compiler $Compiler -Backend $Backend -Device $Device -Source $file -Kernel $fn -Run {
+    & $run -Compiler $Compiler -Backend $Backend -Device $Device -MetalCommand $MetalCommand -Source $file -Kernel $fn -Run {
         param($q)
         function Assert-Rejected([scriptblock]$Action,[string]$Reason='GPU contract rejected') {
             try { $null=& $Action }
@@ -80,7 +81,7 @@ foreach ($fn in 'luminance','swapRB','invertWord') {
             $total+=2*$n
         }
         "$($q.Name) $fn checked=$total maxUnsignedError=0"
-        if ($Backend -eq 'DirectX12' -and $fn -eq 'invertWord') {
+        if ($Backend -in 'DirectX12','Metal' -and $fn -eq 'invertWord') {
             # Swap root descriptors on a long run with no host access between
             # dispatches. Non-word tails differ, so byte and word counts matter.
             $a=$q.Create(261,'Storage')
@@ -105,7 +106,7 @@ foreach ($fn in 'luminance','swapRB','invertWord') {
                 ![Linq.Enumerable]::SequenceEqual[byte]($inverse,$q.Read($b,0,263))) { throw 'Odd tail mismatch' }
             $q.Release($a)
             $q.Release($b)
-            'DirectX12 passed 65 queued dispatches with unequal byte tails'
+            "$Backend passed 65 queued dispatches with unequal byte tails"
         }
     }
 }

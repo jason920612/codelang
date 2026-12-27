@@ -11,7 +11,7 @@ Windows 和 Linux AMD64 的 `clself` 可直接把[像素函數](../examples/comp
 
 CPU 回傳 `76`。輸入以最低位元組放紅色，其次是綠、藍和透明度。亮度取 `(77R + 150G + 29B) / 256` 的整數商。另可選 `swapRB` 交換紅藍並保留透明度，或 `invertWord` 反轉全部 32 位元。
 
-[DirectX 12](#directx-12) 和[Metal 目標](METAL.md)也接受相同的整數子集。可參考[相容性實測](GPU.md#相容性實測)選擇後端。
+[DirectX 12](#directx-12) 和[Metal 目標](METAL.md)也接受相同的整數子集。要在同一套緩衝區介面驅動 Mac，請指定 `-Backend Metal` 和[宿主命令](METAL.md#從-amd64-使用同一套佇列)。可參考[相容性實測](GPU.md#相容性實測)選擇後端。
 
 ## 同一份來源在 CPU 與 GPU 執行
 
@@ -75,7 +75,7 @@ pwsh -File tests/amd64_gpu_backends.ps1 -Compiler ./clself
 
 [原生驗收](../tests/amd64_compute.sh)可另用環境變數 `SPIRV_VAL` 和 `SPIRV_DIS` 指向開發者的 SPIRV-Tools，分別檢查 Vulkan 1.0 和 OpenGL 4.5 目標環境。建置和執行均不依賴這些工具。[運算驗收](../tests/amd64_compute.ps1)逐一比較 1、63、64、65、1,048,579 個元素的兩輪運算，並核對尾端 256 位元組保持不變。另有人工已知值、錯誤前序、角色、範圍、別名、過早讀回及延遲釋放的檢查。
 
-[雙後端驗收](../tests/amd64_gpu_backends.ps1)使用同一份 `swapRB`。第一次派送處理 130 個元素中的前 129 個，再用傳輸改寫其中一個。第二次處理全部 130 個元素，同時讀取著色器輸出、局部更新和原本的尾端。兩邊皆須符合獨立推算的結果，並直接逐位元組比對。下表每列均執行三個範例。
+[跨後端驗收](../tests/amd64_gpu_backends.ps1)使用同一份 `swapRB`。第一次派送處理 130 個元素中的前 129 個，再用傳輸改寫其中一個。第二次處理全部 130 個元素，同時讀取著色器輸出、局部更新和原本的尾端。可帶 `-MetalCommand $mac` 加入 Metal，或帶 `-DirectXDevice 0` 加入 DirectX 12。所有參與的後端都須符合獨立推算的結果，並直接逐位元組比對。下表每列均執行三個範例。
 
 | 環境 | 每個函數的比對數 | 最大無號整數絕對誤差 |
 | --- | ---: | ---: |
@@ -83,6 +83,7 @@ pwsh -File tests/amd64_gpu_backends.ps1 -Compiler ./clself
 | Windows AMD64，NVIDIA GeForce RTX 4060，OpenGL 4.6，NVIDIA 610.47 | 2,097,544 | 0 |
 | Windows AMD64，NVIDIA GeForce RTX 4060，DirectX 12 | 2,097,544 | 0 |
 | Windows AMD64，Microsoft Basic Render Driver，軟體 DirectX 12 | 2,097,544 | 0 |
+| Windows 或 Linux AMD64 送往 macOS 27.2，Apple A18 Pro，Metal | 各 2,097,544 | 0 |
 | Linux AMD64，WSL，Mesa llvmpipe LLVM 21.1.8，軟體 Vulkan 1.4.335 | 2,097,544 | 0 |
 | Linux AMD64，WSL，Mesa llvmpipe LLVM 21.1.8，軟體 OpenGL 4.5，Mesa 26.0.8 | 2,097,544 | 0 |
 

@@ -1,14 +1,17 @@
-# Compare the same work on Vulkan, OpenGL and optionally DirectX 12.
-param([Parameter(Mandatory)][string]$Compiler,[int]$VulkanDevice=0,[int]$DirectXDevice)
+# Compare one kernel and one mixed command sequence across selected APIs.
+param([Parameter(Mandatory)][string]$Compiler,[int]$VulkanDevice=0,[int]$DirectXDevice,
+    [string[]]$MetalCommand,[int]$MetalDevice=0)
 $ErrorActionPreference='Stop'
 $bridge=Join-Path $PSScriptRoot '../tools/Buffers.ps1'
 $source=Join-Path $PSScriptRoot '../examples/compute.cl'
 $results=@{}
 $devices=[ordered]@{ Vulkan=$VulkanDevice; OpenGL=0 }
 if ($PSBoundParameters.ContainsKey('DirectXDevice')) { $devices.DirectX12=$DirectXDevice }
+if ($MetalCommand) { $devices.Metal=$MetalDevice }
 foreach ($api in $devices.Keys) {
     $index=$devices[$api]
-    & $bridge -Compiler $Compiler -Source $source -Kernel swapRB -Backend $api -Device $index -Run {
+    $options=if ($api -eq 'Metal') { @{MetalCommand=$MetalCommand} } else { @{} }
+    & $bridge -Compiler $Compiler -Source $source -Kernel swapRB -Backend $api -Device $index @options -Run {
         param($q)
         if (!$q.Name.Contains($api)) { throw "Expected $api, got $($q.Name)" }
         # Both allocations outlive the active 129-word prefix. The second

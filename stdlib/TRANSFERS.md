@@ -1,4 +1,4 @@
-# Vulkan、OpenGL、DirectX 12 緩衝區與無裝置重播
+# Vulkan、OpenGL、DirectX 12、Metal 緩衝區與無裝置重播
 
 [GPU 專案](gpu.clproj)以同一組嚴格契約檢查 AMD64 上的 CPU 存取與非同步緩衝區複製。只查依賴圖、驗證或重播序號時，用套件內的編譯器即可。以下指令以 Linux 為例，Windows 的執行檔加上 `.exe`。
 
@@ -15,7 +15,7 @@ sh tests/amd64_gpu.sh ./clself
 
 ## 送出複製
 
-[選用的宿主](../tools/Buffers.ps1)使用 PowerShell 7.4 或以上。Windows 和 Linux 都能使用。Vulkan 路徑需要系統 Vulkan 載入器與支援傳輸、可映射一致性記憶體的驅動。OpenGL 路徑和[運算著色器](COMPUTE.md)共用宿主，傳輸需要桌面 OpenGL 4.3。Windows 的 `-Backend DirectX12` 使用 Direct3D 12，`-List` 可查 DXGI 裝置編號、軟體標記、功能層級 11.0 支援、專用顯示記憶體及共用記憶體容量。無裝置時可明確指定 `-Backend Replay`，該路徑不呼叫 Vulkan。編譯器和契約沒有 PowerShell 或圖形驅動依賴。
+[選用的宿主](../tools/Buffers.ps1)使用 PowerShell 7.4 或以上。Windows 和 Linux 都能使用。Vulkan 路徑需要系統 Vulkan 載入器與支援傳輸、可映射一致性記憶體的驅動。OpenGL 路徑和[運算著色器](COMPUTE.md)共用宿主，傳輸需要桌面 OpenGL 4.3。Windows 的 `-Backend DirectX12` 使用 Direct3D 12，`-List` 可查 DXGI 裝置編號、軟體標記、功能層級 11.0 支援、專用顯示記憶體及共用記憶體容量。[Metal 佇列](METAL.md#從-amd64-使用同一套佇列)可在兩個 AMD64 平台操作 Mac 上的共享緩衝區。無裝置時可明確指定 `-Backend Replay`，該路徑不呼叫 Vulkan。編譯器和契約沒有 PowerShell 或圖形驅動依賴。
 
 ```powershell
 ./tools/Buffers.ps1 -List
@@ -34,7 +34,7 @@ sh tests/amd64_gpu.sh ./clself
 }
 ```
 
-輸出 `10,20,30,40`。Vulkan 裝置清單列出本次列舉的索引、名稱、供應商與裝置編號、裝置類型、API 與驅動版本、傳輸和運算佇列及記憶體能力。重新列舉時順序可能變動。預設選第 0 個裝置。選不到指定裝置、找不到可用記憶體類型或配置失敗時回報錯誤。每個區塊在建立它的執行緒上使用一條佇列。離開時等待尚在執行的工作並清理所有資源。只使用傳輸時，Vulkan 和 CPU 重播建置三個臨時函式庫，OpenGL 和 DirectX 12 各額外建置一個後端契約。離開區塊後清理。
+輸出 `10,20,30,40`。Vulkan 裝置清單列出本次列舉的索引、名稱、供應商與裝置編號、裝置類型、API 與驅動版本、傳輸和運算佇列及記憶體能力。重新列舉時順序可能變動。預設選第 0 個裝置。選不到指定裝置、找不到可用記憶體類型或配置失敗時回報錯誤。每個區塊在建立它的執行緒上使用一條佇列。離開時等待尚在執行的工作並清理所有資源。只使用傳輸時，Vulkan 和 CPU 重播建置三個臨時函式庫，OpenGL、DirectX 12 和 Metal 各額外建置一個後端契約。離開區塊後清理。
 
 | 呼叫 | 規則 |
 | --- | --- |
@@ -70,6 +70,8 @@ sh tests/amd64_gpu.sh ./clself
 
 每次提交以同一個圍欄的遞增值記錄進度。上傳及讀回透過臨時 UPLOAD 或 READBACK 緩衝區完成，會[同步等待](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-seteventoncompletion)，可能連帶等到同佇列較早的操作。這些內部複製不增加公開序號。`Poll` 與 `Wait` 依提交順序對應實際完成值，只有[確認完成](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandallocator-reset)才重用命令配置器，突發工作結束後保留至多兩對已回收的命令清單及配置器。驅動回傳[裝置已移除](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-getcompletedvalue)時會報錯。
 
+[Metal 介面](../tools/Metal.cs)透過明確指定的子程序送出工作。Mac 使用一條受追蹤的 Metal 佇列。`Upload`、`Read` 會傳送資料，`Copy` 與 `Dispatch` 只送出命令並等待提交回覆。結果會留在 Mac，直到讀回。通用契約和 [gpuMetalPlan](gpu_metal.cl) 在 AMD64 執行，實際命令完成與資源持有由 [Mac 宿主](../tools/MetalHost.swift)檢查。
+
 ## 驗收與限制
 
 ```powershell
@@ -96,5 +98,7 @@ sh tests/amd64_gpu.sh ./clself
 | Windows 與 Linux AMD64 | CPU 重播，通過依賴與資料驗收 | 未計時 |
 
 編譯期驗證涵蓋三份契約的前提、狀態更新、衝突遮罩及[範例](gpu_sequence.cl)的呼叫順序。動態輸入在受檢入口檢查。宿主仍負責對應真實物件、佇列序號和完成訊號，並正確執行屏障、指標存取及釋放。缺少完成證據且驅動未回報裝置失效時，拒絕繼續使用並保留可能在用的資源。實體裝置失效尚未注入驗收。
+
+另以 Windows AMD64 透過內網 SSH 連至 macOS 27.2 的 Apple A18 Pro，測得相同網格的 **遠端往返中位數 3,034.86 毫秒**。每輪包含上傳 24 MiB、Mac 上兩次各 24 MiB 的複製、等待、讀回 24 MiB 及通訊開銷。四位元組的局部修改亦通過。此數據高度依賴連線，無法從中分離出 GPU 執行時間。
 
 緩衝區傳輸可和[運算著色器](COMPUTE.md)共用單一佇列。Vulkan 的 Staging 優先使用主機快取，其他角色優先使用裝置本地記憶體，兩者皆須可映射且一致。Vulkan 每個緩衝區使用一份獨立配置。OpenGL 使用緩衝區物件，DirectX 12 使用獨立的預設堆積緩衝區。兩者的 `AllocatedBytes` 回報要求的容量，不含 DirectX 12 的臨時上傳與讀回空間，驅動的實際佔用量可能不同。此處量測僅涵蓋傳輸。[動態網格](SCENE.md#百萬頂點量測)另列 OpenGL 的離屏繪圖 FPS。既有的 [OpenGL 繪圖宿主](GPU.md)使用獨立介面。其他實體 GPU 廠牌及圖形後端尚待驗收。

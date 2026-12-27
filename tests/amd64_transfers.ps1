@@ -1,7 +1,8 @@
 param([Parameter(Mandatory)][string]$Compiler,
-    [ValidateSet('Replay','Vulkan','OpenGL','DirectX12')][string]$Backend='Replay',[int]$Device=0)
+    [ValidateSet('Replay','Vulkan','OpenGL','DirectX12','Metal')][string]$Backend='Replay',[int]$Device=0,
+    [string[]]$MetalCommand)
 $ErrorActionPreference='Stop'
-& (Join-Path $PSScriptRoot '../tools/Buffers.ps1') -Compiler $Compiler -Backend $Backend -Device $Device -Run {
+& (Join-Path $PSScriptRoot '../tools/Buffers.ps1') -Compiler $Compiler -Backend $Backend -Device $Device -MetalCommand $MetalCommand -Run {
     param($gpu)
     function Assert-Rejected([scriptblock]$Action,[string]$Reason='GPU contract rejected') {
         try { $null=& $Action }
@@ -79,6 +80,30 @@ $ErrorActionPreference='Stop'
     foreach ($item in $a,$b,$c) { $gpu.Release($item) }
     Assert-Rejected { $gpu.Release($c) } 'buffer'
     if ($gpu.AllocatedBytes -ne 0) { throw 'Allocation leak' }
+    if ($Backend -eq 'Metal') {
+        # 65 extra bytes force a second loop iteration in the capped byte
+        # kernel. Check both inactive tails, and the original source.
+        $length=65535*64+65
+        $src=$gpu.Create($length+7,'Staging')
+        $dst=$gpu.Create($length+11,'Vertex')
+        $inputBytes=[byte[]]::new($src.Capacity)
+        $expected=[byte[]]::new($dst.Capacity)
+        $random=[Random]::new(346)
+        $random.NextBytes($inputBytes)
+        $random.NextBytes($expected)
+        $gpu.Upload($src,0,$inputBytes)
+        $gpu.Upload($dst,0,$expected)
+        $last=$gpu.Copy($src,3,0,$dst,5,0,$length)
+        [Buffer]::BlockCopy($inputBytes,3,$expected,5,$length)
+        $null=$gpu.Wait($last)
+        if (![Linq.Enumerable]::SequenceEqual[byte]($expected,$gpu.Read($dst,0,$dst.Capacity)) -or
+            ![Linq.Enumerable]::SequenceEqual[byte]($inputBytes,$gpu.Read($src,0,$src.Capacity))) {
+            throw 'Metal strided copy changed unrelated bytes'
+        }
+        $gpu.Release($src)
+        $gpu.Release($dst)
+        "Metal unaligned $length-byte copy and guards passed"
+    }
     # Closing a queue with work outstanding must drain it before cleanup.
     $x=$gpu.Create(4,'Storage')
     $y=$gpu.Create(4,'Storage')

@@ -4,6 +4,7 @@ project modules [
     Transfers "gpu_access.cl" uses [] exports [gpuAllocate,gpuHost,gpuTransfer,gpuDispatch],
     OpenGL "gpu_gl.cl" uses [] exports [gpuGlPlan],
     DirectX "gpu_dx.cl" uses [] exports [gpuDxPlan],
+    Metal "gpu_metal.cl" uses [] exports [gpuMetalPlan],
     Mesh "gpu_mesh.cl" uses [] exports [gpuMeshRange,gpuSurface,gpuQuad,gpuCurve,gpuRevolve],
     Sequence "gpu_sequence.cl" uses [Transfers] exports [gpuSequence,gpuPair]
 ];

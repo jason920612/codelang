@@ -13,7 +13,7 @@ grep -Fq '"kind":"requires"' "$work/links"
 native "$seed" context "$project" gpuTransfer after --links > "$work/links"
 grep -Fq '"variable":"after","unverified":false' "$work/links"
 grep -Fq '"kind":"requires"' "$work/links"
-for entry in gpuStep gpuCamera gpuAllocate gpuHost gpuTransfer gpuDispatch gpuGlPlan gpuDxPlan gpuMeshRange gpuSurface gpuQuad gpuCurve gpuRevolve; do
+for entry in gpuStep gpuCamera gpuAllocate gpuHost gpuTransfer gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuQuad gpuCurve gpuRevolve; do
     for target in windows-amd64 linux-amd64; do
         native "$seed" build "$project" "$entry" --strict --library --separate --target "$target" -o "$work/$entry-$target"
     done
@@ -64,7 +64,7 @@ step 5 0 0 '4 4 0 0'
 echo 'GPU layout, exclusive submission, completion, resize, device loss and close passed'
 
 # Run the actual queue contracts without PowerShell, a loader or a GPU.
-for entry in gpuAllocate gpuHost gpuTransfer gpuDispatch gpuGlPlan gpuDxPlan gpuMeshRange gpuSurface gpuQuad; do
+for entry in gpuAllocate gpuHost gpuTransfer gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuQuad; do
     native "$seed" build "$project" "$entry" --strict --separate -o "$work/$entry"
 done
 check_access() {
@@ -81,6 +81,20 @@ check_access() {
         echo "Expected $expected for $entry $*" >&2; exit 1
     fi
 }
+# Mac blits require aligned source, destination and byte count. The
+# fallback covers arbitrary byte regions. A dispatch instead binds lengths.
+check_access '7 4 8 64 1' gpuMetalPlan 0 0 0 0 68 72 4 8 64 0
+check_access '8 1 8 64 1' gpuMetalPlan 0 0 0 0 68 72 1 8 64 0
+check_access '8 4 3 64 1' gpuMetalPlan 0 0 0 0 68 72 4 3 64 0
+check_access '8 0 0 65 2' gpuMetalPlan 0 0 0 0 128 128 0 0 65 0
+check_access '8 0 0 2147483647 65535' gpuMetalPlan 0 0 0 0 2147483647 2147483647 0 0 2147483647 0
+check_access '9 65 261 263 2' gpuMetalPlan 0 0 0 0 261 263 0 0 260 2
+check_access reject gpuMetalPlan 0 0 0 0 260 263 1 0 260 0
+check_access reject gpuMetalPlan 0 0 0 0 261 263 0 4 260 0
+check_access reject gpuMetalPlan 0 0 0 0 261 263 1 0 260 2
+check_access reject gpuMetalPlan 0 0 0 0 261 263 0 0 261 2
+check_access reject gpuMetalPlan 0 0 0 0 261 263 0 0 260 1
+check_access reject gpuMetalPlan 0 0 0 0 261 263 0 0 256 2
 # Check the four DirectX root constants, unaligned byte copies and both
 # edges of the rounded command grid before any Windows API is involved.
 check_access '0 0 24 32 0' gpuDxPlan 1 2 3 4 24 32 15 1 9 0
@@ -176,7 +190,7 @@ check_access reject gpuPair 65 1
 check_access reject gpuPair 4194241 2
 
 # Reject broken callers during compilation, before any driver exists.
-cp "$project" stdlib/gpu.cl stdlib/gpu_camera.cl stdlib/gpu_access.cl stdlib/gpu_gl.cl stdlib/gpu_dx.cl stdlib/gpu_mesh.cl "$work/"
+cp "$project" stdlib/gpu.cl stdlib/gpu_camera.cl stdlib/gpu_access.cl stdlib/gpu_gl.cl stdlib/gpu_dx.cl stdlib/gpu_metal.cl stdlib/gpu_mesh.cl "$work/"
 reject_sequence() {
     sed "$1" stdlib/gpu_sequence.cl > "$work/gpu_sequence.cl"
     status=0

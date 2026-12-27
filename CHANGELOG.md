@@ -6,6 +6,10 @@
 
 [Mac ARM64 自舉編譯器](AUDIT.md#待發布-mac-arm64-豁免縮減)的後端豁免由 75 個降至 9 個，Mac 自舉專案的豁免由 190 個降至 124 個，嚴格實作由 521 個增至 571 個。其中移除 `mProgram` 和 `mApplication`。命令列和程序呼叫共用參數描述，命令列依序檢查輸入，執行後按宣告順序輸出有寫入的陣列。未新增豁免或提高任何既有額度。Linux 1.244.1 種子仍能直接交叉建置，Mac 可在空白 `PATH` 下自舉並內嵌簽章。從 Mac 1.245.1 升級時，連續自舉兩代後再與新版摘要比對。
 
+## 1.346
+
+Windows 和 Linux AMD64 的 [Buffers.ps1](stdlib/METAL.md#從-amd64-使用同一套佇列) 現在可以在 Mac 上列舉 Metal 裝置、配置緩衝區、非同步複製與派送、輪詢完成狀態及延遲釋放。可在同一個程式區塊切換 Vulkan、OpenGL、DirectX 12 或 Metal。新增嚴格的 Metal 命令契約，編譯器及豁免額度不變。
+
 ## 1.345
 
 Windows 和 Linux AMD64 可將相同的嚴格整數函數編譯為 HLSL。Windows 的 [DirectX 12 後端](stdlib/COMPUTE.md#directx-12)支援裝置列舉、傳輸、非同步派送和延遲釋放，沿用 Vulkan 和 OpenGL 的讀寫前序。已在 NVIDIA RTX 4060 和 Microsoft 軟體驅動實測。AMD64 自舉編譯器增加兩個嚴格實作，豁免仍為 194 個，未證明部分減少 4 條敘述、20 個運算式和 3 個依賴位置。

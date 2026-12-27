@@ -186,7 +186,7 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build examples/compute.cl luminance --target hlsl-compute -o luminance.hlsl` 在兩個 AMD64 平台產生 [HLSL](stdlib/COMPUTE.md#directx-12)。Windows AMD64 可執行 `pwsh -File tests/amd64_compute.ps1 -Compiler ./clself.exe -Backend DirectX12`，或在上述跨後端比對指令加上 `-DirectXDevice 0`。
 
-用 `./clself build examples/compute.cl luminance --target metal-compute -o luminance.metal` 在 AMD64 產生 [Metal 原始碼](stdlib/METAL.md)。在 Mac 使用隨附的 `tools/MetalHost.swift` 執行。詳見[各平台實測](stdlib/GPU.md#相容性實測)。
+用 `./clself build examples/compute.cl luminance --target metal-compute -o luminance.metal` 在 AMD64 產生 [Metal 原始碼](stdlib/METAL.md)。在 Mac 使用隨附的 `tools/MetalHost.swift` 執行。若要讓 AMD64 程式控制 Mac 上的配置、傳輸與派送，參照[共用佇列](stdlib/METAL.md#從-amd64-使用同一套佇列)設定 `-MetalCommand`。詳見[各平台實測](stdlib/GPU.md#相容性實測)。
 
 [動態網格場景](stdlib/SCENE.md)使用桌面 OpenGL 4.3。執行 `pwsh -File tools/Scene.ps1 -Compiler ./clself -Png scene.png` 可輸出一張圖。加上 `-Million` 可量測百萬頂點。執行 `pwsh -File tests/amd64_mesh.ps1 -Compiler ./clself` 可驗收修改、遮蔽與三個畫格的生命週期。
 

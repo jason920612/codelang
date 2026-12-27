@@ -6,6 +6,12 @@
 
 應用作者可以用 `ensures` 寫出唯一的預期結果，讓編譯器針對所有合法輸入檢查。若同一輸入允許多個結果，`allows` 只保證回傳值符合所寫關係。`--strict` 同時拒絕多解宣告與豁免。若規格本身寫錯，唯一性也無法判定人的本意。專案可透過已核對的契約基準防止實作與規格一起漂移。
 
+### 1.346 AMD64 控制 Metal 佇列
+
+- [gpuMetalPlan](stdlib/gpu_metal.cl)以 19,520 步驗證 52 條符號路徑，涵蓋兩端容量、對齊與否的命令選擇、群組數和四個命令參數。[GPU 專案](stdlib/gpu.clproj)共 16 個嚴格實作，288,644 步。AMD64 編譯器、種子和豁免基準均未變更，仍為 845 個嚴格實作、194 個豁免程序。
+- [資源驗收](tests/amd64_gpu.sh)核對空間上限、非對齊偏移、短少或多餘的群組。Windows 和 Linux AMD64 透過明確指定的子程序驅動同一台 Apple A18 Pro。各自完成 6,292,632 筆[運算比對](tests/amd64_compute.ps1)、65 筆連續派送、六次複製、4,194,305 位元組非對齊複製、調整容量與延遲釋放。[跨後端混合讀寫](tests/amd64_gpu_backends.ps1)在 Windows 的四個後端和 Linux 的三個後端逐位元組一致。原本的單次執行和離線驗收資料仍可使用。
+- [傳輸協定](tools/Metal.cs)、[Mac 端的讀寫與同步](tools/MetalHost.swift)、非對齊複製的逐位元組核心、實際裝置容量和完成訊號仍須信任。遠端程序只能使用可信任的命令與著色器。實測包含正常關閉及無效裝置拒絕，未注入實體裝置失效或傳輸途中斷線。[量測](stdlib/TRANSFERS.md#驗收與限制)另列含網路的往返時間。
+
 ### 1.345 AMD64 產生 HLSL 與 DirectX 12 佇列
 
 - [目標代號與驗證模式](compiler/machine/cli.cl)使用同一份解析結果，未知目標、錯誤選項及未驗證入口均拒絕。原生目標仍沿用原本的驗證模式。[產碼](compiler/machine/entry.cl)的文字目標共用整數敘述、容量檢查及寫回模板。新增 `mOutputTarget` 與 `mShaderError`，並以 `mShaderMode`、`mShaderLine` 取代先前只處理部分目標的實作。`mSpvPhase` 現在也驗證行內常數階段。
