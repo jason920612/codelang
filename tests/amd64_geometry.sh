@@ -87,8 +87,8 @@ reject 'update-value out' "$work/wrong.cl"
 sed 's/\[a,out\] out\[3\]=-/[a,out] out[3]=/' stdlib/inverse.cl > "$work/wrong.cl"
 reject 'update-value out' "$work/wrong.cl"
 
-# Fill the last row in each size class. The 3 by 3 product fits
-# in 8190 bytes. Larger projects keep its proof even on a code miss.
+# The 3 by 3 product no longer loses its cache space when unrelated
+# functions push the project across a former row-width boundary.
 padded="$work/padded.cl"
 pad() {
     i=1
@@ -99,16 +99,12 @@ pad() {
     done
     sed -n '/^intent Mul3/,/^intent Apply3/{ /^intent Apply3/!p; }' stdlib/matrix.cl >> "$padded"
 }
-for total in 64 65 128 129; do
+for total in 64 65 128 129 512 513 1024; do
     pad "$total"
     printf '%s\n' "$work/replay$total" | native "$seed" build "$padded" mul3 --strict \
         --incremental -o "$work/start$total" 2> "$work/stats"
     cmp "$work/start$total" "$work/replay$total"
     grep -Fq "incremental verified=0 proof_hits=$total " "$work/stats"
-    if test "$total" -le 128; then
-        grep -Fq 'native compiled=0 code_hits=1' "$work/stats"
-    else
-        grep -Fq 'native compiled=1 code_hits=0' "$work/stats"
-    fi
+    grep -Fq 'native compiled=0 code_hits=1' "$work/stats"
 done
-echo 'AMD64 geometry, affine reversal, quaternion order and code cache widths passed'
+echo 'AMD64 geometry, affine reversal, quaternion order and shared code cache passed'

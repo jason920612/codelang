@@ -135,8 +135,9 @@ native "$seed" build "$project" delivery --events --separate --require-events "$
 printf 'start\nretry\nack\nack\n' | "$work/session" 0 0 > "$work/result"
 printf '0\n0\n1\n1\n' | cmp - "$work/result"
 
-# Cross all five history widths in one process, retaining proofs across
-# changes in row size. A private edit keeps the consumer's code eligible.
+# Grow and shrink the catalog behind the same three reachable functions.
+# Unrelated entries must not evict their code. A private edit still
+# changes exactly one body, and a tighter public contract invalidates callers.
 cp examples/shop/checkout.cl examples/shop/pricing.cl "$work/"
 cat > "$project" <<'EOF'
 project modules [
@@ -173,19 +174,19 @@ round() {
 }
 round base 5 0 3 0
 head -n 506 "$work/pad.cl" > "$work/small.cl"
-round over256 252 5 3 0
+round over256 252 5 0 3
 round warm257 0 257 0 3
 head -n 1018 "$work/pad.cl" > "$work/small.cl"
-round over512 256 257 3 0
+round over512 256 257 0 3
 round warm513 0 513 0 3
 cp "$work/pad.cl" "$work/small.cl"
-round medium 515 513 3 0
+round medium 515 513 0 3
 round mediumWarm 0 1028 0 3
 sed 's/Unused/Extra/g;s/unused/extra/g' "$work/pad.cl" > "$work/more.cl"
-round large 1023 1028 3 0
+round large 1023 1028 0 3
 round largeWarm 0 2051 0 3
 head -n 2 "$work/pad.cl" | sed 's/Unused/Extra/g;s/unused/extra/g' > "$work/more.cl"
-round mediumAgain 0 1028 3 0
+round mediumAgain 0 1028 0 3
 sed 's/= a-b;/= a-b+0;/' examples/shop/pricing.cl > "$work/pricing.cl"
 round changed 1 1027 1 2
 native "$seed" contracts "$project" --separate > "$work/old"

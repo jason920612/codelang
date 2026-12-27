@@ -190,21 +190,41 @@ test "$(native "$work/text" 0 0 65535 8384511 262143 0 65535 4097)" = '262143 26
 # must all survive packing. Check both extreme signed text offsets.
 native "$seed" build "$work/slots.cl" mRel --strict -o "$work/relative"
 test "$(native "$work/relative" 8388604 524287 0 34359738367)" = '0 8388608 524288 288230376150925311'
-sed -n '/^intent MachineCacheStride/,/^intent MachineCondition/{ /^intent MachineCondition/!p; }' \
+sed -n '/^intent MachineCacheStart/,/^intent MachineCondition/{ /^intent MachineCondition/!p; }' \
     compiler/machine/lowering.cl > "$work/markers.cl"
-native "$seed" build "$work/markers.cl" mCacheStride --strict -o "$work/stride"
-native "$seed" build "$work/markers.cl" mCacheRow --strict -o "$work/row"
-for count in 256 512 1024 2048 4096; do
-    width=$((1048576 / count))
-    test "$(native "$work/stride" "$count")" = "$width"
-    test "$(native "$work/stride" "$((count / 2 + 1))")" = "$width"
-    test "$(native "$work/row" "$count" "$width")" = "$((1048576 - width))"
+for fn in Start Slot Room Publish Byte Step; do
+    native "$seed" build "$work/markers.cl" "mCache$fn" --strict -o "$work/$fn"
 done
+# Both directions of a bank swap, including the very last directory slot.
+test "$(native "$work/Start" 0 0)" = '0 524288 4098'
+test "$(native "$work/Start" 524288 524288)" = '0 0 4098'
+for bank in 0 524288; do
+    test "$(native "$work/Slot" "$bank" 1 0)" = "$((bank+2))"
+    test "$(native "$work/Slot" "$bank" 4096 0)" = "$((bank+4097))"
+    test "$(native "$work/Slot" "$bank" 4096 1)" = "$((524288-bank+4097))"
+done
+test "$(native "$work/Room" 4098)" = 16382
+test "$(native "$work/Room" 507903)" = 16382
+test "$(native "$work/Room" 507904)" = 16381
+test "$(native "$work/Room" 524284)" = 1
+test "$(native "$work/Room" 524285)" = 0
+test "$(native "$work/Room" 524288)" = 0
+test "$(native "$work/Publish" 524284 0 -2114674 0 0 524288 1 4 3)" = '0 524288 1048572 4 3 1'
+test "$(native "$work/Byte" 1 0)" = 256
+test "$(native "$work/Byte" 562949953421311 255)" = 144115188075855871
+test "$(native "$work/Step" 1 10 10)" = 7
+test "$(native "$work/Step" 1 5 10)" = 4
+test "$(native "$work/Step" 6 6 10)" = 0
+test "$(native "$work/Step" 7 7 10)" = -1
+test "$(native "$work/Step" 7 6 10)" = -1
+test "$(native "$work/Step" 7 11 10)" = -1
 native "$seed" build "$work/markers.cl" mMarker --strict -o "$work/mark"
 test "$(native "$work/mark" 288230376150925311 80000 3 0 0 4 1)" = -631070
 test "$(native "$work/mark" 2199023335552 80000 3 0 0 4 131071)" = -368930
 test "$(native "$work/mark" 80000 80000 1 0 1018 1022 1)" = -2001022
 test "$(native "$work/mark" 80000 80000 1 0 4090 4094 1)" = -2004094
 test "$(native "$work/mark" 80000 80000 16377 0 0 4094 1)" = -1995910
+test "$(native "$work/mark" 80000 80000 1 0 114670 114674 1)" = -2114674
+test "$(native "$work/mark" 80000 80000 458697 0 0 114674 1)" = -1885330
 test "$(native "$work/mark" 80000 80000 3 0 0 4 1)" = 0
 echo 'AMD64 incremental text and local storage passed'
