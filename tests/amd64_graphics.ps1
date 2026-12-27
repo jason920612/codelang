@@ -37,13 +37,14 @@ Reject { & $run @options -Source ignored -Kernel ignored -Run { throw 'Unexpecte
     if ($q.Wait($again) -ne 3 -or ($q.Read($src,0,4) -join ',') -ne '1,2,3,4') { throw 'Lost transfer' }
 }
 # The optional SDK validator sees the exact words consumed by the driver.
+$cli=(Resolve-Path -LiteralPath $Compiler).ProviderPath
+$root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../stdlib')).ProviderPath
+$shaders=[CodelangGpuBuild]::Prepare($cli,$root,'','','spirv-compute',@(),$false,$true)
+if (!$shaders.MeshHit -or $shaders.Compiled) { throw 'Lost mesh programs after graphics queue disposal' }
 $validator=Get-Command spirv-val -CommandType Application -ErrorAction SilentlyContinue
 if ($validator) {
-    $shaders=[CodelangBuffers].Assembly.GetType('VulkanMeshShaders')
-    foreach ($stage in 'Vertex','Fragment') {
-        [uint32[]]$words=$shaders.GetMethod($stage,[Reflection.BindingFlags]'NonPublic,Static').Invoke($null,$null)
-        $bytes=[byte[]]::new($words.Length*4)
-        [Buffer]::BlockCopy($words,0,$bytes,0,$bytes.Length)
+    foreach ($stage in 'vertex','fragment') {
+        $bytes=$shaders.Bytes($stage)
         $info=[Diagnostics.ProcessStartInfo]::new($validator.Source,'--target-env vulkan1.0 -')
         $info.UseShellExecute=$false
         $info.RedirectStandardInput=$true

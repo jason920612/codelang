@@ -59,7 +59,7 @@ public sealed partial class CodelangBuffers {
     public void EnableGraphics(IntPtr rangeEntry, IntPtr imageBytesEntry, IntPtr regionEntry, IntPtr samplerEntry,
             IntPtr cameraEntry, IntPtr quadEntry,
             IntPtr curveEntry, IntPtr revolveEntry, string vertex, string fragment, IntPtr barrier=default,
-            IntPtr limit=default) {
+            IntPtr limit=default, CodelangGpuBuild shaders=null) {
         Check();
         if (!(driver is Renderer selected) || renderer!=null || kernel!=null)
             throw new InvalidOperationException("Need a dedicated graphics queue");
@@ -74,7 +74,7 @@ public sealed partial class CodelangBuffers {
         if (driver is CodelangOpenGL gl) gl.EnableGraphics(vertex,fragment);
         else {
             vertexLimit=Marshal.GetDelegateForFunctionPointer<Entry>(limit);
-            ((CodelangVulkan)driver).EnableGraphics(barrier);
+            ((CodelangVulkan)driver).EnableGraphics(barrier,shaders);
         }
         renderer=selected;
     }

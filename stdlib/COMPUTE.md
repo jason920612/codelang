@@ -57,6 +57,7 @@ $info=$null
 
 - [宿主](../tools/GpuBuild.cs)只使用可信任的獨立 AMD64 編譯器。更換編譯器路徑或可執行檔內容後會重建。核心依完整原始碼位元組與入口名稱區分。註解變動也視為新輸入。即使檔案大小和時間相同也會比對內容。
 - Vulkan、OpenGL 和 Replay 共用 SPIR-V。Metal 和 DirectX 12 各自保存 Metal 原始碼和 HLSL，同一核心可共用 CPU 參考函式庫。平台管線、GPU 命令、執行中資源與驅動產物均不跨佇列保存。
+- Vulkan 繪圖另外快取一對已組好的頂點和片段模組。`-BuildInfo` 的 `MeshHit` 表示本次是否重用了這一對，`ShaderHit` 仍只報告運算核心。輸入包含 [mesh.clproj](../compiler/machine/mesh.clproj)、[spirv.cl](../compiler/machine/spirv.cl) 和 [mesh.cl](../compiler/machine/mesh.cl)。首次組譯會用一份短期原生函式庫，兩個階段組好後立即卸載並刪除。命中時不再編譯或載入編碼器。這對模組與來源計入相同的 16 MiB 限額。更換 PowerShell 或 C# 宿主程式碼時請重開 PowerShell。
 - 契約函式庫的輸入是 `stdlib/gpu.clproj` 及同目錄的 `gpu*.cl` 全部檔名和位元組。這些模組須形成完整的專案。變更任何一份會重建所需的契約函式庫。只有本次所有建置都成功時才更新快取。載入及每次資源操作仍檢查實際參數。
 - 最多保留八份最近使用的核心，快取資料上限 16 MiB。超過時先移除最久未使用的核心，無法容納的新集合只供本次使用。快取只存在該程序的記憶體中。未命中時用私有暫存目錄保存建置輸入，從編譯器的標準輸出直接接收產物。每個佇列仍以短期檔案載入原生函式庫，關閉後卸載並刪除。
 

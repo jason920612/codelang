@@ -251,8 +251,9 @@ internal sealed partial class CodelangVulkan {
     [DllImport(Lib)] static extern void vkCmdPushConstants(IntPtr cmd,IntPtr layout,uint stages,uint start,uint bytes,[In] float[] values);
     [DllImport(Lib)] static extern void vkCmdDrawIndexed(IntPtr cmd,uint indices,uint instances,uint first,int offset,uint firstInstance);
 
-    internal void EnableGraphics(IntPtr barrier) {
+    internal void EnableGraphics(IntPtr barrier,CodelangGpuBuild shaders) {
         if (!graphics || barrier==0 || imagePlan!=null) throw new InvalidOperationException("Need a dedicated Vulkan graphics queue");
+        if (shaders==null) throw new ArgumentNullException(nameof(shaders));
         imagePlan=Marshal.GetDelegateForFunctionPointer<Buffers.Entry>(barrier);
         if (memoryTypes.images==0) throw new NotSupportedException("Need device-local image memory");
         vkGetPhysicalDeviceFormatProperties(physical,Rgba8,out var rgba);
@@ -285,8 +286,8 @@ internal sealed partial class CodelangVulkan {
         layout=created;
         IntPtr vertex=0,fragment=0;
         try {
-            vertex=MeshModule(VulkanMeshShaders.Vertex());
-            fragment=MeshModule(VulkanMeshShaders.Fragment());
+            vertex=MeshModule(shaders.Bytes("vertex"));
+            fragment=MeshModule(shaders.Bytes("fragment"));
             MeshPipeline(vertex,fragment);
         } finally {
             if (vertex!=0) vkDestroyShaderModule(device,vertex,0);
@@ -298,9 +299,9 @@ internal sealed partial class CodelangVulkan {
             if (sampler!=0) vkDestroySampler(device,sampler,0);
         if (renderPass!=0) vkDestroyRenderPass(device,renderPass,0);
     }
-    IntPtr MeshModule(uint[] words) {
-        using var code=new Pin(words);
-        var info=new ShaderInfo{type=16,code=code.Address,size=(ulong)words.Length*4};
+    IntPtr MeshModule(byte[] bytes) {
+        using var code=new Pin(bytes);
+        var info=new ShaderInfo{type=16,code=code.Address,size=(ulong)bytes.Length};
         Check(vkCreateShaderModule(device,info,0,out var module),"vkCreateShaderModule(mesh)");
         return module;
     }

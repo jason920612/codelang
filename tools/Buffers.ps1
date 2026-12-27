@@ -28,7 +28,7 @@ if (-not ('CodelangBuffers' -as [type])) {
     $files='GpuBuild.cs','Buffers.cs','Vulkan.cs','VulkanCompute.cs','VulkanDraw.cs','VulkanMeshShaders.cs','DirectX12.cs','Metal.cs','GlContext.cs','OpenGL.cs','Mesh.cs','OpenGLDraw.cs'
     Add-Type -Path ($files | ForEach-Object { Join-Path $PSScriptRoot $_ })
 }
-if (-not ('CodelangGpuBuild' -as [type]) -or ![CodelangBuffers].GetProperty('BufferBudgetBytes') -or ![CodelangBuffers].GetNestedType('Renderer','NonPublic')) {
+if (-not ('CodelangGpuBuild' -as [type]) -or ![CodelangGpuBuild].GetProperty('MeshHit') -or ![CodelangBuffers].GetProperty('BufferBudgetBytes') -or ![CodelangBuffers].GetNestedType('Renderer','NonPublic')) {
     throw 'Start a new PowerShell process to use the updated GPU host'
 }
 if ($List) {
@@ -61,10 +61,10 @@ $compilerPath=if ([IO.Path]::GetDirectoryName($Compiler)) {
 } else {
     (Get-Command -Name $Compiler -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 }
-$gpuBuild=[CodelangGpuBuild]::Prepare($compilerPath,$gpuRoot,$kernelPath,$Kernel,$target,$names,$NoCache.IsPresent)
+$gpuBuild=[CodelangGpuBuild]::Prepare($compilerPath,$gpuRoot,$kernelPath,$Kernel,$target,$names,$NoCache.IsPresent,($Graphics -and $Backend -eq 'Vulkan'))
 if ($BuildInfo) {
     $BuildInfo.Value=[pscustomobject]@{
-        Compiled=$gpuBuild.Compiled; LibraryHits=$gpuBuild.LibraryHits; ShaderHit=$gpuBuild.ShaderHit
+        Compiled=$gpuBuild.Compiled; LibraryHits=$gpuBuild.LibraryHits; ShaderHit=$gpuBuild.ShaderHit; MeshHit=$gpuBuild.MeshHit
         CacheBytes=$gpuBuild.CacheBytes; CachedKernels=$gpuBuild.CachedKernels
     }
 }
@@ -98,7 +98,7 @@ try {
             $sampler=$entry.gpuSampler
         }
         $queue.EnableGraphics($entry.gpuMeshRange,$entry.gpuImageBytes,$entry.gpuTexelRegion,$sampler,
-            $entry.gpuCamera,$entry.gpuQuad,$entry.gpuCurve,$entry.gpuRevolve,$vertex,$fragment,$entry.gpuVkBarrier,$entry.gpuVkVertices)
+            $entry.gpuCamera,$entry.gpuQuad,$entry.gpuCurve,$entry.gpuRevolve,$vertex,$fragment,$entry.gpuVkBarrier,$entry.gpuVkVertices,$gpuBuild)
     }
     & $Run $queue
 } finally {

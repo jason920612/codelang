@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 
 public sealed class CodelangGpuBuild {
     const long Limit=16*1024*1024;
@@ -17,8 +18,14 @@ public sealed class CodelangGpuBuild {
         internal Dictionary<string,byte[]> Project;
         internal Dictionary<string,byte[]> Libraries=new();
         internal List<Kernel> Kernels=new();
+        internal MeshPrograms Mesh;
         internal long Size => Executable.LongLength + Project.Values.Sum(v=>v.LongLength)
-            + Libraries.Values.Sum(v=>v.LongLength) + Kernels.Sum(k=>k.Size);
+            + Libraries.Values.Sum(v=>v.LongLength) + Kernels.Sum(k=>k.Size) + (Mesh?.Size ?? 0);
+    }
+    sealed class MeshPrograms {
+        internal Dictionary<string,byte[]> Sources;
+        internal byte[] Vertex, Fragment;
+        internal long Size => Sources.Values.Sum(v=>v.LongLength)+Vertex.LongLength+Fragment.LongLength;
     }
     sealed class Kernel {
         internal string Name;
@@ -30,6 +37,7 @@ public sealed class CodelangGpuBuild {
     public int Compiled { get; private set; }
     public int LibraryHits { get; private set; }
     public bool ShaderHit { get; private set; }
+    public bool MeshHit { get; private set; }
     public long CacheBytes { get; private set; }
     public int CachedKernels { get; private set; }
     public static void Clear() { lock (gate) current=null; }
@@ -71,24 +79,54 @@ public sealed class CodelangGpuBuild {
         return data.ToArray();
     }
 
+    // Compile the shared encoder only on misses. Keep the two modules,
+    // never the temporary library or its native callback.
+    MeshPrograms Assemble(string compiler,Dictionary<string,byte[]> sources) {
+        var work=Directory.CreateTempSubdirectory("codelang-spirv-");
+        string file=Path.Combine(work.FullName,OperatingSystem.IsWindows() ? "mesh.dll" : "mesh.so");
+        try {
+            foreach (var pair in sources) File.WriteAllBytes(Path.Combine(work.FullName,pair.Key),pair.Value);
+            File.WriteAllBytes(file,Compile(compiler,Path.Combine(work.FullName,"mesh.clproj"),"mSpvMesh",null,false));
+            var lib=NativeLibrary.Load(file);
+            try {
+                var packet=Marshal.GetDelegateForFunctionPointer<CodelangBuffers.Entry>(NativeLibrary.GetExport(lib,"mSpvMesh"));
+                return new MeshPrograms{Sources=sources,Vertex=VulkanMeshShaders.Vertex(packet),Fragment=VulkanMeshShaders.Fragment(packet)};
+            } finally { NativeLibrary.Free(lib); }
+        } finally {
+            File.Delete(file);
+            foreach (string key in sources.Keys) File.Delete(Path.Combine(work.FullName,key));
+            work.Delete();
+        }
+    }
+
     public static CodelangGpuBuild Prepare(string compiler,string root,string source,string name,
-            string target,string[] libraries,bool bypass) {
+            string target,string[] libraries,bool bypass,bool mesh=false) {
         lock (gate) {
             var result=new CodelangGpuBuild();
-            result.Build(compiler,root,source,name,target,libraries,bypass);
+            result.Build(compiler,root,source,name,target,libraries,bypass,mesh);
             return result;
         }
     }
 
-    void Build(string compiler,string root,string source,string name,string target,string[] libraries,bool bypass) {
+    void Build(string compiler,string root,string source,string name,string target,string[] libraries,bool bypass,bool mesh) {
         var next=new Generation {Compiler=compiler,Executable=File.ReadAllBytes(compiler),Project=ProjectFiles(root)};
         var prior=bypass ? null : current;
         if (prior!=null && prior.Compiler==compiler && next.Executable.AsSpan().SequenceEqual(prior.Executable)) {
             next.Kernels.AddRange(prior.Kernels);
+            next.Mesh=prior.Mesh;
             if (Same(next.Project,prior.Project)) next.Libraries=new(prior.Libraries);
         }
         // Copy on write. A failed target, reference or support build must
         // not change either the last complete set or the eviction order.
+        if (mesh) {
+            var files=new Dictionary<string,byte[]>();
+            foreach (string key in new[]{"mesh.clproj","spirv.cl","mesh.cl"})
+                files.Add(key,File.ReadAllBytes(Path.Combine(root,"..","compiler","machine",key)));
+            MeshHit=next.Mesh!=null && Same(next.Mesh.Sources,files);
+            if (!MeshHit) next.Mesh=Assemble(compiler,files);
+            images.Add("vertex",next.Mesh.Vertex);
+            images.Add("fragment",next.Mesh.Fragment);
+        }
         if (!string.IsNullOrEmpty(source)) {
             byte[] input=File.ReadAllBytes(source);
             var kernel=new Kernel {Name=name,Source=input};

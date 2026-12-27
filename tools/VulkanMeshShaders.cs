@@ -6,64 +6,64 @@ using System;
 using System.Collections.Generic;
 
 internal sealed class VulkanMeshShaders {
-    const uint Void=1, Float=2, Vec2=3, Vec3=4, Vec4=5, Mat4=6, Uint=7, Block=8,
-        Push=9, Main=10, Signature=11, Glsl=12;
+    readonly uint Float, Vec2, Vec3, Vec4, Mat4, Uint, Push, Main, Glsl;
+    readonly CodelangBuffers.Entry packet;
     const uint Input=1, Output=3, PushConstant=9;
     const uint FAdd=129, FSub=131, FMul=133, TimesScalar=142, Dot=148;
     const uint Pow=26, Sqrt=31, InverseSqrt=32, Max=40, Clamp=43, Mix=46, SmoothStep=49, Normalize=69;
-    uint next=13;
+    uint next=1;
+    readonly List<uint> words=new(){0x07230203,0x10000,0,0,0};
     readonly List<uint> annotations=new(), types=new(), body=new(), ports=new();
 
-    static void Emit(List<uint> section,uint op,params uint[] args) {
-        section.Add(((uint)args.Length+1)<<16 | op);
-        section.AddRange(args);
-    }
-    uint Define(List<uint> section,uint op,uint type,params uint[] operands) {
-        uint id=next++;
-        section.Add(((uint)operands.Length+3)<<16 | op);
-        section.Add(type);
-        section.Add(id);
+    // Only the verified encoder allocates IDs and packs instruction headers.
+    // The first four slots are the new bound and a variable-length prefix.
+    uint Record(List<uint> section,uint op,int mode,uint type,uint[] operands) {
+        long[] frame={0,0,0,0,next,op,mode,type,operands.Length,0};
+        int status=packet(1,(ulong)frame.Length,frame);
+        if (status!=0) throw new ArgumentException($"SPIR-V opcode {op}, layout {mode}, tail {operands.Length} rejected, ABI status {status}");
+        int count=checked((int)frame[9]);
+        next=checked((uint)frame[0]);
+        for (int i=1;i<=count;i++) section.Add(checked((uint)frame[i]));
         section.AddRange(operands);
-        return id;
+        return mode==0 ? 0 : (uint)frame[count];
     }
-    uint Pointer(uint storage,uint type) {
-        uint id=next++;
-        Emit(types,32,id,storage,type);
-        return id;
-    }
+    void Emit(List<uint> section,uint op,params uint[] operands) => Record(section,op,0,0,operands);
+    uint Declare(List<uint> section,uint op,params uint[] operands) => Record(section,op,1,0,operands);
+    uint Define(List<uint> section,uint op,uint type,params uint[] operands) => Record(section,op,2,type,operands);
+    uint Pointer(uint storage,uint type) => Declare(types,32,storage,type);
     uint Port(uint storage,uint type,uint location,bool position=false) {
         uint id=Define(types,59,Pointer(storage,type),storage);
         Emit(annotations,71,id,position ? 11u : 30u,location);
         ports.Add(id);
         return id;
     }
-    VulkanMeshShaders() {
-        Emit(types,19,Void);
-        Emit(types,22,Float,32);
-        Emit(types,23,Vec2,Float,2);
-        Emit(types,23,Vec3,Float,3);
-        Emit(types,23,Vec4,Float,4);
-        Emit(types,24,Mat4,Vec4,4);
-        Emit(types,21,Uint,32,0);
-        Emit(types,30,Block,Mat4,Vec4,Vec4);
+    VulkanMeshShaders(CodelangBuffers.Entry packet) {
+        this.packet=packet;
+        Emit(words,17,1); // Shader
+        Glsl=Declare(words,11,0x4c534c47,0x6474732e,0x3035342e,0); // GLSL.std.450
+        Emit(words,14,0,1); // Logical GLSL450
+        uint Void=Declare(types,19);
+        Float=Declare(types,22,32);
+        Vec2=Declare(types,23,Float,2);
+        Vec3=Declare(types,23,Float,3);
+        Vec4=Declare(types,23,Float,4);
+        Mat4=Declare(types,24,Vec4,4);
+        Uint=Declare(types,21,32,0);
+        uint Block=Declare(types,30,Mat4,Vec4,Vec4);
         Emit(annotations,71,Block,2);
         Emit(annotations,72,Block,0,5); // ColMajor
         Emit(annotations,72,Block,0,7,16);
         Emit(annotations,72,Block,0,35,0);
         Emit(annotations,72,Block,1,35,64);
         Emit(annotations,72,Block,2,35,80);
-        Emit(types,59,Pointer(PushConstant,Block),Push,PushConstant);
-        Emit(types,33,Signature,Void);
-        Emit(body,54,Void,Main,0,Signature);
-        Emit(body,248,next++);
+        Push=Define(types,59,Pointer(PushConstant,Block),PushConstant);
+        uint Signature=Declare(types,33,Void);
+        Main=Define(body,54,Void,0,Signature);
+        Declare(body,248);
     }
-    uint[] Finish(bool fragment) {
+    byte[] Finish(bool fragment) {
         Emit(body,253);
         Emit(body,56);
-        var words=new List<uint>{0x07230203,0x10000,0,next,0};
-        Emit(words,17,1); // Shader
-        Emit(words,11,Glsl,0x4c534c47,0x6474732e,0x3035342e,0); // GLSL.std.450
-        Emit(words,14,0,1); // Logical GLSL450
         var entry=new List<uint>{fragment ? 4u : 0u,Main,0x6e69616d,0};
         entry.AddRange(ports);
         Emit(words,15,entry.ToArray());
@@ -71,7 +71,10 @@ internal sealed class VulkanMeshShaders {
         words.AddRange(annotations);
         words.AddRange(types);
         words.AddRange(body);
-        return words.ToArray();
+        words[3]=next;
+        byte[] code=new byte[words.Count*4];
+        Buffer.BlockCopy(words.ToArray(),0,code,0,code.Length);
+        return code;
     }
     uint F(float value) => Define(types,43,Float,BitConverter.SingleToUInt32Bits(value));
     uint Color(float r,float g,float b) => Define(types,44,Vec3,F(r),F(g),F(b));
@@ -92,8 +95,8 @@ internal sealed class VulkanMeshShaders {
     }
     uint Blend(uint a,uint b,uint weight) => Ext(Mix,Vec3,a,b,Define(body,80,Vec3,weight,weight,weight));
 
-    internal static uint[] Vertex() => new VulkanMeshShaders().VertexCode();
-    uint[] VertexCode() {
+    internal static byte[] Vertex(CodelangBuffers.Entry packet) => new VulkanMeshShaders(packet).VertexCode();
+    byte[] VertexCode() {
         uint vertex=Load(Vec3,Port(Input,Vec3,0)), normal=Load(Vec3,Port(Input,Vec3,1)), uv=Load(Vec2,Port(Input,Vec2,2));
         uint camera=Field(Mat4,0), transform=Field(Vec4,1);
         uint position=Add(Scale(vertex,Component(transform,3)),XYZ(transform));
@@ -112,11 +115,10 @@ internal sealed class VulkanMeshShaders {
         return Finish(false);
     }
 
-    internal static uint[] Fragment() => new VulkanMeshShaders().FragmentCode();
-    uint[] FragmentCode() {
-        uint image=next++, combined=next++;
-        Emit(types,25,image,Float,1,0,0,0,1,0); // sampled 2D, no array or MSAA
-        Emit(types,27,combined,image);
+    internal static byte[] Fragment(CodelangBuffers.Entry packet) => new VulkanMeshShaders(packet).FragmentCode();
+    byte[] FragmentCode() {
+        uint image=Declare(types,25,Float,1,0,0,0,1,0); // sampled 2D, no array or MSAA
+        uint combined=Declare(types,27,image);
         uint surface=Define(types,59,Pointer(0,combined),0);
         Emit(annotations,71,surface,34,0);
         Emit(annotations,71,surface,33,0);

@@ -101,7 +101,52 @@ try {
     Assert-Run luminance 76 2
     & $run -ClearCache
     Assert-Run luminance 76 6
-    'GPU cache hit, edits, failed build isolation, target separation, eviction and clear passed'
+    # The fixed Vulkan shaders have a separate source closure. Exercise
+    # the actual strict encoder and the native ABI without opening a GPU.
+    $root=$work.CreateSubdirectory('stdlib')
+    $tree=$work.CreateSubdirectory('compiler')
+    $machine=$tree.CreateSubdirectory('machine')
+    $sources='mesh.clproj','mesh.cl','spirv.cl'
+    function Get-Mesh([bool]$Bypass=$false) {
+        [CodelangGpuBuild]::Prepare($cli,$root.FullName,'','','spirv-compute',@(),$Bypass,$true)
+    }
+    try {
+        [IO.File]::Copy($manifest,(Join-Path $root.FullName 'gpu.clproj'))
+        foreach ($key in $sources) {
+            [IO.File]::Copy((Join-Path $PSScriptRoot "../compiler/machine/$key"),(Join-Path $machine.FullName $key))
+        }
+        $cold=Get-Mesh
+        if ($cold.MeshHit -or $cold.Compiled -ne 1) { throw 'Missing cold mesh build' }
+        $bytes=$cold.Bytes('vertex')
+        $bytes[0]=0
+        $hot=Get-Mesh
+        if (!$hot.MeshHit -or $hot.Compiled -or $hot.Bytes('vertex')[0] -ne 3 -or
+            $hot.Bytes('fragment')[0] -ne 3 -or $hot.CacheBytes -gt 16MB) { throw 'Incorrect mesh cache hit' }
+        if ((Get-Mesh $true).MeshHit) { throw 'Mesh bypass reused the cache' }
+        $shared=Join-Path $machine.FullName 'spirv.cl'
+        $original=[IO.File]::ReadAllText($shared)
+        $stamp=[IO.File]::GetLastWriteTimeUtc($shared)
+        [IO.File]::WriteAllText($shared,$original.Replace('= width*65536+code;','= width*65535+code;'))
+        [IO.File]::SetLastWriteTimeUtc($shared,$stamp)
+        Assert-Rejected { Get-Mesh } 'mSpvHeader'
+        [IO.File]::WriteAllText($shared,$original)
+        if (!(Get-Mesh).MeshHit) { throw 'Failed proof displaced cached programs' }
+        $layout=Join-Path $machine.FullName 'mesh.cl'
+        $original=[IO.File]::ReadAllText($layout)
+        [IO.File]::WriteAllText($layout,$original.Replace('code==17 && tail==1','code==17 && tail==2'))
+        Assert-Rejected { Get-Mesh } 'SPIR-V opcode 17'
+        [IO.File]::WriteAllText($layout,$original)
+        if (!(Get-Mesh).MeshHit) { throw 'Rejected instruction displaced cached programs' }
+        [IO.File]::AppendAllText((Join-Path $machine.FullName 'mesh.clproj')," ")
+        if ((Get-Mesh).Compiled -ne 1) { throw 'Missed mesh project edit' }
+    } finally {
+        foreach ($key in $sources) { [IO.File]::Delete((Join-Path $machine.FullName $key)) }
+        [IO.File]::Delete((Join-Path $root.FullName 'gpu.clproj'))
+        $machine.Delete()
+        $tree.Delete()
+        $root.Delete()
+    }
+    'GPU cache hit, mesh assembly, edits, failed build isolation, target separation, eviction and clear passed'
 } finally {
     & $run -ClearCache
     foreach ($file in $inputFile,$module,$manifest,$copy) { [IO.File]::Delete($file) }

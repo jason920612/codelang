@@ -29,7 +29,8 @@
 
 - 裝置需支援繪圖佇列、可映射的一致性緩衝區、裝置本地影像、RGBA8 顏色附件與線性取樣。深度優先使用 D24S8，缺少時選用 D32。建立影像前按格式、用途和大小核對驅動限制。
 - 裝置支援時啟用 [fullDrawIndexUint32](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceFeatures.html)。否則 [gpuVkVertices](gpu_vk.cl) 將可索引頂點數限制在 16,777,216 以內。`gpuMeshRange` 要求實際上傳的最大索引小於此值及網格頂點數。新增與局部修改採用同一規則。
-- [繪圖介面](../tools/VulkanDraw.cs)共用一條管線。每個物件綁定獨立的貼圖與取樣器描述集，推送 96 位元組的相機矩陣、變換和材質。每幀的描述池和命令緩衝區都保留到該筆提交完成。[固定著色器](../tools/VulkanMeshShaders.cs)直接組成 SPIR-V 1.0。頂點階段將裁切空間深度轉為 `(z+w)/2`，維持兩條路徑的讀回列序。使用者不必安裝 Vulkan SDK。目前只提供這組內建繪圖著色器。
+- [繪圖介面](../tools/VulkanDraw.cs)共用一條管線。每個物件綁定獨立的貼圖與取樣器描述集，推送 96 位元組的相機矩陣、變換和材質。每幀的描述池和命令緩衝區都保留到該筆提交完成。[固定著色器](../tools/VulkanMeshShaders.cs)透過 Codelang 編碼器組成 SPIR-V 1.0。頂點階段將裁切空間深度轉為 `(z+w)/2`，維持兩條路徑的讀回列序。使用者不必安裝 Vulkan SDK。目前只提供這組內建繪圖著色器。
+- Vulkan 繪圖需要保留 `compiler/machine/` 下的 [mesh.clproj](../compiler/machine/mesh.clproj)、[spirv.cl](../compiler/machine/spirv.cl) 和 [mesh.cl](../compiler/machine/mesh.cl)。執行 `./clself check compiler/machine/mesh.clproj --strict` 即可核對兩個編碼契約。每條指令按操作碼、結果形式和尾端字數檢查，再寫入指令標頭與結果編號。編號從 1 開始，型別編號必須大於 0 且小於目前的編號上界。編碼器只在[快取](COMPUTE.md#著色器快取)未命中時載入。
 - [gpuVkBarrier](gpu_vk.cl)約束六種顯式影像轉移。初次上傳必須填滿整張貼圖。局部更新保留先前的內容，讀回後恢復取樣布局。畫格在繪完後轉成可讀回布局。貼圖操作及畫格讀回是同步傳輸，會等待本次複製的圍欄，可能受同一佇列較早的工作影響。這些內部複製不推進公開的完成序號。使用者仍須呼叫 `Wait` 或 `Poll`。可參考 Khronos 的[同步範例](https://docs.vulkan.org/guide/latest/synchronization_examples.html)。
 - [跨後端驗收](../tests/amd64_graphics.ps1)在 320 × 224、水平角 0.08 及 −0.59 弧度下比對七件物件。每幀要求 Alpha 全部為 255、足夠的亮像素、RGB 通道平均絕對誤差至多 2，且任一通道誤差大於 24 的像素比例至多 2%。Windows RTX 4060 兩個視角的所有位元組相同。Linux WSL 的兩個視角平均絕對誤差均約 0.00005，兩者皆無像素超過 24。若有 `spirv-val`，驗收會額外檢查實際送給 Vulkan 的兩個模組。
 
@@ -110,7 +111,7 @@
 - `gpuImageBytes` 根據附件數計算[容量預算](TRANSFERS.md#緩衝區容量預算)。`gpuTexelRegion` 驗證矩形、資料長度、起始位移和跨列範圍，`gpuHost` 再核對整段範圍與已配置容量。`gpuSampler` 和 `gpuVkSampler` 分別決定兩個後端的取樣設定，使用相同的位置編號。宿主和驅動負責實際傳輸及繪圖。
 - [宿主](../tools/Mesh.cs)先複製網格修改資料，再從同一份快照取最大索引。底層緩衝區不對外暴露。頂點數不變，未修改的索引仍有效。每筆繪圖都對三類讀取和一個寫入套用[傳輸契約](gpu_access.cl)。驗證全部通過才送出。使用者不能在同一繪圖佇列指定運算核心。
 - [驗收](../tests/amd64_mesh.ps1)會讀回不同位置的像素，檢查修改索引和頂點、材質、深度遮蔽與相機角度。另涵蓋未初始化、缺少前序、錯誤長度、越界、非有限數、過早覆寫與延遲釋放。[貼圖驗收](../tests/amd64_texture.ps1)檢查跨列更新、取樣器切換、預算與回收。無 GPU 時可執行 `sh tests/amd64_gpu.sh ./clself` 驗收契約。
-- 幾何輸入快照、取最大值、浮點轉換、資源與物件的對應、[OpenGL 驅動呼叫](../tools/OpenGLDraw.cs)、[頂點](../tools/mesh.vert)和[片段](../tools/mesh.frag)著色器、Vulkan 影像布局的選擇、SPIR-V 指令、驅動呼叫、實際成像和同步仍須信任。這兩個 GLSL 檔案由驅動載入。Codelang 編譯器本身沒有 Vulkan、OpenGL 或 PowerShell 依賴。可查閱 Khronos 的[索引繪製](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glDrawElements.xml)、[畫格完整性](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glCheckFramebufferStatus.xml)與[圍欄語義](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glFenceSync.xml)。
+- 幾何輸入快照、取最大值、浮點轉換、資源與物件的對應、[OpenGL 驅動呼叫](../tools/OpenGLDraw.cs)、[頂點](../tools/mesh.vert)和[片段](../tools/mesh.frag)著色器、Vulkan 影像布局的選擇、SPIR-V 操作數的內容和型別、指令順序、驅動呼叫、實際成像和同步仍須信任。這兩個 GLSL 檔案由驅動載入。Codelang 編譯器本身沒有 Vulkan、OpenGL 或 PowerShell 依賴。可查閱 Khronos 的[索引繪製](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glDrawElements.xml)、[畫格完整性](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glCheckFramebufferStatus.xml)與[圍欄語義](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glFenceSync.xml)。
 
 ## 百萬頂點量測
 

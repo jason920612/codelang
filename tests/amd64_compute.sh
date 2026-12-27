@@ -8,7 +8,8 @@ trap 'exit 1' HUP INT TERM
 native() { PATH='' "$@"; }
 # Check the emitter contracts independently of the project's frozen
 # baselines. Only the implementation changes in each negative example.
-sed -n '/^\/\/ Fixed-width spelling/,/^\/\/ Arguments are pushed/p' compiler/machine/entry.cl > "$work/emit.cl"
+cat compiler/machine/spirv.cl compiler/machine/mesh.cl > "$work/emit.cl"
+sed -n '/^\/\/ Fixed-width spelling/,/^\/\/ Arguments are pushed/p' compiler/machine/entry.cl >> "$work/emit.cl"
 native "$seed" check "$work/emit.cl" --strict > "$work/out"
 reject_emitter() {
     sed "$1" "$work/emit.cl" > "$work/changed.cl"
@@ -20,11 +21,39 @@ reject_emitter() {
         exit 1
     fi
 }
+reject_emitter '/^fn mSpvHeader /,/^}/s/+code/+65535-code/' 'proof-required MachineSpvHeader'
+reject_emitter '/^proc mSpvMesh /,/^}/s/mode==0 ? 0 : 1/mode==0 ? 0 : 0/' 'update-value prefix'
 reject_emitter '/^fn mShaderLine /,/^}/s/" - v"/" + v"/' 'proof-required MachineShaderLine'
 reject_emitter '/^fn mSpvPhase /,/^}/s/pass==1/pass==0/' 'proof-required MachineSpvPhase'
+reject_emitter '/^proc mSpvLeft /,/^}/s/return producers\[source-1\]/return producers[32-source]/' 'proof-required MachineSpvLeft'
+reject_emitter '/^fn mSpvDomain /,/^}/s/guard==0/guard==1/' 'proof-required MachineSpvDomain'
 reject_emitter '/^fn mSpvRange /,/^}/s/b-1/b/' 'proof-required MachineSpvRange'
 reject_emitter '/^proc mSpvWords /,/^}/s/left+32/left+33/' 'update-value words'
 reject_emitter '/^fn mSpvIdPacket /,/^}/s/rowId+32+bound/rowId+32+(1-bound)/' 'proof-required MachineSpvIdPacket'
+# Exercise allocation and the three prefix shapes without a driver or SDK.
+native "$seed" build compiler/machine/mesh.clproj mSpvMesh --strict -o "$work/mesh"
+packet() {
+    expected=$1
+    shift
+    status=0
+    native "$work/mesh" 0 0 0 0 "$@" > "$work/out" || status=$?
+    if [ "$expected" = reject ]; then
+        test "$status" = 2 && test ! -s "$work/out" || { echo "Expected rejection for $*" >&2; exit 1; }
+    else
+        test "$status" = 0
+        test "$(cat "$work/out")" = "$expected"
+    fi
+}
+packet '2 2 131091 1 0' 1 19 1 0 0
+packet '3 4194303 327809 4194301 4194302' 4194302 129 2 4194301 2
+packet '1 4194303 65592 0 0' 4194303 56 0 0 0
+packet reject 4194303 248 1 0 0
+packet reject 1 19 0 0 1
+packet reject 2 43 2 2 1
+packet reject 2 43 2 0 1
+packet reject 2 43 2 1 2
+packet reject 2 15 0 0 10
+packet reject 2 65535 1 0 0
 sample=examples/compute.cl
 reject() {
     expected=$1 marker=$2

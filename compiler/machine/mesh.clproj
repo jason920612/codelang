@@ -1,0 +1,2 @@
+project ["spirv.cl","mesh.cl"];
+strict;

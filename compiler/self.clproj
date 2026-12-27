@@ -59,6 +59,7 @@ project [
     "machine/runtime.cl",
     "machine/interface.cl",
     "machine/lowering.cl",
+    "machine/spirv.cl",
     "machine/entry.cl",
     "machine/build.cl",
     "machine/cli.cl"
