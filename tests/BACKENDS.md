@@ -91,7 +91,34 @@ C 呼叫端可用 `struct cl_arg_halve_0 input = {{9, -7, 1000, -1000}};` 建立
 
 在 C 端引入 `reflect.h` 後呼叫 `cl_api_reflectLocal(0,27)`，結果的 `status` 為 0，`value` 為 27。把長度改成 4，`value` 為 73。長度 5 超出契約範圍，`status` 為 1，`value` 為 0。相同的標頭也能搭配 `emit-parallel`。這個範例不需要堆積配置器。
 
-`run`、`emit-c` 和三個模組輸出命令都要求固定長度的公開參數。把 `reflect` 直接用作入口會報 `reference-view`。獨立模組可在內部借用變長整數切片，入口或其依賴若需要堆積配置或浮點支援，仍分別回報 `reference-heap` 或 `reference-float`。拒絕均發生於輸出前。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
+`run`、`emit-c` 和三個模組輸出命令都要求固定長度的公開參數。把 `reflect` 直接用作入口會報 `reference-view`。獨立模組可在內部借用變長切片，入口或其依賴若需要堆積配置則回報 `reference-heap`。拒絕均發生於輸出前。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
+
+## 在獨立 C 模組使用浮點數
+
+`clref` 可把 [vectors.cl](../examples/vectors.cl) 的 `dot` 匯出給 C 呼叫端。產生標頭和模組只需要 Codelang，兩個命令使用相同的來源和入口。
+
+```sh
+./clref emit-header examples/vectors.cl dot --strict > dot.h
+./clref emit-module examples/vectors.cl dot --strict > dot.c
+```
+
+把以下內容存為 `use.c`，與 `dot.c` 分別編譯後連結。以 Clang 為例，可執行 `clang -std=c11 -O2 -ffreestanding -nostdinc -fno-builtin -c dot.c -o dot.o`，再執行 `clang -std=c11 use.c dot.o -o use`。範例依序累加，成功時結束碼為 0。
+
+```c
+#include "dot.h"
+
+int main(void) {
+    struct cl_arg_dot_0 x = {{1, 1e-20, -1, 1e-20}};
+    struct cl_arg_dot_1 y = {{1, 1, 1, 1}};
+    struct cl_result_dot r = cl_api_dot(x, y);
+    return r.status || r.value != 1e-20;
+}
+```
+
+- `f64` 對應 C 的 `double`，`f32` 對應 `float`，整數仍用 `long long`。陣列按值傳入。`vertexScale` 的結果為 `double`，寫回的兩個 `float` 放在 `r.updated.data`。多個可寫陣列使用原始參數編號，例如 `updated0` 與 `updated2`。
+- `status` 為 1 表示參數或浮點環境檢查失敗，2 表示前置條件不成立。NaN、無窮大和超出參數範圍的值都會被拒絕。失敗時結果和寫回值均為零。呼叫端須使用 IEEE 754 binary32 與 binary64、同值取偶、保留次正規數及預設的浮點例外設定。請停用快速數學最佳化。
+- 模組不引入標準標頭，平方根以整數逐位求出。連結名稱 `cl_entry_v4_…` 包含結果型別、參數數量、讀寫方向、精度與寬度。換用 `emit-parallel` 時沿用相同標頭。原有純整數入口的連結名稱不變。
+- 無論是否加上 `--strict`，模組都拒絕直接或間接呼叫豁免實作。`--strict` 另拒絕檔內其他豁免和多解契約。
 
 ## 用原版前端讀取已展開的程式圖
 
@@ -135,4 +162,4 @@ sh tests/backend_parity.sh reference ./clself.exe '/c/Program Files/LLVM/bin/cla
 
 兩端均核對浮點切片重疊寫入，要求每一格讀到前一格更新後的數值，並拒絕不等寬切片。Windows 和 Linux 原生自舉與直譯均不需要 C 編譯器。
 
-如要另外執行輸出的 C，可在 `reference`、`portable` 或 `cross` 指令末尾加上本機 C 編譯器路徑。未指定時不呼叫外部編譯器。`reference` 指定 C 編譯器時另會核對十進位讀寫、平方根、單精度轉換與向量運算，計算配置次數、同時存活份數和回收餘額，並讓指定配置失敗以驗收回復行為。也會從獨立的 C 呼叫端核對固定入口的範圍檢查，以及模組內部借用空切片和非空切片的結果。原生記憶體回收另見 [AMD64 堆積驗收](amd64_heap.sh)。
+如要另外執行輸出的 C，可在 `reference`、`portable` 或 `cross` 指令末尾加上本機 C 編譯器路徑。未指定時不呼叫外部編譯器。`reference` 指定 C 編譯器時另會核對十進位讀寫、平方根、單精度轉換與向量運算，計算配置次數、同時存活份數和回收餘額，並讓指定配置失敗以驗收回復行為。也會從獨立的 C 呼叫端核對固定入口的範圍檢查，以及模組內部借用空切片和非空切片的結果。浮點模組另核對跨型別寫回、平方根、標頭不相容、快速數學選項與範圍拒絕。原生記憶體回收另見 [AMD64 堆積驗收](amd64_heap.sh)。

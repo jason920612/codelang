@@ -17,14 +17,14 @@ proc backendScope implements BackendScope {
 // one queue cell per definition so the shared freestanding printer can
 // start its own traversal with empty scratch. A module may use the
 // pointer printer for internal loans. Only hosted emission can reserve
-// storage or require a floating-point runtime.
+// storage. Both C routes select arithmetic from reachable definitions.
 intent BackendRoute(scope:1..3, mark[1]:0..1, queued[1]:0..1024,
         storage:0..1, guarded:0..1, floating:0..1, realUnit[1]:0..1, printer[1]:-1..2) -> 0..3 {
     uses [];
     updates mark[0]=0;
     updates queued[0]=0;
     updates printer[0]=scope==1 ? 0 : mark[0]==0 ? -1 : storage==0 ? 0 : scope==2 ? 1 : 1+guarded;
-    updates realUnit[0]=scope==3 && mark[0]==1 && floating==1 ? 1 : realUnit[0];
+    updates realUnit[0]=scope!=1 && mark[0]==1 && floating==1 ? 1 : realUnit[0];
     ensures result==(scope==1 || mark[0]==1 ? scope : 0);
 }
 proc backendRoute implements BackendRoute {
@@ -34,28 +34,31 @@ proc backendRoute implements BackendRoute {
     [printer,scope,selected,storage,guarded] printer[0]=scope==1 ? 0 :
         selected==0 ? -1 : storage==1 ? 1+(scope==3 ? guarded : 0) : 0;
     [realUnit,scope,selected,floating] realUnit[0]=
-        scope==3 && selected==1 && floating==1 ? 1 : realUnit[0];
+        scope!=1 && selected==1 && floating==1 ? 1 : realUnit[0];
     [scope,selected] return scope!=1 && selected==0 ? 0 : scope;
 }
 
 // Both entry ABIs require fixed-width arguments. Internal calls can
 // borrow a verified slice without needing an allocator or changing the
-// public layout. Freestanding code cannot allocate or return a heap.
-intent BackendUse(scope:0..3, atEntry:0..1, heap:0..1, dynamic:0..1, floating:0..1) -> string {
+// public layout. All freestanding exports require a checked closure,
+// independently of the optional file-wide --strict policy.
+intent BackendUse(scope:0..3, atEntry:0..1, heap:0..1, dynamic:0..1, skipped:0..1) -> string {
     uses [];
-    ensures result==(scope==0 ? "" : scope==2 && heap==1 ? "reference-heap" :
-        atEntry==1 && dynamic==1 ? "reference-view" : scope==2 && floating==1 ? "reference-float" : "");
+    ensures result==(scope==0 ? "" : scope==2 && skipped==1 ? "unverified-forbidden" :
+        scope==2 && heap==1 ? "reference-heap" :
+        atEntry==1 && dynamic==1 ? "reference-view" : "");
 }
 proc backendUse implements BackendUse {
     [scope] if (scope==0) { [] return ""; }
+    [scope,skipped] if (scope==2 && skipped==1) { [] return "unverified-forbidden"; }
     [scope,heap] if (scope==2 && heap==1) { [] return "reference-heap"; }
     [atEntry,dynamic] if (dynamic==1 && atEntry==1) { [] return "reference-view"; }
-    [scope,floating] return scope==2 && floating==1 ? "reference-float" : "";
+    [] return "";
 }
 
 buffer refCReal[1];
 buffer mFlags[22];
-unverified proc loadProgram(root) uses [files,read,len,mSourceAdvance,mSourceWindow,byte,issue,lex,setToken,cursor,currentToken,tokens,readWord,error,field,wire,integer,need,readPure,peek,ns,pureCount,nf,link,resolve,mProofRange,scheduled,mProofProgress,backendScope,arg,fnIndex,summarize,stTop,spec,heapResult,body,heapCells,memOffset,arity,lengthName,parameterRow,realUse,realOutLow,backendRoute,reached,pending,refCReal,refCBody,backendUse,fnLine,fnName] {
+unverified proc loadProgram(root) uses [files,read,len,mSourceAdvance,mSourceWindow,byte,issue,lex,setToken,cursor,currentToken,tokens,readWord,error,field,wire,integer,need,readPure,peek,ns,pureCount,nf,link,resolve,mProofRange,scheduled,mProofProgress,backendScope,arg,fnIndex,summarize,stTop,spec,heapResult,body,heapCells,memOffset,arity,lengthName,parameterRow,realUse,realOutLow,backendRoute,reached,pending,refCReal,refCBody,backendUse,exempt,fnLine,fnName] {
     [files,root] files[0] = root;
     [read,root] var src = read(root);
     [len,src] var bytes = len(src);
@@ -111,8 +114,8 @@ unverified proc loadProgram(root) uses [files,read,len,mSourceAdvance,mSourceWin
         [backendRoute,scope,reached,f,pending,body,heap,dynamic,guarded,floating,refCReal,refCBody] var route =
             backendRoute(scope,reached[f,1],pending[f-1,1],body[f] && (heap || dynamic),
                 guarded,floating,refCReal[0,1],refCBody[f,1]);
-        [backendUse,route,entryId,f,heap,dynamic,floating] var fault =
-            backendUse(route,entryId==f,heap,dynamic,floating);
+        [backendUse,route,entryId,f,heap,dynamic,exempt] var fault =
+            backendUse(route,entryId==f,heap,dynamic,exempt[f]);
         [fault] if (fault) { [issue,fnLine,f,fnName,fault] issue(fnLine[f],fault,fnName[f]); }
         [scope,f] f = scope==1 ? 0 : f-1;
     }

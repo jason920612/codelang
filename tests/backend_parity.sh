@@ -237,6 +237,167 @@ SOURCE
     echo 'Interpreted heap loans, transfers, reserve and release passed'
 }
 
+# The C caller supplies and receives typed numbers, never internal keys.
+# Compare headers separately from definitions to cover the link layout.
+reference_modules() {
+    cat > "$work/pair.cl" <<'SOURCE'
+intent Transfer<i64>(a[2]:-10.0..10.0, step:0.0..1.0, b[2]:0..9) -> 0..0 {
+    uses [];
+    requires a[0]+step<=10.0;
+    updates a[0]=a[0]+step;
+    updates b[1]=b[0];
+    ensures result==0;
+}
+proc transfer implements Transfer {
+    [a,step] a[0]=a[0]+step;
+    [b] b[1]=b[0];
+    [] return 0;
+}
+SOURCE
+    cat > "$work/modules" <<END
+examples/f64.cl tenths
+examples/vectors.cl dot
+examples/vectors.cl axpy
+examples/f32.cl vertexScale
+examples/f32.cl single
+examples/word.cl encode
+examples/word.cl decode
+examples/root.cl root64
+examples/root.cl root32
+examples/root.cl length
+$work/same.cl edge
+$work/forward.cl forward
+$work/text-real.cl choose
+$work/round.cl separate
+$work/pair.cl transfer
+END
+    : > "$work/api.h"
+    : > "$work/serial.c"
+    : > "$work/parallel.c"
+    while read -r source symbol; do
+        native "$ref" emit-header "$source" "$symbol" --strict >> "$work/api.h"
+        for op in emit-module emit-parallel; do
+            native "$ref" "$op" "$source" "$symbol" --strict > "$work/unit.c"
+            if grep -Eq '#include|(^|[^_a-zA-Z])(exit|abort|calloc|free|main|sqrt|memcpy)\(' "$work/unit.c"; then
+                echo "Unexpected hosted C dependency in $symbol" >&2
+                exit 1
+            fi
+            if [ "$symbol" = dot ]; then
+                native "$ref" "$op" "$work/floats.json" dot --strict \
+                    --require-contracts "$work/real_contracts" --require-effects "$work/real_effects" | cmp - "$work/unit.c"
+            fi
+            if [ "$op" = emit-module ]; then cat "$work/unit.c" >> "$work/serial.c"
+            else cat "$work/unit.c" >> "$work/parallel.c"; fi
+        done
+    done < "$work/modules"
+    grep -Fq 'struct cl_arg_dot_0 { double data[4]; };' "$work/api.h"
+    grep -Fq 'struct cl_arg_vertexScale_0 { float data[2]; };' "$work/api.h"
+    grep -Fq 'struct cl_result_single { int status; float value; };' "$work/api.h"
+    cat > "$work/exempt.cl" <<'SOURCE'
+intent Independent<i64>(x:f64) -> f64 { uses []; ensures result==x; }
+fn independent implements Independent { return [x]=x; }
+intent Unchecked<i64>(x:0..9) -> 0..9 { uses []; ensures result==x; }
+unverified fn unchecked implements Unchecked { return [x]=x; }
+intent Relay<i64>(x:f64, y:0..9) -> 0.0..9.0 { uses [Unchecked]; allows result>=0.0; }
+fn relay implements Relay { return [unchecked,y]=toF64(unchecked(y)); }
+SOURCE
+    for op in emit-module emit-parallel emit-header; do
+        reject 'unverified-forbidden unchecked' "$ref" "$op" "$work/exempt.cl" relay
+        test ! -s "$work/out"
+        native "$ref" "$op" "$work/exempt.cl" independent > "$work/unit.c" 2> "$work/warn"
+        test -s "$work/unit.c"
+        reject 'unverified-forbidden unchecked' "$ref" "$op" "$work/exempt.cl" independent --strict
+        test ! -s "$work/out"
+        reject lane-width "$ref" "$op" "$work/wrong-lanes.cl" forward --strict
+        test ! -s "$work/out"
+        reject contract-mismatch "$ref" "$op" examples/vectors.cl dot --strict --require-contracts "$work/wrong-contracts.json"
+        test ! -s "$work/out"
+    done
+    # The same source name and widths must not hide a precision change.
+    for precision in f32 f64; do
+        cat > "$work/identity.cl" <<SOURCE
+intent Identity<i64>(x:$precision) -> $precision { uses []; ensures result==x; }
+fn identity implements Identity { return [x]=x; }
+SOURCE
+        native "$ref" emit-header "$work/identity.cl" identity --strict > "$work/$precision.h"
+    done
+    grep -Fq 'cl_entry_v4_21_020_identity' "$work/f32.h"
+    grep -Fq 'cl_entry_v4_11_010_identity' "$work/f64.h"
+    if [ -n "$cc" ]; then
+        if "$cc" -std=c11 -x c -include "$work/f32.h" -fsyntax-only "$work/f64.h" 2>"$work/layout.err"; then
+            echo 'Mismatched precision headers compiled together' >&2
+            exit 1
+        fi
+        grep -Fq 'incompatible Codelang parameter layout' "$work/layout.err"
+        if "$cc" -std=c11 -ffast-math -fsyntax-only "$work/serial.c" 2>"$work/fast.err"; then
+            echo 'Unexpected fast-math acceptance' >&2
+            exit 1
+        fi
+        grep -Fq 'Codelang requires strict floating-point evaluation' "$work/fast.err"
+        cat > "$work/numbers.c" <<'SOURCE'
+#include "api.h"
+#include <math.h>
+#include <float.h>
+#include <string.h>
+int main(void) {
+    struct cl_arg_dot_0 x={{1,1e-20,-1,1e-20}};
+    struct cl_arg_dot_1 y={{1,1,1,1}};
+    struct cl_result_dot d=cl_api_dot(x,y);
+    if (d.status || d.value!=1e-20) return 1;
+    x.data[3]=NAN;
+    d=cl_api_dot(x,y);
+    if (d.status!=1 || d.value) return 2;
+    struct cl_arg_axpy_1 a={{-4,0,4,8}};
+    struct cl_arg_axpy_2 b={{1,1,1,1}};
+    struct cl_arg_axpy_3 out={{2,3,6,8}};
+    struct cl_result_axpy r=cl_api_axpy(0.5,a,b,out);
+    if (r.status || r.value || out.data[0]!=2) return 3;
+    for (int i=0;i<4;++i) if (r.updated.data[i]!=2*i-1) return 4;
+    r=cl_api_axpy(-INFINITY,a,b,out);
+    if (r.status!=1 || r.updated.data[0] || r.updated.data[3]) return 5;
+    struct cl_arg_vertexScale_0 in={{0.1f,-1}};
+    struct cl_result_vertexScale s=cl_api_vertexScale(in,0.1f);
+    if (s.status || s.value!=0.010000000707805156 || s.updated.data[0]!=s.value ||
+        s.updated.data[1]!=-0.1f || in.data[1]!=-1) return 6;
+    if (cl_api_tenths().value!=0.30000000000000004 || cl_api_edge(9).value!=9 ||
+        cl_api_forward(-3.125).value!=-0.125 || cl_api_length(3,4).value!=5 ||
+        cl_api_single(9007199791611905LL).value!=9007200328482816.0) return 7;
+    struct cl_result_separate sep=cl_api_separate(1.0000000000000002,0.9999999999999998);
+    if (sep.status || sep.value!=0) return 8;
+    struct cl_string name={"value"};
+    if (strcmp(cl_api_choose(name,-0.5).value.data,"value") ||
+        strcmp(cl_api_choose(name,0).value.data,"guest")) return 9;
+    if (cl_api_encode(-0.0f).value || cl_api_encode(FLT_MAX).value!=2139095039 ||
+        cl_api_decode(1).value!=0x1p-149f || cl_api_decode(2139095040).status!=2 ||
+        cl_api_encode(INFINITY).status!=1) return 10;
+    struct cl_arg_transfer_0 u={{9.75,-2}};
+    struct cl_arg_transfer_2 v={{3,7}};
+    struct cl_result_transfer t=cl_api_transfer(u,0.25,v);
+    if (t.status || t.updated0.data[0]!=10 || t.updated0.data[1]!=-2 ||
+        t.updated2.data[1]!=3 || v.data[1]!=7 || u.data[0]!=9.75) return 11;
+    t=cl_api_transfer(u,0.5,v);
+    if (t.status!=2 || t.updated0.data[0] || t.updated2.data[1]) return 12;
+    if (cl_api_root64(-1).value!=-1 || cl_api_root64(NAN).status!=1 ||
+        cl_api_root64(DBL_MAX).value!=sqrt(DBL_MAX) || cl_api_root32(2).value!=sqrtf(2) ||
+        signbit(cl_api_root64(-0.0).value)) return 13;
+    for (int i=-1074;i<=1023;i++) {
+        double f=ldexp(1.5,i);
+        struct cl_result_root64 root=cl_api_root64(f);
+        if (root.status || root.value!=sqrt(f)) return 14;
+    }
+    return 0;
+}
+SOURCE
+        for variant in serial parallel; do
+            "$cc" -std=c11 -pedantic-errors -ffreestanding -nostdinc -fno-builtin -O2 \
+                -c "$work/$variant.c" -o "$work/export.o"
+            "$cc" -std=c11 -pedantic-errors "$work/numbers.c" "$work/export.o" $mathlib -o "$work/numbers"
+            native "$work/numbers"
+        done
+        echo 'Freestanding C11 floating exports, rounding, square roots and write-back passed'
+    fi
+}
+
 reference_numbers() {
     compare_hosted=numeric
     cat > "$work/same.cl" <<'SOURCE'
@@ -468,6 +629,7 @@ if [ "$mode" = reference ] || [ "$mode" = portable ] || [ "$mode" = cross ]; the
             done
         done
         reference_numbers
+        reference_modules
         reference_heap
         expect -34 "$ref" run "$lanes" prefixSum -10 --strict
         expect 46 "$ref" run "$lanes" prefixSum 10 --strict
@@ -504,7 +666,7 @@ SOURCE
                 test ! -s "$work/out"
                 reject reference-heap "$ref" "$op" examples/heap.cl heapBack --strict
                 test ! -s "$work/out"
-                reject reference-float "$ref" "$op" examples/f64.cl tenths --strict
+                reject reference-heap "$ref" "$op" examples/simd_slice.cl probe --strict
                 test ! -s "$work/out"
             fi
             reject reference-view "$ref" "$op" "$work/view.cl" reflect --strict
