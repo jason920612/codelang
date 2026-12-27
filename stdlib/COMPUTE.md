@@ -1,6 +1,6 @@
 # 用 Codelang 編寫 GPU 運算著色器
 
-Windows 和 Linux AMD64 的 `clself` 可直接把[像素函數](../examples/compute.cl)編譯成 SPIR-V 1.0。Vulkan 和 OpenGL 可載入相同的二進位檔。以下指令只需原生編譯器。Windows 改用 `./clself.exe`，輸出路徑須為新檔案。
+Windows 和 Linux AMD64 的 `clself` 可直接把[逐元素整數函數](../examples/compute.cl)編譯成 SPIR-V 1.0。Vulkan 和 OpenGL 可載入相同的二進位檔。以下指令只需原生編譯器。Windows 改用 `./clself.exe`，輸出路徑須為新檔案。
 
 ```sh
 ./clself context examples/compute.cl luminance weighted --links
@@ -10,6 +10,19 @@ Windows 和 Linux AMD64 的 `clself` 可直接把[像素函數](../examples/comp
 ```
 
 CPU 回傳 `76`。輸入以最低位元組放紅色，其次是綠、藍和透明度。亮度取 `(77R + 150G + 29B) / 256` 的整數商。另可選 `swapRB` 交換紅藍並保留透明度，或 `invertWord` 反轉全部 32 位元。
+
+## 每筆資料使用不同的除數
+
+[`gridCell`](../examples/compute.cl) 把網格中的線性索引轉成列與欄，每筆資料可有不同的寬度。輸入的高 16 位元是寬度減一，低 16 位元是索引。索引和結果都從零起算。
+
+```sh
+./clself context examples/compute.cl gridCell width --links
+./clself build examples/compute.cl gridCell --target spirv-compute -o grid.spv
+./clself build examples/compute.cl gridCell --strict -o grid
+./grid 589861
+```
+
+輸入 `589861 = 9 × 65536 + 37` 表示寬度 10、索引 37。整數商為 3，餘數為 7，輸出 `196615 = 3 × 65536 + 7`。編譯器沿著明列的依賴，先算出 `width` 的範圍是 1 到 65,536，因此 `index/width` 和 `index%width` 都可以直接產碼。兩項運算都可在 `width` 宣告之前引用它。
 
 [DirectX 12](#directx-12) 和[Metal 目標](METAL.md)也接受相同的整數子集。要在同一套緩衝區介面驅動 Mac，請指定 `-Backend Metal` 和[宿主命令](METAL.md#從-amd64-使用同一套佇列)。可參考[相容性實測](GPU.md#相容性實測)選擇後端。
 
@@ -94,12 +107,13 @@ Windows 和 Linux AMD64 均可直接輸出 HLSL。入口為 `codelang_compute`�
 
 - `spirv-compute`、`metal-compute` 與 `hlsl-compute` 都自動要求嚴格驗證。可用 `--module` 選擇模組，或用 `--incremental` 重用證明。拒絕 `--allow-procedures`、`--self`、`--separate`、`--library`、`--symbols`、`--events`。
 - 入口為無前提的整數 `fn`，輸入是單一無單位的 `0..4294967295` 純量，輸出範圍須完全在此區間。函數本體支援明列依賴的 `let`、正向參照、輸入、32 位元非負常數和整數 `+ - * / %`。呼叫、條件式及迴圈不在此子集內。
-- 加減乘保留低 32 位元。已驗證的輸出範圍使最後結果可精確表示。除法和餘數需要正的字面常數，且[產碼範圍檢查](../compiler/machine/entry.cl)必須能確認被除數完整落在無號 32 位元。即使來源合法，無法確認時仍拒絕。例如 `(pixel+1)/2` 的加法可能需要第 33 位元。
+- 加減乘保留低 32 位元。已驗證的輸出範圍使最後結果可精確表示。除數可為常數、名稱或整數運算式。對每個 `/` 和 `%`，[產碼範圍檢查](../compiler/machine/entry.cl)必須能確認被除數在 0 到 4,294,967,295 之間，除數在 1 到 4,294,967,295 之間。檢查在編譯時完成。
+- 例如 `pixel/(pixel%256+1)` 的除數介於 1 到 256，可以編譯。`pixel/(pixel+1)` 的除數在最大輸入時需要第 33 位元，截成 32 位元會變成零。因此即使 i64 來源合法也會拒絕。`(pixel+1)/2` 也會因無法保留完整被除數而被拒絕。範圍分析只使用各運算元的上下界，可能無法利用兩者之間的關係。
 - SPIR-V 入口 `main`，工作群組為 `64 × 1 × 1`。集合 0 的綁定 0 唯讀、綁定 1 唯寫，兩者有獨立的區塊型別，都是以 4 位元組為步幅的無號整數陣列。每次派送 1 至 4,194,240 個元素，群組數為 `(lanes+63)/64` 的整數商。兩個描述範圍均限制在作用中的前綴。每個執行個體先檢查兩邊的陣列長度，再按相同索引存取。
 
 ## 驗收和信任範圍
 
-[產碼契約](../compiler/machine/entry.cl)分別檢查 SPIR-V 的常數階段、運算元編號、結果和模組上界，以及 Metal、HLSL 每行的運算、首行防護與末行寫回。編譯器仍須正確走訪依賴圖、傳入對應欄位並依序輸出。下方第一個驗收指令會單獨核對這些契約，再刻意改錯五處實作，確認各自被拒絕。
+[產碼契約](../compiler/machine/entry.cl)檢查共用的上下界公式與除法條件、SPIR-V 的常數階段、運算元編號、結果和模組上界，以及 Metal、HLSL 每行的運算、首行防護與末行寫回。編譯器仍須正確走訪依賴圖、傳入對應欄位並依序輸出。下方第一個驗收指令會單獨核對這些契約，再刻意改錯上下界、算術運算子及緩衝區保護條件等實作，確認編譯器會拒絕。
 
 ```sh
 sh tests/amd64_compute.sh ./clself
@@ -112,7 +126,7 @@ pwsh -File tests/amd64_gpu_backends.ps1 -Compiler ./clself
 
 [原生驗收](../tests/amd64_compute.sh)可另用環境變數 `SPIRV_VAL` 和 `SPIRV_DIS` 指向開發者的 SPIRV-Tools，分別檢查 Vulkan 1.0 和 OpenGL 4.5 目標環境。建置和執行均不依賴這些工具。[運算驗收](../tests/amd64_compute.ps1)逐一比較 1、63、64、65、1,048,579 個元素的兩輪運算，並核對尾端 256 位元組保持不變。另有人工已知值、錯誤前序、角色、範圍、別名、過早讀回及延遲釋放的檢查。
 
-[跨後端驗收](../tests/amd64_gpu_backends.ps1)使用同一份 `swapRB`。第一次派送處理 130 個元素中的前 129 個，再用傳輸改寫其中一個。第二次處理全部 130 個元素，同時讀取著色器輸出、局部更新和原本的尾端。可帶 `-MetalCommand $mac` 加入 Metal，或帶 `-DirectXDevice 0` 加入 DirectX 12。所有參與的後端都須符合獨立推算的結果，並直接逐位元組比對。下表每列均執行三個範例。
+[跨後端驗收](../tests/amd64_gpu_backends.ps1)使用同一份 `swapRB`。第一次派送處理 130 個元素中的前 129 個，再用傳輸改寫其中一個。第二次處理全部 130 個元素，同時讀取著色器輸出、局部更新和原本的尾端。可帶 `-MetalCommand $mac` 加入 Metal，或帶 `-DirectXDevice 0` 加入 DirectX 12。所有參與的後端都須符合獨立推算的結果，並直接逐位元組比對。下表涵蓋四個範例，包含 `gridCell`。Metal 使用Windows 與 Linux AMD64產生的相同離線驗收資料，在 Mac 上執行一輪完整比對。
 
 | 環境 | 每個函數的比對數 | 最大無號整數絕對誤差 |
 | --- | ---: | ---: |
@@ -120,7 +134,7 @@ pwsh -File tests/amd64_gpu_backends.ps1 -Compiler ./clself
 | Windows AMD64，NVIDIA GeForce RTX 4060，OpenGL 4.6，NVIDIA 610.47 | 2,097,544 | 0 |
 | Windows AMD64，NVIDIA GeForce RTX 4060，DirectX 12 | 2,097,544 | 0 |
 | Windows AMD64，Microsoft Basic Render Driver，軟體 DirectX 12 | 2,097,544 | 0 |
-| Windows 或 Linux AMD64 送往 macOS 27.2，Apple A18 Pro，Metal | 各 2,097,544 | 0 |
+| Windows 或 Linux AMD64 送往 macOS 27.2，Apple A18 Pro，Metal | 2,097,544 | 0 |
 | Linux AMD64，WSL，Mesa llvmpipe LLVM 21.1.8，軟體 Vulkan 1.4.335 | 2,097,544 | 0 |
 | Linux AMD64，WSL，Mesa llvmpipe LLVM 21.1.8，軟體 OpenGL 4.5，Mesa 26.0.8 | 2,097,544 | 0 |
 

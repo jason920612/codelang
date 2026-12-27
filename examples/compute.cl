@@ -33,3 +33,17 @@ intent InvertWord<i64>(pixel:0..4294967295) -> 0..4294967295 {
 fn invertWord implements InvertWord {
     return [pixel] = 4294967295-pixel;
 }
+
+// A packed grid address. The high half stores the width minus one,
+// the low half stores a linear cell index. Return row:column as u16s.
+intent GridCell<i64>(address:0..4294967295) -> 0..4294967295 {
+    uses [];
+    ensures result==address%65536/(address/65536+1)*65536+address%65536%(address/65536+1);
+}
+fn gridCell implements GridCell {
+    let row [index,width] = index/width;
+    let column [index,width] = index%width;
+    let width [address] = address/65536+1;
+    let index [address] = address%65536;
+    return [row,column] = row*65536+column;
+}

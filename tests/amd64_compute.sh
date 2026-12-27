@@ -23,13 +23,45 @@ reject_emitter() {
 }
 reject_emitter '/^fn mSpvHeader /,/^}/s/+code/+65535-code/' 'proof-required MachineSpvHeader'
 reject_emitter '/^proc mSpvMesh /,/^}/s/mode==0 ? 0 : 1/mode==0 ? 0 : 0/' 'update-value prefix'
+reject_emitter '/^fn mShaderOpen /,/^}/s/lane >= bounds.x/lane > bounds.x/' 'proof-required MachineShaderOpen'
 reject_emitter '/^fn mShaderLine /,/^}/s/" - v"/" + v"/' 'proof-required MachineShaderLine'
 reject_emitter '/^fn mSpvPhase /,/^}/s/pass==1/pass==0/' 'proof-required MachineSpvPhase'
 reject_emitter '/^proc mSpvLeft /,/^}/s/return producers\[source-1\]/return producers[32-source]/' 'proof-required MachineSpvLeft'
 reject_emitter '/^fn mSpvDomain /,/^}/s/guard==0/guard==1/' 'proof-required MachineSpvDomain'
-reject_emitter '/^fn mSpvRange /,/^}/s/b-1/b/' 'proof-required MachineSpvRange'
+reject_emitter '/^proc mSpvRange /,/^}/s/b\[1\]-1/b[1]/' 'update-value spanPair'
+reject_emitter '/^proc mSpvRange /,/^}/s/b\[0\]==0/b[1]==0/' 'proof-required MachineSpvRange'
+reject_emitter '/^proc mSpvRange /,/^}/s/a\[0\]\/65536/a[0]\/65537/' 'update-value spanPair'
 reject_emitter '/^proc mSpvWords /,/^}/s/left+32/left+33/' 'update-value words'
 reject_emitter '/^fn mSpvIdPacket /,/^}/s/rowId+32+bound/rowId+32+(1-bound)/' 'proof-required MachineSpvIdPacket'
+# Inclusive bounds, with 2^32 as the unknown upper bound. The output
+# pair is discarded on rejection. Check endpoints independently of a GPU.
+native "$seed" build "$work/emit.cl" mSpvRange --strict -o "$work/interval"
+interval() {
+    expected=$1
+    shift
+    actual=$(native "$work/interval" 0 0 "$@")
+    [ "$expected" = "$actual" ] || { echo "Interval $*, got $actual" >&2; exit 1; }
+}
+interval '1 0 4294967295' 83 0 0 0 0 0
+interval '1 12 15' 83 17 12 15 0 0
+interval '1 13 24' 128 0 12 15 1 9
+interval '1 3 14' 130 0 12 15 1 9
+interval '1 0 4294967296' 130 0 0 15 1 9
+interval '1 1 15' 134 0 12 15 1 9
+interval '1 0 8' 137 0 12 15 1 9
+interval '1 0 15' 137 0 12 15 21 30
+interval '1 4294967295 4294967295' 132 0 65537 65537 65535 65535
+interval '1 4294967295 4294967295' 132 0 65535 65535 65537 65537
+interval '1 0 4294967296' 132 0 65536 65536 65536 65536
+interval '1 0 4294967296' 132 0 0 4294967295 0 4294967295
+for op in 134 137; do
+    for pair in '1 10 0 1' '1 10 1 4294967296' '0 4294967296 1 1'; do
+        case "$(native "$work/interval" 0 0 "$op" 0 $pair)" in
+            '0 '*) ;;
+            *) echo "Expected division rejection for $op $pair" >&2; exit 1 ;;
+        esac
+    done
+done
 # Exercise allocation and the three prefix shapes without a driver or SDK.
 native "$seed" build compiler/machine/mesh.clproj mSpvMesh --strict -o "$work/mesh"
 packet() {
@@ -100,7 +132,32 @@ example "$word" "$word" 'requires x>0;' x 'return [x] = x;'
 reject 1 spirv-entry "$casefile" kernel
 example "$word" "$word" '' 'x>0 ? x : 0' 'return [x] = x>0 ? x : 0;'
 reject 1 spirv-expression "$casefile" kernel
+# The same range analysis serves all three emitters. Exercise topological
+# aliases, subtraction, multiplication, quotient and remainder as divisors.
+accept() {
+    for api in spirv metal hlsl; do
+        native "$seed" build "$casefile" kernel --target "$api-compute" -o - > "$work/shader"
+        test -s "$work/shader"
+        if [ "$api" = spirv ] && [ -n "${SPIRV_VAL:-}" ]; then
+            "$SPIRV_VAL" --target-env vulkan1.0 "$work/shader"
+            "$SPIRV_VAL" --target-env opengl4.5 "$work/shader"
+        fi
+    done
+}
 example "$word" "$word" '' 'x/2' 'let divisor [] = 2; return [x,divisor] = x/divisor;'
+accept
+example "$word" "$word" '' '(4294967295-x)/(x%256+1)' 'return [x] = (4294967295-x)/(x%256+1);'
+accept
+example "$word" "$word" '' 'x%((x%255+1)*257)' 'return [x] = x%((x%255+1)*257);'
+accept
+example "$word" "$word" '' 'x/(65535/(x%255+1))' 'return [x] = x/(65535/(x%255+1));'
+accept
+# A divisor can be positive in i64 but wrap to zero in a shader.
+example "$word" "$word" '' 'x/(x+1)' 'return [x] = x/(x+1);'
+reject 1 spirv-division "$casefile" kernel
+example "$word" "$word" '' 'x%(x+1)' 'return [x] = x%(x+1);'
+reject 1 spirv-division "$casefile" kernel
+example "$word" "$word" '' 'x/((x%65536+1)*65536)' 'return [x] = x/((x%65536+1)*65536);'
 reject 1 spirv-division "$casefile" kernel
 # Dividing the low word would turn 4294967296/2 into zero.
 example "$word" "$word" '' '(x+1)/2' 'return [x] = (x+1)/2;'
@@ -123,7 +180,7 @@ done
 for api in spirv metal hlsl; do
     ext=$api
     if [ "$api" = spirv ]; then ext=spv; fi
-    for name in luminance swapRB invertWord; do
+    for name in luminance swapRB invertWord gridCell; do
         native "$seed" build "$sample" "$name" --target "$api-compute" -o "$work/$name.$ext"
         native "$seed" build "$sample" "$name" --strict --target "$api-compute" -o - > "$work/stdout"
         cmp "$work/$name.$ext" "$work/stdout"
@@ -147,7 +204,7 @@ for api in spirv metal hlsl; do
         fi
     done
     printf '%s\n' "$work/hot.$ext" | native "$seed" build "$sample" luminance --target "$api-compute" --incremental -o "$work/cold.$ext" 2>"$work/stats"
-    grep -Fq 'incremental verified=0 proof_hits=3' "$work/stats"
+    grep -Fq 'incremental verified=0 proof_hits=4' "$work/stats"
     cmp "$work/luminance.$ext" "$work/cold.$ext"
     cmp "$work/cold.$ext" "$work/hot.$ext"
 done

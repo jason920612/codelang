@@ -29,7 +29,7 @@
 
 [非同步上傳與讀回](TRANSFERS.md#非同步上傳與讀回)在 Windows 的 Vulkan、OpenGL、DirectX 12、Metal，以及 Linux WSL 的軟體 Vulkan、OpenGL 和同一台 Mac 的 Metal 均通過[快照與回收驗收](../tests/amd64_staging.ps1)。雙佇列另驗收 Windows 的 Vulkan、DirectX 12 和兩個平台的 Metal。
 
-[Vulkan 與 OpenGL 運算](COMPUTE.md)使用同一份 SPIR-V。Windows 已在兩個 DirectX 12 裝置分別與 Vulkan 及 OpenGL 交叉核對局部編輯結果。[Metal 運算](METAL.md)由 AMD64 編譯器產生原始碼，再由 Mac 載入。兩個 AMD64 平台的三份 Metal 和三份 HLSL 產物逐位元組一致。使用同一個 `swapRB` 串接局部複製與再次派送，在 Windows 上用 Vulkan、OpenGL、DirectX 12 和 Mac 上的 Metal 逐位元組比對，結果一致。Linux WSL 使用 Mesa 軟體 Vulkan、OpenGL 及同一台 Mac 的 Metal，結果也一致。兩個 AMD64 呼叫端對 Metal 各自完成全量運算比對。表中其餘數據沿用實際執行版本。CPU 重播另見[資源與傳輸](TRANSFERS.md)。[場景量測](SCENE.md#百萬頂點量測)列出每秒畫格、容量及傳輸時間。其餘平台與硬體組合均未驗收。
+[Vulkan 與 OpenGL 運算](COMPUTE.md)使用同一份 SPIR-V。Windows 已在兩個 DirectX 12 裝置分別與 Vulkan 及 OpenGL 交叉核對局部編輯結果。[Metal 運算](METAL.md)由 AMD64 編譯器產生原始碼，再由 Mac 載入。兩個 AMD64 平台的四份 Metal、四份 HLSL 和四份 SPIR-V 產物逐位元組一致。使用同一個 `swapRB` 串接局部複製與再次派送，在 Windows 上用 Vulkan、OpenGL、DirectX 12 和 Mac 上的 Metal 逐位元組比對，結果一致。Linux WSL 使用 Mesa 軟體 Vulkan、OpenGL 及同一台 Mac 的 Metal，結果也一致。兩個 AMD64 呼叫端對 Metal 各自完成全量運算比對。表中其餘數據沿用實際執行版本。CPU 重播另見[資源與傳輸](TRANSFERS.md)。[場景量測](SCENE.md#百萬頂點量測)列出每秒畫格、容量及傳輸時間。其餘平台與硬體組合均未驗收。
 
 ## Windows 立方體範例
 

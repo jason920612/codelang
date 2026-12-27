@@ -25,7 +25,7 @@ $pixels=[byte[]]::new(4*$sizes[-1])
 [IO.File]::WriteAllBytes("$folder/input.bin",$pixels)
 $words=[uint[]]::new($sizes[-1])
 [Buffer]::BlockCopy($pixels,0,$words,0,$pixels.Length)
-foreach ($functionName in 'luminance','swapRB','invertWord') {
+foreach ($functionName in 'luminance','swapRB','invertWord','gridCell') {
     & $Compiler build $snapshot $functionName --target metal-compute -o "$folder/$functionName.metal"
     if ($LASTEXITCODE) { throw "Cannot build $functionName for Metal" }
     & "$root/tools/Buffers.ps1" -Compiler $Compiler -Source $snapshot -Kernel $functionName -Backend Replay -Run {

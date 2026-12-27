@@ -385,7 +385,7 @@ func verify(_ device: MTLDevice, _ folder: URL) throws {
     let plan = try read(file("groups.txt"), limit: 128)
     let groups = String(decoding: plan, as: UTF8.self).split(separator: " ").map { Int($0) }
     guard input.count == bytes, groups.count == sizes.count else { throw Failure("Incomplete fixture") }
-    for name in ["luminance", "swapRB", "invertWord"] {
+    for name in ["luminance", "swapRB", "invertWord", "gridCell"] {
         let kernel = try Kernel(device, file(name + ".metal"))
         let expected = try read(file(name + ".bin"), limit: 2 * bytes)
         guard expected.count == 2 * bytes else { throw Failure("Incomplete reference") }

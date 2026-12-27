@@ -1,6 +1,6 @@
 # 在 Apple GPU 執行 Codelang 整數運算
 
-Windows 和 Linux AMD64 的 `clself` 可從[相同的像素函數](../examples/compute.cl)產生 Metal Shading Language 原始碼。用 `metal-compute` 時強制驗證契約、依賴及[整數子集](COMPUTE.md#語言及介面限制)。編譯器直接輸出文字，不需要 Apple SDK。載入和執行時由 Mac 的 Metal 驅動編譯。這個目標不產生 `.metallib` 或 Apple GPU 機器碼。Mac ARM64 版 `clself` 尚無這個選項。
+Windows 和 Linux AMD64 的 `clself` 可從[相同的整數函數](../examples/compute.cl)產生 Metal Shading Language 原始碼。用 `metal-compute` 時強制驗證契約、依賴及[整數子集](COMPUTE.md#語言及介面限制)。編譯器直接輸出文字，不需要 Apple SDK。載入和執行時由 Mac 的 Metal 驅動編譯。這個目標不產生 `.metallib` 或 Apple GPU 機器碼。Mac ARM64 版 `clself` 尚無這個選項。
 
 ## 產生與執行
 
@@ -18,7 +18,7 @@ swift MetalHost.swift luminance.metal red.bin gray.bin
 od -An -tu4 gray.bin
 ```
 
-輸出為 `76`。輸入與輸出均為無標頭、小端序無號 32 位元陣列。宿主只接受 1 至 4,194,240 個完整元素，使用預設裝置，拒絕覆寫既有檔案。每次派送一個核心，等待指令完成才取回資料。可把 `luminance` 換成 `swapRB` 或 `invertWord`。
+輸出為 `76`。輸入與輸出均為無標頭、小端序無號 32 位元陣列。宿主只接受 1 至 4,194,240 個完整元素，使用預設裝置，拒絕覆寫既有檔案。每次派送一個核心，等待指令完成才取回資料。可把 `luminance` 換成 `swapRB`、`invertWord` 或可使用不同網格寬度的 [`gridCell`](COMPUTE.md#每筆資料使用不同的除數)。
 
 ## 從 AMD64 使用同一套佇列
 
@@ -83,7 +83,7 @@ $mac = @('ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
 
 ## 離線驗收資料
 
-在 Windows 或 Linux AMD64 上使用 PowerShell 7.4 以上和新的輸出資料夾。這一步建立一份可傳送的驗收資料，包含來源快照、群組數、輸入、三份 Metal 原始碼及同源 AMD64 CPU 的兩輪結果。完成後可刪除整個驗收資料夾。一般編譯不會產生這批資料。
+在 Windows 或 Linux AMD64 上使用 PowerShell 7.4 以上和新的輸出資料夾。這一步建立一份可傳送的驗收資料，包含來源快照、群組數、輸入、四份 Metal 原始碼及同源 AMD64 CPU 的兩輪結果。若舊資料夾只有三個核心，請用以下指令重新產生，讓 `--verify` 能讀取 `gridCell`。完成後可刪除整個驗收資料夾。一般編譯不會產生這批資料。
 
 ```powershell
 pwsh -File tests/amd64_metal.ps1 -Compiler ./clself.exe -Output cases
