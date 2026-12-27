@@ -95,21 +95,70 @@ project modules [
     App "b.cl" uses [Core] exports [twice]
 ];
 EOF
-awk -v dir="$work" '
-    /^intent ZeroMultiple</ {copy=1}
-    copy {body=body $0 "\n"}
-    /^fn zeroMultiple / {found=1}
-    found && /^}/ {exit}
+# Use the measured cost so a cheaper proof still crosses the project
+# budget, while both module subtotals stay within it.
+sed -n '/^intent ZeroMultiple</,/^}/p; /^fn zeroMultiple /,/^}/p' compiler/uniqueness.cl > "$work/scale.cl"
+native "$seed" build "$work/scale.cl" zeroMultiple --strict --proof-costs -o "$work/scale" 2>"$work/scale.cost"
+steps=$(awk '$3=="function=zeroMultiple" {split($5,s,"="); print s[2]}' "$work/scale.cost")
+test "$steps" -gt 0
+each=$((500000/steps+1))
+count=$((2*each+2))
+
+# Equal and opposite quotient errors or remainders in the same group
+# must never cancel. Probe both sides of the four-coordinate split.
+z='0 0 0 0'
+m=18014398509481984
+multiple() {
+    want=$1
+    shift
+    got=$(native "$work/scale" "$@")
+    if [ "$got" != "$want" ]; then
+        echo "Expected $want for scale $*, got $got" >&2
+        exit 1
+    fi
+}
+for scale in 1 -1 "$m" "-$m"; do
+    multiple 1 "$scale" $z "$scale" 0 0 0 $z 0 0 0 "$((-scale))" $z 1 0 0 0 $z 0 0 0 -1
+    multiple 0 "$scale" $z $z $z $z $z 1 0 0 0 $z 0 0 0 -1
+    multiple 0 "$scale" $z $z $z $z $z 1 -1 0 0 $z $z
+done
+multiple 0 2 1 0 0 -1 $z $z $z $z $z $z $z
+multiple 0 -2 $z 1 0 0 0 $z 0 0 0 -1 $z $z $z $z
+multiple 0 2 $z 1 0 0 0 $z $z $z 1 0 0 0 $z $z
+j=0
+while [ "$j" -lt 16 ]; do
+    left=''
+    right=''
+    i=0
+    while [ "$i" -lt 16 ]; do
+        v=0
+        if [ "$i" = "$j" ]; then v=$m; fi
+        left="$left $v"
+        right="$right $((-v))"
+        i=$((i+1))
+    done
+    multiple 1 -1 $left $right
+    multiple 0 1 $left $right
+    multiple 0 -1 $left $left
+    j=$((j+1))
+done
+sed '/^fn zeroMultiple /,$s/fact\[15\] \/ scale - wanted\[15\]/fact[15] \/ scale - wanted[14]/' "$work/scale.cl" > "$work/omitted.cl"
+fail_with 1 check "$work/omitted.cl" --strict
+grep -Fq 'proof-required ZeroMultiple' "$work/err"
+echo 'Exact multiples, signed remainders and all 16 coefficient positions passed'
+
+awk -v dir="$work" -v each="$each" '
+    {body=body $0 "\n"}
     END {
-        for (j=1;j<=32;j++) {
-            dst=dir (j<=16 ? "/a.cl" : "/b.cl")
+        for (j=1;j<=2*each;j++) {
+            dst=dir (j<=each ? "/a.cl" : "/b.cl")
             src=body
             gsub("ZeroMultiple","Rule" j,src)
             gsub("zeroMultiple","rule" j,src)
             printf "%s",src >dst
         }
     }
-' compiler/uniqueness.cl
+' "$work/scale.cl"
 cat >> "$work/a.cl" <<'EOF'
 intent Step(x:0..99) -> 1..100 { uses []; ensures result==x+1; }
 fn step implements Step { return [x] = x+1; }
@@ -124,19 +173,19 @@ fail_with 1 check "$project" --proof-steps 1000000
 grep -Fq proof-budget "$work/err"
 native "$seed" build "$project" twice --separate --proof-steps 1000000 --proof-costs -o "$work/full" 2>"$work/full.cost"
 test "$(native "$work/full" 37)" = 39
-awk '/^proof-cost / {
+awk -v count="$count" '/^proof-cost / {
         split($5,cost,"="); split($7,used,"=")
         subtotal[$2]+=cost[2]
         if ($4!="kind=fresh" || $9!="scope=module" || used[2]!=subtotal[$2]) exit 1
         total+=cost[2]; n++
     }
     END {
-        if (n!=34 || total<=1000000 || subtotal["module=Core"]>1000000 || subtotal["module=App"]>1000000) exit 1
+        if (n!=count || total<=1000000 || subtotal["module=Core"]>1000000 || subtotal["module=App"]>1000000) exit 1
         print "Combined proof cost",total,"Core",subtotal["module=Core"],"App",subtotal["module=App"]
     }' "$work/full.cost"
 printf '%s\n' "$work/warm" | native "$seed" build "$project" twice --separate --proof-steps 1000000 --proof-costs \
     --incremental -o "$work/cold" 2>"$work/session.cost"
-grep -Fq 'incremental verified=0 proof_hits=34 ' "$work/session.cost"
+grep -Fq "incremental verified=0 proof_hits=$count " "$work/session.cost"
 grep ' kind=cache ' "$work/session.cost" | sed 's/kind=cache/kind=fresh/' > "$work/restored"
 cmp "$work/full.cost" "$work/restored"
 cmp "$work/full" "$work/cold"

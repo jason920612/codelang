@@ -7328,20 +7328,22 @@ def check_range_rules(functions):
          choose(forward, exact, choose(inverse, ["/", "fact", "wanted"], 0)),
          ["!=", "fact", 0], [["plan", j, value] for j, value in enumerate(plan)])
 
-    # |r| < m < B. Truncating (r-B)%B lies in (-B,0] and (r+B)%B
-    # lies in [0,B). They vanish only at r=0, so the sum on the left
-    # equals the last term on the right exactly for an integral ratio
-    # on every axis. Even eleven terms have magnitude below 2^60.
+    # Remainders have magnitude < m and quotient differences <= 2*m.
+    # Shifting by B=4*m and taking the truncating remainder forces
+    # opposite signs on the two sides. Equality requires every zero.
     modulus = str(4 * m)
 
-    def residue(j, op):
-        return ["%", [op, ["%", at("fact", j), "scale"], modulus], modulus]
+    def all_zero(start, end, expression):
+        def residue(j, op):
+            return ["%", [op, expression(j), modulus], modulus]
 
-    checks = []
-    for start, end in ((0, 4), (4, 16)):
-        checks.extend(["==", ["/", at("fact", j), "scale"], at("wanted", j)] for j in range(start, end))
         lhs = reduce(lambda a, b: ["+", a, b], (residue(j, "-") for j in range(start, end - 1)))
-        checks.append(["==", lhs, residue(end - 1, "+")])
+        return ["==", lhs, residue(end - 1, "+")]
+
+    checks = [["==", ["/", at("fact", j), "scale"], at("wanted", j)] for j in range(4)]
+    checks.append(all_zero(0, 4, lambda j: ["%", at("fact", j), "scale"]))
+    checks.append(all_zero(4, 16, lambda j: ["-", ["/", at("fact", j), "scale"], at("wanted", j)]))
+    checks.append(all_zero(4, 16, lambda j: ["%", at("fact", j), "scale"]))
     rule("zeroMultiple", [["scale", coef], ["fact", coef, [16]], ["wanted", coef, [16]]], bit,
          choose(reduce(lambda a, b: ["&&", a, b], checks)), ["!=", "scale", 0])
 
