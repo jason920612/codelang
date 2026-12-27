@@ -6,6 +6,12 @@
 
 [Mac ARM64 自舉編譯器](AUDIT.md#待發布-mac-arm64-豁免縮減)的後端豁免由 75 個降至 9 個，Mac 自舉專案的豁免由 190 個降至 124 個，嚴格實作由 521 個增至 571 個。其中移除 `mProgram` 和 `mApplication`。命令列和程序呼叫共用參數描述，命令列依序檢查輸入，執行後按宣告順序輸出有寫入的陣列。未新增豁免或提高任何既有額度。Linux 1.244.1 種子仍能直接交叉建置，Mac 可在空白 `PATH` 下自舉並內嵌簽章。從 Mac 1.245.1 升級時，連續自舉兩代後再與新版摘要比對。
 
+## 1.373
+
+- Windows 與 Linux AMD64 的 SPIR-V、Metal 和 HLSL 運算著色器可[共用純函數](stdlib/COMPUTE.md#共用純函數)。支援 0 至 8 個無號整數參數、巢狀呼叫和較窄的參數範圍。三個目標都會在編譯時檢查每次呼叫。
+- [灰階範例](examples/compute_calls.cl)在 Vulkan、OpenGL、DirectX 12 和 Metal 上與 CPU 逐位元組相同。共用函數的本體只輸出一次，修改本體後可以重用呼叫者的證明。
+- [編譯器審查](AUDIT.md#1373-gpu-純函數呼叫)顯示嚴格實作由 870 個增至 900 個，豁免程序仍為 192 個。減少 70 條豁免敘述、77 個運算式和 19 個依賴格。更新兩個 AMD64 平台的[自舉摘要](bootstrap/rebuilt.sha256)。
+
 ## 1.372
 
 - Windows 和 Linux AMD64 可透過 [Metal 在 Mac 上繪製動態網格](stdlib/SCENE.md#metal-繪圖)。先重建 [Mac 宿主](stdlib/METAL.md#從-amd64-使用同一套佇列)，再以 `-Backend Metal -MetalCommand $mac` 執行場景。網格與貼圖在 Mac 重用，支援局部修改、深度測試和多畫格提交。

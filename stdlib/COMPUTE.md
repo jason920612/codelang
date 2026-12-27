@@ -11,6 +11,25 @@ Windows 和 Linux AMD64 的 `clself` 可直接把[逐元素整數函數](../exam
 
 CPU 回傳 `76`。輸入以最低位元組放紅色，其次是綠、藍和透明度。亮度取 `(77R + 150G + 29B) / 256` 的整數商。另可選 `swapRB` 交換紅藍並保留透明度，或 `invertWord` 反轉全部 32 位元。
 
+## 共用純函數
+
+[灰階範例](../examples/compute_calls.cl)把一個 RGBA8 像素拆成三個色彩分量，計算四捨五入後的亮度，再把三個分量都設成相同亮度並保留透明度。`toneMap` 明列 `uses [Channel,Shade,PackGray]`。其中 `channel` 被呼叫三次，在每份著色器中只定義一次。
+
+```sh
+./clself context examples/compute_calls.cl toneMap brightness --links
+./clself build examples/compute_calls.cl toneMap --strict -o gray
+./gray 255
+./clself build examples/compute_calls.cl toneMap --target spirv-compute -o gray.spv
+./clself build examples/compute_calls.cl toneMap --target hlsl-compute -o gray.hlsl
+./clself build examples/compute_calls.cl toneMap --target metal-compute -o gray.metal
+```
+
+輸入 `255` 時，紅色分量是 255，其餘三個分量為零。亮度是 `(77*255+128)/256` 的整數商 77，結果是 `5066061`，即 `0x004D4D4D`。
+
+- 入口仍讀取一個完整的無號 32 位元整數。它可以呼叫接受 0 到 8 個參數的純 `fn`。各參數與回傳值須為無單位整數，範圍可縮小至一個值。呼叫可巢狀組合，依賴圖須無環。編譯器只為入口能到達的函數產生著色器程式碼。
+- 呼叫參數的推導範圍須完全落在被呼叫函數的宣告範圍內。若 `small` 只接受 `0..255`，完整的無號輸入 `x` 可寫成 `small(x%256)`。寫成 `x<256 ? small(x) : 0` 會被拒絕，因為 GPU 會先算出兩支的值。診斷以 `-argument` 結尾。帶有 `requires` 的輔助函數也會被拒絕，診斷以 `-function` 結尾。
+- 使用 `--incremental` 時，只改共用函數的本體且保留契約，呼叫者可以重用證明。每輪都會重新輸出著色器，防止沿用過期的函數本體。
+
 ## 每筆資料使用不同的除數
 
 [`gridCell`](../examples/compute.cl) 把網格中的線性索引轉成列與欄，每筆資料可有不同的寬度。輸入的高 16 位元是寬度減一，低 16 位元是索引。索引和結果都從零起算。
@@ -130,7 +149,7 @@ Windows 和 Linux AMD64 均可直接輸出 HLSL。入口為 `codelang_compute`�
 ## 語言及介面限制
 
 - `spirv-compute`、`metal-compute` 與 `hlsl-compute` 都自動要求嚴格驗證。可用 `--module` 選擇模組，或用 `--incremental` 重用證明。拒絕 `--allow-procedures`、`--self`、`--separate`、`--library`、`--symbols`、`--events`。
-- 入口為無前提的整數 `fn`，輸入是單一無單位的 `0..4294967295` 純量，輸出範圍須完全在此區間。函數本體支援明列依賴的 `let`、正向參照、輸入、32 位元非負常數和整數 `+ - * / %`。也支援 `== != < <= > >=`、`! && ||` 以及 `?:`。同一個條件式的兩支可以同為整數或同為布林值，最終輸出須為整數。仍不支援函數呼叫和迴圈。
+- 入口為無前提的整數 `fn`，輸入是單一無單位的 `0..4294967295` 純量，輸出範圍須完全在此區間。函數本體支援明列依賴的 `let`、正向參照、輸入、32 位元非負常數和整數 `+ - * / %`。也支援 `== != < <= > >=`、`! && ||` 以及 `?:`。同一個條件式的兩支可以同為整數或同為布林值，最終輸出須為整數。可以[呼叫純函數](#共用純函數)，尚不支援迴圈。
 - 比較的兩側都要能完整表示為無號 32 位元整數。若 `x` 可達 4,294,967,295，`x+1 > x` 在 i64 成立，到了 GPU 卻可能因環繞而反轉。這時各目標會回報 `spirv-comparison`、`metal-comparison` 或 `hlsl-comparison`。
 - 加減乘保留低 32 位元。已驗證的輸出範圍使最後結果可精確表示。除數可為常數、名稱或整數運算式。對每個 `/` 和 `%`，[產碼範圍檢查](../compiler/machine/entry.cl)必須能確認被除數在 0 到 4,294,967,295 之間，除數在 1 到 4,294,967,295 之間。檢查在編譯時完成。
 - 例如 `pixel/(pixel%256+1)` 的除數介於 1 到 256，可以編譯。`pixel/(pixel+1)` 的除數在最大輸入時需要第 33 位元，截成 32 位元會變成零。因此即使 i64 來源合法也會拒絕。`(pixel+1)/2` 也會因無法保留完整被除數而被拒絕。範圍分析只使用各運算元的上下界，可能無法利用兩者之間的關係。
@@ -138,18 +157,21 @@ Windows 和 Linux AMD64 均可直接輸出 HLSL。入口為 `codelang_compute`�
 
 ## 驗收和信任範圍
 
-[產碼契約](../compiler/machine/entry.cl)檢查共用的上下界公式、比較與除法條件、布林與整數選值、SPIR-V 的常數階段、運算元編號、結果和模組上界，以及 Metal、HLSL 每行的運算、首行防護與末行寫回。編譯器仍須正確走訪依賴圖、傳入對應欄位並依序輸出。下方第一個驗收指令會單獨核對這些契約，再刻意改錯上下界、算術運算子及緩衝區保護條件等實作，確認編譯器會拒絕。
+[產碼契約](../compiler/machine/entry.cl)檢查呼叫參數的上下界、函數與參數編號、比較與除法條件、布林與整數選值、SPIR-V 的常數階段、運算元編號、結果和模組上界，以及 Metal、HLSL 每行的運算、首行防護與末行寫回。編譯器仍須正確走訪依賴圖、傳入對應欄位並依序輸出。下方第一個驗收指令會單獨核對這些契約，再刻意改錯上下界、算術運算子及緩衝區保護條件等實作，確認編譯器會拒絕。
 
 ```sh
 sh tests/amd64_compute.sh ./clself
 sh tests/amd64_gpu.sh ./clself
 pwsh -File tests/amd64_compute.ps1 -Compiler ./clself -Backend Replay
 pwsh -File tests/amd64_compute.ps1 -Compiler ./clself -Backend Vulkan
+pwsh -File tests/amd64_compute_calls.ps1 -Compiler ./clself -Backend Vulkan
 pwsh -File tests/amd64_compute.ps1 -Compiler ./clself -Backend OpenGL
 pwsh -File tests/amd64_gpu_backends.ps1 -Compiler ./clself
 ```
 
 [原生驗收](../tests/amd64_compute.sh)可另用環境變數 `SPIRV_VAL` 和 `SPIRV_DIS` 指向開發者的 SPIRV-Tools，分別檢查 Vulkan 1.0 和 OpenGL 4.5 目標環境。建置和執行均不依賴這些工具。[運算驗收](../tests/amd64_compute.ps1)逐一比較 1、63、64、65、1,048,579 個元素的兩輪運算，並核對尾端 256 位元組保持不變。另有人工已知值、錯誤前序、角色、範圍、別名、過早讀回及延遲釋放的檢查。
+
+[函數呼叫驗收](../tests/amd64_compute_calls.ps1)在 1、63、64、65、257 個像素上執行 `toneMap`。每次比對完整結果及未使用的 256 位元組。Windows 的 RTX 4060 使用 Vulkan、OpenGL、DirectX 12，Microsoft Basic Render Driver 使用 DirectX 12。Linux WSL 使用 Mesa 軟體 Vulkan、OpenGL。兩個 AMD64 主機也各自在 Apple A18 Pro 執行 Metal。以上八組各 450 筆，最大無號整數絕對誤差皆為零。
 
 [跨後端驗收](../tests/amd64_gpu_backends.ps1)使用同一份 `swapRB`。第一次派送處理 130 個元素中的前 129 個，再用傳輸改寫其中一個。第二次處理全部 130 個元素，同時讀取著色器輸出、局部更新和原本的尾端。可帶 `-MetalCommand $mac` 加入 Metal，或帶 `-DirectXDevice 0` 加入 DirectX 12。所有參與的後端都須符合獨立推算的結果，並直接逐位元組比對。
 

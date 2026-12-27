@@ -224,20 +224,189 @@ proc mLocal implements MachineLocal {
     [offset,opcode,regBits] return (((8589934592+offset)*256+133+regBits)*256+opcode)*256+72;
 }
 
+// The ABI shim copies version, slot count, and frame to RAX/RBX/RSI.
+// Only a provider has a fourth argument (R9 on Windows, RCX on SysV).
+intent MachineAbiArgs(windows:0..1, external:0..1) -> string {
+    uses [];
+    ensures result=="55 53 56 57 4154 4155 4156 4157 4989e7 4889e5 4881ec00020000 fc 0fae1c24 c7442404801f0000 0fae542404 "+
+        (windows==1 ? "4889c8 4889d3 4c89c6" : "4889f8 4889f3 4889d6")+
+        (external==0 ? "" : windows==1 ? "4d89cc" : "4989cc");
+}
+proc mAbiArgs implements MachineAbiArgs {
+    [windows] if (windows==1) {
+        [external] return "55 53 56 57 4154 4155 4156 4157 4989e7 4889e5 4881ec00020000 fc 0fae1c24 c7442404801f0000 0fae542404 "+
+            (external==0 ? "4889c8 4889d3 4c89c6" : "4889c8 4889d3 4c89c64d89cc");
+    }
+    [external] return "55 53 56 57 4154 4155 4156 4157 4989e7 4889e5 4881ec00020000 fc 0fae1c24 c7442404801f0000 0fae542404 "+
+            (external==0 ? "4889f8 4889f3 4889d6" : "4889f8 4889f3 4889d64989cc");
+}
+
+// Foreign table checks in dereference order: null, alignment, ABI
+// version at +0, active at +8, callback at +80. Only the first and
+// last compare against zero and branch on equality.
+intent MachineProviderTest(stage:0..4) -> string {
+    uses [];
+    ensures result==(stage==0 ? "4d85e4" : stage==1 ? "49f7c407000000" :
+        stage==2 ? "49833c2402" : stage==3 ? "49837c240801" : "49837c245000");
+}
+fn mProviderTest implements MachineProviderTest {
+    return [stage] = stage==0 ? "4d85e4" : stage==1 ? "49f7c407000000" :
+        stage==4 ? "49837c245000" : stage==3 ? "49837c240801" : "49833c2402";
+}
+intent MachineProviderFault(stage:0..4) -> string {
+    uses [MachineAbiTarget];
+    ensures result==(stage==2 ? "abi_version" : stage==3 ? "abi_inactive" : "abi_missing");
+}
+fn mProviderFault implements MachineProviderFault {
+    return [mAbiTarget,stage] = mAbiTarget(stage==2 ? 1 : stage==3 ? 8 : 7);
+}
+
+// Reserve and zero the two disjoint arrays, copy the request, then
+// pass both lengths in the ABI registers. Four MOV imm32 instructions
+// carry the only variable fields. No length exceeds 8192+1024 cells.
+intent MachineCallbackPart<i64>(stage:0..13, windows:0..1, slots:1..8193, reply:1..1024)
+        -> 256..144115188075855871 {
+    uses [MachineRegisters];
+    ensures result==(stage==0 ? 29476680+(4294967294+slots+reply)*16777216 :
+        stage==1 ? 8537636970 : stage==2 ? 536051796117832 : stage==3 ? 32409932 :
+        stage==4 ? 29476680+(4294967294+slots)*16777216 : stage==5 ? 561340576254195 :
+        stage==6 ? 8336474952 : stage==7 ? 4847338312 :
+        stage==8 ? (windows==1 ? 545947483998536 : 548146490870088) :
+        stage==9 ? (windows==1 ? 29542216 : 29804360)+(4294967294+slots)*16777216 :
+        stage==10 ? (windows==1 ? 29476681 : 29476680)+(4294967295+reply)*16777216 :
+        stage==11 ? 1443718561601 : stage==12 ? 1750971924988 : 8589934084);
+}
+proc mCallbackPart implements MachineCallbackPart {
+    [stage] if (stage==0) { [mRR,slots,reply] return mRR(199,1,0)+(4294967294+slots+reply)*16777216; }
+    [stage] if (stage==1) { [] return 8537636970; } // PUSH 0, LOOP -4
+    [stage] if (stage==2) { [mRR] return mRR(137,3,4)+(mRR(137,7,4)-1)*16777216; }
+    [stage] if (stage==3) { [mRR] return mRR(137,6,13); }
+    [stage] if (stage==4) { [mRR,slots] return mRR(199,1,0)+(4294967294+slots)*16777216; }
+    [stage] if (stage==5) { [mRR] return 27609331+(mRR(137,14,7)-1)*16777216; } // REP MOVSQ, save reply
+    [stage] if (stage==6) { [] return 8336474952; } // AND RSP,-16
+    [stage] if (stage==7) { [] return 4847338312; } // SUB RSP,32
+    [stage] if (stage==8) {
+        [mRR,windows] return mRR(137,windows==1 ? 1 : 7,3)+(mRR(137,windows==1 ? 8 : 2,14)-1)*16777216;
+    }
+    [stage] if (stage==9) { [mRR,windows,slots] return mRR(199,windows==1 ? 2 : 6,0)+(4294967294+slots)*16777216; }
+    [stage] if (stage==10) { [mRR,windows,reply] return mRR(199,windows==1 ? 9 : 1,0)+(4294967295+reply)*16777216; }
+    // CALL [R12+80], CLD, LDMXCSR [R15-508].
+    [stage] return stage==11 ? 1443718561601 : stage==12 ? 1750971924988 : 8589934084;
+}
+
+// Copy the old view before free, then install the saved fresh mapping
+// and its new length. REP MOVSQ drains RCX, so reload it for free.
+intent MachineGrowTransfer<i64>(stage:0..9, owner:0..7, cap:0..7, input:0..7)
+        -> 256..8589934591 {
+    uses [MachineParamLoad,MachineLocal,MachinePop];
+    ensures result==(stage==0 ? 7642630224 : stage==1 ? 8463420232-134217728*owner :
+        stage==2 || stage==4 ? 8460798792-134217728*cap : stage==3 ? 27609331 :
+        stage==5 ? 8460274504-134217728*owner : stage==6 ? 344 :
+        stage==7 ? 8460273992-134217728*owner : stage==8 ? 8460274504-134217728*input :
+        8460273992-134217728*cap);
+}
+proc mGrowTransfer implements MachineGrowTransfer {
+    [stage] if (stage==0) { [] return 7642630224; } // PUSH RAX, MOV RDI,RAX
+    [stage] if (stage==1) { [mParamLoad,owner] return mParamLoad(owner,6); }
+    [stage] if (stage==2 || stage==4) { [mParamLoad,cap] return mParamLoad(cap,1); }
+    [stage] if (stage==3) { [] return 27609331; } // REP MOVSQ
+    [stage] if (stage==6) { [mPop] return mPop(0); }
+    [mLocal,stage,cap,input,owner] return mLocal(stage==9 ? cap : stage==8 ? input : owner,
+        stage==7 || stage==9 ? 1 : 0);
+}
+
+// Each ABI guard has two short instruction packets (1 is empty).
+// Version and size use CMP RAX,RCX. TEST RSI checks null and alignment.
+// The final ADD checks carry at frame+8*slots-1, the last addressed byte.
+intent MachineFrameProbe<i64>(stage:0..4, slots:1..8193, external:0..1)
+        -> 16777216..144115188075855871 {
+    uses [MachineRegisters];
+    ensures result==(stage==0 ? 29476680+(4294967296+external)*16777216 :
+        stage==1 ? 30968136 : stage==2 ? 32933192 : stage==3 ? 72057594168407880 :
+        29411144+(4294967294+8*slots)*16777216);
+}
+proc mFrameProbe implements MachineFrameProbe {
+    [stage] if (stage==0) { [mRR,external] return mRR(199,1,0)+(4294967296+external)*16777216; }
+    [stage] if (stage==1) { [mRR] return mRR(137,0,3); }
+    [stage] if (stage==2) { [mRR] return mRR(133,6,6); }
+    [stage] if (stage==3) { [] return 72057594168407880; } // TEST RSI,7
+    [mRR,slots] return mRR(199,0,0)+(4294967294+8*slots)*16777216;
+}
+intent MachineFrameTail<i64>(stage:0..4, slots:1..8193) -> 1..144115188075855871 {
+    uses [MachineRegisters];
+    ensures result==(stage==1 ? 29476680+(4294967295+slots)*16777216 : stage==4 ? 32506184 : 1);
+}
+proc mFrameTail implements MachineFrameTail {
+    [stage] if (stage==1) { [mRR,slots] return mRR(199,1,0)+(4294967295+slots)*16777216; }
+    [stage] if (stage==4) { [mRR] return mRR(1,0,6); }
+    [] return 1;
+}
+intent MachineFrameBranch(stage:0..4) -> string {
+    uses [];
+    ensures result==(stage<2 ? "cmp rax rcx jne" : stage==4 ? "jb" : stage==3 ? "jne" : "je");
+}
+fn mFrameBranch implements MachineFrameBranch {
+    return [stage] = stage<2 ? "cmp rax rcx jne" : stage==2 ? "je" : stage==3 ? "jne" : "jb";
+}
+
+// Save the result in slot eight before rewinding RDI to the caller's frame.
+intent MachineFrameResult<i64>() -> 139481076073859400..139481076073859400 {
+    uses [MachineLocal,MachineRegisters];
+    ensures result==139481076073859400;
+}
+proc mFrameResult implements MachineFrameResult {
+    [mLocal,mRR] return mLocal(8,1)+(mRR(137,7,13)-1)*4294967296;
+}
+
+// Keep the handler result in R12 and test the last input (file status).
+intent MachineSaveStatus<i64>(slotId:0..7) -> 72057594037927936..144115188075855871 {
+    uses [MachineLocal,MachineRegisters];
+    ensures result==29657417+(8460274504-134217728*slotId-1)*16777216;
+}
+proc mSaveStatus implements MachineSaveStatus {
+    [mRR,mLocal,slotId] return mRR(137,12,0)+(mLocal(slotId,0)-1)*16777216;
+}
+
+// Read a slot from RSI, or write to RDI and count down an update.
+// Numeric floating values cross the ABI as bits, internally as ordered
+// keys. Conversion to a key canonicalizes both zeros.
+intent MachineFrameRead(precision:0..2) -> string {
+    uses [];
+    ensures result=="48ad"+(precision==0 ? "" : " 4889c2 48c1fa3f 480fbaf03f 4831d0 4829d0");
+}
+fn mFrameRead implements MachineFrameRead {
+    return [precision] = precision==0 ? "48ad" : "48ad 4889c2 48c1fa3f 480fbaf03f 4831d0 4829d0";
+}
+intent MachineFrameWrite(real:0..1, width:0..1024) -> string {
+    uses [];
+    ensures result==(real==1 ? "4889c2 48c1fa3f 4831d0 4829d0 48c1e23f 4809d0 " : "")+
+        "48ab"+(width==0 ? "" : " 49ffce");
+}
+fn mFrameWrite implements MachineFrameWrite {
+    return [real,width] = real==0 ? (width==0 ? "48ab" : "48ab 49ffce") :
+        width==0 ? "4889c2 48c1fa3f 4831d0 4829d0 48c1e23f 4809d0 48ab" :
+        "4889c2 48c1fa3f 4831d0 4829d0 48c1e23f 4809d0 48ab 49ffce";
+}
+
+// Save a prospective capacity in RCX, then load the current size.
+intent MachineCurrentSize<i64>(slotId:0..7) -> 72057594037927936..144115188075855871 {
+    uses [MachineLocal,MachineRegisters];
+    ensures result==29460808+(8460274504-134217728*slotId-1)*16777216;
+}
+proc mCurrentSize implements MachineCurrentSize {
+    [mRR,mLocal,slotId] return mRR(137,1,0)+(mLocal(slotId,0)-1)*16777216;
+}
+
 // SPIR-V 1.0. The variable words are the bound, constants, expression
 // instructions and final store operand. See tests/amd64_compute.sh for
 // an independent disassembly and Vulkan validation when tools are present.
-intent MachineSpvSection(section:0..4) -> string {
+intent MachineSpvSection(section:1..2) -> string {
     uses [];
-    ensures result==(section==0 ? "03022307 00000100 00000000" :
-        section==1 ? "00000000 11000200 01000000 0e000300 00000000 01000000 0f000600 05000000 01000000 6d61696e 00000000 02000000 10000600 01000000 11000000 40000000 01000000 01000000 47000400 02000000 0b000000 1c000000 47000400 03000000 06000000 04000000 48000500 04000000 00000000 23000000 00000000 47000300 04000000 03000000 48000500 1d000000 00000000 23000000 00000000 47000300 1d000000 03000000 47000400 05000000 22000000 00000000 47000400 05000000 21000000 00000000 47000300 05000000 18000000 47000400 06000000 22000000 00000000 47000400 06000000 21000000 01000000 47000300 06000000 19000000 13000200 07000000 21000300 08000000 07000000 15000400 09000000 20000000 00000000 17000400 0a000000 09000000 03000000 20000400 0b000000 01000000 0a000000 3b000400 0b000000 02000000 01000000 1d000300 03000000 09000000 1e000300 04000000 03000000 20000400 0c000000 02000000 04000000 3b000400 0c000000 05000000 02000000 1e000300 1d000000 03000000 20000400 1e000000 02000000 1d000000 3b000400 1e000000 06000000 02000000 20000400 0d000000 02000000 09000000 14000200 0e000000 2b000400 09000000 0f000000 00000000" :
-        section==2 ? "36000500 07000000 01000000 00000000 08000000 f8000200 10000000 3d000400 0a000000 11000000 02000000 51000500 09000000 12000000 11000000 00000000 44000500 09000000 13000000 05000000 00000000 44000500 09000000 1a000000 06000000 00000000 b0000500 0e000000 14000000 12000000 13000000 b0000500 0e000000 1b000000 12000000 1a000000 a7000500 0e000000 1c000000 14000000 1b000000 f7000300 15000000 00000000 fa000400 1c000000 16000000 15000000 f8000200 16000000 41000600 0d000000 17000000 05000000 0f000000 12000000 3d000400 09000000 18000000 17000000" :
-        section==3 ? "41000600 0d000000 19000000 06000000 0f000000 12000000 3e000300 19000000" : "f9000200 15000000 f8000200 15000000 fd000100 38000100");
+    ensures result==(section==1 ? "00000000 11000200 01000000 0e000300 00000000 01000000 0f000600 05000000 01000000 6d61696e 00000000 02000000 10000600 01000000 11000000 40000000 01000000 01000000 47000400 02000000 0b000000 1c000000 47000400 03000000 06000000 04000000 48000500 04000000 00000000 23000000 00000000 47000300 04000000 03000000 48000500 1d000000 00000000 23000000 00000000 47000300 1d000000 03000000 47000400 05000000 22000000 00000000 47000400 05000000 21000000 00000000 47000300 05000000 18000000 47000400 06000000 22000000 00000000 47000400 06000000 21000000 01000000 47000300 06000000 19000000 13000200 07000000 21000300 08000000 07000000 15000400 09000000 20000000 00000000 17000400 0a000000 09000000 03000000 20000400 0b000000 01000000 0a000000 3b000400 0b000000 02000000 01000000 1d000300 03000000 09000000 1e000300 04000000 03000000 20000400 0c000000 02000000 04000000 3b000400 0c000000 05000000 02000000 1e000300 1d000000 03000000 20000400 1e000000 02000000 1d000000 3b000400 1e000000 06000000 02000000 20000400 0d000000 02000000 09000000 14000200 0e000000 2b000400 09000000 0f000000 00000000" :
+        "36000500 07000000 01000000 00000000 08000000 f8000200 10000000 3d000400 0a000000 11000000 02000000 51000500 09000000 12000000 11000000 00000000 44000500 09000000 13000000 05000000 00000000 44000500 09000000 1a000000 06000000 00000000 b0000500 0e000000 14000000 12000000 13000000 b0000500 0e000000 1b000000 12000000 1a000000 a7000500 0e000000 1c000000 14000000 1b000000 f7000300 15000000 00000000 fa000400 1c000000 16000000 15000000 f8000200 16000000 41000600 0d000000 17000000 05000000 0f000000 12000000 3d000400 09000000 18000000 17000000");
 }
 match mSpvSection implements MachineSpvSection {
     [section]
-    // Magic, version and generator. The next word is the ID bound.
-    0 { [] return "03022307 00000100 00000000"; }
     // Shader, Logical GLSL450, GLCompute main, LocalSize 64 1 1.
     // GlobalInvocationId %2. Set 0 bindings 0/1 are read/write buffers
     // %5 and %6 have separate block types %4 and %29 so the OpenGL
@@ -262,10 +431,6 @@ match mSpvSection implements MachineSpvSection {
             "13000000 b0000500 0e000000 1b000000 12000000 1a000000 a7000500 0e000000 1c000000 14000000 " +
             "1b000000 f7000300 15000000 00000000 fa000400 1c000000 16000000 15000000 f8000200 16000000 " +
             "41000600 0d000000 17000000 05000000 0f000000 12000000 3d000400 09000000 18000000 17000000"; }
-    // Store to the output at the same lane through pointer %25.
-    3 { [] return "41000600 0d000000 19000000 06000000 0f000000 12000000 3e000300 19000000"; }
-    // Branch to the merge label, return and end the function.
-    4 { [] return "f9000200 15000000 f8000200 15000000 fd000100 38000100"; }
 }
 
 // Fixed-width spelling avoids decimal conversion and source-derived names.
@@ -295,20 +460,18 @@ fn mShaderHex implements MachineShaderHex {
 
 // Both text targets bind active words, source bytes, destination bytes and
 // a reserved zero. The generated guard precedes the first buffer access.
-intent MachineShaderOpen(platform:3..4,position:0..8388608,resultType:1..2) -> string {
+intent MachineShaderOpen(platform:3..4,first:0..1) -> string {
     uses [];
-    ensures result==(position==0 ? (platform==3 ?
-        "#include <metal_stdlib>\nusing namespace metal;\nkernel void codelang_compute(\n    device const uint* src [[buffer(0)]],\n    device uint* dst [[buffer(1)]],\n    constant uint4& bounds [[buffer(2)]],\n    uint lane [[thread_position_in_grid]]) {\n" :
+    ensures result==(first==1 && platform==3 ? "#include <metal_stdlib>\nusing namespace metal;\n" : "")+(platform==3 ?
+        "kernel void codelang_compute(\n    device const uint* src [[buffer(0)]],\n    device uint* dst [[buffer(1)]],\n    constant uint4& bounds [[buffer(2)]],\n    uint lane [[thread_position_in_grid]]) {\n" :
         "StructuredBuffer<uint> src : register(t0);\nRWStructuredBuffer<uint> dst : register(u0);\ncbuffer Limits : register(b0) { uint4 bounds; };\n[numthreads(64, 1, 1)]\nvoid codelang_compute(uint3 tid : SV_DispatchThreadID) {\n    uint lane = tid.x;\n")+
-        "    if (lane >= bounds.x || lane >= bounds.y / 4u || lane >= bounds.z / 4u) return;\n    uint v00000000 = src[lane];\n" : "")+
-        (resultType==2 ? "    bool v" : "    uint v");
+        "    if (lane >= bounds.x || lane >= bounds.y / 4u || lane >= bounds.z / 4u) return;\n    uint v00000000 = src[lane];\n";
 }
 fn mShaderOpen implements MachineShaderOpen {
-    return [position,platform,resultType] = (position==0 ? (platform==3 ?
-        "#include <metal_stdlib>\nusing namespace metal;\nkernel void codelang_compute(\n    device const uint* src [[buffer(0)]],\n    device uint* dst [[buffer(1)]],\n    constant uint4& bounds [[buffer(2)]],\n    uint lane [[thread_position_in_grid]]) {\n" :
+    return [first,platform] = (first==1 && platform==3 ? "#include <metal_stdlib>\nusing namespace metal;\n" : "")+(platform==3 ?
+        "kernel void codelang_compute(\n    device const uint* src [[buffer(0)]],\n    device uint* dst [[buffer(1)]],\n    constant uint4& bounds [[buffer(2)]],\n    uint lane [[thread_position_in_grid]]) {\n" :
         "StructuredBuffer<uint> src : register(t0);\nRWStructuredBuffer<uint> dst : register(u0);\ncbuffer Limits : register(b0) { uint4 bounds; };\n[numthreads(64, 1, 1)]\nvoid codelang_compute(uint3 tid : SV_DispatchThreadID) {\n    uint lane = tid.x;\n")+
-        "    if (lane >= bounds.x || lane >= bounds.y / 4u || lane >= bounds.z / 4u) return;\n    uint v00000000 = src[lane];\n" : "")+
-        (resultType==2 ? "    bool v" : "    uint v");
+        "    if (lane >= bounds.x || lane >= bounds.y / 4u || lane >= bounds.z / 4u) return;\n    uint v00000000 = src[lane];\n";
 }
 
 // Spell binary operators from their numeric codes. No source text
@@ -329,24 +492,22 @@ fn mShaderOp implements MachineShaderOp {
         code==178 ? " <= v" : "";
 }
 
-intent MachineShaderLine(opening:string,code:43..178,rowHex:string,a:string,b:string,c:string,
-        symbol:string,last:0..1) -> string {
+intent MachineShaderLine(resultType:1..2,code:43..178,rowHex:string,a:string,b:string,c:string,
+        symbol:string) -> string {
     uses [];
-    requires #opening<=512 && #rowHex==8 && #a==8 && #b==8 && #c==8 && #symbol<=5;
-    ensures result==opening+
+    requires #rowHex==8 && #a==8 && #b==8 && #c==8 && #symbol<=5;
+    ensures result==(resultType==2 ? "    bool v" : "    uint v")+
         (rowHex+" = "+
         (code==43 ? "0x"+a+"u" : code==83 ? "v"+a : code==168 ? "!v"+a :
         code==169 ? "v"+a+" ? v"+b+" : v"+c :
-        "v"+a+symbol+b)+";\n")+
-        (last==1 ? "    dst[lane] = v"+rowHex+";\n}\n" : "");
+        "v"+a+symbol+b)+";\n");
 }
 fn mShaderLine implements MachineShaderLine {
-    return [opening,last,rowHex,code,a,b,c,symbol] = opening+
+    return [resultType,rowHex,code,a,b,c,symbol] = (resultType==2 ? "    bool v" : "    uint v")+
         (rowHex+" = "+
         (code==43 ? "0x"+a+"u" : code==83 ? "v"+a : code==168 ? "!v"+a :
         code==169 ? "v"+a+" ? v"+b+" : v"+c :
-        "v"+a+symbol+b)+";\n")+
-        (last==1 ? "    dst[lane] = v"+rowHex+";\n}\n" : "");
+        "v"+a+symbol+b)+";\n");
 }
 
 // The string writer emits a trailing zero. The returned file length
@@ -365,11 +526,11 @@ proc mShaderEnd implements MachineShaderEnd {
 intent MachineShaderError(platform:2..4,reason:0..178) -> string {
     uses [];
     ensures result==(platform==2 ? "spirv-" : platform==3 ? "metal-" : "hlsl-")+
-        (reason==0 ? "entry" : reason==1 ? "expression" : reason<170 ? "division" : "comparison");
+        (reason==0 ? "entry" : reason==1 ? "expression" : reason==2 ? "function" : reason==3 ? "argument" : reason<170 ? "division" : "comparison");
 }
 fn mShaderError implements MachineShaderError {
     return [platform,reason] = (platform==2 ? "spirv-" : platform==3 ? "metal-" : "hlsl-")+
-        (reason==0 ? "entry" : reason==1 ? "expression" : reason<170 ? "division" : "comparison");
+        (reason==0 ? "entry" : reason==1 ? "expression" : reason==2 ? "function" : reason==3 ? "argument" : reason<170 ? "division" : "comparison");
 }
 
 // SPIR-V emits constants on pass 0 and the function on pass 1.
@@ -381,6 +542,7 @@ intent MachineSpvPhase<i64>(kind:string,operands:0..8,platform:2..4,pass:0..1,
     ensures result==(platform!=2 && pass==0 ? 0 : kind=="num" ?
         (operands!=0 || value<0 || value>4294967295 ? 0 : platform==2 && pass==1 ? 1 : 43) :
         kind=="id" ? (operands!=0 ? 0 : pass==0 ? 1 : 83) :
+        kind=="call" ? (pass==0 ? 1 : 57) :
         kind=="!" ? (operands!=1 ? 0 : pass==0 ? 1 : 168) :
         kind=="?:" ? (operands!=3 ? 0 : pass==0 ? 1 : 169) : operands!=2 ? 0 :
         kind=="+" ? (pass==0 ? 1 : 128) : kind=="-" ? (pass==0 ? 1 : 130) :
@@ -395,6 +557,7 @@ fn mSpvPhase implements MachineSpvPhase {
     return [kind,operands,value,platform,pass] = platform!=2 && pass==0 ? 0 : kind=="num" ?
         (operands!=0 || value<0 || value>4294967295 ? 0 : platform==2 && pass==1 ? 1 : 43) :
         kind=="id" ? (operands!=0 ? 0 : pass==0 ? 1 : 83) :
+        kind=="call" ? (pass==0 ? 1 : 57) :
         kind=="!" ? (operands!=1 ? 0 : pass==0 ? 1 : 168) :
         kind=="?:" ? (operands!=3 ? 0 : pass==0 ? 1 : 169) : operands!=2 ? 0 :
         kind=="+" ? (pass==0 ? 1 : 128) : kind=="-" ? (pass==0 ? 1 : 130) :
@@ -407,23 +570,23 @@ fn mSpvPhase implements MachineSpvPhase {
     proof { split platform at 3; }
 }
 
-// Slot zero names the single input. Other names use the function's
-// 32 producer rows, independent of their topological emission order.
+// Parameter slots precede the 32 local producer rows. Only the entry
+// maps a parameter to row zero. Helpers use their private row block.
 // The value cell is also used for string handles outside literal rows.
 intent MachineSpvLeft<i64>(code:43..178,value:-9223372036854775808..9223372036854775807,
         source:-9223372036854775808..9223372036854775807,
-        producers[32]:0..131071,first:0..131071) -> 0..4294967295 {
+        producers[32]:0..131071,first:0..131071,params:0..8,base:0..141311) -> 0..4294967295 {
     uses [];
     requires (code!=43 || (value>=0 && value<=4294967295)) &&
-        (code!=83 || (source>=0 && source<=32));
+        (code!=83 || (source>=0 && source<params+32));
     ensures result==(code==43 ? value : code!=83 ? first :
-        source==0 ? 0 : producers[source-1]);
+        source<params ? (base==0 ? 0 : base+1+source) : producers[source-params]);
 }
 proc mSpvLeft implements MachineSpvLeft {
     [code] if (code==43) { [value] return value; }
     [code] if (code!=83) { [first] return first; }
-    [source] if (source==0) { [] return 0; }
-    [producers,source] return producers[source-1];
+    [source,params] if (source<params) { [base,source] return base==0 ? 0 : base+1+source; }
+    [producers,source,params] return producers[source-params];
 }
 
 // Each row holds [lower,upper]. An upper bound of 2^32 means only
@@ -517,7 +680,7 @@ proc mSpvRange implements MachineSpvRange {
 intent MachineSpvWords<i64>(words[6]:0..4294967295,code:43..178,
         rowId:1..131071,left:0..4294967295,right:0..131071,third:0..131071,resultType:1..2) -> 4..6 {
     uses [MachineSpvHeader];
-    requires (code==43 || code==83 && left<=131071 || left>0 && left<rowId &&
+    requires (code==43 || code==83 && left<=141319 || left>0 && left<rowId &&
         (code>=128 && code<=134 && code%2==0 || code==137 || code>=166 && code<=172 ||
          code>172 && code%2==0)) &&
         (code<128 || code==168 ? right==0 : right>0 && right<rowId) &&
@@ -542,29 +705,163 @@ proc mSpvWords implements MachineSpvWords {
     proof { split code at 166; }
 }
 
-// A four-byte packet carries either the result ID or the module's
-// exclusive ID bound, one past the largest possible result ID.
-intent MachineSpvIdPacket<i64>(rowId:1..131071,bound:0..1) -> 4294967329..4295098400 {
-    uses [];
-    ensures result==4294967296+rowId+32+bound && result/4294967296==1;
-}
-fn mSpvIdPacket implements MachineSpvIdPacket {
-    return [rowId,bound] = 4294967296+rowId+32+bound;
-}
-
+// The entry consumes one complete word. A helper may take narrower
+// word intervals. Neither case allows preconditions or event state.
 intent MachineSpvDomain<i64>(arguments:0..8,block:0..16383,guard:0..131071,event:0..1408,
-        inMin:-9223372036854775808..9223372036854775807,
-        inMax:-9223372036854775808..9223372036854775807,
-        outMin:-9223372036854775808..9223372036854775807,
+        entry:0..1,invalid:0..1,outMin:-9223372036854775808..9223372036854775807,
         outMax:-9223372036854775808..9223372036854775807) -> 0..1 {
     uses [];
-    ensures result==(arguments==1 && block==0 && guard==0 && event==0 &&
-        inMin==0 && inMax==4294967295 && outMin>=0 && outMax<=4294967295 && outMin<=outMax ? 1 : 0);
+    ensures result==((entry==0 || arguments==1) && block==0 && guard==0 && event==0 &&
+        invalid==0 && outMin>=0 && outMax<=4294967295 && outMin<=outMax ? 1 : 0);
 }
 fn mSpvDomain implements MachineSpvDomain {
-    return [arguments,block,guard,event,inMin,inMax,outMin,outMax] =
-        arguments==1 && block==0 && guard==0 && event==0 &&
-        inMin==0 && inMax==4294967295 && outMin>=0 && outMax<=4294967295 && outMin<=outMax ? 1 : 0;
+    return [entry,arguments,block,guard,event,invalid,outMin,outMax] =
+        (entry==0 || arguments==1) && block==0 && guard==0 && event==0 &&
+        invalid==0 && outMin>=0 && outMax<=4294967295 && outMin<=outMax ? 1 : 0;
+}
+
+// Rows 1..lastRow belong to expressions. Each helper's block holds
+// its function ID, up to eight formal parameters and one label.
+// The entry uses the fixed wrapper and input row zero as before.
+intent MachineShaderBase(lastRow:1..131071,routine:1..1024,entry:0..1) -> 0..141311 {
+    uses [];
+    ensures result==(entry==1 ? 0 : lastRow+10*routine) &&
+        (entry==1 || result>lastRow+9 && result+9<=141320);
+}
+fn mShaderBase implements MachineShaderBase {
+    return [entry,lastRow,routine] = entry==1 ? 0 : lastRow+10*routine;
+}
+
+intent MachineShaderParameter<i64>(spanPair[2]:-9223372036854775808..9223372036854775807,
+        minWord:-9223372036854775808..9223372036854775807,
+        maxWord:-9223372036854775808..9223372036854775807,entry:0..1) -> 0..1 {
+    uses [];
+    updates spanPair[0]=minWord;
+    updates spanPair[1]=maxWord;
+    ensures result==((entry==1 ? minWord==0 && maxWord==4294967295 : minWord>=0 && minWord<=maxWord && maxWord<=4294967295) ? 1 : 0);
+}
+proc mShaderParameter implements MachineShaderParameter {
+    [spanPair,minWord] spanPair[0]=minWord;
+    [spanPair,maxWord] spanPair[1]=maxWord;
+    [minWord,maxWord,entry] return (entry==1 ? minWord==0 && maxWord==4294967295 : minWord>=0 && minWord<=maxWord && maxWord<=4294967295) ? 1 : 0;
+}
+
+intent MachineShaderArgument<i64>(actual[2]:0..4294967297,formal[2]:0..4294967295) -> 0..1 {
+    uses [];
+    ensures result==(formal[0]<=actual[0] && actual[0]<=actual[1] && actual[1]<=formal[1] ? 1 : 0);
+}
+fn mShaderArgument implements MachineShaderArgument {
+    return [actual,formal] = actual[0]>=formal[0] && actual[1]<=formal[1] && actual[0]<=actual[1] ? 1 : 0;
+}
+
+// A module with calls reserves one aligned block after every result,
+// parameter and label. The nine uint function types then have low
+// bytes 00..08. The exclusive bound has low byte 09.
+intent MachineShaderBound(lastRow:1..131071,routines:1..1024,helpers:0..1) -> 34..141577 {
+    uses [];
+    ensures result==(helpers==1 ? ((lastRow+10*routines+41)/256+1)*256+9 : lastRow+33);
+}
+fn mShaderBound implements MachineShaderBound {
+    return [helpers,lastRow,routines] = helpers==1 ? ((lastRow+10*routines+41)/256+1)*256+9 : lastRow+33;
+}
+
+intent MachineSpvStart(hex:string,wrapper:string,helpers:0..1) -> string {
+    uses [];
+    requires #hex==8 && #wrapper<=2048;
+    ensures result=="03022307 00000100 00000000"+hex[6:8]+hex[4:6]+hex[2:4]+hex[0:2]+wrapper+
+        (helpers==0 ? "" :
+        "21000300 00"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000"+
+        "21000400 01"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000 09000000"+
+        "21000500 02"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000 09000000 09000000"+
+        "21000600 03"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000 09000000 09000000 09000000"+
+        "21000700 04"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000 09000000 09000000 09000000 09000000"+
+        "21000800 05"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000 09000000 09000000 09000000 09000000 09000000"+
+        "21000900 06"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000 09000000 09000000 09000000 09000000 09000000 09000000"+
+        "21000a00 07"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000 09000000 09000000 09000000 09000000 09000000 09000000 09000000"+
+        "21000b00 08"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000 09000000 09000000 09000000 09000000 09000000 09000000 09000000 09000000");
+}
+fn mSpvStart implements MachineSpvStart {
+    return [hex,wrapper,helpers] = "03022307 00000100 00000000"+hex[6:8]+hex[4:6]+hex[2:4]+hex[0:2]+wrapper+
+        (helpers==0 ? "" :
+        "21000300 00"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000"+
+        "21000400 01"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000 09000000"+
+        "21000500 02"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000 09000000 09000000"+
+        "21000600 03"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000 09000000 09000000 09000000"+
+        "21000700 04"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000 09000000 09000000 09000000 09000000"+
+        "21000800 05"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000 09000000 09000000 09000000 09000000 09000000"+
+        "21000900 06"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000 09000000 09000000 09000000 09000000 09000000 09000000"+
+        "21000a00 07"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000 09000000 09000000 09000000 09000000 09000000 09000000 09000000"+
+        "21000b00 08"+hex[4:6]+hex[2:4]+hex[0:2]+" 09000000 09000000 09000000 09000000 09000000 09000000 09000000 09000000 09000000");
+}
+
+// Parts 1..3 open a helper and bind formals. 5..7 write a call.
+// The text emitter also closes a helper (4) or the entry (8).
+intent MachineShaderPart(invoking:0..1,k:-1..8,n:0..8) -> 1..7 {
+    uses [];
+    ensures result==(invoking==1 ? (k<0 ? 5 : k<n ? 6 : 7) :
+        k<0 ? 1 : k<n ? 2 : 3);
+}
+fn mShaderPart implements MachineShaderPart {
+    return [invoking,k,n] = (invoking==1 ? 4 : 0)+(k<0 ? 1 : k<n ? 2 : 3);
+}
+
+intent MachineShaderText(piece:1..8,func:string,v:string,comma:0..1,firstMetal:0..1) -> string {
+    uses [];
+    requires #func==8 && #v==8;
+    ensures result==(piece==1 ? (firstMetal==1 ? "#include <metal_stdlib>\nusing namespace metal;\n" : "")+"uint f"+func+"(" :
+        piece==2 ? (comma==1 ? ", " : "")+"uint v"+v :
+        piece==3 ? ") {\n" : piece==4 ? "    return v"+v+";\n}\n" :
+        piece==5 ? "    uint v"+v+" = f"+func+"(" :
+        piece==6 ? (comma==1 ? ", " : "")+"v"+v :
+        piece==7 ? ");\n" : "    dst[lane] = v"+v+";\n}\n");
+}
+fn mShaderText implements MachineShaderText {
+    return [piece,firstMetal,func,comma,v] = piece==1 ? (firstMetal==1 ? "#include <metal_stdlib>\nusing namespace metal;\n" : "")+"uint f"+func+"(" :
+        piece==2 ? (comma==1 ? ", " : "")+"uint v"+v :
+        piece==3 ? ") {\n" : piece==4 ? "    return v"+v+";\n}\n" :
+        piece==5 ? "    uint v"+v+" = f"+func+"(" :
+        piece==6 ? (comma==1 ? ", " : "")+"v"+v :
+        piece==7 ? ");\n" : "    dst[lane] = v"+v+";\n}\n";
+}
+
+// OpFunction, OpFunctionParameter, OpLabel and OpFunctionCall
+// with its trailing argument IDs. mSpvTail handles returns.
+intent MachineSpvRoutine<i64>(words[5]:0..4294967295,piece:1..7,id:1..141311,
+        limit:34..141577,n:0..8,v:0..141320) -> 0..5 {
+    uses [];
+    updates words[0]=piece==1 ? 327734 : piece==2 ? 196663 : piece==3 ? 131320 :
+        piece==5 ? (4+n)*65536+57 : piece==6 ? v+32 : 0;
+    updates words[1]=piece==3 ? id+41 : 9;
+    updates words[2]=piece==1 ? id+32 : v+32;
+    updates words[3]=piece==5 ? id+32 : 0;
+    updates words[4]=limit-9+n;
+    ensures result==(piece==1 ? 5 : piece==2 ? 3 : piece==3 ? 2 :
+        piece==5 ? 4 : piece==6 ? 1 : 0);
+}
+proc mSpvRoutine implements MachineSpvRoutine {
+    [words,piece,n,v] words[0]=piece==1 ? 327734 : piece==2 ? 196663 : piece==3 ? 131320 :
+        piece==5 ? (4+n)*65536+57 : piece==6 ? v+32 : 0;
+    [words,piece,id] words[1]=piece==3 ? id+41 : 9;
+    [words,piece,id,v] words[2]=piece==1 ? id+32 : v+32;
+    [words,piece,id] words[3]=piece==5 ? id+32 : 0;
+    [words,limit,n] words[4]=limit-9+n;
+    [piece] return piece==1 ? 5 : piece==2 ? 3 : piece==3 ? 2 :
+        piece==5 ? 4 : piece==6 ? 1 : 0;
+}
+
+// From the same virtual row as the text variable, form the little
+// endian ID operand for OpReturnValue or the entry point's OpStore.
+intent MachineSpvTail(entry:0..1,hex:string) -> string {
+    uses [];
+    requires #hex==8;
+    ensures result==(entry==1 ? "41000600 0d000000 19000000 06000000 0f000000 12000000 3e000300 19000000" :
+        "fe000200")+hex[6:8]+hex[4:6]+hex[2:4]+hex[0:2]+
+        (entry==1 ? "f9000200 15000000 f8000200 15000000 fd000100 38000100" : "38000100");
+}
+fn mSpvTail implements MachineSpvTail {
+    return [entry,hex] = (entry==1 ? "41000600 0d000000 19000000 06000000 0f000000 12000000 3e000300 19000000" :
+        "fe000200")+hex[6:8]+hex[4:6]+hex[2:4]+hex[0:2]+
+        (entry==1 ? "f9000200 15000000 f8000200 15000000 fd000100 38000100" : "38000100");
 }
 
 // Builtins and the self-only proof store use the same runtime names.
@@ -681,53 +978,74 @@ unverified proc mCheckedCall(f,fault,startup) uses [mLinkId,mLinkSlot,mEmit,mEve
     [] return 0;
 }
 
-unverified proc mApplication(f) uses [mParamLoad,mAbiTarget,mMandatory,heapResult,writeCount,mCString,len,mWindows,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,mPush,mPop,mRR,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputWindow,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords] {
+unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrameProbe,mFrameTail,mFrameBranch,mFrameResult,mSaveStatus,mAbiArgs,mProviderTest,mProviderFault,mCallbackPart,mGrowTransfer,mParamLoad,mAbiTarget,mMandatory,heapResult,writeCount,mCString,len,mWindows,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputWindow,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords,fnIndex,arg,mSpvDomain,body,pre,outLo,outHi,realUse,mShaderParameter,flowMemory,mShaderBase,eTop,lower,issue,fnLine,mShaderError,mExpr,mSpvSection,mShaderOpen,mPos,mShaderEnd] {
     [spec,f] var s = spec[f];
+    [s] var base=s*8;
     [outUnit,s,byte] if (outUnit[s] && byte(outUnit[s],0)==64) {
         [mError] return mError("variant-unhandled: build a result handler as the entry point");
     }
     [mFlags] var events = mFlags[9];
     [arity,f] var n = arity[f];
+    [mFlags] var api=mFlags[4];
+    [api] if (api>=2) {
+        [fnIndex,arg,f] var entry=fnIndex[arg(3)]==f;
+        [mSpvDomain,n,f,s,body,pre,mEventId,outLo,outHi,realUse,realOutLow,outUnit,entry] var valid=mSpvDomain(
+            n,body[f],pre[s],mEventId[0],entry,realUse[f] || realOutLow[s] || outUnit[s],outLo[s],outHi[s]);
+        [] var pos=0;
+        [pos,n,valid] while (valid && pos<n) {
+            [base,pos] var cell=base+pos;
+            [mShaderParameter,flowMemory,mShaderBase,eTop,f,entry,pos,lower,upper,cell] valid=mShaderParameter(
+                flowMemory[entry ? 0 : 2*(mShaderBase(eTop[0],f,0)+1+pos),2],lower[cell],upper[cell],entry);
+            [valid,extent,parameterRow,realVar,paramUnit,cell] valid=valid && !extent[parameterRow(cell)] && !realVar[parameterRow(cell)] && !paramUnit[cell];
+            [pos] pos=pos+1;
+        }
+        [valid] if (!valid) { [issue,fnLine,f,mShaderError,api,entry] return issue(fnLine[f],mShaderError(api,entry ? 0 : 2),"expected unsigned fn"); }
+        [entry] if (!entry) { [mExpr,f] return mExpr(f,0); }
+        [api] if (api==2) { [mRaw,mSpvSection] return mRaw(mSpvSection(2)); }
+        [mCString,mShaderOpen,mPos,api] mCString(mShaderOpen(api,mPos[0]==0));
+        [mShaderEnd,mPos] return mShaderEnd(mPos);
+    }
     [mEventPolicy] var provider=mEventPolicy[13];
     [provider,mFlags] if (provider && !mFlags[21]) {
         [mError] return mError("foreign event requires --library");
     }
+    [outUnit,s] var isText=outUnit[s]=="$string";
     [mFlags] if (mFlags[21]) {
         // int32_t name(uint64_t version, uint64_t slots, cl_slot *frame).
         // Retain the caller's nonvolatile registers and MXCSR. R15 is
         // reserved as a recovery point across all checked numeric code.
-        [events,outUnit,s,provider] if (events && !provider || outUnit[s]=="$string") {
+        [events,provider,isText] if (events && !provider || isText) {
             [mError] return mError("library requires a numeric non-event entry");
         }
         [n,provider] var provided=n-(provider!=0);
-        [entryOffset,provided,extent,parameterRow,s] var slots=entryOffset(1,provided,extent[parameterRow(s*8),8]);
-        [mRaw] mRaw("55 53 56 57 4154 4155 4156 4157 4989e7 4889e5 4881ec00020000 fc 0fae1c24 c7442404801f0000 0fae542404");
-        [mWindows,mRaw] mRaw(mWindows[0] ? "4889c8 4889d3 4c89c6" : "4889f8 4889f3 4889d6");
-        [provider] if (provider) { [mEmit,mRR,mWindows] mEmit(mRR(137,12,mWindows[0] ? 9 : 1)); }
-        [mImm,provider] mImm(1,provider ? 2 : 1); [mRip] mRip("cmp rax rcx jne","abi_version");
-        [mEmit,mRR] mEmit(mRR(137,0,3));
-        [mImm,slots] mImm(1,slots); [mRip] mRip("cmp rax rcx jne","abi_size");
-        [mRaw] mRaw("4885f6"); [mRip] mRip("je","abi_frame");
-        [mRaw] mRaw("48f7c607000000"); [mRip] mRip("jne","abi_frame");
-        [mImm,slots] mImm(0,8*slots-1); [mRaw] mRaw("4801f0"); [mRip] mRip("jb","abi_frame");
-        [mEmit,mRR] mEmit(mRR(137,13,6));
+        [entryOffset,provided,extent,parameterRow,base] var slots=entryOffset(1,provided,extent[parameterRow(base),8]);
+        [mRaw,mAbiArgs,mWindows,provider] mRaw(mAbiArgs(mWindows[0],provider!=0));
+        [] var gate=0;
+        [gate] while (gate<5) {
+            [mEmit,mFrameProbe,gate,slots,provider] mEmit(mFrameProbe(gate,slots,provider!=0));
+            [mEmit,mFrameTail,gate,slots] mEmit(mFrameTail(gate,slots));
+            [mRip,mFrameBranch,mAbiTarget,gate] mRip(mFrameBranch(gate),mAbiTarget(gate<2 ? gate+1 : 3));
+            [gate] gate=gate+1;
+        }
+        [mRaw] mRaw("4989f5"); // Save the caller frame in R13.
         [] var k=0;
         [k,n] while (k<n) {
-            [s,k] var key=s*8+k;
+            [base,k] var key=base+k;
             [parameterRow,key] var rowId=parameterRow(key);
             [paramUnit,key,lengthName,rowId] if (paramUnit[key]=="$string" || lengthName[rowId]) {
                 [mError] return mError("library requires fixed numeric arguments");
             }
             [extent,rowId] var width=extent[rowId];
-            [provider,k,provided] if (provider && k==provided) {
+            [k,provided] if (k==provided) {
                 // Check the invariant before crossing the host boundary.
                 // The reply is not an admissible invariant dependency.
                 [mCheckedCall,f] mCheckedCall(f,"abi_pre",1);
-                [mRaw] mRaw("4d85e4"); [mRip] mRip("je","abi_missing");
-                [mRaw] mRaw("49f7c407000000"); [mRip] mRip("jne","abi_missing");
-                [mRaw] mRaw("4983 3c24 02"); [mRip] mRip("jne","abi_version");
-                [mRaw] mRaw("49837c240801"); [mRip] mRip("jne","abi_inactive");
-                [mRaw] mRaw("49837c245000"); [mRip] mRip("je","abi_missing");
+                [] var phase=0;
+                [phase] while (phase<5) {
+                    [mRaw,mProviderTest,phase] mRaw(mProviderTest(phase));
+                    [mRip,phase,mProviderFault] mRip(phase==0 || phase==4 ? "je" : "jne",mProviderFault(phase));
+                    [phase] phase=phase+1;
+                }
                 [mRip] mRip("lea rsi","abi_name"); [mRaw] mRaw("498d7c2410");
                 [mImm,len,provider] mImm(1,len(provider)+1);
                 [mRaw] mRaw("f3a6"); [mRip] mRip("jne","abi_missing");
@@ -736,22 +1054,16 @@ unverified proc mApplication(f) uses [mParamLoad,mAbiTarget,mMandatory,heapResul
                 // The callback receives neither the caller's storage nor
                 // the private, validated inputs used by the handler.
                 [width] var capacity=width ? width : 1;
-                [mImm,slots,capacity] mImm(1,slots-1+capacity);
-                [mRaw] mRaw("6a00 e2fc 4889e3 4889e7 4c89ee");
-                [mImm,slots] mImm(1,slots-1);
-                [mRaw] mRaw("f3 48a5 4989fe 4883e4f0 4883ec20");
-                [mWindows] if (mWindows[0]) {
-                    [mRaw] mRaw("4889d9 4d89f0");
-                    [mImm,slots] mImm(2,slots-1); [mImm,capacity] mImm(9,capacity);
-                } else {
-                    [mRaw] mRaw("4889df 4c89f2");
-                    [mImm,slots] mImm(6,slots-1); [mImm,capacity] mImm(1,capacity);
+                [] phase=0;
+                [phase] while (phase<14) {
+                    [mEmit,mCallbackPart,phase,mWindows,slots,capacity] mEmit(
+                        mCallbackPart(phase,mWindows[0],slots,capacity));
+                    [phase] phase=phase+1;
                 }
-                [mRaw] mRaw("41ff542450 fc 410fae9704feffff");
                 [mRip] mRip("test rax js","abi_external");
                 [mImm,capacity] mImm(1,capacity);
                 [mRip] mRip("cmp rax rcx jne","abi_reply");
-                [mEmit,mRR] mEmit(mRR(137,6,14));
+                [mRaw] mRaw("4c89f6"); // Read the private reply from R14.
             }
             [mFresh,mNext] var repeat=mFresh(mNext);
             [width] if (width) {
@@ -763,11 +1075,7 @@ unverified proc mApplication(f) uses [mParamLoad,mAbiTarget,mMandatory,heapResul
                 [mImm,width] mImm(14,width);
                 [mMark,repeat] mMark(repeat);
             }
-            [mRaw] mRaw("48ad");
-            [realVar,rowId] if (realVar[rowId]) {
-                // IEEE binary64 -> ordered key, with both zeros canonical.
-                [mRaw] mRaw("4889c2 48c1fa3f 480fbaf03f 4831d0 4829d0");
-            }
+            [mRaw,mFrameRead,realVar,rowId] mRaw(mFrameRead(realVar[rowId]));
             [mGuard,key] mGuard(key,"abi_range");
             [width] if (width) {
                 [mRaw] mRaw("48ab 49ffce"); [mRip,repeat] mRip("jne",repeat);
@@ -775,37 +1083,34 @@ unverified proc mApplication(f) uses [mParamLoad,mAbiTarget,mMandatory,heapResul
             [k] k=k+1;
         }
         [mCheckedCall,f] mCheckedCall(f,"abi_pre",0);
-        [mEmit,mLocal] mEmit(mLocal(8,1));
-        [mEmit,mRR] mEmit(mRR(137,7,13));
+        [mEmit,mFrameResult] mEmit(mFrameResult());
         [] k=0;
         [k,provided] while (k<=provided) {
-            [s,k] var key=s*8+k;
-            [k,provided,extent,parameterRow,key] var width=k==provided ? 0 : extent[parameterRow(key)];
-            [k,provided,updateCount,key] if (k<provided && !updateCount[key]) {
+            [base,k] var key=base+k;
+            [k,provided,parameterRow,key] var rowId=k==provided ? 0 : parameterRow(key);
+            [rowId,extent] var width=rowId ? extent[rowId] : 0;
+            [rowId,updateCount,key] if (rowId && !updateCount[key]) {
                 [mImm,width] mImm(1,width ? 8*width : 8);
-                [mEmit,mRR] mEmit(mRR(1,7,1));
+                [mRaw] mRaw("4801cf"); // Advance RDI over read-only slots.
             } else {
                 [mFresh,mNext] var again=mFresh(mNext);
-                [k,provided] if (k==provided) {
-                    [mEmit,mLocal] mEmit(mLocal(8,0));
+                [rowId] if (!rowId) {
+                    [mRaw] mRaw("488b45b8"); // Reload result slot eight.
                 } else {
                     [mEmit,mParamLoad,k] mEmit(mParamLoad(k,6));
                     [mImm,width] mImm(14,width);
                     [mMark,again] mMark(again);
                     [mRaw] mRaw("48ad");
                 }
-                [k,provided,realOutLow,s,realVar,parameterRow,key] if (k==provided ? realOutLow[s] : realVar[parameterRow(key)]) {
-                    [mRaw] mRaw("4889c2 48c1fa3f 4831d0 4829d0 48c1e23f 4809d0");
-                }
-                [mRaw] mRaw("48ab");
-                [width] if (width) { [mRaw] mRaw("49ffce"); [mRip,again] mRip("jne",again); }
+                [mRaw,mFrameWrite,rowId,realOutLow,s,realVar,width] mRaw(mFrameWrite(
+                    (rowId ? realVar[rowId] : realOutLow[s])!=0,width));
+                [width] if (width) { [mRip,again] mRip("jne",again); }
             }
             [k] k=k+1;
         }
-        [mImm] mImm(0,0); [mRip] mRip("jmp","abi_return");
-        [] var status=1;
+        [] var status=0;
         [status,provider] while (status<=(provider ? 10 : 6)) {
-            [mMark,mAbiTarget,status] mMark(mAbiTarget(status));
+            [status] if (status) { [mMark,mAbiTarget,status] mMark(mAbiTarget(status)); }
             [mImm,status] mImm(0,status);
             [mRip] mRip("jmp","abi_return");
             [status] status=status+1;
@@ -817,24 +1122,22 @@ unverified proc mApplication(f) uses [mParamLoad,mAbiTarget,mMandatory,heapResul
         [mRaw] return mRaw("410fae9700feffff 4c89fc 415f 415e 415d 415c 5f 5e 5b 5d c3");
     }
     [mEventPolicy] var reported = mEventPolicy[4]!=0;
-    [s,n] var last = s*8+n-1;
-    [mStartup,n,extent,parameterRow,last,events,reported,mRecords] var startup =
-        mStartup(n,n ? extent[parameterRow(last)] : 0,events,reported,
-            mRecords[65536+last-reported],mRecords[65536+last]);
     [mEventPolicy] var writer=mEventPolicy[12]!=0;
-    [startup,writer] startup=startup-writer;
+    [base,n] var last = base+n-1;
+    [mStartup,n,extent,parameterRow,last,events,reported,mRecords,writer] var startup =
+        mStartup(n,n ? extent[parameterRow(last)] : 0,events,reported,
+            mRecords[65536+last-reported],mRecords[65536+last])-writer;
     [startup] if (startup<0) {
         [mError] return mError("--events requires a final string or numeric parameter at a record boundary");
     }
     // R15 holds argc minus all mandatory words, including argv[0].
     // Charge a complete loan before reading its first element. Thus
     // a short array cannot consume a following scalar or fixed array.
-    [mEventPolicy] var required=1+2*mEventPolicy[10]+(mEventPolicy[12]!=0);
+    [mEventPolicy,writer] var required=1+2*mEventPolicy[10]+writer;
     [] var j=0;
     [j,startup] while (j<startup) {
-        [parameterRow,s,j] var rowId=parameterRow(s*8+j);
-        [required,mMandatory,events,lengthName,rowId,extent] required=required+
-            mMandatory(events,lengthName[rowId]!=0,extent[rowId]);
+        [required,mMandatory,events,lengthName,parameterRow,base,j,extent] required=required+
+            mMandatory(events,lengthName[parameterRow(base+j)]!=0,extent[parameterRow(base+j)]);
         [j] j=j+1;
     }
     [mConsoleStart,required] mConsoleStart(required);
@@ -843,47 +1146,39 @@ unverified proc mApplication(f) uses [mParamLoad,mAbiTarget,mMandatory,heapResul
     [heapResult,s] var owned=heapResult[s];
     [] j=0;
     [j,startup] while (j<startup) {
-        [s,j] var p=s*8+j;
+        [base,j] var p=base+j;
         [parameterRow,p] var d=parameterRow(p);
         [extent,d] var w=extent[d];
-        [realVar,d] var precision=realVar[d];
         [mEventStorage,mHeapUse,lengthName,d,w,j,lengthSlot] var storage=
             mEventStorage(mHeapUse,lengthName[d]!=0,w,j,lengthSlot[d]);
         [storage] if (storage== -2) { [mError] return mError("invalid command length slot"); }
+        // Scalars and event fills both consume one checked argument.
+        [storage,events,w] if (storage>=0 ? events : !w) {
+            [paramUnit,p] var asText=paramUnit[p]=="$string";
+            [mArgument,asText,realVar,d] mArgument(asText,realVar[d],0);
+            [asText] if (!asText) { [mGuard,p] mGuard(p,"bad"); }
+            [storage] if (storage>=0) { [mRaw] mRaw("50"); }
+        }
         [storage] if (storage>=0) {
-            [events] if (events) {
-                [mArgument,precision] mArgument(0,precision,0);
-                [mGuard,p] mGuard(p,"bad");
-                [mEmit,mPush] mEmit(mPush(0));
-            }
             [mEmit,mLocal,storage] mEmit(mLocal(storage,0));
             [events,owned,p] if (!events && owned!=p) {
                 [mRaw] mRaw("4929c7");
                 [mRip] mRip("jb","bad");
             }
-            [mEmit,mRR] mEmit(mRR(137,1,0));
+            [mRaw] mRaw("4889c1");
             [mRip] mRip("call","alloc");
-            [mEmit,mLocal,j] mEmit(mLocal(j,1));
-            [events] if (events) {
-                [mEmit,mParamLoad,storage] mEmit(mParamLoad(storage,1));
-                [mRaw] mRaw("4889c7 58 f3 48 ab");
-            } else {
-                [owned,p] if (owned!=p) {
-                    [mEmit,mLocal,storage] mEmit(mLocal(storage,0));
-                    [mElements,j,p,precision] mElements(j,p,precision,1);
-                }
-            }
         } else {
-            [w] if (w) {
-                [mRip,mBss,w] mRip("lea rax",mBss(8*w));
-                [mEmit,mLocal,j] mEmit(mLocal(j,1));
-                [mImm,w] mImm(0,w);
-                [mElements,j,p,precision] mElements(j,p,precision,1);
-            } else {
-                [paramUnit,p] var asText=paramUnit[p]=="$string";
-                [mArgument,asText,precision] mArgument(asText,precision,0);
-                [asText] if (!asText) { [mGuard,p] mGuard(p,"bad"); }
-                [mEmit,mLocal,j] mEmit(mLocal(j,1));
+            [w] if (w) { [mRip,mBss,w] mRip("lea rax",mBss(8*w)); }
+        }
+        [mEmit,mLocal,j] mEmit(mLocal(j,1));
+        [storage,events] if (storage>=0 && events) {
+            [mEmit,mParamLoad,storage] mEmit(mParamLoad(storage,1));
+            [mRaw] mRaw("4889c7 58 f3 48 ab");
+        } else {
+            [w,owned,p] if (w && owned!=p) {
+                [storage] if (storage>=0) { [mEmit,mLocal,storage] mEmit(mLocal(storage,0)); }
+                else { [mImm,w] mImm(0,w); }
+                [mElements,j,p,realVar,d] mElements(j,p,realVar[d],1);
             }
         }
         [j] j=j+1;
@@ -894,12 +1189,12 @@ unverified proc mApplication(f) uses [mParamLoad,mAbiTarget,mMandatory,heapResul
     // valid only until the handler's result has been written.
     [events] if (events) {
         [mEventId,f] if (mEventId[0]==f) {
-            [mEmit,mPush] mEmit(mPush(12));
+            [mRaw] mRaw("4154");
             [mCheckedCall,f] mCheckedCall(f,"bad",1);
-            [mEmit,mPop] mEmit(mPop(12));
+            [mRaw] mRaw("415c");
         }
         [mSession] mSession();
-        [s,startup,writer] var input = s*8+startup+writer;
+        [last,reported] var input=last-reported;
         [paramUnit,input,mEventPolicy] if (!mEventPolicy[10] && paramUnit[input]!="$string") {
             [mArgument,realVar,parameterRow,input] mArgument(0,realVar[parameterRow(input)],1);
             [mGuard,input] mGuard(input,"bad");
@@ -913,71 +1208,62 @@ unverified proc mApplication(f) uses [mParamLoad,mAbiTarget,mMandatory,heapResul
         // Ignore smaller requests, overflow and allocation failure.
         [mEventPolicy] var owner=mEventPolicy[9];
         [owner] if (owner) {
-            [lengthSlot,parameterRow,s,owner] var cap=lengthSlot[parameterRow(s*8+owner)];
+            [lengthSlot,parameterRow,base,owner] var cap=lengthSlot[parameterRow(base+owner)];
             [mFresh,mNext] var dispatch=mFresh(mNext);
-            [mImm,upper,s,cap] mImm(1,upper[s*8+cap]);
+            [mImm,upper,base,cap] mImm(1,upper[base+cap]);
             [mRip,dispatch] mRip("cmp rax rcx ja",dispatch);
-            [mEmit,mRR] mEmit(mRR(137,1,0));
-            [mEmit,mLocal,cap] mEmit(mLocal(cap,0));
+            [mEmit,mCurrentSize,cap] mEmit(mCurrentSize(cap));
             [mRip,dispatch] mRip("cmp rax rcx jae",dispatch);
             [mRip] mRip("call","try_heap");
             [mRip,dispatch] mRip("test rax je",dispatch);
             // Copy the complete old view before releasing it. The
             // operating system supplies a zeroed suffix.
-            [mRaw] mRaw("50 4889c7");
-            [mEmit,mParamLoad,owner] mEmit(mParamLoad(owner,6));
-            [mEmit,mParamLoad,cap] mEmit(mParamLoad(cap,1));
-            [mRaw] mRaw("f3 48 a5");
-            [mEmit,mParamLoad,cap] mEmit(mParamLoad(cap,1));
-            [mEmit,mLocal,owner] mEmit(mLocal(owner,0));
-            [mRip] mRip("call","free");
-            [mEmit,mPop] mEmit(mPop(0));
-            [mEmit,mLocal,owner] mEmit(mLocal(owner,1));
-            [mEmit,mLocal,startup] mEmit(mLocal(startup,0));
-            [mEmit,mLocal,cap] mEmit(mLocal(cap,1));
+            [] var move=0;
+            [move] while (move<10) {
+                [move] if (move==6) { [mRip] mRip("call","free"); }
+                [mEmit,mGrowTransfer,move,owner,cap,startup] mEmit(mGrowTransfer(move,owner,cap,startup));
+                [move] move=move+1;
+            }
             [mMark,dispatch] mMark(dispatch);
         }
         [reported] if (reported) {
-            [mEmit,mLocal,startup,writer] mEmit(mLocal(startup+writer+1,2));
+            [mEmit,mLocal,n] mEmit(mLocal(n-1,2));
         }
     }
     [mCheckedCall,f] mCheckedCall(f,"bad",0);
     [writer] if (writer) {
         // Commit only live blocks. The terminal callback runs after
         // both closes, and can still reject an incomplete input.
-        [mEmit,mRR] mEmit(mRR(137,12,0));
-        [mEmit,mLocal,n] mEmit(mLocal(n-1,0));
+        [mEmit,mSaveStatus,n] mEmit(mSaveStatus(n-1));
         [mRip] mRip("test rax js","file_report");
         [mRip] mRip("jne","file_commit");
-        [mEmit,mRR] mEmit(mRR(137,0,12));
+        [mRaw] mRaw("4c89e0");
         [mRip] mRip("test rax jns","file_report");
         [mEmit,mLocal,n] mEmit(mLocal(n-1,1));
         [mMark] mMark("file_report");
-        [mEmit,mRR] mEmit(mRR(137,0,12));
+        [mRaw] mRaw("4c89e0");
     }
     // A named result uses the supplied zero-filled mapping and
     // returns its address. The public result is the checked length.
     [owned] if (owned) {
         [mEmit,mLocal,lengthSlot,parameterRow,owned] mEmit(mLocal(lengthSlot[parameterRow(owned)],0));
     }
-    [outUnit,s] var isText=outUnit[s]=="$string";
     [realOutLow,s] var isReal=realOutLow[s]!=0;
     [mBegin,mOutputWindow,isText,isReal,events,writeCount,s] mBegin(
         mOutputWindow(isText,isReal,events,writeCount[s]));
     [mAppend,isText,isReal] mAppend(isText,0,isReal);
-    [events] if (events) { [mFinish,reported,startup,writer] return mFinish(reported ? startup+1+writer : 0); }
+    [events] if (events) { [mFinish,reported,n] return mFinish(reported ? n-1 : 0); }
     [] j=0;
     [j,n] while (j<n) {
-        [s,j] var key=s*8+j;
+        [base,j] var key=base+j;
         [parameterRow,key] var rowId=parameterRow(key);
-        [lengthName,rowId] var dynamic=lengthName[rowId];
         [updateCount,key] if (updateCount[key]) {
-            [dynamic] if (dynamic) {
+            [lengthName,rowId] if (lengthName[rowId]) {
                 [mEmit,mLocal,lengthSlot,rowId] mEmit(mLocal(lengthSlot[rowId],0));
             } else { [mImm,extent,rowId] mImm(0,extent[rowId]); }
             [mElements,j,key,realVar,rowId] mElements(j,key,realVar[rowId],0);
         }
-        [dynamic] if (dynamic) {
+        [lengthName,rowId] if (lengthName[rowId]) {
             [mEmit,mParamLoad,lengthSlot,rowId] mEmit(mParamLoad(lengthSlot[rowId],1));
             [mEmit,mLocal,j] mEmit(mLocal(j,0));
             [mRip] mRip("call","free");
@@ -1672,76 +1958,71 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
     [mNamed,mBss] return mBss(mNamed("wipe_start",8));
 }
 
-// The validated platform code also determines whether the entry must be strict.
-unverified proc mCompile(f,platform,self) uses [mShaderError,mShaderHex,mShaderOpen,mShaderOp,mShaderLine,mCString,mShaderEnd,arity,body,pre,mEventId,extent,parameterRow,realUse,realOutLow,realVar,paramUnit,outUnit,lower,upper,outLo,outHi,mSpvDomain,issue,fnLine,mRaw,mSpvSection,mEmit,mSpvIdPacket,eTop,nodeCount,nodeExpr,order,count,child,mSpvPhase,op,val,loc,mSpvLeft,slot,flowMemory,mSpvRange,mRecord,mSpvWords,mWords,mPos,summarize,mInit,spec,mApplication,mProgram,nf,reached,mFunction,mNamed,mBss,mLink] {
-    [] var i = 0;
+// summarize marks only dependencies of this entry. Emit each reachable
+// function once in dependency order. For SPIR-V a negative rank first
+// visits the same rows to put constants before all function bodies.
+unverified proc mCompile(f,platform,self) uses [summarize,scheduled,edge,uses,spec,mRaw,mSpvSection,mShaderHex,mShaderBound,eTop,nf,mSpvStart,schedule,reached,mApplication,nodeCount,nodeExpr,order,count,child,mSpvPhase,op,val,issue,loc,mShaderError,mExpr,mSpvLeft,slot,arity,mShaderBase,flowMemory,mSpvRange,mCString,mShaderLine,mShaderOp,mShaderEnd,mPos,mSpvWords,mWords,mRecord,mSpvTail,mShaderText,mInit,mProgram,mFunction,mNamed,mBss,mLink] {
+    [summarize,f] summarize(f);
+    [] var i=0;
     [platform] if (platform>=2) {
-        [spec,f] var s=spec[f];
-        [s] var key=s*8;
-        [arity,f,body,pre,s,mEventId,extent,parameterRow,key,realUse,realOutLow,realVar,paramUnit,outUnit,
-            lower,upper,outLo,outHi,mSpvDomain] if (!mSpvDomain(arity[f],body[f],pre[s],mEventId[0],
-            lower[key],upper[key],outLo[s],outHi[s]) || extent[parameterRow(key)] || realUse[f] ||
-            realOutLow[s] || realVar[parameterRow(key)] || paramUnit[key] || outUnit[s]) {
-            [issue,fnLine,f,mShaderError,platform] return issue(fnLine[f],mShaderError(platform,0),"expected fn with one 0..4294967295 input and unsigned 32-bit output");
-        }
-        [platform] if (platform==2) {
-            [mRaw,mSpvSection] mRaw(mSpvSection(0));
-            [mEmit,mSpvIdPacket,eTop] mEmit(mSpvIdPacket(eTop[0],1));
-        }
-        // The front end assigns contiguous postorder rows per expression.
-        // SPIR-V declares constants up front. Metal and HLSL emit them inline.
-        // The interpreter is idle during emission. Reuse two cells per
-        // expression in its existing arena. Row zero is the unused operand.
-        [platform] var pass=platform>2;
         [] var digits="0123456789abcdef";
-        [] var root=0;
-        [pass] while (pass<2) {
-            [platform] if (platform==2) { [mRaw,mSpvSection,pass] mRaw(mSpvSection(pass+1)); }
-            [] var j=0;
-            [j,nodeCount,f] while (j<nodeCount[f]) {
-                [nodeExpr,order,f,j] root=nodeExpr[order[f*32+j]];
-                [root] i=root;
-                [count,i] while (count[i]) { [child,i] i=child[i*8]; }
-                [i,root] while (i<=root) {
-                    [mSpvPhase,op,i,count,platform,pass,val] var code=mSpvPhase(
-                        op[i],count[i],platform,pass,val[i]);
-                    [code] if (!code) {
-                        [issue,loc,i,op,mShaderError,platform] return issue(loc[i],mShaderError(platform,1),op[i]);
-                    }
-                    [code] if (code!=1) {
-                        [mSpvLeft,code,val,i,slot,nodeExpr,f,child] var a=mSpvLeft(
-                            code,val[i],slot[i],nodeExpr[f*32,32],child[i*8]);
-                        [count,child,i] var b=count[i]>=2 ? child[i*8+1] : 0;
-                        [code,child,i] var c=code==169 ? child[i*8+2] : 0;
-                        [flowMemory,mSpvRange,i,code,a,b,c] var resultType=mSpvRange(flowMemory[i*2,2],code,a,
-                            flowMemory[code==43 ? 0 : a*2,2],flowMemory[b*2,2],flowMemory[c*2,2]);
-                        [resultType] if (!resultType) {
-                            [issue,loc,i,mShaderError,platform,code] return issue(loc[i],mShaderError(platform,code),"need unsigned operands and positive divisors");
-                        }
-                        [platform] if (platform>2) {
-                            [mShaderLine,mShaderOpen,platform,code,mShaderHex,i,digits,a,b,c,resultType,mShaderOp,mPos,j,nodeCount,f,root] var line=mShaderLine(
-                                mShaderOpen(platform,mPos[0],resultType),code,mShaderHex(i,digits),mShaderHex(a,digits),
-                                mShaderHex(b,digits),mShaderHex(c,digits),mShaderOp(code),j+1==nodeCount[f] && i==root);
-                            [mCString,line] mCString(line);
-                            [mShaderEnd,mPos] mShaderEnd(mPos);
-                        } else {
-                            [mSpvWords,mWords,code,i,a,b,c,resultType] var nWords=mSpvWords(mWords[0,6],code,i,a,b,c,resultType);
-                            [mRecord,nWords] mRecord(nWords);
-                        }
-                    }
-                    [i] i=i+1;
-                }
-                [j] j=j+1;
-            }
-            [pass] pass=pass+1;
+        [platform,scheduled] var rank=platform==2 ? -scheduled[0] : 0;
+        [rank] if (rank<0) {
+            [edge,uses,spec,f] var helpers=edge[uses[spec[f]]]!=0;
+            [mRaw,mSpvSection,mShaderHex,digits,mShaderBound,eTop,nf,helpers,mSpvStart] mRaw(mSpvStart(
+                mShaderHex(mShaderBound(eTop[0],nf[0],helpers),digits),mSpvSection(1),helpers));
         }
-        [platform] if (platform>2) { [mPos] return mPos[0]; }
-        [mRaw,mSpvSection] mRaw(mSpvSection(3));
-        [mEmit,mSpvIdPacket,root] mEmit(mSpvIdPacket(root,0));
-        [mRaw,mSpvSection] mRaw(mSpvSection(4));
+        [rank,scheduled] while (rank<scheduled[0]) {
+            [schedule,rank,scheduled] var g=schedule[rank<0 ? scheduled[0]+rank : rank];
+            [g,reached] if (reached[g]) {
+                [rank] if (rank>=0) { [mApplication,g] mApplication(g); }
+                [] var root=0;
+                [] var j=0;
+                [j,nodeCount,g] while (j<nodeCount[g]) {
+                    [nodeExpr,order,g,j] root=nodeExpr[order[g*32+j]];
+                    [root] i=root;
+                    [i,count] while (count[i]) { [child,i] i=child[i*8]; }
+                    [i,root] while (i<=root) {
+                        [mSpvPhase,op,i,count,platform,rank,val] var code=mSpvPhase(op[i],count[i],platform,rank>=0,val[i]);
+                        [code] if (!code) { [issue,loc,i,op,mShaderError,platform] return issue(loc[i],mShaderError(platform,1),op[i]); }
+                        [code] if (code==57) { [mExpr,g,i] mExpr(g,i); }
+                        else {
+                            [code] if (code!=1) {
+                                [mSpvLeft,code,val,i,slot,nodeExpr,g,child,arity,f,eTop,mShaderBase] var a=mSpvLeft(code,val[i],slot[i],nodeExpr[g*32,32],child[i*8],arity[g],mShaderBase(eTop[0],g,g==f));
+                                [count,child,i] var b=count[i]>=2 ? child[i*8+1] : 0;
+                                [code,child,i] var c=code==169 ? child[i*8+2] : 0;
+                                [flowMemory,mSpvRange,i,code,a,b,c] var resultType=mSpvRange(flowMemory[i*2,2],code,a,
+                                    flowMemory[code==43 ? 0 : a*2,2],flowMemory[b*2,2],flowMemory[c*2,2]);
+                                [resultType] if (!resultType) {
+                                    [issue,loc,i,mShaderError,platform,code] return issue(loc[i],mShaderError(platform,code),"need unsigned operands and positive divisors");
+                                }
+                                [platform] if (platform>2) {
+                                    [mCString,mShaderLine,code,i,a,b,c,resultType,digits,mShaderHex,mShaderOp] mCString(mShaderLine(resultType,code,
+                                        mShaderHex(i,digits),mShaderHex(a,digits),mShaderHex(b,digits),mShaderHex(c,digits),mShaderOp(code)));
+                                    [mShaderEnd,mPos] mShaderEnd(mPos);
+                                } else {
+                                    [mSpvWords,mWords,code,i,a,b,c,resultType] var sizeWords=mSpvWords(mWords[0,6],code,i,a,b,c,resultType);
+                                    [mRecord,sizeWords] mRecord(sizeWords);
+                                }
+                            }
+                        }
+                        [i] i=i+1;
+                    }
+                    [j] j=j+1;
+                }
+                [rank] if (rank>=0) {
+                    [platform] if (platform==2) {
+                        [mRaw,mSpvTail,mShaderHex,g,f,root,digits] mRaw(mSpvTail(g==f,mShaderHex(root+32,digits)));
+                    } else {
+                        [mCString,mShaderText,g,f,mShaderHex,root,digits] mCString(mShaderText(g==f ? 8 : 4,"00000000",mShaderHex(root,digits),0,0));
+                        [mShaderEnd,mPos] mShaderEnd(mPos);
+                    }
+                }
+            }
+            [rank] rank=rank+1;
+        }
         [mPos] return mPos[0];
     }
-    [summarize,f] summarize(f);
     [mInit,platform] mInit(platform);
     [spec,f] if (spec[f]) {
         [mApplication,f] mApplication(f);

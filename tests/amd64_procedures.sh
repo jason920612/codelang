@@ -7,13 +7,27 @@ trap 'rm -rf "$d"' EXIT
 trap 'exit 1' HUP INT TERM
 native() { PATH='' "$@"; }
 # The seed and ARM frontend retain their original table layout. The
-# AMD64 copies should differ only in the bounds that follow function IDs.
+# Compare bounds that follow function IDs. For markStatement normalize
+# the seed's three explicit tag arguments to AMD64's string literals.
 for unit in bookkeeping edge_rules format format_source trace_bindings binding_limits; do
     legacy=$unit
     if [ "$unit" = binding_limits ]; then legacy=symbols; fi
     sed -e 's/\<1408\>/1024/g' -e 's/\<1407\>/1023/g' -e 's/\<11271\>/8199/g' \
         -e 's/\<90119\>/65543/g' "compiler/machine/$unit.cl" | tr -d '\r' > "$d/reduced"
-    tr -d '\r' < "compiler/$legacy.cl" > "$d/original"
+    tr -d '\r' < "compiler/$legacy.cl" > "$d/legacy"
+    if [ "$unit" = bookkeeping ]; then
+        grep -Fq 'action[point],"assert","seal","release");' compiler/resolve.cl
+        sed -e '/^intent MarkStatement(/,/^}/ {
+            s/kind: 1\.\.65535, assertion: 1\.\.65535,$/kind:string) -> 0..0 {/
+            /^ *sealKind: 1\.\.65535, releaseKind: 1\.\.65535) -> 0\.\.0 {$/d
+            s/kind == assertion || kind == sealKind || kind == releaseKind/kind == "assert" || kind == "seal" || kind == "release"/
+        }' -e '/^proc markStatement /,/^}/ {
+            /^ *\[kind,assertion,sealKind,releaseKind\] var ghost = kind == assertion || kind == sealKind || kind == releaseKind ? 1 : 0;$/d
+            s/\[flowLink,ghost,skip\] flowLink\[0\] = ghost == 0 ? 0 : skip;/[flowLink,kind,skip] flowLink[0] = kind == "assert" || kind == "seal" || kind == "release" ? skip : 0;/
+        }' "$d/legacy" > "$d/original"
+    else
+        cp "$d/legacy" "$d/original"
+    fi
     cmp "$d/original" "$d/reduced"
 done
 reject() {

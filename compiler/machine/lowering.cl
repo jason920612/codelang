@@ -8,6 +8,152 @@ fn mSingleKey implements MachineSingleKey {
     return [] = "48 89 c2 48 c1 fa 3f 48 31 d0 48 29 d0 48 c1 e2 3f 48 09 d0 66 48 0f 6e c0 f2 0f 5a c0 f3 0f 5a c0 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f 48 0f ba f0 3f 48 31 d0 48 29 d0";
 }
 
+// A scalar unary operation has zero, one or two branches to "bad".
+// -1 continues through integer negation or the binary operator path.
+intent MachineUnaryChecks(k:string) -> -1..2 {
+    uses [];
+    ensures result==(k=="toF32" || k=="fromBitsF32" || k=="truncI64" ? 2 :
+        k=="sqrt" || k=="s:sqrt" ? 1 :
+        k=="!" || k=="s:f64" || k=="i:f32" || k=="f32Bits" ||
+        k=="toF64" || k=="fneg" || k=="sneg" ? 0 : -1);
+}
+proc mUnaryChecks implements MachineUnaryChecks {
+    [k] if (k=="toF32" || k=="fromBitsF32" || k=="truncI64") { [] return 2; }
+    [k] if (k=="sqrt" || k=="s:sqrt") { [] return 1; }
+    [k] return k=="!" || k=="s:f64" || k=="i:f32" || k=="f32Bits" ||
+        k=="toF64" || k=="fneg" || k=="sneg" ? 0 : -1;
+}
+
+// Narrowing checks the rounded key. Truncation accepts -2^63 but
+// excludes +2^63. A raw f32 word has two unsigned upper bounds:
+// first the complete word, then the magnitude after clearing its sign.
+intent MachineUnaryTest(k:string, second:0..1) -> string {
+    uses [MachineSingleKey];
+    ensures result==(second==1 ? (k=="fromBitsF32" ? "66 0f 6e c0 25 ff ff ff 7f" : "") :
+        k=="sqrt" || k=="s:sqrt" ? "48 85 c0" :
+        k=="toF32" ? "48 89 c2 48 c1 fa 3f 48 31 d0 48 29 d0 48 c1 e2 3f 48 09 d0 66 48 0f 6e c0 f2 0f 5a c0 f3 0f 5a c0 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f 48 0f ba f0 3f 48 31 d0 48 29 d0" : "");
+}
+proc mUnaryTest implements MachineUnaryTest {
+    [second] if (second==1) { [k] return k=="fromBitsF32" ? "66 0f 6e c0 25 ff ff ff 7f" : ""; }
+    [k] if (k=="toF32") { [mSingleKey] return mSingleKey(); }
+    [k] return k=="sqrt" || k=="s:sqrt" ? "48 85 c0" : "";
+}
+
+intent MachineUnaryLimit<i64>(k:string, second:0..1) -> -5183643170566569984..5183643170566569984 {
+    uses [];
+    requires k=="toF32" || k=="fromBitsF32" || k=="truncI64";
+    ensures result==(k=="fromBitsF32" ? (second==0 ? 4294967295 : 2139095039) :
+        k=="toF32" ? (second==0 ? -5183643170566569984 : 5183643170566569984) :
+        second==0 ? -4890909195324358656 : 4890909195324358655);
+}
+proc mUnaryLimit implements MachineUnaryLimit {
+    [k] if (k=="fromBitsF32") { [second] return second==0 ? 4294967295 : 2139095039; }
+    [k] if (k=="toF32") { [second] return second==0 ? -5183643170566569984 : 5183643170566569984; }
+    [second] return second==0 ? -4890909195324358656 : 4890909195324358655;
+}
+
+intent MachineUnaryBranch(k:string, second:0..1) -> string {
+    uses [];
+    ensures result==(k=="sqrt" || k=="s:sqrt" ? "jl" : k=="fromBitsF32" ? "cmp rax rcx ja" :
+        second==0 ? "cmp rax rcx jl" : "cmp rax rcx jg");
+}
+fn mUnaryBranch implements MachineUnaryBranch {
+    return [k,second] = k=="sqrt" || k=="s:sqrt" ? "jl" : k=="fromBitsF32" ? "cmp rax rcx ja" :
+        second==0 ? "cmp rax rcx jl" : "cmp rax rcx jg";
+}
+
+// Final instruction sequence after any checks. Short-circuit raw results
+// use SETNE instead of SETE. IDIV leaves the remainder in RDX. Binary32
+// already carries a widened key. Negating a key negates the value exactly.
+intent MachineScalarResult(k:string) -> string {
+    uses [];
+    ensures result==(k=="!" ? "48 85 c0 0f 94 c0 0f b6 c0" :
+        k=="&&" || k=="||" ? "48 85 c0 0f 95 c0 0f b6 c0" :
+        k=="/" ? "48 99 48 f7 f9" : k=="%" ? "48 99 48 f7 f9 48 89 d0" :
+        k=="fneg" || k=="sneg" ? "48 f7 d8" :
+        k=="i:f32" ? "f3 48 0f 2a c0 f3 0f 5a c0 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f 48 0f ba f0 3f 48 31 d0 48 29 d0" :
+        k=="fromBitsF32" ? "f3 0f 5a c0 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f 48 0f ba f0 3f 48 31 d0 48 29 d0" :
+        k=="toF64" ? "f2 48 0f 2a c0 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f 48 0f ba f0 3f 48 31 d0 48 29 d0" :
+        k=="f32Bits" ? "48 89 c2 48 c1 fa 3f 48 31 d0 48 29 d0 48 c1 e2 3f 48 09 d0 66 48 0f 6e c0 f2 0f 5a c0 66 0f 7e c0" :
+        k=="truncI64" ? "48 89 c2 48 c1 fa 3f 48 31 d0 48 29 d0 48 c1 e2 3f 48 09 d0 66 48 0f 6e c0 f2 48 0f 2c c0" :
+        k=="sqrt" ? "66 48 0f 6e c0 f2 0f 51 c0 66 48 0f 7e c0" :
+        k=="s:sqrt" ? "66 48 0f 6e c0 f2 0f 5a c0 f3 0f 51 c0 f3 0f 5a c0 66 48 0f 7e c0" : "");
+}
+fn mScalarResult implements MachineScalarResult {
+    let toKey [] = "66 48 0f 7e c0 48 89 c2 48 c1 fa 3f 48 0f ba f0 3f 48 31 d0 48 29 d0";
+    let fromKey [] = "48 89 c2 48 c1 fa 3f 48 31 d0 48 29 d0 48 c1 e2 3f 48 09 d0 66 48 0f 6e c0 ";
+    return [k,toKey,fromKey] = k=="!" ? "48 85 c0 0f 94 c0 0f b6 c0" :
+        k=="&&" || k=="||" ? "48 85 c0 0f 95 c0 0f b6 c0" :
+        k=="/" ? "48 99 48 f7 f9" : k=="%" ? "48 99 48 f7 f9 48 89 d0" :
+        k=="fneg" || k=="sneg" ? "48 f7 d8" :
+        k=="i:f32" ? "f3 48 0f 2a c0 f3 0f 5a c0 "+toKey :
+        k=="fromBitsF32" ? "f3 0f 5a c0 "+toKey :
+        k=="toF64" ? "f2 48 0f 2a c0 "+toKey :
+        k=="f32Bits" ? fromKey+"f2 0f 5a c0 66 0f 7e c0" :
+        k=="truncI64" ? fromKey+"f2 48 0f 2c c0" :
+        k=="sqrt" ? "66 48 0f 6e c0 f2 0f 51 c0 66 48 0f 7e c0" :
+        k=="s:sqrt" ? "66 48 0f 6e c0 f2 0f 5a c0 f3 0f 51 c0 f3 0f 5a c0 66 48 0f 7e c0" : "";
+}
+
+// NEG RAX, IMUL RAX,RCX, ADD RAX,RCX and SUB RAX,RCX leave OF for JO.
+intent MachineIntOp<i64>(k:string) -> 16777216..8589934591 {
+    uses [MachineRegisters];
+    requires k=="neg" || k=="*" || k=="+" || k=="-";
+    ensures result==(k=="neg" ? ((256+216)*256+247)*256+72 :
+        k=="*" ? (((256+193)*256+175)*256+15)*256+72 :
+        ((256+200)*256+(k=="+" ? 1 : 41))*256+72);
+}
+proc mIntOp implements MachineIntOp {
+    [k] if (k=="neg") { [mRR] return mRR(247,0,3); }
+    [k] if (k=="*") { [] return 4294967296+193*16777216+175*65536+15*256+72; }
+    [mRR,k] return mRR(k=="+" ? 1 : 41,0,1);
+}
+
+// A named call drops its arguments after the call with ADD RSP,imm8.
+// Builtins consume those same slots before the call, popping in reverse
+// order into R8 (41 58), RDX, RCX and RAX. A bare marker emits no bytes.
+intent MachineCallFrame<i64>(n:0..8, intrinsic:0..1) -> 1..2199023255551 {
+    uses [MachinePop];
+    requires intrinsic==0 || n<=4;
+    ensures result==(n==0 ? 1 : intrinsic==0 ? 4294967296+72+131*256+196*65536+8*n*16777216 :
+        n==1 ? 256+88 : n==2 ? (256+88)*256+89 : n==3 ? ((256+88)*256+89)*256+90 :
+        ((((256+88)*256+89)*256+90)*256+88)*256+65);
+}
+proc mCallFrame implements MachineCallFrame {
+    [n] if (n==0) { [] return 1; }
+    [intrinsic] if (intrinsic==0) { [n] return (((256+n*8)*256+196)*256+131)*256+72; }
+    [mPop] var pops = mPop(0);
+    [n] if (n>=2) { [pops,mPop] pops = pops*256+mPop(1)-256; }
+    [n] if (n>=3) { [pops,mPop] pops = pops*256+mPop(2)-256; }
+    [n] if (n==4) { [pops,mPop] pops = pops*65536+mPop(8)-65536; }
+    [pops] return pops;
+}
+
+// Decode the ordered keys in RAX and RCX into XMM0 and XMM1. Binary32
+// computes in that precision and widens exactly. Return the magnitude
+// in RAX and the sign mask in RDX for the common finite-result check.
+intent MachineRealBinary(code:1..14) -> string {
+    uses [];
+    requires code<=4 || code>=11;
+    ensures result=="48 89 c2 48 c1 fa 3f 48 31 d0 48 29 d0 48 c1 e2 3f 48 09 d0 66 48 0f 6e c0 "+
+        "48 89 ca 48 c1 fa 3f 48 31 d1 48 29 d1 48 c1 e2 3f 48 09 d1 66 48 0f 6e c9 "+
+        (code==1 ? "f2 0f 58 c1" : code==2 ? "f2 0f 5c c1" : code==3 ? "f2 0f 59 c1" : code==4 ? "f2 0f 5e c1" :
+        code==11 ? "f2 0f 5a c0 f2 0f 5a c9 f3 0f 58 c1 f3 0f 5a c0" :
+        code==12 ? "f2 0f 5a c0 f2 0f 5a c9 f3 0f 5c c1 f3 0f 5a c0" :
+        code==13 ? "f2 0f 5a c0 f2 0f 5a c9 f3 0f 59 c1 f3 0f 5a c0" :
+                   "f2 0f 5a c0 f2 0f 5a c9 f3 0f 5e c1 f3 0f 5a c0")+
+        " 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f 48 0f ba f0 3f";
+}
+fn mRealBinary implements MachineRealBinary {
+    let operation [code] = code>=11 ? code-10 : code;
+    let opByte [operation] = operation==1 ? "58" : operation==2 ? "5c" : operation==3 ? "59" : "5e";
+    let opText [code,opByte] = code<10 ? "f2 0f "+opByte+" c1" :
+        "f2 0f 5a c0 f2 0f 5a c9 f3 0f "+opByte+" c1 f3 0f 5a c0";
+    return [opText] = "48 89 c2 48 c1 fa 3f 48 31 d0 48 29 d0 48 c1 e2 3f 48 09 d0 66 48 0f 6e c0 "+
+        "48 89 ca 48 c1 fa 3f 48 31 d1 48 29 d1 48 c1 e2 3f 48 09 d1 66 48 0f 6e c9 "+opText+
+        " 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f 48 0f ba f0 3f";
+}
+
 // The checked each-loop already requires an exact unit-stride store.
 // SIMD may only broadcast real literals or read that same element.
 // Other operators keep the ordinary scalar evaluation order.
@@ -346,6 +492,22 @@ fn mCondition implements MachineCondition {
         k==">=" ? 13 : k=="<=" ? 14 : k==">" ? 15 : 0;
 }
 
+// Positive codes go straight to SETcc. Negative codes select a scalar
+// SSE operation. Unary negation has already consumed fneg and sneg.
+intent MachineBinaryCode(k:string) -> -14..15 {
+    uses [MachineCondition,RealOperator];
+    requires k!="fneg" && k!="sneg";
+    ensures result==(k=="==" ? 4 : k=="!=" ? 5 : k=="<" ? 12 :
+        k==">=" ? 13 : k=="<=" ? 14 : k==">" ? 15 :
+        k=="f+" ? -1 : k=="f-" ? -2 : k=="f*" ? -3 : k=="f/" ? -4 :
+        k=="s+" ? -11 : k=="s-" ? -12 : k=="s*" ? -13 : k=="s/" ? -14 : 0);
+}
+proc mBinaryCode implements MachineBinaryCode {
+    [mCondition,k] var cc = mCondition(k);
+    [cc] if (cc>0) { [cc] return cc; }
+    [realOperator,k] return -realOperator(k,1);
+}
+
 // An index expression may read the cell just written by the first lane.
 // Only pair literal indices. A different array may broadcast one cell.
 intent MachineLaneStep<i64>(first:string, second:string, x:-9223372036854775808..9223372036854775807,
@@ -426,20 +588,18 @@ unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,si
 
 // Expression results live in RAX. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [mSingleKey,arity,mLinkId,mLinkSlot,realOperator,mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mOctetPacket,mLocal,mExpr,mAddress,mCondition,mNext] {
+unverified proc mExpr(f,e) uses [mUnaryChecks,mUnaryLimit,mUnaryBranch,mScalarResult,mRealBinary,mIntOp,mUnaryTest,arity,mLinkId,mLinkSlot,mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mCallFrame,mLocal,mExpr,mAddress,mBinaryCode,mNext,mFlags,eTop,mShaderBase,mShaderParameter,flowMemory,outLo,outHi,mShaderPart,mShaderArgument,issue,loc,mShaderError,mSpvRoutine,mWords,mShaderBound,nf,mRecord,mCString,mShaderText,mShaderHex,mPos,mShaderEnd] {
     [op,e] var k = op[e];
     [spec,f] var s = spec[f];
     [val,e] var v = val[e];
     [target,e] var g = target[e];
     [slot,e] var idx = slot[e];
-    [k] if (k=="num") { [mImm,v] return mImm(0,v); }
+    [k,s,v] if (k=="num" || k=="text" && !s && !v) { [mImm,v] return mImm(0,v); }
     [k] if (k=="id") {
-        [s,g] if (!s && g) { [mRip,g] return mRip("lea rax",71000+g); }
-        [mEmit,mLocal,idx] return mEmit(mLocal(idx,0));
+        [s,g,mRip,mEmit,mLocal,idx] return !s && g ? mRip("lea rax",71000+g) : mEmit(mLocal(idx,0));
     }
     [k] if (k=="text") {
         [s] if (s) { [mRip,mResource,mLit,v,e] return mRip("lea rax",mResource(mLit(v),e)); }
-        [v] if (!v) { [mImm] return mImm(0,0); }
         // Raw literals are intern handles. Intern lazily on the first visit.
         [mBss] var cell = mBss(8);
         [mFresh,mNext] var ready = mFresh(mNext);
@@ -450,8 +610,34 @@ unverified proc mExpr(f,e) uses [mSingleKey,arity,mLinkId,mLinkSlot,realOperator
         [mRip,cell] mRip("store rax",cell);
         [mMark,ready] return mMark(ready);
     }
-    [k] if (k=="call") {
-        [count,e] var n = count[e];
+    // A GPU helper uses row zero to open its parameter list. A real
+    // call uses the same ordering for its actual arguments.
+    [e,k] if (!e || k=="call") {
+        [count,e,arity,f] var n = e ? count[e] : arity[f];
+        [mFlags] var api=mFlags[4];
+        [api] if (api>=2) {
+            [e,g,f,eTop,mShaderBase] var id=mShaderBase(eTop[0],e ? g : f,0);
+            [e] if (e) { [mShaderParameter,flowMemory,e,outLo,outHi,spec,g] mShaderParameter(flowMemory[e*2,2],outLo[spec[g]],outHi[spec[g]],0); }
+            [] var pos= -1;
+            [pos,n] while (pos<=n) {
+                [mShaderPart,e,pos,n] var piece=mShaderPart(e!=0,pos,n);
+                [piece,child,e,pos,id] var operand=piece==6 ? child[e*8+pos] : e ? e : id+1+pos;
+                [piece,flowMemory,mShaderArgument,operand,id,pos] if (piece==6 && !mShaderArgument(flowMemory[operand*2,2],flowMemory[(id+1+pos)*2,2])) {
+                    [issue,loc,e,api,mShaderError,k] return issue(loc[e],mShaderError(api,3),k);
+                }
+                [api] if (api==2) {
+                    [mSpvRoutine,mWords,piece,id,n,operand,mShaderBound,eTop,nf] var amount=mSpvRoutine(mWords[0,5],piece,id,mShaderBound(eTop[0],nf[0],1),n,operand);
+                    [mRecord,amount] mRecord(amount);
+                } else {
+                    [mCString,mShaderText,piece,id,operand,pos,mShaderHex,mPos,api] mCString(mShaderText(piece,mShaderHex(id,"0123456789abcdef"),
+                        mShaderHex(operand,"0123456789abcdef"),pos>0,api==3 && !mPos[0]));
+                    [mShaderEnd,mPos] mShaderEnd(mPos);
+                }
+                [pos] pos=pos+1;
+            }
+            [] return 0;
+        }
+
         [] var j = 0;
         [j,n] while (j<n) {
             [mExpr,f,child,e,j] mExpr(f,child[e*8+j]);
@@ -465,21 +651,14 @@ unverified proc mExpr(f,e) uses [mSingleKey,arity,mLinkId,mLinkSlot,realOperator
             [n] n=n+1;
         }
         [g] if (!g) {
-            // Builtins consume RAX, RCX, RDX, R8 in that order.
-            [j] while (j) {
-                [j] j = j-1;
-                [mEmit,mPop,j] mEmit(mPop(j==3 ? 8 : j));
-            }
+            [mEmit,mCallFrame,n] mEmit(mCallFrame(n,1));
             [mRip,mBuiltin,v] return mRip("call",mBuiltin(v));
         }
         // Only raw-to-checked boundaries translate text handles. A direct
         // stream producer bypasses interning and writes its text once.
         [mRip,s,spec,g,idx,mLinkId,mLinkSlot] mRip("call",s || !spec[g] ?
             65536+mLinkId(g,spec[g] ? mLinkSlot[g] : 0) : (idx ? 69000 : 67000)+g);
-        [n] if (n) {
-            [mRaw] mRaw("48 83 c4");
-            [mEmit,mOctetPacket,n] mEmit(mOctetPacket(n*8));
-        }
+        [mEmit,mCallFrame,n] mEmit(mCallFrame(n,0));
         [s,outUnit,spec,g] if (s && outUnit[spec[g]]=="$string") {
             [mRip,mResource,mBss] mRip("lea rdi",mResource(mBss(4097),4097));
             [mRip] mRip("call","copy");
@@ -487,31 +666,25 @@ unverified proc mExpr(f,e) uses [mSingleKey,arity,mLinkId,mLinkSlot,realOperator
         [] return 0;
     }
     [child,e] var x = child[e*8];
-    [k] if (k=="slice") { [mAddress,f,e] return mAddress(f,e); }
-    [k] if (k=="at") {
-        [s,extent,g] if (s && !extent[g]) {
-            [mExpr,f,x] mExpr(f,x);
-            [mEmit,mRR] mEmit(mRR(137,2,0));
-            [mEmit,mLocal,idx] mEmit(mLocal(idx,0));
-            [mEmit,mRR] mEmit(mRR(137,6,0));
-            [mRip] mRip("call","length");
-            [mRip] mRip("cmp rdx rax jae","bad");
-            [mRaw] return mRaw("0f b6 04 16");
-        }
+    [k,s,extent,g] if (k=="slice" || k=="at" && (!s || extent[g])) {
         [mAddress,f,e] mAddress(f,e);
-        [mRaw] return mRaw("48 8b 00");
+        [k,mRaw] return k=="slice" ? 0 : mRaw("48 8b 00");
     }
     [mExpr,f,x] mExpr(f,x);
-    [k] if (k=="#") { [mRip] return mRip("call","length"); }
-    [k] if (k=="!") {
-        [mEmit,mRR] mEmit(mRR(133,0,0));
-        [mEmit,mBool] return mEmit(mBool(4));
+    [k] if (k=="at") {
+        // The remaining indexed operand is a checked string.
+        [mEmit,mRR] mEmit(mRR(137,2,0));
+        [mEmit,mLocal,idx] mEmit(mLocal(idx,0));
+        [mEmit,mRR] mEmit(mRR(137,6,0));
+        [mRip] mRip("call","length");
+        [mRip] mRip("cmp rdx rax jae","bad");
+        [mRaw] return mRaw("0f b6 04 16");
     }
+    [k] if (k=="#") { [mRip] return mRip("call","length"); }
     [child,e] var y = child[e*8+1];
     [k] if (k=="&&" || k=="||" || k=="?:") {
         [mFresh,mNext] var other = mFresh(mNext);
-        [mEmit,mRR] mEmit(mRR(133,0,0));
-        [mRip,k,other] mRip(k=="||" ? "jne" : "je",other);
+        [mRip,k,other] mRip(k=="||" ? "test rax jne" : "test rax je",other);
         [mExpr,f,y] mExpr(f,y);
         [k] if (k=="?:") {
             [mFresh,mNext] var done = mFresh(mNext);
@@ -521,68 +694,21 @@ unverified proc mExpr(f,e) uses [mSingleKey,arity,mLinkId,mLinkSlot,realOperator
             [mMark,done] return mMark(done);
         }
         [mMark,other] mMark(other);
-        [s] if (!s) { [mEmit,mRR] mEmit(mRR(133,0,0)); [mEmit,mBool] mEmit(mBool(5)); }
-        [] return 0;
+        [s,mRaw,mScalarResult,k] return s ? 0 : mRaw(mScalarResult(k));
     }
     [s,wide] var narrowInt = s && !wide[s];
-    // A binary64 value is carried as its ordered key, so literals, moves,
-    // comparisons and range checks are the integer ones. Negating a key
-    // negates the number and cannot overflow.
-    // CVTSI2SD rounds to nearest even. Move the sign of the bit pattern
-    // to the sign of the key. An integer always has a finite image.
-    [k] if (k=="s:f64") { [] return 0; }
-    [k] if (k=="toF32") {
-        [mRaw,mSingleKey] mRaw(mSingleKey());
-        [mImm] mImm(1,-5183643170566569984);
-        [mRip] mRip("cmp rax rcx jl","bad");
-        [mImm] mImm(1,5183643170566569984);
-        [mRip] return mRip("cmp rax rcx jg","bad");
+    [mUnaryChecks,k] var checks = mUnaryChecks(k);
+    [checks] if (checks>=0) {
+        [] var pass = 0;
+        [pass,checks] while (pass<checks) {
+            [mRaw,mUnaryTest,k,pass] mRaw(mUnaryTest(k,pass));
+            [checks] if (checks==2) { [mImm,mUnaryLimit,k,pass] mImm(1,mUnaryLimit(k,pass)); }
+            [mRip,mUnaryBranch,k,pass] mRip(mUnaryBranch(k,pass),"bad");
+            [pass] pass = pass+1;
+        }
+        [mRaw,mScalarResult,k] return mRaw(mScalarResult(k));
     }
-    [k] if (k=="i:f32") {
-        [mRaw] mRaw("f3 48 0f 2a c0 f3 0f 5a c0 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f");
-        [mRaw] return mRaw("48 0f ba f0 3f 48 31 d0 48 29 d0");
-    }
-    [k] if (k=="f32Bits") {
-        [mRaw] mRaw("48 89 c2 48 c1 fa 3f 48 31 d0 48 29 d0 48 c1 e2 3f 48 09 d0");
-        [mRaw] return mRaw("66 48 0f 6e c0 f2 0f 5a c0 66 0f 7e c0");
-    }
-    [k] if (k=="fromBitsF32") {
-        // Reject high bits and exponent 255 before CVTSS2SD.
-        [mImm] mImm(1,4294967295);
-        [mRip] mRip("cmp rax rcx ja","bad");
-        [mRaw] mRaw("66 0f 6e c0 25 ff ff ff 7f");
-        [mImm] mImm(1,2139095039);
-        [mRip] mRip("cmp rax rcx ja","bad");
-        [mRaw] mRaw("f3 0f 5a c0 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f");
-        [mRaw] return mRaw("48 0f ba f0 3f 48 31 d0 48 29 d0");
-    }
-    // Positive keys already have the IEEE bit pattern. Check the
-    // domain here too so explicitly unverified code cannot pass NaN on.
-    [k] if (k=="sqrt" || k=="s:sqrt") {
-        [mRaw] mRaw("48 85 c0");
-        [mRip] mRip("jl","bad");
-        [mRaw] mRaw("66 48 0f 6e c0");
-        [mRaw,k] mRaw(k=="sqrt" ? "f2 0f 51 c0" : "f2 0f 5a c0 f3 0f 51 c0 f3 0f 5a c0");
-        [mRaw] return mRaw("66 48 0f 7e c0");
-    }
-    [k] if (k=="toF64") {
-        [mRaw] mRaw("f2 48 0f 2a c0 66 48 0f 7e c0 48 89 c2 48 c1 fa 3f");
-        [mRaw] return mRaw("48 0f ba f0 3f 48 31 d0 48 29 d0");
-    }
-    [k] if (k=="truncI64") {
-        // Reject out-of-range keys before CVTTSD2SI. Its indefinite
-        // result would otherwise be indistinguishable from INT64_MIN.
-        [mImm] mImm(1,-4890909195324358656);
-        [mRip] mRip("cmp rax rcx jl","bad");
-        [mImm] mImm(1,4890909195324358655);
-        [mRip] mRip("cmp rax rcx jg","bad");
-        [mRaw] mRaw("48 89 c2 48 c1 fa 3f 48 31 d0 48 29 d0 48 c1 e2 3f 48 09 d0");
-        [mRaw] return mRaw("66 48 0f 6e c0 f2 48 0f 2c c0");
-    }
-    [k] if (k=="fneg" || k=="sneg") { [mRaw] return mRaw("48 f7 d8"); }
-    [k] if (k=="neg") {
-        [mRaw] mRaw("48 f7 d8");
-    } else {
+    [k] if (k!="neg") {
         [mEmit,mPush] mEmit(mPush(0));
         [mExpr,f,y] mExpr(f,y);
         [mEmit,mRR] mEmit(mRR(137,1,0));
@@ -595,30 +721,15 @@ unverified proc mExpr(f,e) uses [mSingleKey,arity,mLinkId,mLinkSlot,realOperator
             [mRip,mResource,mBss] mRip("lea rdi",mResource(mBss(4097),4097));
             [mRip,k] return mRip("call",k=="span" ? "span" : "join");
         }
-        [mCondition,k] var cc = mCondition(k);
-        [cc] if (cc) {
+        [mBinaryCode,k] var code = mBinaryCode(k);
+        [code] if (code>0) {
             [idx] if (idx) { [mRip] mRip("call","compare"); }
             else { [mEmit,mRR] mEmit(mRR(57,0,1)); }
-            [mEmit,mBool,cc] return mEmit(mBool(cc));
+            [mEmit,mBool,code] return mEmit(mBool(code));
         }
-        [realOperator,k] var realCode = realOperator(k,1);
-        [realCode] if (realCode) {
-            // Keys in RAX and RCX become bit patterns in XMM0 and XMM1:
-            // the magnitude, with the sign moved to bit 63.
-            [mRaw] mRaw("48 89 c2 48 c1 fa 3f 48 31 d0 48 29 d0 48 c1 e2 3f 48 09 d0 66 48 0f 6e c0");
-            [mRaw] mRaw("48 89 ca 48 c1 fa 3f 48 31 d1 48 29 d1 48 c1 e2 3f 48 09 d1 66 48 0f 6e c9");
-            [realCode] if (realCode>=11) {
-                [mRaw] mRaw("f2 0f 5a c0 f2 0f 5a c9");
-                [mRaw,realCode] mRaw(realCode==11 ? "f3 0f 58 c1" : realCode==12 ? "f3 0f 5c c1" :
-                    realCode==13 ? "f3 0f 59 c1" : "f3 0f 5e c1");
-                [mRaw] mRaw("f3 0f 5a c0");
-            } else {
-                [mRaw,realCode] mRaw(realCode==1 ? "f2 0f 58 c1" : realCode==2 ? "f2 0f 5c c1" :
-                    realCode==3 ? "f2 0f 59 c1" : "f2 0f 5e c1");
-            }
-            // Back to a key. Clearing the sign first maps -0 to the one zero.
-            // An infinity or a NaN has a magnitude above the largest finite one.
-            [mRaw] mRaw("66 48 0f 7e c0 48 89 c2 48 c1 fa 3f 48 0f ba f0 3f");
+        [code] if (code<0) {
+            [mRaw,mRealBinary,code] mRaw(mRealBinary(-code));
+            // Reject infinity and NaN before restoring the sign of the key.
             [mImm] mImm(1,9218868437227405311);
             [mRip] mRip("cmp rax rcx ja","bad");
             [mRaw] return mRaw("48 31 d0 48 29 d0");
@@ -633,13 +744,10 @@ unverified proc mExpr(f,e) uses [mSingleKey,arity,mLinkId,mLinkSlot,realOperator
             [mEmit,mRR] mEmit(mRR(57,0,2));
             [mRip,fault] mRip("je",fault);
             [mMark,safe] mMark(safe);
-            [mRaw] mRaw("48 99 48 f7 f9");
-            [k] if (k=="%") { [mEmit,mRR] mEmit(mRR(137,0,2)); }
-            [] return 0;
+            [mRaw,mScalarResult,k] return mRaw(mScalarResult(k));
         }
-        [k] if (k=="*") { [mRaw] mRaw("48 0f af c1"); }
-        else { [mEmit,mRR,k] mEmit(mRR(k=="+" ? 1 : 41,0,1)); }
     }
+    [mEmit,mIntOp,k] mEmit(mIntOp(k));
     [mRip,s,k] mRip("jo",s ? "bad" : k=="+" ? "fault:addition overflow" :
         k=="*" ? "fault:multiplication overflow" : "fault:subtraction overflow");
     [narrowInt] if (narrowInt) {

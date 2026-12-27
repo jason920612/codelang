@@ -78,11 +78,12 @@ $mac = @('ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
 ./tests/amd64_gpu_parallel.ps1 -Compiler ./clself.exe -Backend Metal -MetalCommand $mac
 ./tests/amd64_staging.ps1 -Compiler ./clself.exe -Backend Metal -MetalCommand $mac -Parallel
 ./tests/amd64_compute.ps1 -Compiler ./clself.exe -Backend Metal -MetalCommand $mac
+./tests/amd64_compute_calls.ps1 -Compiler ./clself.exe -Backend Metal -MetalCommand $mac
 ./tests/amd64_gpu_backends.ps1 -Compiler ./clself.exe -MetalCommand $mac -DirectXDevice 0
 ./tools/TransferGrid.ps1 -Compiler ./clself.exe -Backend Metal -MetalCommand $mac
 ```
 
-第三行需要 Vulkan 和 OpenGL。Linux 省略 `-DirectXDevice 0`。跨後端驗收會將局部修改和兩次運算的結果逐位元組比對。傳輸驗收另含偏移 3 至偏移 5 的 4,194,305 位元組複製，比單輪網格可處理的資料多 65 位元組。運算驗收另含連續 65 次派送，兩個配置分別比有效範圍多一及三個位元組。詳見[相容性表](GPU.md#相容性實測)及[含網路的往返時間](TRANSFERS.md#驗收與限制)。
+跨後端驗收需要 Vulkan 和 OpenGL。Linux 省略 `-DirectXDevice 0`。此項驗收會將局部修改和兩次運算的結果逐位元組比對。另以 `toneMap` 比對[巢狀函數呼叫](COMPUTE.md#共用純函數)的 450 個像素。傳輸驗收另含偏移 3 至偏移 5 的 4,194,305 位元組複製，比單輪網格可處理的資料多 65 位元組。運算驗收另含連續 65 次派送，兩個配置分別比有效範圍多一及三個位元組。詳見[相容性表](GPU.md#相容性實測)及[含網路的往返時間](TRANSFERS.md#驗收與限制)。
 
 ## 緩衝區與同步
 

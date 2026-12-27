@@ -9,7 +9,7 @@ native() { PATH='' "$@"; }
 # Check the emitter contracts independently of the project's frozen
 # baselines. Only the implementation changes in each negative example.
 cat compiler/machine/spirv.cl compiler/machine/mesh.cl > "$work/emit.cl"
-sed -n '/^\/\/ Fixed-width spelling/,/^\/\/ Arguments are pushed/p' compiler/machine/entry.cl >> "$work/emit.cl"
+sed -n '/^\/\/ SPIR-V 1.0\./,/^\/\/ Arguments are pushed/p' compiler/machine/entry.cl >> "$work/emit.cl"
 native "$seed" check "$work/emit.cl" --strict > "$work/out"
 reject_emitter() {
     sed "$1" "$work/emit.cl" > "$work/changed.cl"
@@ -33,13 +33,24 @@ reject_emitter '/^proc mSpvRange /,/^}/s/a\[1\]>=4294967296/a[1]>4294967296/' 'p
 reject_emitter '/^proc mSpvWords /,/^}/s/4+5\*resultType/4+4*resultType/' 'update-value words'
 reject_emitter '/^proc mSpvWords /,/^}/s/third+32/third+33/' 'update-value words'
 reject_emitter '/^fn mSpvPhase /,/^}/s/pass==1/pass==0/' 'proof-required MachineSpvPhase'
-reject_emitter '/^proc mSpvLeft /,/^}/s/return producers\[source-1\]/return producers[32-source]/' 'proof-required MachineSpvLeft'
+reject_emitter '/^proc mSpvLeft /,/^}/s/return producers\[source-params\]/return producers[31-(source-params)]/' 'proof-required MachineSpvLeft'
 reject_emitter '/^fn mSpvDomain /,/^}/s/guard==0/guard==1/' 'proof-required MachineSpvDomain'
 reject_emitter '/^proc mSpvRange /,/^}/s/b\[1\]-1/b[1]/' 'update-value spanPair'
 reject_emitter '/^proc mSpvRange /,/^}/s/b\[0\]==0/b[1]==0/' 'proof-required MachineSpvRange'
 reject_emitter '/^proc mSpvRange /,/^}/s/a\[0\]\/65536/a[0]\/65537/' 'update-value spanPair'
 reject_emitter '/^proc mSpvWords /,/^}/s/left+32/left+33/' 'update-value words'
-reject_emitter '/^fn mSpvIdPacket /,/^}/s/rowId+32+bound/rowId+32+(1-bound)/' 'proof-required MachineSpvIdPacket'
+reject_emitter '/^fn mShaderBase /,/^}/s/10\*routine/9*routine/' 'postcondition MachineShaderBase'
+reject_emitter '/^fn mShaderBound /,/^}/s/256+9/256+8/' 'proof-required MachineShaderBound'
+reject_emitter '/^match mSpvSection /,/^}/s/b0000500/b2000500/' 'proof-required MachineSpvSection'
+reject_emitter '/^fn mSpvStart /,/^}/s/21000b00/21000a00/' 'proof-required MachineSpvStart'
+reject_emitter '/^fn mSpvTail /,/^}/s/fe000200/fd000200/' 'proof-required MachineSpvTail'
+reject_emitter '/^proc mSpvRoutine /,/^}/s/65536+57/65536+56/' 'update-value words'
+reject_emitter '/^proc mSpvRoutine /,/^}/s/limit-9+n/limit-8+n/' 'update-value words'
+reject_emitter '/^proc mSpvLeft /,/^}/s/base+1+source/base+2+source/' 'proof-required MachineSpvLeft'
+reject_emitter '/^proc mShaderParameter /,/^}/s/spanPair\[1\]=maxWord/spanPair[1]=maxWord==0 ? 1 : maxWord/' 'update-value spanPair'
+reject_emitter '/^fn mShaderArgument /,/^}/s/actual\[1\]<=formal/actual[0]<=formal/' 'proof-required MachineShaderArgument'
+reject_emitter '/^fn mShaderPart /,/^}/s/k<n/k<=n/' 'proof-required MachineShaderPart'
+reject_emitter '/^fn mShaderText /,/^}/s/ = f/ = g/' 'proof-required MachineShaderText'
 # Inclusive bounds, with 2^32 as the unknown upper bound. The output
 # pair is discarded on rejection. Check endpoints independently of a GPU.
 native "$seed" build "$work/emit.cl" mSpvRange --strict -o "$work/interval"
@@ -150,14 +161,122 @@ example "$word" 0..4294967296 '' 'x+1' 'return [x] = x+1;'
 reject 1 spirv-entry "$casefile" kernel
 example "$word" "$word" 'requires x>0;' x 'return [x] = x;'
 reject 1 spirv-entry "$casefile" kernel
-# Calls still require a separate lowering rule.
+# A shared copy, a nullary constant and a chain of two through eight
+# parameters. Even a CPU-only helper may coexist outside the closure.
 cat > "$casefile" <<'EOF'
+intent Unused<i64>(x:0..255) -> 0..255 { uses []; requires x>0; ensures result==x; }
+fn unused implements Unused { return [x] = x; }
+intent One<i64>() -> 1..1 { uses []; ensures result==1; }
+fn one implements One { return [] = 1; }
 intent CopyWord<i64>(x:0..4294967295) -> 0..4294967295 { uses []; ensures result==x; }
 fn copyWord implements CopyWord { return [x] = x; }
-intent Kernel<i64>(x:0..4294967295) -> 0..4294967295 { uses [CopyWord]; ensures result==x; }
-fn kernel implements Kernel { return [copyWord,x] = copyWord(x); }
 EOF
-reject 1 spirv-expression "$casefile" kernel
+callee=copyWord contract=CopyWord params=x1:1..256 args=x1 sum=x1
+for n in 2 3 4 5 6 7 8; do
+    params="$params,x$n:$n..$n"
+    sum="$sum+x$n"
+    cat >> "$casefile" <<EOF
+intent Sum$n<i64>($params) -> 1..291 { uses [$contract]; ensures result==$sum; }
+fn sum$n implements Sum$n { return [$callee,$args,x$n] = $callee($args)+x$n; }
+EOF
+    callee=sum$n contract=Sum$n args="$args,x$n"
+done
+cat >> "$casefile" <<'EOF'
+intent Kernel<i64>(x:0..4294967295) -> 36..291 {
+    uses [CopyWord,One,Sum8];
+    ensures result==x%256+36;
+}
+fn kernel implements Kernel {
+    return [sum8,copyWord,x,one] = sum8(copyWord(x)%256+one(),2,3,4,5,6,7,8);
+}
+EOF
+native "$seed" build "$casefile" kernel --strict -o "$work/cpu"
+test "$(native "$work/cpu" 4294967295)" = 291
+native "$seed" build "$casefile" kernel --target spirv-compute -o "$work/calls.spv"
+# Walk instruction headers after the five-word SPIR-V header. Count
+# OpFunction, OpFunctionParameter and OpFunctionCall without an SDK.
+od -An -v -tu4 "$work/calls.spv" | awk '
+    { for (i=1; i<=NF; ++i) {
+        if (++word<=5 || word<nextWord) continue
+        size=int($i/65536); op=$i%65536; nextWord=word+size
+        if (size==0) exit 1
+        if (op==54) ++functions
+        if (op==55) ++params
+        if (op==57) { ++calls; ++arity[size-4] }
+    } }
+    END {
+        if (nextWord!=word+1 || functions!=10 || params!=36 || calls!=10) exit 1
+        for (i=0; i<=8; ++i) if (arity[i]!=(i==1 ? 2 : 1)) exit 1
+    }'
+for api in metal hlsl; do
+    native "$seed" build "$casefile" kernel --target "$api-compute" -o "$work/calls.$api"
+    helper='f[0-9a-f]{8}'
+    param='uint v[0-9a-f]{8}'
+    test "$(grep -Ec "uint $helper\\(" "$work/calls.$api")" = 9
+    test "$(grep -Ec " = $helper\\(" "$work/calls.$api")" = 10
+    grep -Eq "uint $helper\\($param(, *$param){7}\\)" "$work/calls.$api"
+done
+# Keep the contract and callers intact. A change inside the shared
+# helper must reach the shader even when both callers reuse their proofs.
+sed '/^fn copyWord /s/= x;/= x+0;/' "$casefile" > "$work/changed.cl"
+mkfifo "$work/request" "$work/reply"
+for api in spirv metal hlsl; do
+    cp "$casefile" "$work/input.cl"
+    native "$seed" build "$work/input.cl" kernel --target "$api-compute" --incremental \
+        -o "$work/initial" <"$work/request" 2>"$work/reply" &
+    pid=$!
+    exec 3>"$work/request" 4<"$work/reply"
+    while IFS= read -r line <&4; do
+        case "$line" in incremental*) break ;; esac
+    done
+    cp "$work/changed.cl" "$work/input.cl"
+    printf '%s\n' "$work/updated" >&3
+    exec 3>&-
+    cat <&4 > "$work/stats"
+    wait "$pid"
+    exec 4<&-
+    grep -Fq 'incremental verified=1 proof_hits=10 ' "$work/stats"
+    native "$seed" build "$work/input.cl" kernel --target "$api-compute" -o - > "$work/expected"
+    cmp "$work/updated" "$work/expected"
+    if cmp -s "$work/initial" "$work/updated"; then echo "Stale $api helper" >&2; exit 1; fi
+    rm "$work/initial" "$work/updated"
+done
+# Doubling the number of calls at every level would give a million
+# copies if the generator expanded implementations at each call site.
+cat > "$work/shared.cl" <<'EOF'
+intent Base<i64>(x:0..4294967295) -> 0..4294967295 { uses []; ensures result==x; }
+fn base implements Base { return [x] = x; }
+EOF
+prev=base spec=Base depth=1
+while [ "$depth" -le 20 ]; do
+    cat >> "$work/shared.cl" <<EOF
+intent Layer$depth<i64>(x:$word) -> $word { uses [$spec]; ensures result==x; }
+fn layer$depth implements Layer$depth { return [$prev,x] = $prev($prev(x)); }
+EOF
+    prev=layer$depth spec=Layer$depth depth=$((depth+1))
+done
+for api in spirv metal hlsl; do
+    ext=$api
+    if [ "$api" = spirv ]; then ext=spv; fi
+    native "$seed" build "$work/shared.cl" "$prev" --target "$api-compute" -o "$work/shared.$ext"
+    test "$(wc -c < "$work/shared.$ext")" -lt 8192
+done
+# Each caller is legal with short-circuit CPU evaluation. Shader calls
+# need an admissible signature and an in-range argument in both arms.
+reject_call() {
+    cat > "$casefile" <<EOF
+intent Small<i64>(x:$1) -> $2 { uses []; $3 ensures result==x; }
+fn small implements Small { return [x] = x; }
+intent Kernel<i64>(x:$word) -> $word { uses [Small]; ensures result==($4); }
+fn kernel implements Kernel { return [small,x] = $5; }
+EOF
+    reject 1 "$6" "$casefile" kernel
+}
+reject_call "$word" "$word" 'requires x>0;' 'x==0 ? 0 : x' 'x==0 ? 0 : small(x)' spirv-function
+reject_call '0..4294967296' '0..4294967296' '' x 'small(x)' spirv-function
+reject_call "$word" '-1..4294967295' '' x 'small(x)' spirv-function
+reject_call '0..255' '0..255' '' 'x<256 ? x : 0' 'x<256 ? small(x) : 0' spirv-argument
+reject_call '1..4294967295' "$word" '' 'x==0 ? 0 : x' 'x==0 ? 0 : small(x)' spirv-argument
 # The GPU evaluates both arms. The CPU may skip a zero divisor.
 example "$word" "$word" '' 'x==0 ? 0 : 100/x' 'return [x] = x==0 ? 0 : 100/x;'
 reject 1 spirv-division "$casefile" kernel

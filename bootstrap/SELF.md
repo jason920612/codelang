@@ -190,6 +190,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build examples/compute.cl gridCell --target spirv-compute -o grid.spv` 編譯[可變網格寬度](stdlib/COMPUTE.md#每筆資料使用不同的除數)的範例。用 `./clself context examples/compute.cl gridCell width --links` 查看除數的來源及使用位置。
 
+用 `./clself build examples/compute_calls.cl toneMap --target spirv-compute -o tone.spv` 編譯[共用純函數的灰階範例](stdlib/COMPUTE.md#共用純函數)。以 `pwsh -File tests/amd64_compute_calls.ps1 -Compiler ./clself -Backend Vulkan` 比對 CPU 與 GPU 的輸出及未使用的尾端。
+
 用 `./clself build examples/compute.cl luminance --target hlsl-compute -o luminance.hlsl` 在兩個 AMD64 平台產生 [HLSL](stdlib/COMPUTE.md#directx-12)。Windows AMD64 可執行 `pwsh -File tests/amd64_compute.ps1 -Compiler ./clself.exe -Backend DirectX12`，或在上述跨後端比對指令加上 `-DirectXDevice 0`。
 
 用 `./clself build examples/compute.cl luminance --target metal-compute -o luminance.metal` 在 AMD64 產生 [Metal 原始碼](stdlib/METAL.md)。在 Mac 使用隨附的 `tools/MetalHost.swift` 執行。若要讓 AMD64 程式控制 Mac 上的配置、傳輸與派送，參照[共用佇列](stdlib/METAL.md#從-amd64-使用同一套佇列)設定 `-MetalCommand`。詳見[各平台實測](stdlib/GPU.md#相容性實測)。

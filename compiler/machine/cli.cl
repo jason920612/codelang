@@ -207,7 +207,7 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
     [inspecting,i,argc,len,arg,byte] while (inspecting && i<5 && i<argc && len(arg(i)) && byte(arg(i),0)!=45) {
         [i] i = i+1;
     }
-    [inspecting,i] var names = inspecting ? i-3 : 0;
+    [i] var names = i-3;
     [i,argc] while (i<argc) {
         [arg,i] var flag = arg(i);
         [mOption,len,flag] var choice = mOption(len(flag)>4096 ? "" : flag);
@@ -238,7 +238,6 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
         [mFlags,used] mFlags[19] = used;
     }
     [inspecting,mQueryMode,names,mFlags] var query = inspecting ? mQueryMode(names,mFlags[14],mFlags[15]) : 0;
-    [query] if (query<0) { [warn,mUsage] warn(mUsage()); [] return 2; }
     [mFlags] var separate = mFlags[12];
     [mFlags] var raw = mFlags[2];
     [mFlags] var self = mFlags[3];
@@ -246,9 +245,11 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
         mFlags[1],raw,self,mFlags[9],mFlags[10]!=0,separate,mFlags[21]);
     [mFlags,mOutputTarget,len,mHost] var platform = mFlags[4] ?
         mOutputTarget(len(mFlags[4])>4096 ? "" : mFlags[4]) : mHost[0];
-    [building,mFlags] if (building && !mFlags[7]) {
+    [query,building,mFlags] if (query<0 || building && !mFlags[7]) {
         [warn,mUsage] warn(mUsage()); [] return 2;
     }
+    // Keep the resolved selector for every emitter, including separate builds.
+    [mFlags,platform] mFlags[4]=platform;
     [mFlags] if (mFlags[8]) {
         [cacheOpen] if (!cacheOpen(0)) {
             [mError] return mError("rebuild --self to enable incremental sessions");
