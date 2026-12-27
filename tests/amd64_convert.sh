@@ -185,4 +185,57 @@ sed 's/ @Pixel=truncI64/ @Meter=truncI64/' "$project" > "$bad"
 reject 'unit-mismatch' "$bad"
 sed 's/\["toF64","width"\]/["call","toF64","width"]/g' "$work/g.json" > "$work/bad.json"
 reject 'contract toF64' "$work/bad.json"
-echo 'AMD64 signed integer and binary64 conversions, checked bounds and projection passed'
+# Test the strict packer itself, independently of the source parser.
+# Flip the incoming sticky bit without changing any ranges or dependencies.
+sed -n '/^intent RealNormalize</,/^\/\/ The complete finite/p' compiler/machine/real.cl > "$work/pack.cl"
+for name in realNormalize realQuantum realPack realScale; do
+    native "$seed" build "$work/pack.cl" "$name" --strict -o "$work/$name"
+done
+sed 's/realQuantum(offset),sticky/realQuantum(offset),1-sticky/' "$work/pack.cl" > "$work/bad.cl"
+reject 'proof-required RealPack' "$work/bad.cl"
+sed 's/return q+(r+bias>half/return q+(r+bias>=half/' "$work/pack.cl" > "$work/bad.cl"
+reject 'proof-required RealEven' "$work/bad.cl"
+expect -2202 realScale 3 -51 -51
+expect 1992 realScale 3 2046 2046
+expect -2153 realScale 4 -51 2046
+expect 2041 realScale 4 2046 -51
+base=$((1<<55))
+top=$((1<<54))
+suffix=$((1<<61))
+expect 0 realNormalize 0
+n=1
+while [ "$n" -le 63 ]; do
+    first=$((1<<(n-1)))
+    expect "$((n*base+top))" realNormalize "$first"
+    if [ "$n" -le 55 ]; then
+        expect "$((n*base+base-(1<<(55-n))))" realNormalize "$((first+first-1))"
+    else
+        expect "$((suffix+n*base+base-1))" realNormalize "$((first-1+first))"
+    fi
+    n=$((n+1))
+done
+# For a 55-bit input, e=-1076-d makes the offset -d. Halfway
+# rounds to the even integer unless an earlier step lost a nonzero
+# bit. Check both possible sources of that information.
+d=0
+while [ "$d" -le 52 ]; do
+    half=$((2<<d))
+    q=$((1<<(52-d)))
+    word=$((55*base+top+half))
+    expect "$half" realQuantum "$((-d))"
+    expect "$((q+q%2))" realPack "$word" "$((-1076-d))" 0
+    expect "$((q+1))" realPack "$word" "$((-1076-d))" 1
+    expect "$((q+1))" realPack "$((word+base+suffix))" "$((-1077-d))" 0
+    d=$((d+1))
+done
+expect 18014398509481984 realQuantum -53
+expect 36028797018963968 realQuantum -54
+expect 72057594037927936 realQuantum -55
+expect 0 realPack "$((55*base+top))" -1129 0
+expect 1 realPack "$((55*base+top))" -1129 1
+expect 0 realPack "$((56*base-1))" -1130 1
+expect 4503599627370496 realPack "$((56*base-1))" -1077 0
+expect 9218868437227405311 realPack "$((56*base-3))" 969 1
+expect -1 realPack "$((56*base-2))" 969 0
+expect 0 realPack 0 2048 0
+echo 'AMD64 integer conversions, binary64 rounding, checked bounds and projection passed'

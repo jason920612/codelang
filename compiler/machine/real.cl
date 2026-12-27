@@ -186,113 +186,142 @@ fn realWeight implements RealWeight {
     return [lowKey,highKey] = lowKey>=0 && lowKey<=highKey && highKey<=4607182418800017408 ? 1 : 0;
 }
 
-// Use B=2^55. The low 55 bits are the significand, the next six
-// give its original bit count (rounded up to a block boundary for
-// small inputs). Bit 61 records any nonzero remainder on a right shift.
-// A left shift by whole bytes places the leading bit at 47..54.
-intent RealGroup<i64>(mant:0..9223372036854775807) -> 252201579132747776..4611686018427387903 {
+// Let B=2^55. For a nonzero n-bit integer, the low 55 bits encode
+// floor(mant * 2^(55-n)). The next six bits store n, and bit 61
+// records a nonzero discarded suffix. Zero has no bits or remainder.
+// The balanced comparisons locate the unique bit width in six steps.
+intent RealNormalize<i64>(mant:0..9223372036854775807) -> 0..4611686018427387903 {
     uses [];
-    ensures result==(
-        mant<128 ?
-            7*36028797018963968+mant*281474976710656 :
-        mant<32768 ?
-            15*36028797018963968+mant*1099511627776 :
-        mant<8388608 ?
-            23*36028797018963968+mant*4294967296 :
-        mant<2147483648 ?
-            31*36028797018963968+mant*16777216 :
-        mant<549755813888 ?
-            39*36028797018963968+mant*65536 :
-        mant<140737488355328 ?
-            47*36028797018963968+mant*256 :
-        mant<36028797018963968 ?
-            55*36028797018963968+mant :
-        mant<72057594037927936 ?
-            (56+(mant%2==0 ? 0 : 64))*36028797018963968+mant/2 :
-        mant<144115188075855872 ?
-            (57+(mant%4==0 ? 0 : 64))*36028797018963968+mant/4 :
-        mant<288230376151711744 ?
-            (58+(mant%8==0 ? 0 : 64))*36028797018963968+mant/8 :
-        mant<576460752303423488 ?
-            (59+(mant%16==0 ? 0 : 64))*36028797018963968+mant/16 :
-        mant<1152921504606846976 ?
-            (60+(mant%32==0 ? 0 : 64))*36028797018963968+mant/32 :
-        mant<2305843009213693952 ?
-            (61+(mant%64==0 ? 0 : 64))*36028797018963968+mant/64 :
-        mant<4611686018427387904 ?
-            (62+(mant%128==0 ? 0 : 64))*36028797018963968+mant/128 :
-        (63+(mant%256==0 ? 0 : 64))*36028797018963968+mant/256);
+    ensures result==(mant<2147483648 ? (mant<32768 ? (mant<128 ? (mant<8 ? (mant<2 ? (mant<1 ? 0 :
+                            1*36028797018963968+mant*18014398509481984) :
+                        (mant<4 ? 2*36028797018963968+mant*9007199254740992 :
+                        3*36028797018963968+mant*4503599627370496)) :
+                    (mant<32 ? (mant<16 ? 4*36028797018963968+mant*2251799813685248 :
+                        5*36028797018963968+mant*1125899906842624) :
+                    (mant<64 ? 6*36028797018963968+mant*562949953421312 :
+                    7*36028797018963968+mant*281474976710656))) :
+                (mant<2048 ? (mant<512 ? (mant<256 ? 8*36028797018963968+mant*140737488355328 :
+                        9*36028797018963968+mant*70368744177664) :
+                    (mant<1024 ? 10*36028797018963968+mant*35184372088832 :
+                    11*36028797018963968+mant*17592186044416)) :
+                (mant<8192 ? (mant<4096 ? 12*36028797018963968+mant*8796093022208 :
+                    13*36028797018963968+mant*4398046511104) :
+                (mant<16384 ? 14*36028797018963968+mant*2199023255552 :
+                15*36028797018963968+mant*1099511627776)))) :
+            (mant<8388608 ? (mant<524288 ? (mant<131072 ? (mant<65536 ? 16*36028797018963968+mant*549755813888 :
+                        17*36028797018963968+mant*274877906944) :
+                    (mant<262144 ? 18*36028797018963968+mant*137438953472 :
+                    19*36028797018963968+mant*68719476736)) :
+                (mant<2097152 ? (mant<1048576 ? 20*36028797018963968+mant*34359738368 :
+                    21*36028797018963968+mant*17179869184) :
+                (mant<4194304 ? 22*36028797018963968+mant*8589934592 :
+                23*36028797018963968+mant*4294967296))) :
+            (mant<134217728 ? (mant<33554432 ? (mant<16777216 ? 24*36028797018963968+mant*2147483648 :
+                    25*36028797018963968+mant*1073741824) :
+                (mant<67108864 ? 26*36028797018963968+mant*536870912 :
+                27*36028797018963968+mant*268435456)) :
+            (mant<536870912 ? (mant<268435456 ? 28*36028797018963968+mant*134217728 :
+                29*36028797018963968+mant*67108864) :
+            (mant<1073741824 ? 30*36028797018963968+mant*33554432 :
+            31*36028797018963968+mant*16777216))))) :
+        (mant<140737488355328 ? (mant<549755813888 ? (mant<34359738368 ? (mant<8589934592 ? (mant<4294967296 ? 32*36028797018963968+mant*8388608 :
+                        33*36028797018963968+mant*4194304) :
+                    (mant<17179869184 ? 34*36028797018963968+mant*2097152 :
+                    35*36028797018963968+mant*1048576)) :
+                (mant<137438953472 ? (mant<68719476736 ? 36*36028797018963968+mant*524288 :
+                    37*36028797018963968+mant*262144) :
+                (mant<274877906944 ? 38*36028797018963968+mant*131072 :
+                39*36028797018963968+mant*65536))) :
+            (mant<8796093022208 ? (mant<2199023255552 ? (mant<1099511627776 ? 40*36028797018963968+mant*32768 :
+                    41*36028797018963968+mant*16384) :
+                (mant<4398046511104 ? 42*36028797018963968+mant*8192 :
+                43*36028797018963968+mant*4096)) :
+            (mant<35184372088832 ? (mant<17592186044416 ? 44*36028797018963968+mant*2048 :
+                45*36028797018963968+mant*1024) :
+            (mant<70368744177664 ? 46*36028797018963968+mant*512 :
+            47*36028797018963968+mant*256)))) :
+        (mant<36028797018963968 ? (mant<2251799813685248 ? (mant<562949953421312 ? (mant<281474976710656 ? 48*36028797018963968+mant*128 :
+                    49*36028797018963968+mant*64) :
+                (mant<1125899906842624 ? 50*36028797018963968+mant*32 :
+                51*36028797018963968+mant*16)) :
+            (mant<9007199254740992 ? (mant<4503599627370496 ? 52*36028797018963968+mant*8 :
+                53*36028797018963968+mant*4) :
+            (mant<18014398509481984 ? 54*36028797018963968+mant*2 :
+            55*36028797018963968+mant))) :
+        (mant<576460752303423488 ? (mant<144115188075855872 ? (mant<72057594037927936 ? (56+(mant%2==0 ? 0 : 64))*36028797018963968+mant/2 :
+                (57+(mant%4==0 ? 0 : 64))*36028797018963968+mant/4) :
+            (mant<288230376151711744 ? (58+(mant%8==0 ? 0 : 64))*36028797018963968+mant/8 :
+            (59+(mant%16==0 ? 0 : 64))*36028797018963968+mant/16)) :
+        (mant<2305843009213693952 ? (mant<1152921504606846976 ? (60+(mant%32==0 ? 0 : 64))*36028797018963968+mant/32 :
+            (61+(mant%64==0 ? 0 : 64))*36028797018963968+mant/64) :
+        (mant<4611686018427387904 ? (62+(mant%128==0 ? 0 : 64))*36028797018963968+mant/128 :
+        (63+(mant%256==0 ? 0 : 64))*36028797018963968+mant/256))))));
 }
-proc realGroup implements RealGroup {
-    [mant] if (mant<36028797018963968) {
-        [mant] if (mant<140737488355328) {
-            [mant] if (mant<8388608) {
-                [mant] if (mant<32768) {
-                    [mant] if (mant<128) {
-                        [mant] return 7*36028797018963968+mant*281474976710656;
-                    }
-                    [mant] return 15*36028797018963968+mant*1099511627776;
-                }
-                [mant] return 23*36028797018963968+mant*4294967296;
-            }
-            [mant] if (mant<549755813888) {
-                [mant] if (mant<2147483648) {
-                    [mant] return 31*36028797018963968+mant*16777216;
-                }
-                [mant] return 39*36028797018963968+mant*65536;
-            }
-            [mant] return 47*36028797018963968+mant*256;
-        }
-        [mant] return 55*36028797018963968+mant;
-    }
-    [mant] if (mant<576460752303423488) {
-        [mant] if (mant<144115188075855872) {
-            [mant] if (mant<72057594037927936) {
-                [mant] return (56+(mant%2==0 ? 0 : 64))*36028797018963968+mant/2;
-            }
-            [mant] return (57+(mant%4==0 ? 0 : 64))*36028797018963968+mant/4;
-        }
-        [mant] if (mant<288230376151711744) {
-            [mant] return (58+(mant%8==0 ? 0 : 64))*36028797018963968+mant/8;
-        }
-        [mant] return (59+(mant%16==0 ? 0 : 64))*36028797018963968+mant/16;
-    }
-    [mant] if (mant<2305843009213693952) {
-        [mant] if (mant<1152921504606846976) {
-            [mant] return (60+(mant%32==0 ? 0 : 64))*36028797018963968+mant/32;
-        }
-        [mant] return (61+(mant%64==0 ? 0 : 64))*36028797018963968+mant/64;
-    }
-    [mant] if (mant<4611686018427387904) {
-        [mant] return (62+(mant%128==0 ? 0 : 64))*36028797018963968+mant/128;
-    }
-    [mant] return (63+(mant%256==0 ? 0 : 64))*36028797018963968+mant/256;
-}
-
-// Correct the bit count and significand together. For zero, the
-// initial tag 7 and empty low field reduce to the all-zero encoding.
-intent RealFine<i64>(block:252201579132747776..4611686018427387903) -> 0..4611686018427387903 {
-    uses [];
-    ensures result==(block%36028797018963968<281474976710656 ? (block/36028797018963968-7)*36028797018963968+block%36028797018963968*128 :
-        block%36028797018963968<562949953421312 ? (block/36028797018963968-6)*36028797018963968+block%36028797018963968*64 :
-        block%36028797018963968<1125899906842624 ? (block/36028797018963968-5)*36028797018963968+block%36028797018963968*32 :
-        block%36028797018963968<2251799813685248 ? (block/36028797018963968-4)*36028797018963968+block%36028797018963968*16 :
-        block%36028797018963968<4503599627370496 ? (block/36028797018963968-3)*36028797018963968+block%36028797018963968*8 :
-        block%36028797018963968<9007199254740992 ? (block/36028797018963968-2)*36028797018963968+block%36028797018963968*4 :
-        block%36028797018963968<18014398509481984 ? (block/36028797018963968-1)*36028797018963968+block%36028797018963968*2 :
-        block);
-}
-proc realFine implements RealFine {
-    [block] var bitCount=block/36028797018963968;
-    [block] var lowBits=block%36028797018963968;
-    [lowBits] if (lowBits>=18014398509481984) { [block] return block; }
-    [lowBits] if (lowBits<281474976710656) { [bitCount,lowBits] return (bitCount-7)*36028797018963968+lowBits*128; }
-    [lowBits] if (lowBits<562949953421312) { [bitCount,lowBits] return (bitCount-6)*36028797018963968+lowBits*64; }
-    [lowBits] if (lowBits<1125899906842624) { [bitCount,lowBits] return (bitCount-5)*36028797018963968+lowBits*32; }
-    [lowBits] if (lowBits<2251799813685248) { [bitCount,lowBits] return (bitCount-4)*36028797018963968+lowBits*16; }
-    [lowBits] if (lowBits<4503599627370496) { [bitCount,lowBits] return (bitCount-3)*36028797018963968+lowBits*8; }
-    [lowBits] if (lowBits<9007199254740992) { [bitCount,lowBits] return (bitCount-2)*36028797018963968+lowBits*4; }
-    [bitCount,lowBits] return (bitCount-1)*36028797018963968+lowBits*2;
+fn realNormalize implements RealNormalize {
+    return [mant] = (mant<2147483648 ? (mant<32768 ? (mant<128 ? (mant<8 ? (mant<2 ? (mant<1 ? 0 :
+                            1*36028797018963968+mant*18014398509481984) :
+                        (mant<4 ? 2*36028797018963968+mant*9007199254740992 :
+                        3*36028797018963968+mant*4503599627370496)) :
+                    (mant<32 ? (mant<16 ? 4*36028797018963968+mant*2251799813685248 :
+                        5*36028797018963968+mant*1125899906842624) :
+                    (mant<64 ? 6*36028797018963968+mant*562949953421312 :
+                    7*36028797018963968+mant*281474976710656))) :
+                (mant<2048 ? (mant<512 ? (mant<256 ? 8*36028797018963968+mant*140737488355328 :
+                        9*36028797018963968+mant*70368744177664) :
+                    (mant<1024 ? 10*36028797018963968+mant*35184372088832 :
+                    11*36028797018963968+mant*17592186044416)) :
+                (mant<8192 ? (mant<4096 ? 12*36028797018963968+mant*8796093022208 :
+                    13*36028797018963968+mant*4398046511104) :
+                (mant<16384 ? 14*36028797018963968+mant*2199023255552 :
+                15*36028797018963968+mant*1099511627776)))) :
+            (mant<8388608 ? (mant<524288 ? (mant<131072 ? (mant<65536 ? 16*36028797018963968+mant*549755813888 :
+                        17*36028797018963968+mant*274877906944) :
+                    (mant<262144 ? 18*36028797018963968+mant*137438953472 :
+                    19*36028797018963968+mant*68719476736)) :
+                (mant<2097152 ? (mant<1048576 ? 20*36028797018963968+mant*34359738368 :
+                    21*36028797018963968+mant*17179869184) :
+                (mant<4194304 ? 22*36028797018963968+mant*8589934592 :
+                23*36028797018963968+mant*4294967296))) :
+            (mant<134217728 ? (mant<33554432 ? (mant<16777216 ? 24*36028797018963968+mant*2147483648 :
+                    25*36028797018963968+mant*1073741824) :
+                (mant<67108864 ? 26*36028797018963968+mant*536870912 :
+                27*36028797018963968+mant*268435456)) :
+            (mant<536870912 ? (mant<268435456 ? 28*36028797018963968+mant*134217728 :
+                29*36028797018963968+mant*67108864) :
+            (mant<1073741824 ? 30*36028797018963968+mant*33554432 :
+            31*36028797018963968+mant*16777216))))) :
+        (mant<140737488355328 ? (mant<549755813888 ? (mant<34359738368 ? (mant<8589934592 ? (mant<4294967296 ? 32*36028797018963968+mant*8388608 :
+                        33*36028797018963968+mant*4194304) :
+                    (mant<17179869184 ? 34*36028797018963968+mant*2097152 :
+                    35*36028797018963968+mant*1048576)) :
+                (mant<137438953472 ? (mant<68719476736 ? 36*36028797018963968+mant*524288 :
+                    37*36028797018963968+mant*262144) :
+                (mant<274877906944 ? 38*36028797018963968+mant*131072 :
+                39*36028797018963968+mant*65536))) :
+            (mant<8796093022208 ? (mant<2199023255552 ? (mant<1099511627776 ? 40*36028797018963968+mant*32768 :
+                    41*36028797018963968+mant*16384) :
+                (mant<4398046511104 ? 42*36028797018963968+mant*8192 :
+                43*36028797018963968+mant*4096)) :
+            (mant<35184372088832 ? (mant<17592186044416 ? 44*36028797018963968+mant*2048 :
+                45*36028797018963968+mant*1024) :
+            (mant<70368744177664 ? 46*36028797018963968+mant*512 :
+            47*36028797018963968+mant*256)))) :
+        (mant<36028797018963968 ? (mant<2251799813685248 ? (mant<562949953421312 ? (mant<281474976710656 ? 48*36028797018963968+mant*128 :
+                    49*36028797018963968+mant*64) :
+                (mant<1125899906842624 ? 50*36028797018963968+mant*32 :
+                51*36028797018963968+mant*16)) :
+            (mant<9007199254740992 ? (mant<4503599627370496 ? 52*36028797018963968+mant*8 :
+                53*36028797018963968+mant*4) :
+            (mant<18014398509481984 ? 54*36028797018963968+mant*2 :
+            55*36028797018963968+mant))) :
+        (mant<576460752303423488 ? (mant<144115188075855872 ? (mant<72057594037927936 ? (56+(mant%2==0 ? 0 : 64))*36028797018963968+mant/2 :
+                (57+(mant%4==0 ? 0 : 64))*36028797018963968+mant/4) :
+            (mant<288230376151711744 ? (58+(mant%8==0 ? 0 : 64))*36028797018963968+mant/8 :
+            (59+(mant%16==0 ? 0 : 64))*36028797018963968+mant/16)) :
+        (mant<2305843009213693952 ? (mant<1152921504606846976 ? (60+(mant%32==0 ? 0 : 64))*36028797018963968+mant/32 :
+            (61+(mant%64==0 ? 0 : 64))*36028797018963968+mant/64) :
+        (mant<4611686018427387904 ? (62+(mant%128==0 ? 0 : 64))*36028797018963968+mant/128 :
+        (63+(mant%256==0 ? 0 : 64))*36028797018963968+mant/256))))));
 }
 
 // For n significant bits the leading exponent is exp2+n-1.
@@ -307,35 +336,42 @@ fn realOffset implements RealOffset {
 }
 
 // A 55-bit significand cannot reach the midpoint once d exceeds 53.
+// Split floor(d/8) into floor(d/16) + floor((d+8)/16).
+// For 0 <= d <= 54 both terms fit two bits. The four byte factors
+// below can contribute at most 48 bits, the final three factors 7.
+// The largest possible product including the leading 2 is 2^56.
 intent RealQuantum<i64>(offset:-1283..3132) -> 2..72057594037927936 {
-    uses [RealHalf];
+    uses [];
     ensures result==(offset>=0 ? 2 : offset<= -55 ? 72057594037927936 :
-        2*(-offset<8 ? 1 : -offset<16 ? 256 : -offset<24 ? 65536 :
-        -offset<32 ? 16777216 : -offset<40 ? 4294967296 : -offset<48 ? 1099511627776 : 281474976710656)*
+        2*(1+255*((-offset)/16%2))*(1+65535*((-offset)/32%2))*
+        (1+255*((8-offset)/16%2))*(1+65535*((8-offset)/32%2))*
         (1+(-offset)%2)*(1+3*((-offset)/2%2))*(1+15*((-offset)/4%2)));
 }
-proc realQuantum implements RealQuantum {
-    [offset] if (offset>=0) { [] return 2; }
-    [realHalf,offset] return realHalf(-offset);
+fn realQuantum implements RealQuantum {
+    return [offset] = (offset>=0 ? 2 : offset<= -55 ? 72057594037927936 :
+        2*(1+255*((-offset)/16%2))*(1+65535*((-offset)/32%2))*
+        (1+255*((8-offset)/16%2))*(1+65535*((8-offset)/32%2))*
+        (1+(-offset)%2)*(1+3*((-offset)/2%2))*(1+15*((-offset)/4%2)));
 }
 
 // A plain significand for binary32 narrowing has no tag. An earlier
 // remainder or a discarded low bit breaks a tie upwards. Only an
 // exact tie uses the parity of the retained quotient.
+// bias is 1 iff there is a discarded suffix or the quotient is odd.
+// Since r is integral, adding it can change r>half only at a tie.
 intent RealEven<i64>(normalized:0..4611686018427387903, half:2..72057594037927936, sticky:0..1) -> 0..9007199254740992 {
     uses [];
     ensures result==normalized%36028797018963968/(2*half)+
-        (normalized%36028797018963968%(2*half)>half ||
-        normalized%36028797018963968%(2*half)==half &&
-        (sticky+normalized/2305843009213693952>0 || normalized%36028797018963968/(2*half)%2==1) ? 1 : 0);
+        (normalized%36028797018963968%(2*half)+
+        (1-(1-sticky)*(1-normalized/2305843009213693952)*(1-normalized%36028797018963968/(2*half)%2))>half ? 1 : 0);
 }
 proc realEven implements RealEven {
     [half] var divisor = 2*half;
     [normalized] var mant = normalized%36028797018963968;
     [mant,divisor] var q = mant/divisor;
     [mant,divisor] var r = mant%divisor;
-    [q,r,half,sticky,normalized] return q+(r>half ||
-        r==half && (sticky+normalized/2305843009213693952>0 || q%2==1) ? 1 : 0);
+    [sticky,normalized,q] var bias=1-(1-sticky)*(1-normalized/2305843009213693952)*(1-q%2);
+    [q,r,bias,half] return q+(r+bias>half ? 1 : 0);
 }
 
 // The extra bit from a rounding carry advances the exponent naturally.
@@ -350,6 +386,77 @@ proc realJoin implements RealJoin {
     [offset] if (offset>2045) { [] return -1; }
     [offset,q] var bits = offset*4503599627370496+q;
     [bits] return bits>9218868437227405311 ? -1 : bits;
+}
+
+// Pack the normalized word w from RealNormalize with binary scale e. In the subnormal
+// range the half-spacing depends on the distance to the first normal
+// bin. In the normal range it is always two significand units.
+// This contract specifies the key directly, independently of the
+// intermediate offset, quantum, quotient and carry in the procedure.
+// For B=2^55 the low field w%B is the significand. Set
+// t=e+1021+(w/B)%64, the offset from the first normal bin. The four
+// expanded half-spacings in the t<0 case determine respectively the
+// quotient, remainder, parity and comparison against the midpoint.
+intent RealPack<i64>(w:0..4611686018427387903, e:-2304..2048,
+        sticky:0..1) -> -1..9218868437227405311 {
+    uses [RealOffset,RealJoin,RealEven,RealQuantum];
+    ensures result==(w==0 ? 0 :
+        (e+1021+w/36028797018963968%64)<= -55 ? 0 :
+        (e+1021+w/36028797018963968%64)<0 ?
+        (w%36028797018963968/(2*
+            (2*(1+255*((-(e+1021+w/36028797018963968%64))/16%2))*
+             (1+65535*((-(e+1021+w/36028797018963968%64))/32%2))*
+             (1+255*((8-(e+1021+w/36028797018963968%64))/16%2))*
+             (1+65535*((8-(e+1021+w/36028797018963968%64))/32%2))*
+             (1+(-(e+1021+w/36028797018963968%64))%2)*
+             (1+3*((-(e+1021+w/36028797018963968%64))/2%2))*
+             (1+15*((-(e+1021+w/36028797018963968%64))/4%2))))+
+        (w%36028797018963968%(2*
+            (2*(1+255*((-(e+1021+w/36028797018963968%64))/16%2))*
+             (1+65535*((-(e+1021+w/36028797018963968%64))/32%2))*
+             (1+255*((8-(e+1021+w/36028797018963968%64))/16%2))*
+             (1+65535*((8-(e+1021+w/36028797018963968%64))/32%2))*
+             (1+(-(e+1021+w/36028797018963968%64))%2)*
+             (1+3*((-(e+1021+w/36028797018963968%64))/2%2))*
+             (1+15*((-(e+1021+w/36028797018963968%64))/4%2))))+
+        (1-(1-sticky)*(1-w/2305843009213693952)*(1-w%36028797018963968/(2*
+            (2*(1+255*((-(e+1021+w/36028797018963968%64))/16%2))*
+             (1+65535*((-(e+1021+w/36028797018963968%64))/32%2))*
+             (1+255*((8-(e+1021+w/36028797018963968%64))/16%2))*
+             (1+65535*((8-(e+1021+w/36028797018963968%64))/32%2))*
+             (1+(-(e+1021+w/36028797018963968%64))%2)*
+             (1+3*((-(e+1021+w/36028797018963968%64))/2%2))*
+             (1+15*((-(e+1021+w/36028797018963968%64))/4%2))))%2))>
+            (2*(1+255*((-(e+1021+w/36028797018963968%64))/16%2))*
+             (1+65535*((-(e+1021+w/36028797018963968%64))/32%2))*
+             (1+255*((8-(e+1021+w/36028797018963968%64))/16%2))*
+             (1+65535*((8-(e+1021+w/36028797018963968%64))/32%2))*
+             (1+(-(e+1021+w/36028797018963968%64))%2)*
+             (1+3*((-(e+1021+w/36028797018963968%64))/2%2))*
+             (1+15*((-(e+1021+w/36028797018963968%64))/4%2))) ? 1 : 0)) :
+        (e+1021+w/36028797018963968%64)>2045 ? -1 :
+        (e+1021+w/36028797018963968%64)*4503599627370496+(w%36028797018963968/4+
+        (w%36028797018963968%4+
+        (1-(1-sticky)*(1-w/2305843009213693952)*(1-w%36028797018963968/4%2))>2 ? 1 : 0))>9218868437227405311 ? -1 :
+        (e+1021+w/36028797018963968%64)*4503599627370496+(w%36028797018963968/4+
+        (w%36028797018963968%4+
+        (1-(1-sticky)*(1-w/2305843009213693952)*(1-w%36028797018963968/4%2))>2 ? 1 : 0)));
+}
+proc realPack implements RealPack {
+    [w] if (w==0) { [] return 0; }
+    [realOffset,e,w] var offset=realOffset(e,w);
+    [realEven,w,realQuantum,offset,sticky] var q=realEven(w,realQuantum(offset),sticky);
+    [realJoin,offset,q] return realJoin(offset,q);
+}
+
+// The product discards 50 bits. The ratio appends 56. Both scales
+// must be representable by RealPack even at the subnormal endpoints.
+intent RealScale(code:3..4, left:-51..2046, right:-51..2046) -> -2202..2041 {
+    uses [];
+    ensures result==(code==3 ? left+right-2100 : left-right-56);
+}
+fn realScale implements RealScale {
+    return [code,left,right] = code==4 ? left-right-56 : left+right-2100;
 }
 
 // The complete finite domain is the same for inferred locals and
@@ -438,20 +545,26 @@ fn singleFinite implements SingleFinite {
 
 // Widening a normal adds 896 to the biased exponent and 29 zero
 // fraction bits. A subnormal has fixed unit 2^-149 instead.
-intent SinglePattern<i64>(mag:0..5183643170566569984, divisor:1073741824..4503599627370496,
-        negative:0..1) -> 0..4286578687 {
+// A widened binary32 subnormal with biased exponent b has a raw
+// significand divided by 2^(926-b) in units of 2^-149. For b=874..896
+// start at 2^30 and select the remaining 0..22 bits. Retain the
+// minimum divisor outside this range for non-grid endpoint keys.
+intent SinglePattern<i64>(mag:0..5183643170566569984, negative:0..1) -> 0..4286578687 {
     uses [];
     ensures result==(mag==0 ? 0 : negative*2147483648+
         (mag>=4039728865751334912 ? (mag-4035225266123964416)/536870912 :
-        (4503599627370496+mag%4503599627370496)/divisor));
+        (4503599627370496+mag%4503599627370496)/
+        (mag<3936146074321813504 ? 1073741824 :
+            ((896-mag/4503599627370496)>=16 ? 70368744177664 : (896-mag/4503599627370496)>=8 ? 274877906944 : 1073741824)*
+            (1+(896-mag/4503599627370496)%2)*(1+3*((896-mag/4503599627370496)/2%2))*(1+15*((896-mag/4503599627370496)/4%2)))));
 }
-proc singlePattern implements SinglePattern {
-    [mag] if (mag==0) { [] return 0; }
-    [negative] var signPart=negative*2147483648;
-    [mag] if (mag>=4039728865751334912) {
-        [signPart,mag] return signPart+(mag-4035225266123964416)/536870912;
-    }
-    [signPart,mag,divisor] return signPart+(4503599627370496+mag%4503599627370496)/divisor;
+fn singlePattern implements SinglePattern {
+    return [mag,negative] = (mag==0 ? 0 : negative*2147483648+
+        (mag>=4039728865751334912 ? (mag-4035225266123964416)/536870912 :
+        (4503599627370496+mag%4503599627370496)/
+        (mag<3936146074321813504 ? 1073741824 :
+            ((896-mag/4503599627370496)>=16 ? 70368744177664 : (896-mag/4503599627370496)>=8 ? 274877906944 : 1073741824)*
+            (1+(896-mag/4503599627370496)%2)*(1+3*((896-mag/4503599627370496)/2%2))*(1+15*((896-mag/4503599627370496)/4%2)))));
 }
 
 intent SingleImage<i64>(pattern:8388608..2139095039) -> 4039728865751334912..5183643170566569984 {
@@ -711,32 +824,18 @@ proc realDiv implements RealDiv {
 // Scratch integer for decimal conversion, in 30-bit limbs.
 buffer realLimb[56];
 
-// The unchecked boundary now only composes the six integer contracts.
-// The widest scale range comes from products (-2202..1992) and
-// ratios (-2153..2041). Decimal conversion uses 56 30-bit limbs.
-unverified proc realPack(mant,exp2,sticky) uses [realGroup,realFine,realOffset,realQuantum,realEven,realJoin] {
-    [realFine,realGroup,mant] var normalized=realFine(realGroup(mant));
-    [realOffset,exp2,normalized] var offset=realOffset(exp2,normalized);
-    [realJoin,offset,realEven,normalized,realQuantum,sticky] return
-        realJoin(offset,realEven(normalized,realQuantum(offset),sticky));
-}
-
 // Code 5 negates its second operand. Conversions use only the first.
-unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,singlePattern,singleFinite,realNone,realSigned,realPack,realGroup,realFine,singleImage,realSignificand,realMul,realDiv,realRootDigit,realRootRound,singleStep,singleBridge,singleShift,realEven,realAdd,max,realLimit,realIntegral] {
+unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,singlePattern,singleFinite,realNone,realSigned,realPack,realNormalize,realScale,singleImage,realSignificand,realMul,realDiv,realRootDigit,realRootRound,singleStep,singleBridge,singleShift,realEven,realAdd,max,realLimit,realIntegral] {
     [code] if (code==19) {
         // Symbolic endpoints can be between adjacent binary32 values.
         [realApply,a] var point=realApply(8,a,0);
-        [abs,point] var magnitude32=abs(point);
-        [realExponent,magnitude32] var power32=realExponent(magnitude32);
-        [power32,realHalf] var divisor32=power32>=874 && power32<=896 ?
-            realHalf(925-power32) : 1073741824;
-        [singlePattern,magnitude32,divisor32,point] return singlePattern(magnitude32,divisor32,point<0);
+        [singlePattern,abs,point] return singlePattern(abs(point),point<0);
     }
     [code] if (code==20) {
         [singleFinite,a] if (!singleFinite(a,a)) { [realNone] return realNone(); }
         [a] var pattern=a%2147483648;
-        [realSigned,pattern,realPack,singleImage,a] return realSigned(
-            pattern<8388608 ? realPack(pattern,-149,0) : singleImage(pattern),a>=2147483648);
+        [realSigned,pattern,realPack,realNormalize,singleImage,a] return realSigned(
+            pattern<8388608 ? realPack(realNormalize(pattern),-149,0) : singleImage(pattern),a>=2147483648);
     }
     // sqrt on the binary32 grid has at most 24 input bits. Even the
     // closest nonzero distance to a squared midpoint is >= 2^-48 on
@@ -751,7 +850,7 @@ unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,si
         [realSignificand,abs,a] var mant=realSignificand(abs(a));
         [realExponent,abs,a] var power=realExponent(abs(a));
         [mant] if (mant<4503599627370496) {
-            [realFine,realGroup,mant] var left=realFine(realGroup(mant));
+            [realNormalize,mant] var left=realNormalize(mant);
             [left] mant=left%36028797018963968/4;
             [left] power=left/36028797018963968-52;
         }
@@ -759,15 +858,15 @@ unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,si
             [realSignificand,abs,b] var mb=realSignificand(abs(b));
             [realExponent,abs,b] var eb=realExponent(abs(b));
             [mb] if (mb<4503599627370496) {
-                [realFine,realGroup,mb] var right=realFine(realGroup(mb));
+                [realNormalize,mb] var right=realNormalize(mb);
                 [right] mb=right%36028797018963968/4;
                 [right] eb=right/36028797018963968-52;
             }
             // Each normalized value is mant * 2^(power-1075).
             // The product discards 50 bits, the ratio appends 56.
             [code,realMul,realDiv,mant,mb] var packed=code==3 ? realMul(mant,mb) : realDiv(mant,mb);
-            [code,power,eb] var scale=code==3 ? power+eb-2100 : power-eb-56;
-            [realPack,packed,scale] var key=realPack(packed/2,scale,packed%2);
+            [realScale,code,power,eb] var scale=realScale(code,power,eb);
+            [realPack,realNormalize,packed,scale] var key=realPack(realNormalize(packed/2),scale,packed%2);
             [realSigned,key,a,b] return realSigned(key,(a<0)!=(b<0));
         }
         // Normalize the radicand into [1,4), then extract 53 bits of
@@ -804,8 +903,8 @@ unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,si
     }
     [code] if (code==10) { [a] return a; }
     [code] if (code==9) {
-        [a,realSigned,realPack,singleBridge,abs] a=a== -9223372036854775808 ? -4890909195324358656 :
-            realSigned(realPack(singleBridge(abs(a)),0,0),a<0);
+        [a,realSigned,realPack,realNormalize,singleBridge,abs] a=a== -9223372036854775808 ? -4890909195324358656 :
+            realSigned(realPack(realNormalize(singleBridge(abs(a))),0,0),a<0);
         [] code=8;
     }
     [code] if (code==8) {
@@ -816,7 +915,7 @@ unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,si
         [shift] if (shift== -1) { [] return 0; }
         [shift] if (shift<0) { [realNone] return realNone(); }
         [realEven,realSignificand,mag,realHalf,shift] var q=realEven(realSignificand(mag),realHalf(27+shift),0);
-        [realPack,q,biased,shift] var rounded=realPack(q,biased-1046+shift,0);
+        [realPack,realNormalize,q,biased,shift] var rounded=realPack(realNormalize(q),biased-1046+shift,0);
         [rounded] if (rounded>5183643170566569984) { [realNone] return realNone(); }
         [realSigned,rounded,a] return realSigned(rounded,a<0);
     }
@@ -828,12 +927,12 @@ unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,si
         [realHalf,abs,leftPower,rightPower] var unit=realHalf(abs(leftPower-rightPower)-1);
         [leftPower,rightPower,realAdd,leftMant,rightMant,unit] var sum=leftPower>=rightPower ?
             realAdd(leftMant,rightMant,unit) : realAdd(rightMant,leftMant,unit);
-        [realSigned,realPack,abs,sum,max,leftPower,rightPower] return
-            realSigned(realPack(abs(sum),max(leftPower,rightPower)-1078,0),sum<0);
+        [realSigned,realPack,realNormalize,abs,sum,max,leftPower,rightPower] return
+            realSigned(realPack(realNormalize(abs(sum)),max(leftPower,rightPower)-1078,0),sum<0);
     }
     [code] if (code==6) {
         [a] if (a== -9223372036854775808) { [] return -4890909195324358656; }
-        [realSigned,realPack,abs,a] return realSigned(realPack(abs(a),0,0),a<0);
+        [realSigned,realPack,realNormalize,abs,a] return realSigned(realPack(realNormalize(abs(a)),0,0),a<0);
     }
     [code] if (code==7) {
         [realLimit,a] var limit=realLimit(a);
@@ -851,10 +950,9 @@ unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,si
 // exponent. At most 18 significant digits. The marker rejects malformed
 // text, a magnitude outside the finite range, and a nonzero literal
 // that would round to zero.
-unverified proc realParse(text) uses [realExponentDigit,realDecimalDigit,byte,len,realLimb,realPack,realNone,realEdge,capture,num,put,finish] {
-    [] var i = 0;
+unverified proc realParse(text) uses [realExponentDigit,realDecimalDigit,byte,len,realLimb,realPack,realNormalize,realNone,realEdge,capture,num,put,finish] {
     [byte,text] var minus = byte(text,0)==45;
-    [minus] if (minus) { [] i = 1; }
+    [minus] var i = minus;
     [] var d = 0;
     // Scratch for the scale until the limb array is cleared below.
     [realLimb] realLimb[0] = 0;
@@ -968,7 +1066,7 @@ unverified proc realParse(text) uses [realExponentDigit,realDecimalDigit,byte,le
             [sticky,realLimb,j] sticky = sticky || realLimb[j]!=0;
         }
     }
-    [realPack,mant,e2,sticky] var mag = realPack(mant,e2,sticky);
+    [realPack,realNormalize,mant,e2,sticky] var mag = realPack(realNormalize(mant),e2,sticky);
     [mag] if (mag<=0) { [realNone] return realNone(); }
     [minus,mag] return minus ? -mag : mag;
 }
