@@ -6515,6 +6515,16 @@ static V z_countFactors(V v0,V v1){
 if(v0<0LL||v0>16LL) cl_stop("argument-range");
 if(v1<-32LL||v1>32LL) cl_stop("argument-range");
 return f_countFactors(v0,v1);}
+static struct cl_string f_factorPiece(const char *v0, long long v1, long long v2) {
+    struct cl_string s3 = cl_text_join(((v2 == (0LL)) ? ((v1 < (0LL)) ? cl_text_join("1/",v0).data : v0) : ((v1 < (0LL)) ? cl_text_join("/",v0).data : cl_text_join("*",v0).data)),"");
+    return s3;
+}
+static V w_factorPiece(V t0,V v1,V v2){
+const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
+if(v1<-1LL||v1>1LL) cl_stop("argument-range");
+if(v2<0LL||v2>1LL) cl_stop("argument-range");
+if(!((((((long long)cl_text_length(v0)) > (0LL)) && (((long long)cl_text_length(v0)) <= (63LL))) && (v1 != (0LL))))) cl_stop("precondition");
+struct cl_string out=f_factorPiece(v0,v1,v2);return cl_write(out.data,strlen(out.data));}
 static long long f_precedes(const char *v0, const char *v1) {
 return ((cl_text_different(v0,v1)<0) ? (1LL) : (0LL));
 }
@@ -9181,7 +9191,7 @@ v_remaining=(t[0]=v_remaining,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 if((v_x&&(v_reverse?(t[0]=AT(b_orderSeen,v_j),t[1]=(-2LL),t[0]!=t[1]):(!AT(b_orderSeen,v_j))))){
 V v_y=AT(b_orderRight,v_j);
-if((((v_b&&(!v_head))&&(!v_reverse))&&(!v_fromB))){
+if(((v_b&&(!v_head))&&(!v_fromB))){
 v_fromB=((t[0]=v_b,t[1]=v_x,t[2]=v_matchMode,z_sameTermOperand(t[0],t[1],t[2]))||(t[0]=v_b,t[1]=v_y,t[2]=v_matchMode,z_sameTermOperand(t[0],t[1],t[2])));
 }
 V v_dest=(t[0]=cl_index((0LL),sizeof(b_orderSide)/sizeof(b_orderSide[0])-1+1),t[1]=v_x,t[2]=v_y,t[3]=AT(b_orderDir,v_j),t[4]=(t[4]=v_from,t[5]=v_x,t[6]=v_matchMode,z_sameTermOperand(t[4],t[5],t[6])),t[5]=(t[5]=v_from,t[6]=v_y,t[7]=v_matchMode,z_sameTermOperand(t[5],t[6],t[7])),z_orderEndpoint(b_orderSide+t[0],t[1],t[2],t[3],t[4],t[5]));
@@ -9192,7 +9202,7 @@ if((t[0]=v_joined,t[1]=(3LL),t[0]!=t[1])){
 if(v_b){
 V v_atGoal=(t[0]=v_dest,t[1]=v_goal,t[2]=(-1LL),z_sameTermOperand(t[0],t[1],t[2]));
 v_inclusive=(t[0]=v_inclusive,t[1]=AT(b_orderSeen,v_j),t[2]=v_side,t[3]=v_joined,t[4]=v_reverse,t[5]=v_atGoal,z_mergeOrder(t[0],t[1],t[2],t[3],t[4],t[5]));
-if(((((t[0]=v_matchMode,t[1]=(-4LL),t[0]==t[1])&&(!v_atGoal))&&(t[0]=AT(b_opaque,v_dest),t[1]=AT(b_opaque,v_goal),t[2]=(0LL),t[3]=(0LL),z_matchBases(t[0],t[1],t[2],t[3])))&&(t[0]=cl_index((t[0]=v_dest,t[1]=(16LL),cl_mul(t[0],t[1])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[1]=cl_index((t[1]=v_goal,t[2]=(16LL),cl_mul(t[1],t[2])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),z_sameTerms(b_delta+t[0],b_delta+t[1])))){
+if((((((t[0]=v_matchMode,t[1]=(-4LL),t[0]==t[1])||AT(b_orderCount,(3LL)))&&(!v_atGoal))&&(t[0]=AT(b_opaque,v_dest),t[1]=AT(b_opaque,v_goal),t[2]=(0LL),t[3]=(0LL),z_matchBases(t[0],t[1],t[2],t[3])))&&(t[0]=cl_index((t[0]=v_dest,t[1]=(16LL),cl_mul(t[0],t[1])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),t[1]=cl_index((t[1]=v_goal,t[2]=(16LL),cl_mul(t[1],t[2])),sizeof(b_delta)/sizeof(b_delta[0])-16+1),z_sameTerms(b_delta+t[0],b_delta+t[1])))){
 v_inclusive=(t[0]=v_inclusive,t[1]=(t[1]=v_joined,t[2]=AT(b_origin,v_dest),t[3]=AT(b_origin,v_goal),t[4]=v_equalityOnly,z_followAffine(t[1],t[2],t[3],t[4])),t[2]=v_reverse,z_mergeRange(t[0],t[1],t[2]));
 }
 if((!v_equalityOnly)){
@@ -12745,7 +12755,7 @@ v_k=(t[0]=(0LL),t[1]=(t[1]=v_text,t[2]=AT(b_factorState,(3LL)),t[3]=v_scaleBy,z_
 return cl_leave((0LL));
 }
 }
-static V z_canonicalUnit(V v_at){V t[3];static V l[5];cl_enter();
+static V z_canonicalUnit(V v_at){V t[3];static V l[2];cl_enter();
 {
 V v_j=(0LL);
 V v_total=(0LL);
@@ -12767,13 +12777,7 @@ v_j=(0LL);
 while((t[0]=v_j,t[1]=AT(b_factorState,(0LL)),t[0]<t[1])){
 V v_times=(t[0]=AT(b_exponent,v_j),t[1]=v_side,z_factorCopies(t[0],t[1]));
 while((t[0]=v_times,t[1]=(0LL),t[0]>t[1])){
-if(((t[0]=v_side,t[1]=(0LL),t[0]<t[1])&&(!v_written))){
-(t[0]=cl_literal(&l[2],"1"),z_put(t[0]));
-}
-if(((t[0]=v_side,t[1]=(0LL),t[0]<t[1])||v_written)){
-(t[0]=((t[0]=v_side,t[1]=(0LL),t[0]<t[1])?cl_literal(&l[3],"/"):cl_literal(&l[4],"*")),z_put(t[0]));
-}
-(t[0]=AT(b_atoms,v_j),z_put(t[0]));
+(t[0]=AT(b_atoms,v_j),t[1]=v_side,t[2]=v_written,w_factorPiece(t[0],t[1],t[2]));
 v_written=(1LL);
 v_times=(t[0]=v_times,t[1]=(1LL),cl_sub(t[0],t[1]));
 }

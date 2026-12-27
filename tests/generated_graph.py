@@ -2921,7 +2921,8 @@ def check(source, graph, effects):
                             ("scanFactor", "requires"), ("scanFactor", "updates"), ("scanFactor", "ensures"),
                             ("insertFactor", "uses"), ("insertFactor", "requires"), ("insertFactor", "inputs"),
                             ("insertFactor", "updates"), ("insertFactor", "ensures"),
-                            ("factorCopies", "requires"), ("countFactors", "ensures")]:
+                            ("factorCopies", "requires"), ("countFactors", "ensures"),
+                            ("factorPiece", "requires"), ("factorPiece", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_unit_contracts(changed), name + ": missing unit condition")
         changed = json.loads(json.dumps(graph["functions"]))
@@ -3031,6 +3032,8 @@ def check(source, graph, effects):
             ("dimension", ["call", "parseFactors", ["call", "readWord", -1], 1, "at"],
              ["call", "parseFactors", ["call", "readWord", -1], -1, "at"]),
             ("canonicalUnit", ["<", "total", 0], ["<=", "total", 0]),
+            ("canonicalUnit", ["call", "factorPiece", ["at", "atoms", "j"], "side", "written"],
+             ["call", "factorPiece", ["at", "atoms", "j"], "side", 1]),
             ("canonicalUnit", ["call", "factorCopies", ["at", "exponent", "j"], "side"],
              ["call", "factorCopies", ["at", "exponent", "j"], 1]),
         ]:

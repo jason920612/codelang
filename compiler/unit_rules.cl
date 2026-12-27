@@ -523,6 +523,19 @@ proc countFactors implements CountFactors {
     [prior,width] return prior + width;
 }
 
+// The first denominator needs a scalar numerator when every positive
+// power has cancelled. Later divisors always start with a slash.
+intent FactorPiece(atom:string, side:-1..1, written:0..1) -> string {
+    uses [];
+    requires #atom>0 && #atom<=63 && side!=0;
+    ensures result==(side==1 ? (written==0 ? atom : "*"+atom) :
+        (written==0 ? "1/"+atom : "/"+atom));
+}
+fn factorPiece implements FactorPiece {
+    return [atom,side,written] = written==0 ? (side<0 ? "1/"+atom : atom) :
+        (side<0 ? "/"+atom : "*"+atom);
+}
+
 // Bytewise lexicographic order for contract names and unit factors.
 // A reversed non-strict comparison must agree with strict precedence.
 intent Precedes(a: string, b: string) -> 0..1 {

@@ -35,6 +35,7 @@ project [
     "machine/flow.cl",
     "machine/views.cl",
     "machine/units.cl",
+    "unit_factors.cl",
     "calls.cl",
     "effects.cl",
     "machine/emit.cl",

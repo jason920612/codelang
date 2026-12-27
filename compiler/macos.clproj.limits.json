@@ -94,7 +94,7 @@
 "measureBlock":{"statements":22,"expressions":82,"dependencySlots":99},
 "checkUnits":{"statements":22,"expressions":98,"dependencySlots":105},
 "parseFactors":{"statements":13,"expressions":78,"dependencySlots":61},
-"canonicalUnit":{"statements":27,"expressions":82,"dependencySlots":71},
+"canonicalUnit":{"statements":23,"expressions":65,"dependencySlots":64},
 "dimension":{"statements":20,"expressions":69,"dependencySlots":59},
 "effectRecord":{"statements":41,"expressions":161,"dependencySlots":155},
 "summarize":{"statements":19,"expressions":90,"dependencySlots":86},

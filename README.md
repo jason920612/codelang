@@ -82,7 +82,7 @@ ensures result * boxes == boxes * (base + bonus);
 
 ## 在 Apple Silicon Mac 上編譯
 
-下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.405/codelang-1.405-macos-arm64.tar.gz)。以下三代比對請使用套件隨附的原始碼。執行前比對[該套件的種子摘要](https://github.com/jason920612/codelang/blob/v1.405/bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
+下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.406/codelang-1.406-macos-arm64.tar.gz)。以下三代比對請使用套件隨附的原始碼。執行前比對[該套件的種子摘要](https://github.com/jason920612/codelang/blob/v1.406/bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
 
 ```sh
 shasum -a 256 clself
@@ -131,7 +131,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.405/codelang-1.405-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.405/codelang-1.405-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.406/codelang-1.406-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.406/codelang-1.406-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
 
 Windows PowerShell
 
@@ -998,9 +998,9 @@ python -B tools/audit_native.py --compiler .\build\clc.exe
 python -B tools/audit_native.py --cc gcc
 ```
 
-第一條命令要求 132 個純函數和 413 個有契約的程序全部通過證明。第二條會另外列出全專案的豁免數量。第三條可以定位快取重用判斷的宣告與直接呼叫者。第四條檢查指定的呼叫與資料傳遞，並列出嚴格實作、允許多解的實作、豁免實作和豁免本體中的敘述數。最後一條檢查手寫 C 的依賴和數學防護，需要 Python 3.9 以上、`pycparser` 和 GCC 或 Clang。
+第一條命令要求 133 個純函數和 413 個有契約的程序全部通過證明。第二條會另外列出全專案的豁免數量。第三條可以定位快取重用判斷的宣告與直接呼叫者。第四條檢查指定的呼叫與資料傳遞，並列出嚴格實作、允許多解的實作、豁免實作和豁免本體中的敘述數。最後一條檢查手寫 C 的依賴和數學防護，需要 Python 3.9 以上、`pycparser` 和 GCC 或 Clang。
 
-自舉稽核依[豁免清單](bootstrap/exemptions.json)逐一核對 141 個程序，合計 4,994 條敘述、24,772 個運算式節點與 21,155 個依賴位置。每個程序的三項上限都不得增加。刪減時須同步縮小清單。新增豁免、在程序間轉移額度或把嚴格契約改成 `allows` 都會遭拒。這項檢查適用於啟用稽核的 CMake 建置與 `tools/build.py` 編譯本專案的自舉來源，C 後端按應用程式宣告和 `--strict` 設定檢查。原生後端預設要求全圖無豁免，程序入口另須明列 `--allow-procedures`。
+自舉稽核依[豁免清單](bootstrap/exemptions.json)逐一核對 141 個程序，合計 4,990 條敘述、24,755 個運算式節點與 21,148 個依賴位置。每個程序的三項上限都不得增加。刪減時須同步縮小清單。新增豁免、在程序間轉移額度或把嚴格契約改成 `allows` 都會遭拒。這項檢查適用於啟用稽核的 CMake 建置與 `tools/build.py` 編譯本專案的自舉來源，C 後端按應用程式宣告和 `--strict` 設定檢查。原生後端預設要求全圖無豁免，程序入口另須明列 `--allow-procedures`。
 
 直接讀取清單的工具請改讀 `procedures` 內每個名稱下的 `statements`、`expressions` 和 `dependencySlots`，將各欄加總即可取得全體數量。兩種舊格式只供[歷史比對](AUDIT.md#跨版本豁免比對)。
 
@@ -1024,7 +1024,7 @@ python -B tools/audit_native.py --cc gcc
 | [除法](compiler/division.cl) 與 [商餘關係](compiler/radix.cl) | 二十四項契約涵蓋有號商的端點選擇、常數餘數、同值算式的取用、因子與商的配對、商乘回除數及餘數的上下界、倍數再除與加減消項的運算元選擇、除零和溢位、相等加數的商餘結果、簡化條件、整倍數和部分份數的範圍、餘數的正負與大小、運算元紀錄、陣列舊值的直接索引、讀取快照的提示、版本上界與發布、寫入版本的有效範圍和縮小讀值範圍前的複製條件 |
 | [陣列位址](compiler/addresses.cl) | 十九項契約涵蓋文字編號的儲存位置、有效字面值、可寫切片重疊、切片合法起點、同一變數的相對位移、動態檢查的選擇、登記與位元順序、運算元的保存條件與暫存容量、C 暫存位置與切片端點比較式的格式、入口陣列界限與實體索引，以及本地或借入陣列位址 |
 | [名稱](compiler/symbols.cl)、[依賴](compiler/edge_rules.cl)、[呼叫記錄與追蹤](compiler/trace_bindings.cl) | 五十一項契約驗證形參描述列與位置的對應、算式綁定時的 i32 字面值範圍、比較順序需求與字串登記、取詞錯誤分類、參數配置、陣列所屬意圖、參數與區域宣告的編號分隔、程式圖的運算式標籤、前綴和中綴運算子分類、運算元數量與型別、子節點順序及切片長度、名稱可見範圍、依賴標記、陣列宣告選擇、內建名稱表初始化、依名稱查詢參數個數、區域名稱與緩衝區、函數及內建操作的衝突判斷、算術運算子對應的 C 函數選擇、區域名稱的登記與查找、陣列參數的界限與單位、資料流節點的配置與行號、前置節點與執行層級、名稱、編號與來源位置的一致登記、意圖與實作的唯一連結、重複依賴的目標一致性、唯讀查詢不改變標記、依賴錯誤的分類、依賴清單的登記、結尾檢查、逐項查找與轉用索引的條件、索引與區間判斷，以及變數圖的計數器重設、宣告編號與來源位置的登記、類別名稱、重複引用的讀寫合併、呼叫去重、父子位置、名稱篩選、參數對應、區域宣告編號、讀寫權限及運算元位置 |
-| [型別與單位規則](compiler/unit_rules.cl) | 三十四項契約涵蓋從固定編碼取回字串編號、字串長度與固定位移的辨識、串接後的相對位置與分界、取回各段內容、單位字串的乘除方向、因子起點、名稱掃描及按順序插入、字串的指派與比較、切片端點與內容、切片重組後還原原文、入口切片位置的選擇、產生 C 切片函數、串接容量與索引分界、字串與其前綴的順序、兩段和三段串接的內容與長度、產生 C 字串複製函數、名稱的位元組順序、長度與符號值的對應、非空推導、相等條件對順序的影響、入口字串下界及可列印位元組的選取、字串與整數常值的型別判定順序、單位相容性、乘除與相消、指數更新及約分後的因子數量 |
+| [型別與單位規則](compiler/unit_rules.cl) | 三十四項契約涵蓋從固定編碼取回字串編號、字串長度與固定位移的辨識、串接後的相對位置與分界、取回各段內容、單位字串的乘除方向、因子起點、名稱掃描及按順序插入、字串的指派與比較、切片端點與內容、切片重組後還原原文、入口切片位置的選擇、產生 C 切片函數、串接容量與索引分界、字串與其前綴的順序、兩段和三段串接的內容與長度、產生 C 字串複製函數、名稱的位元組順序、長度與符號值的對應、非空推導、相等條件對順序的影響、入口字串下界及可列印位元組的選取、字串與整數常值的型別判定順序、單位相容性、乘除與相消、指數更新、約分後的因子數量及乘除符號 |
 | [指令與輸出格式](compiler/format.cl) | 四十八項契約驗證命令與報告模式、排程順序與欄位分隔、參數和區域宣告的型別範圍、前提與更新子句、敘述和迴圈證明子句的開頭、契約標頭、豁免程序標頭、參數名稱與分隔符號、原始碼和程式圖的實作開頭、節點名稱與單位、分割證明的變數、C 函數與程序的開頭、形參型別及唯讀限定、區域綁定與回傳、暫存和常值陣列的大小、模組參數型別與位置、命令列和模組及執行期入口的字串與數值引數、呼叫格式、區域變數圖的函數標頭、綁定名稱與類別欄位、命令列選項與引數數量、符號查詢和區域變數圖的選擇、驗證狀態標籤、符號路徑數、豁免摘要、緩衝區名稱格式、敘述開頭的名稱是否需要括號、原始碼與程式圖中的單位格式、陣列寬度的十進位表示、陣列形參在原始碼、契約及快取鍵的表示、直接輸出的函數資格、產生 C 名稱時的內容與順序、原始碼縮排寬度、C 模組的陣列型別名稱、字串常值中須跳脫的位元組、原文切片、三位八進位跳脫與結尾引號、呼叫開頭和運算子格式 |
 | 自舉編譯器其餘部分 | 141 個程序均明列 `unverified proc`。仍檢查參數、作用域、每句依賴、直接存取、回傳和執行期邊界 |
 | [C 啟動編譯器](bootstrap/seed.c) | 由相同的 Codelang 來源生成。測試逐位元組比對重建結果，允許換行格式差異。另以 C 語法樹核對陳述式、函數呼叫、暫存索引、文字位置與緩衝區。核對範圍與數量見[編譯器審查](AUDIT.md) |
@@ -2540,7 +2540,7 @@ ensures result >= x && result >= y && result >= z &&
 | 檔案 | 職責 |
 |---|---|
 | `compiler/compiler.cl` | 編譯器來源清單。`project.cl` 處理跨檔案輸入，`incremental.cl` 判定快取重用，`verify.cl` 負責符號推導 |
-| `compiler/entry.cl`、`compiler/proof_pass.cl`、`compiler/views.cl`、`compiler/updates.cl` | 入口條件求解及重算、借用與陣列版本、寫入契約 |
+| `compiler/entry.cl`、`compiler/proof_pass.cl`、`compiler/views.cl` | 入口條件求解及重算、借用與陣列版本、寫入契約 |
 | `compiler/numbers.cl`、`compiler/order.cl`、`compiler/projection.cl` | 嚴格驗證的數值運算、比較判定與界限收窄 |
 | `compiler/affine.cl` | 證明器用來初始化符號值、登記座標及判斷索引相同的嚴格程序 |
 | `compiler/transfers.cl`、`compiler/residuals.cl`、`compiler/extrema.cl` | 符號值複製、前提投影的殘差、整數和、差、乘積與餘數的界限及帶符號的整數係數 |
@@ -2571,7 +2571,7 @@ ensures result >= x && result >= y && result >= z &&
 | `tests/bootstrap.cmake` | 跨代比對、修改傳遞、程序安全檢查、離線合成資料驗收 |
 | `compiler/module.cl`、`compiler/waves.cl` | C11 模組輸出及與原生查詢共用的資料流排程 |
 | `compiler/trace.cl`、`tests/local_graph.py` | 單一變數、函數與全專案的宣告、讀寫、運算式及呼叫引數關係查詢，以及來源、程式圖與查詢結果的交叉比對 |
-| `compiler/units.cl`、`compiler/machine/units.cl`、`compiler/effects.cl` | 名義型別檢查、直接讀寫與可達副作用 |
+| `compiler/units.cl`、`compiler/machine/units.cl`、`compiler/unit_factors.cl`、`compiler/effects.cl` | 名義型別檢查、直接讀寫與可達副作用 |
 | `compiler/flow.cl`、`compiler/views.cl`、`tests/flow.py` | 有契約程序的驗證與測試，包含迴圈、區域陣列、圖往返和 C 輸出 |
 | `tests/incremental.py` | 比對全量與增量輸出、失效邊界、損壞復原與快取檔數量 |
 

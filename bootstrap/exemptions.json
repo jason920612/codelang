@@ -13,7 +13,7 @@
     "bodyKey": {"statements": 39, "expressions": 135, "dependencySlots": 153},
     "boundary": {"statements": 37, "expressions": 157, "dependencySlots": 150},
     "bounds": {"statements": 22, "expressions": 75, "dependencySlots": 77},
-    "canonicalUnit": {"statements": 27, "expressions": 82, "dependencySlots": 71},
+    "canonicalUnit": {"statements": 23, "expressions": 65, "dependencySlots": 64},
     "checkBlock": {"statements": 48, "expressions": 265, "dependencySlots": 243},
     "checkBox": {"statements": 17, "expressions": 97, "dependencySlots": 97},
     "checkPath": {"statements": 78, "expressions": 326, "dependencySlots": 336},

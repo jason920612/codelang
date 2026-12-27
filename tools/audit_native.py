@@ -2993,7 +2993,7 @@ def check_format_output(procedures):
             put(["text", " "]), tag, update_output("j", 0, 1)))], "moduleHeader: incorrect array type")
 
 
-UNIT_FUNCTIONS = ("storeBounds", "widthBase", "relativeSpan", "acrossJoin", "spanOrdered", "joinedPart", "factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "literalId", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors")
+UNIT_FUNCTIONS = ("storeBounds", "widthBase", "relativeSpan", "acrossJoin", "spanOrdered", "joinedPart", "factorSign", "spanPosition", "emitSpan", "spanFits", "spanText", "emitJoin", "joinText", "assembleText", "joinedSize", "joinedSide", "prefixOrder", "textPresence", "textConsequence", "choosePrefix", "precedes", "strictSide", "textBytes", "literalId", "textRank", "textEndpoint", "printableOffset", "stringRule", "concreteUnit", "unitRule", "addPower", "factorCopies", "countFactors", "factorPiece")
 FACTOR_STEPS = ("beginFactor", "scanFactor", "insertFactor")
 UNIT_PROCEDURES = ("emitProcs", "applyValue", "showExpr", "emitModule", "unitPair", "measure", "measureBlock", "checkUnits", "bindUpdate", "resolve",
                    "canonicalUnit", "dimension", "bounds", "readParams", "readRange", "parseFactors", "bindFlow", "bindName")
@@ -3389,6 +3389,15 @@ def check_unit_contracts(functions):
                 ["?:", [">", "power", 0], "power", 0], ["?:", negative, ["-", "power"], 0]]]
             and size == ["==", "result", ["?:", [">", total, 16], -1, total]],
             "incorrect signed factor contract")
+    length = ["#", "atom"]
+    bounds = ["&&", ["&&", [">", length, 0], ["<=", length, 63]], ["!=", "side", 0]]
+    piece = contract("factorPiece", [["atom", ["string"]], ["side", sign], ["written", [0, 1]]],
+                     ["string"], pre=bounds)
+    first = ["==", "written", 0]
+    require(piece == ["==", "result", ["?:", ["==", "side", 1],
+            ["?:", first, "atom", ["+", ["text", "*"], "atom"]],
+            ["?:", first, ["+", ["text", "1/"], "atom"], ["+", ["text", "/"], "atom"]]]],
+            "incorrect normalized unit separator")
     check_factor_steps(functions)
 
 
@@ -3779,7 +3788,6 @@ def check_unit_storage(procedures, buffers):
         guard(["&&", local, ["||", "json", take(":")]], ["set", at("typed", "i"), 1],
               ["if", is_string, string, numeric], guard("json", do("need", text("]")), do("need", text(",")))),
         ["return", 0]], "readRange: incorrect extent, cell count or type")
-    negative = ["<", "side", 0]
     require(bodies["canonicalUnit"] == [
         ["var", "j", 0], ["var", "total", 0], ["while", more, [
             ["set", "total", call("countFactors", "total", power)], guard(["<", "total", 0], limit), step]],
@@ -3788,9 +3796,8 @@ def check_unit_storage(procedures, buffers):
             ["set", "j", 0], ["while", more, [
                 ["var", "times", call("factorCopies", power, "side")],
                 ["while", [">", "times", 0], [
-                    guard(["&&", negative, ["!", "written"]], do("put", text("1"))),
-                    guard(["||", negative, "written"], do("put", ["?:", negative, text("/"), text("*")])),
-                    do("put", atom), ["set", "written", 1], ["set", "times", ["-", "times", 1]]]], step]],
+                    ["stream", call("put", call("factorPiece", atom, "side", "written"))],
+                    ["set", "written", 1], ["set", "times", ["-", "times", 1]]]], step]],
             ["set", "side", ["-", "side", 2]]]], ["return", call("finish")]],
         "incorrect normalized unit output")
 
@@ -3803,7 +3810,8 @@ def check_unit_storage(procedures, buffers):
     require({p["proc"]: p["args"] for p in procedures if p["proc"] in signatures} == signatures,
             "incorrect unit factor arguments")
     clients = {state: owners | readers, "atoms": readers, "exponent": readers, "addPower": set(),
-               "parseFactors": owners, "canonicalUnit": owners, **{name: {"parseFactors"} for name in FACTOR_STEPS}}
+               "parseFactors": owners, "canonicalUnit": owners, "factorPiece": {"canonicalUnit"},
+               **{name: {"parseFactors"} for name in FACTOR_STEPS}}
     for name, expected in clients.items():
         require({p["proc"] for p in procedures if name in p["uses"]} == expected,
                 name + ": unexpected unit factor clients")
