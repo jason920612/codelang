@@ -124,7 +124,7 @@ Windows 和 Linux AMD64 均可直接輸出 HLSL。入口為 `codelang_compute`�
 上面的亮度範例可直接改用 `-Backend DirectX12`。裝置編號依 DXGI 本次列舉為準，`software=True` 表示軟體驅動。指定不存在的裝置會拒絕執行。最後一條指令需要 Vulkan、OpenGL 和 DirectX 12 同時可用，`-VulkanDevice` 可獨立選擇 Vulkan 裝置。
 
 - 核心使用 `64 × 1 × 1` 的工作群組。`t0` 和 `u0` 是相異的 `StructuredBuffer<uint>` 和 `RWStructuredBuffer<uint>`。[根描述元](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-descriptors-directly-in-the-root-signature)只綁定位址。[gpuDxPlan](gpu_dx.cl)檢查從零開始的工作範圍、完整元素、兩邊容量及群組數，在 `b0` 傳遞有效元素數、來源和目的容量（位元組）及保留值零。每一執行緒在讀取和寫入前檢查三個上限。位元組複製另允許不對齊的範圍。
-- 每筆工作分開提交。前序、序號、完成與延遲釋放沿用[傳輸規則](TRANSFERS.md#顯式依賴與同步)。預設為單一循序佇列。Vulkan、DirectX 12 和 Metal 可用 `-Parallel` 開啟[雙佇列排程](TRANSFERS.md#雙佇列排程)。[動態網格繪圖](SCENE.md)使用單一 Vulkan 或 OpenGL 佇列。
+- 每筆工作分開提交。前序、序號、完成與延遲釋放沿用[傳輸規則](TRANSFERS.md#顯式依賴與同步)。預設為單一循序佇列。Vulkan、DirectX 12 和 Metal 可用 `-Parallel` 開啟[雙佇列排程](TRANSFERS.md#雙佇列排程)。[動態網格繪圖](SCENE.md)使用單一 Vulkan、OpenGL 或 DirectX 12 佇列。
 - 在 RTX 4060 和 Microsoft Basic Render Driver 上分別通過下表的完整比對，以及連續 65 次交換來源與目的、檢查兩個不等長尾端的驗收。另將 `swapRB`、局部複製和再次派送的結果與 Vulkan、OpenGL 逐位元組比對。宿主所提供的配置大小、位址、同步和裝置狀態以及 HLSL 到 GPU 的轉譯仍須信任。
 
 ## 語言及介面限制

@@ -72,6 +72,7 @@ public sealed partial class CodelangBuffers {
         curve=Marshal.GetDelegateForFunctionPointer<Entry>(curveEntry);
         revolve=Marshal.GetDelegateForFunctionPointer<Entry>(revolveEntry);
         if (driver is CodelangOpenGL gl) gl.EnableGraphics(vertex,fragment);
+        else if (driver is CodelangDirectX12 dx) dx.EnableGraphics(vertex,barrier,limit);
         else {
             vertexLimit=Marshal.GetDelegateForFunctionPointer<Entry>(limit);
             ((CodelangVulkan)driver).EnableGraphics(barrier,shaders);
@@ -80,7 +81,7 @@ public sealed partial class CodelangBuffers {
     }
     void Graphics() {
         Check();
-        if (renderer==null) throw new InvalidOperationException("Use -Graphics with OpenGL or Vulkan");
+        if (renderer==null) throw new InvalidOperationException("Use -Graphics with OpenGL, Vulkan or DirectX12");
     }
     static int Invoke(Entry entry, params long[] args) {
         int status=entry(1,(ulong)args.Length,args);

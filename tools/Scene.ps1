@@ -1,7 +1,7 @@
 # A procedural ceramic still life. The same mesh, camera and frame API
 # drives the optional million-vertex benchmark and the exported image.
 param([Parameter(Mandatory)][string]$Compiler,
-    [ValidateSet('OpenGL','Vulkan')][string]$Backend='OpenGL',[int]$Device=0,
+    [ValidateSet('OpenGL','Vulkan','DirectX12')][string]$Backend='OpenGL',[int]$Device=0,
     [switch]$Million,[ValidateRange(1,10000)][int]$Frames=18,
     [ValidateRange(1,4096)][int]$Width=960,[ValidateRange(1,4096)][int]$Height=640,
     [double]$Yaw=0.08,[double]$Pitch=0.21,[string]$Png,[ref]$Readback)

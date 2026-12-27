@@ -217,7 +217,8 @@ public sealed partial class CodelangBuffers : IDisposable {
         driver=backend switch {
             Backend.Vulkan => new CodelangVulkan(device,shader,choice,graphics),
             Backend.OpenGL => new CodelangOpenGL(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(glPlan)),
-            Backend.DirectX12 => new CodelangDirectX12(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(dxPlan),choice.Select(2,true)),
+            Backend.DirectX12 => new CodelangDirectX12(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(dxPlan),
+                graphics ? choice.Select(1,false,"DirectX12 graphics requires one queue") : choice.Select(2,true)),
             Backend.Metal => new CodelangMetal(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(metalPlan),metalCommand,choice),
             Backend.Replay => new Replay(kernel),
             _ => throw new ArgumentOutOfRangeException(nameof(backend))

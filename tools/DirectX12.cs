@@ -5,7 +5,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Buffers = CodelangBuffers;
 
-internal sealed class CodelangDirectX12 : Buffers.Device {
+internal sealed partial class CodelangDirectX12 : Buffers.Device, Buffers.Renderer {
     static readonly Guid FactoryId=new Guid("770aae78-f26f-4dba-a829-253c83d1b387"),
         DeviceId=new Guid("189819f1-1db6-4b57-be54-1821339b85f7"),
         QueueId=new Guid("0ec870a6-5d7e-4c22-8cfc-5baae07616ed"),
@@ -36,9 +36,12 @@ internal sealed class CodelangDirectX12 : Buffers.Device {
     }
     [StructLayout(LayoutKind.Sequential)] struct Range { public nuint begin,end; }
     [StructLayout(LayoutKind.Explicit,Size=32)] struct Parameter {
-        // D3D12_ROOT_PARAMETER. All registers and spaces are zero, visibility ALL.
+        // D3D12_ROOT_PARAMETER. Descriptor tables and constants share a union.
         [FieldOffset(0)] public uint type;
+        [FieldOffset(8)] public uint count;
+        [FieldOffset(16)] public IntPtr ranges;
         [FieldOffset(16)] public uint words;
+        [FieldOffset(24)] public uint visibility;
     }
     [StructLayout(LayoutKind.Sequential)] struct Signature {
         public uint count; public IntPtr parameters;
@@ -225,9 +228,10 @@ internal sealed class CodelangDirectX12 : Buffers.Device {
     // synchronous host copies, so public submission numbers have their own FIFO.
     sealed class Commands {
         internal IntPtr allocator,list;
+        internal Descriptors textures;
         internal (IntPtr fence,ulong tick) signal;
         internal bool Ready => Progress(signal.fence)>=signal.tick;
-        internal void Free() { Release(ref list); Release(ref allocator); }
+        internal void Free() { Release(ref list); Release(ref allocator); textures?.Dispose(); }
     }
     readonly Queue<Commands> commands=new Queue<Commands>();
     readonly Queue<(IntPtr fence,ulong tick)> tickets=new();
@@ -244,8 +248,8 @@ internal sealed class CodelangDirectX12 : Buffers.Device {
         Check(Slot<WaitFor>(fence,9)(fence,value,default),"SetEventOnCompletion");
         if (Progress(fence)<value) throw new InvalidOperationException("DirectX12 incomplete fence");
     }
-    Commands Begin(bool compute) {
-        IntPtr state=compute ? pipeline : default;
+    Commands Begin(bool usePipeline) {
+        IntPtr state=usePipeline ? pipeline : default;
         if (commands.Count!=0 && commands.Peek().Ready) {
             var prior=commands.Dequeue();
             commands.Enqueue(prior);
@@ -347,6 +351,7 @@ internal sealed class CodelangDirectX12 : Buffers.Device {
         commands.Clear();
         tickets.Clear();
         Release(ref staging);
+        samplers?.Dispose();
         Release(ref pipeline);
         Release(ref root);
         Release(ref timelines[0]);

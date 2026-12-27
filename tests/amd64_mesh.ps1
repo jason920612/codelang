@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$Compiler,
-    [ValidateSet('OpenGL','Vulkan')][string]$Backend='OpenGL',[int]$Device=0)
+    [ValidateSet('OpenGL','Vulkan','DirectX12')][string]$Backend='OpenGL',[int]$Device=0)
 $ErrorActionPreference='Stop'
 & (Join-Path $PSScriptRoot '../tools/Buffers.ps1') -Compiler $Compiler -Backend $Backend -Device $Device -Graphics -Run {
     param($q)
@@ -14,6 +14,9 @@ $ErrorActionPreference='Stop'
     function Assert-Color($frame,[int]$x,[int]$y,[int]$channel) {
         $image=$q.ReadFrame($frame)
         $offset=4*($frame.Width*$y+$x)
+        if ($image.Length -ne 4*$frame.Width*$frame.Height -or $image[$offset+3] -ne 255) {
+            throw "Invalid RGBA8 frame at width $($frame.Width)"
+        }
         for ($i=0;$i -lt 3;$i++) {
             $bright=$image[$offset+$i] -gt 120
             if ($bright -ne ($i -eq $channel)) { throw "Incorrect pixel at $x,$y for channel $channel" }
@@ -33,9 +36,10 @@ $ErrorActionPreference='Stop'
     $red=$q.Place($m,$t,0,0,0,1,1,0,0)
     $green=$q.Place($m,$t,0,0,0,1,0,1,0)
     $blue=$q.Place($m,$t,0,0,0,1,0,0,1)
+    # A single in-flight batch straddles the 256-byte copy pitch.
     $a=$q.CreateFrame(64,64)
-    $b=$q.CreateFrame(64,64)
-    $c=$q.CreateFrame(64,64)
+    $b=$q.CreateFrame(63,64)
+    $c=$q.CreateFrame(65,64)
     Reject { $q.ReadFrame($a) }
     $one=$q.Draw($a,0,0,0,$red)
     $two=$q.Draw($b,0,0,0,$green)
@@ -73,6 +77,10 @@ $ErrorActionPreference='Stop'
     $near=$q.Place($m,$t,0,0,0.2,1,1,0,0)
     $depth=$q.Draw($b,$two,0,0,$near,$green)
     $edge=$q.Draw($c,$three,[Math]::PI/2,0,$red)
+    if ($changed -ne 4 -or $last -ne 5 -or $depth -ne 6 -or $edge -ne 7 -or
+        $q.Completed -ne $changed -or $m.LastUse -ne $edge -or $t.LastUse -ne $edge) {
+        throw 'Unexpected mesh or texture sequence after edits'
+    }
     $q.RetireMesh($m)
     $q.RetireTexture($t)
     if ($q.PendingReleases -ne 3) { throw 'Early retirement' }
@@ -85,6 +93,8 @@ $ErrorActionPreference='Stop'
     Assert-Color $b 42 22 0
     Assert-Color $c 42 22 -1
     foreach ($frame in $a,$b,$c) { $q.RetireFrame($frame) }
-    if ($q.PendingReleases -or $q.AllocatedBytes) { throw 'Resource leak' }
+    if ($q.PendingReleases -or $q.AllocatedBytes -or $q.Submitted -ne $edge -or $q.Completed -ne $edge) {
+        throw 'Resource leak or unexpected final sequence'
+    }
     "$($q.Name) dynamic mesh edits, three in-flight frames and retirement passed"
 }

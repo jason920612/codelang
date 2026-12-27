@@ -1,6 +1,6 @@
 # Constant UVs make the expected texel independent of the viewport.
 param([Parameter(Mandatory)][string]$Compiler,
-    [ValidateSet('OpenGL','Vulkan')][string]$Backend='OpenGL',[int]$Device=0)
+    [ValidateSet('OpenGL','Vulkan','DirectX12')][string]$Backend='OpenGL',[int]$Device=0)
 $ErrorActionPreference='Stop'
 $run=Join-Path $PSScriptRoot '../tools/Buffers.ps1'
 $opts=@{Compiler=$Compiler;Backend=$Backend;Device=$Device;Graphics=$true}
@@ -17,9 +17,9 @@ $old=& $run @opts -BufferBudgetBytes 16600 -Run {
     param($q)
     function Check-Pixels([byte[]]$expected) {
         $actual=$q.ReadTexture($t,$t.LastUse)
-        if ($actual.Length -ne $expected.Length) { throw 'Incorrect texture size' }
+        if ($actual.Length -ne $expected.Length) { throw "Incorrect texture size at width $($t.Width)" }
         for ($i=0;$i -lt $actual.Length;$i++) {
-            if ($actual[$i] -ne $expected[$i]) { throw "Changed texture byte $i" }
+            if ($actual[$i] -ne $expected[$i]) { throw "Changed texture byte $i at width $($t.Width)" }
         }
     }
     function Center($frame,[int]$channel) {
@@ -103,13 +103,63 @@ $old=& $run @opts -BufferBudgetBytes 16600 -Run {
     $q.RetireFrame($b)
     $q.RetireMesh($m)
     if ($q.CapacityBytes -or $q.AllocatedBytes) { throw 'Image leak' }
+    # RGBA8 rows occupy 252, 256 and 260 bytes. Patch the last three
+    # texels in two interior rows, including both sides of byte 256 at 65.
+    foreach ($width in 63,64,65) {
+        $stride=4*$width
+        $original=[byte[]]::new(4*$stride)
+        [Random]::new($width).NextBytes($original)
+        $t=$q.CreateTexture($width,4,$original)
+        Check-Pixels $original
+        $expected=$original.Clone()
+        $saved=[byte[]]::new(24)
+        $patch=[byte[]]::new(24)
+        for ($row=0;$row -lt 2;$row++) {
+            $offset=($row+2)*$stride-12
+            [Array]::Copy($original,$offset,$saved,12*$row,12)
+            for ($k=0;$k -lt 12;$k++) { $patch[12*$row+$k]=255-$original[$offset+$k] }
+            [Array]::Copy($patch,12*$row,$expected,$offset,12)
+        }
+        $q.EditTexture($t,$width-3,1,3,2,0,$patch)
+        Check-Pixels $expected
+        $q.EditTexture($t,$width-3,1,3,2,0,$saved)
+        Check-Pixels $original
+        if ($t.LastUse -or $q.Submitted -ne $last -or $q.Completed -ne $last) {
+            throw "Texture transfer changed the main queue at width $width"
+        }
+        $q.RetireTexture($t)
+        if ($q.PendingReleases -or $q.CapacityBytes -or $q.AllocatedBytes) { throw "Texture leak at width $width" }
+    }
     $repeat
 }
 & $run @opts -Run {
     param($q)
-    $t=$q.CreateTexture(1,1,[byte[]](1,2,3,4))
-    $m=$q.CreateMesh([single[]]::new(24),[uint[]](0,1,2))
-    $null=$q.CreateSampler('Nearest','Repeat','Repeat')
+    # The outside instances share a view, but not a sampler. Reorder
+    # their bindings on a second frame while the first is still pending.
+    $t=$q.CreateTexture(2,1,[byte[]](255,0,0,0,0,0,255,0))
+    $green=$q.CreateTexture(1,1,[byte[]](0,255,0,0))
+    [single[]]$v=-1,-1,0,0,0,1,1.29,0, 1,-1,0,0,0,1,1.29,0,
+                 -1,1,0,0,0,1,1.29,0, 1,1,0,0,0,1,1.29,0
+    $m=$q.CreateMesh($v,$q.GridIndices(2,2,$false))
+    $repeat=$q.CreateSampler('Nearest','Repeat','Repeat')
+    $clamp=$q.CreateSampler('Nearest','Clamp','Repeat')
     Reject { $q.Place($m,$t,$old,0,0,0,1,1,1,1) } 'Foreign sampler'
+    $a=$q.CreateFrame(96,48)
+    $b=$q.CreateFrame(96,48)
+    $left=$q.Place($m,$t,$repeat,-1.3,0,0,0.6,1,1,1)
+    $middle=$q.Place($m,$green,0,0,0,0.6,1,1,1)
+    $right=$q.Place($m,$t,$clamp,1.3,0,0,0.6,1,1,1)
+    $one=$q.Draw($a,0,0,0,$left,$middle,$right)
+    $two=$q.Draw($b,0,0,0,$middle,$right,$left)
+    $null=$q.Wait($two)
+    foreach ($frame in $a,$b) {
+        $pixels=$q.ReadFrame($frame)
+        for ($i=0;$i -lt 3;$i++) {
+            $k=4*(96*24+34+14*$i)
+            for ($j=0;$j -lt 3;$j++) {
+                if (($pixels[$k+$j] -gt 120) -ne ($i -eq $j)) { throw "Wrong view or sampler at $i" }
+            }
+        }
+    }
     "$($q.Name) RGBA8 patches, immutable samplers, ordering and image budget passed"
 }

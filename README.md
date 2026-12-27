@@ -97,7 +97,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.370/codelang-1.370-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.370/codelang-1.370-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.371/codelang-1.371-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.371/codelang-1.371-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
 
 Windows PowerShell
 
@@ -170,7 +170,7 @@ Windows AMD64 可用 PowerShell 7 執行 `pwsh -File tools/Window.ps1 -Compiler 
 
 [`chromaKey` 範例](stdlib/COMPUTE.md#逐像素條件選值)用比較、邏輯運算和 `?:` 逐像素去除綠幕。三個著色器目標都會檢查比較是否能保留原值，並要求兩個分支的除法和取餘數都安全。
 
-用 `pwsh -File tools/Scene.ps1 -Compiler ./clself -Backend Vulkan -Million -Png ceramics.png` 繪製[百萬頂點的陶器場景](stdlib/SCENE.md)。Windows 和 Linux AMD64 的 Vulkan 和 OpenGL 介面支援動態網格、[局部更新貼圖和選擇取樣器](stdlib/SCENE.md#局部更新貼圖和選擇取樣器)、多物件和多畫格。省略 `-Backend` 時場景使用 OpenGL。修改頂點、索引或貼圖前必須明列最近的使用序號。
+用 `pwsh -File tools/Scene.ps1 -Compiler ./clself -Backend Vulkan -Million -Png ceramics.png` 繪製[百萬頂點的陶器場景](stdlib/SCENE.md)。在 Windows AMD64 可指定 [`-Backend DirectX12`](stdlib/SCENE.md#directx-12-繪圖)。Windows 和 Linux AMD64 都支援 Vulkan 和 OpenGL。三個繪圖後端共用同一套 API，支援動態網格、[局部更新貼圖和選擇取樣器](stdlib/SCENE.md#局部更新貼圖和選擇取樣器)、多物件和多畫格。省略 `-Backend` 時場景使用 OpenGL。修改頂點、索引或貼圖前必須明列最近的使用序號。
 
 ### 選取物件與編輯屬性
 

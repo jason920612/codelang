@@ -12,6 +12,11 @@ native "$seed" context "$project" gpuVkBarrier plan --links > "$work/links"
 grep -Fq '"variable":"plan","unverified":false' "$work/links"
 grep -Fq '"kind":"updates"' "$work/links"
 grep -Fq '"kind":"set"' "$work/links"
+native "$seed" context "$project" gpuDxFootprint row --links > "$work/links"
+grep -Fq '"variable":"row","unverified":false' "$work/links"
+grep -Fq '"depends":["width"]' "$work/links"
+grep -Fq '"depends":["pitch","row"]' "$work/links"
+grep -Fq '"depends":["row","height"]' "$work/links"
 native "$seed" context "$project" gpuStep vertex --links > "$work/links"
 grep -Fq '"kind":"requires"' "$work/links"
 native "$seed" context "$project" gpuSchedule written --links > "$work/links"
@@ -20,7 +25,8 @@ grep -Fq '"kind":"requires"' "$work/links"
 native "$seed" context "$project" gpuTransfer after --links > "$work/links"
 grep -Fq '"variable":"after","unverified":false' "$work/links"
 grep -Fq '"kind":"requires"' "$work/links"
-for entry in gpuStep gpuCamera gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuImageBytes gpuTexelRegion gpuSampler gpuVkVertices gpuVkBarrier gpuVkSampler gpuQuad gpuCurve gpuRevolve; do
+dx_entries='gpuDxPlan gpuDxFootprint gpuDxSampler gpuDxImage'
+for entry in gpuStep gpuCamera gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan $dx_entries gpuMetalPlan gpuMeshRange gpuSurface gpuImageBytes gpuTexelRegion gpuSampler gpuVkVertices gpuVkBarrier gpuVkSampler gpuQuad gpuCurve gpuRevolve; do
     for target in windows-amd64 linux-amd64; do
         native "$seed" build "$project" "$entry" --strict --library --separate --target "$target" -o "$work/$entry-$target"
     done
@@ -71,7 +77,7 @@ step 5 0 0 '4 4 0 0'
 echo 'GPU layout, exclusive submission, completion, resize, device loss and close passed'
 
 # Run the actual queue contracts without PowerShell, a loader or a GPU.
-for entry in gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuImageBytes gpuTexelRegion gpuSampler gpuVkVertices gpuVkBarrier gpuVkSampler gpuQuad; do
+for entry in gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan $dx_entries gpuMetalPlan gpuMeshRange gpuSurface gpuImageBytes gpuTexelRegion gpuSampler gpuVkVertices gpuVkBarrier gpuVkSampler gpuQuad; do
     native "$seed" build "$project" "$entry" --strict --separate -o "$work/$entry"
 done
 check_access() {
@@ -165,6 +171,33 @@ check_access reject gpuDxPlan 0 0 0 0 516 516 0 0 257 2
 check_access reject gpuDxPlan 0 0 0 0 516 516 0 0 256 2
 check_access reject gpuDxPlan 0 0 0 0 516 516 0 0 260 1
 check_access reject gpuDxPlan 0 0 0 0 2147483647 16 2147483647 0 1 0
+# RGBA8 staging includes the last padded row. Cross a 64-texel boundary.
+check_access '256 256' gpuDxFootprint 0 1 1
+check_access '768 256' gpuDxFootprint 0 63 3
+check_access '768 256' gpuDxFootprint 0 64 3
+check_access '1536 512' gpuDxFootprint 256 65 3
+check_access '67108864 16384' gpuDxFootprint 0 4096 4096
+check_access reject gpuDxFootprint 0 0 1
+check_access reject gpuDxFootprint 0 1 0
+check_access reject gpuDxFootprint 0 4097 1
+check_access reject gpuDxFootprint 0 1 4097
+# Exactly five combinations of target/write/initial/full are legal.
+for target in 0 1; do
+    for write in 0 1; do
+        for initial in 0 1; do
+            for full in 0 1; do
+                case "$target$write$initial$full" in
+                    0100|0101|0111) image='1 128 1024' ;;
+                    0001) image='1 128 2048' ;;
+                    1001) image='1 4 2048' ;;
+                    *) image=reject ;;
+                esac
+                check_access "$image" gpuDxImage 0 0 "$target" "$write" "$initial" "$full"
+            done
+        done
+    done
+done
+check_access reject gpuDxImage 0 0 2 0 0 1
 # Identical hazard bits, different consumers. Check both bounds on the
 # last group and on the queried implementation limits, before any GL call.
 check_access 0 gpuGlPlan 0 4 1 4 1
@@ -245,15 +278,22 @@ wrap_value() {
 }
 for filter in 0 1; do
     for u in 0 1 2; do
+        vk_u=$(vk_wrap "$u")
         for v in 0 1 2; do
-            check_access "$((filter*9+u*3+v)) $((9728+filter)) $(wrap_value "$u") $(wrap_value "$v")" gpuSampler 0 0 0 "$filter" "$u" "$v"
-            check_access "$((filter*9+u*3+v)) $filter $(vk_wrap "$u") $(vk_wrap "$v")" gpuVkSampler 0 0 0 "$filter" "$u" "$v"
+            slot=$((filter*9+u*3+v))
+            vk_v=$(vk_wrap "$v")
+            check_access "$slot $((9728+filter)) $(wrap_value "$u") $(wrap_value "$v")" gpuSampler 0 0 0 "$filter" "$u" "$v"
+            check_access "$slot $filter $vk_u $vk_v" gpuVkSampler 0 0 0 "$filter" "$u" "$v"
+            check_access "$slot $((filter*21)) $((1+vk_u)) $((1+vk_v))" gpuDxSampler 0 0 0 "$filter" "$u" "$v"
         done
     done
 done
 check_access reject gpuSampler 0 0 0 2 0 0
 check_access reject gpuSampler 0 0 0 0 3 0
 check_access reject gpuSampler 0 0 0 0 0 -1
+check_access reject gpuDxSampler 0 0 0 2 0 0
+check_access reject gpuDxSampler 0 0 0 0 3 0
+check_access reject gpuDxSampler 0 0 0 0 0 -1
 check_access '6 0 1 3 0 3 2' gpuQuad 0 0 0 0 0 0 0 2 4 0
 check_access '6 0 1 2 1 3 2' gpuQuad 0 0 0 0 0 0 0 2 4 1
 check_access reject gpuQuad 0 0 0 0 0 0 1 2 6 0
@@ -363,6 +403,14 @@ reject_image_rule '/return depth==0/s/color\*2/color/' 'proof-required GpuImageB
 reject_image_rule '/return ((height/s/(height-1)\*columns+width/(height-1)*width+columns/' 'proof-required GpuTexelRegion'
 reject_image_rule '/\[settings,v\]/s/33071/10497/' 'update-value settings'
 cp stdlib/gpu_mesh.cl "$work/"
+reject_image_rule '/return row\*height/s/\[row,height\]/[row]/' 'missing-dependency height' gpu_dx.cl
+reject_image_rule '/var row=/s/+255/+256/' 'assertion proof required' gpu_dx.cl
+reject_image_rule '/\[settings,filter\]/s/21/1/' 'update-value settings' gpu_dx.cl
+reject_image_rule '/\[settings,u\]/s/Clamp ? 3/Clamp ? 2/' 'update-value settings' gpu_dx.cl
+reject_image_rule '/\[plan,target\]/s/128/4/' 'update-value plan' gpu_dx.cl
+reject_image_rule '/\[plan,write\]/s/2048/1024/' 'update-value plan' gpu_dx.cl
+cp stdlib/gpu_dx.cl "$work/"
+echo 'D3D12 row pitches, image transfers and sampler settings passed'
 reject_image_rule '/if (full==0/s/return 16777216/return 16777217/' 'proof-required GpuVkVertices' gpu_vk.cl
 reject_image_rule '/plan\[0\]=before==5/s/4096+128/128/' 'update-value plan' gpu_vk.cl
 reject_image_rule '/plan\[2\]=before==5/s/4096+32/32/' 'update-value plan' gpu_vk.cl
