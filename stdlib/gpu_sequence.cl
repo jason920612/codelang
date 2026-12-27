@@ -64,3 +64,33 @@ proc gpuForkJoin implements GpuForkJoin {
     [a] assert a[0]==0 && a[1]==4;
     [join] return join;
 }
+
+// Stage an upload, take a private readback, then overwrite the original.
+// Once the second ticket has completed the snapshot can be consumed and
+// released without waiting for that third write.
+intent GpuStaging<i64>(bytes:1..2147483647, submitted:0..2147483644,
+        completed:2..2147483647) -> 1..2147483647 {
+    uses [GpuAllocate,GpuHost,GpuTransfer];
+    requires submitted+2<=completed;
+    ensures result==bytes;
+}
+proc gpuStaging implements GpuStaging {
+    [] var upload[4]:0..2147483647=0;
+    [] var device[4]:0..2147483647=0;
+    [] var snapshot[4]:0..2147483647=0;
+    [gpuAllocate,upload,bytes] var size=gpuAllocate(upload,BufferOp.Create,bytes,0);
+    [gpuAllocate,device,size] var capacity=gpuAllocate(device,BufferOp.Create,size,0);
+    [gpuAllocate,snapshot,capacity] var length=gpuAllocate(snapshot,BufferOp.Create,capacity,0);
+    [gpuHost,upload,size] var ready=gpuHost(upload,BufferMode.Write,0,size,0);
+    [gpuTransfer,upload,ready,submitted] var send=gpuTransfer(upload,BufferMode.Read,0,ready,0,submitted);
+    [gpuTransfer,device,ready,submitted] var store=gpuTransfer(device,BufferMode.Write,0,ready,0,submitted);
+    [gpuTransfer,device,length,submitted] var fetch=gpuTransfer(device,BufferMode.Read,0,length,submitted+1,submitted+1);
+    [gpuTransfer,snapshot,length,submitted] var save=gpuTransfer(snapshot,BufferMode.Write,0,length,0,submitted+1);
+    [gpuTransfer,device,length,submitted] var reuse=gpuTransfer(device,BufferMode.Write,0,length,submitted+2,submitted+2);
+    [send,store,fetch,save,reuse] assert send==0 && store==0 && fetch==1 && save==0 && reuse==6;
+    [gpuAllocate,upload,submitted] var freed=gpuAllocate(upload,BufferOp.Release,0,submitted+1);
+    [gpuHost,snapshot,length,completed] var received=gpuHost(snapshot,BufferMode.Read,0,length,completed);
+    [gpuAllocate,snapshot,completed] var consumed=gpuAllocate(snapshot,BufferOp.Release,0,completed);
+    [freed,consumed] assert freed==0 && consumed==0;
+    [received] return received;
+}

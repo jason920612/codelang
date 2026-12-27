@@ -198,17 +198,28 @@ internal sealed class CodelangDirectX12 : Buffers.Device {
     sealed class Data : Buffers.Allocation {
         readonly CodelangDirectX12 owner;
         internal IntPtr Resource;
-        internal Data(CodelangDirectX12 owner,int size,bool storage) {
+        readonly uint heap;
+        internal Data(CodelangDirectX12 owner,int size,bool storage,uint heap=DefaultHeap) {
+            this.heap=heap;
             this.owner=owner;
             Size=size;
-            Resource=owner.NewBuffer(size,DefaultHeap,storage);
+            Resource=owner.NewBuffer(size,heap,storage);
         }
-        internal override void Access(int offset,byte[] data,bool write) =>
-            owner.Transfer(Resource,offset,data,write);
+        internal override void Access(int offset,byte[] data,bool write) {
+            if (heap==DefaultHeap) { owner.Transfer(Resource,offset,data,write); return; }
+            if (offset!=0 || data.Length!=Size || write!=(heap==UploadHeap))
+                throw new InvalidOperationException("Invalid DirectX12 staging access");
+            MapStaging(Resource,data,write);
+        }
         public override void Dispose() => Release(ref Resource);
     }
     public Buffers.Allocation Allocate(int size,Buffers.Usage role) =>
         new Data(this,size,(role&Buffers.Usage.Storage)!=0);
+
+    // Dedicated async staging resources map directly. Do not insert a
+    // second synchronous copy on the private host fence.
+    internal Buffers.Allocation AllocateStage(int bytes,bool upload) =>
+        new Data(this,bytes,false,upload ? UploadHeap : ReadbackHeap);
 
     // Keep completed allocator/list pairs for reuse. A driver fence includes
     // synchronous host copies, so public submission numbers have their own FIFO.
@@ -261,7 +272,7 @@ internal sealed class CodelangDirectX12 : Buffers.Device {
         Check(Slot<Signal>(selected,14)(selected,item.signal.fence,item.signal.tick),"Signal");
         return item.signal;
     }
-    void MapStaging(byte[] data,bool write) {
+    static void MapStaging(IntPtr staging,byte[] data,bool write) {
         var full=new Range{end=(nuint)data.Length};
         Check(Slot<Map>(staging,8)(staging,0,write ? default : full,out var address),"Map");
         try {
@@ -272,13 +283,13 @@ internal sealed class CodelangDirectX12 : Buffers.Device {
     void Transfer(IntPtr buffer,int offset,byte[] data,bool write) {
         // On failure the sealed queue retains the staging resource until Drain.
         staging=NewBuffer(data.Length,write ? UploadHeap : ReadbackHeap,false);
-        if (write) MapStaging(data,true);
+        if (write) MapStaging(staging,data,true);
         var item=Begin(false);
         var copy=Slot<CopyRegion>(item.list,15);
         if (write) copy(item.list,buffer,(ulong)offset,staging,0,(ulong)data.Length);
         else copy(item.list,staging,0,buffer,(ulong)offset,(ulong)data.Length);
         Wait(Send(item));
-        if (!write) MapStaging(data,false);
+        if (!write) MapStaging(staging,data,false);
         Release(ref staging);
     }
     public void Submit(Buffers.Allocation src,int start,Buffers.Allocation dst,int offset,

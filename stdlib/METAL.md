@@ -59,12 +59,14 @@ $mac = @('ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
 - [AMD64 宿主](../tools/Metal.cs)檢查回應的協定標記、請求編號及長度。Mac 端檢查配置和已初始化前綴、兩個角色、依賴種類、群組數和提交序號。預設採用一條命令佇列，每次複製或運算送出一份[保留資源參照的命令緩衝區](https://developer.apple.com/documentation/metal/mtlcommandqueue/makecommandbuffer%28%29)。只有連續確認成功的區段能推進完成序號。中間發生錯誤時不會跳過那筆。
 - 加上 `-Parallel` 時，AMD64 宿主在選定裝置後、首次配置前送出操作 12。Mac 建立第二條命令佇列與兩個 [MTLEvent](https://developer.apple.com/documentation/metal/mtlevent) 後才確認。舊宿主不支援這個操作，請同步更新。啟用後，操作 7 到 9 的 48 位元組標頭再附加一個 32 位元小端序等待序號。Mac 按實際資源歷史重算並核對[跨佇列等待](TRANSFERS.md#雙佇列排程)，在命令編碼前加入等待，在編碼完成後送出本佇列的進度訊號。
 - `Upload`、`Read` 會同步傳輸。可以在兩者之間多次 `Copy` 或 `Dispatch`，把中間結果留在 Mac 上。`Retire` 將緩衝區標為不可再用，完成後才送出釋放。正常關閉先排空佇列。網格繪圖仍使用 OpenGL。
+- [非同步上傳與讀回](TRANSFERS.md#非同步上傳與讀回)使用 Mac 上的獨立暫存緩衝區。`UploadAsync` 先同步傳送輸入，接著排入 GPU 複製。`ReadAsync` 只排入快照複製，直到 `Receive` 才同步傳回內容。放棄請求可避免傳回資料。
 
 ### 共用介面驗收
 
 ```powershell
 ./tests/amd64_transfers.ps1 -Compiler ./clself.exe -Backend Metal -MetalCommand $mac
 ./tests/amd64_gpu_parallel.ps1 -Compiler ./clself.exe -Backend Metal -MetalCommand $mac
+./tests/amd64_staging.ps1 -Compiler ./clself.exe -Backend Metal -MetalCommand $mac -Parallel
 ./tests/amd64_compute.ps1 -Compiler ./clself.exe -Backend Metal -MetalCommand $mac
 ./tests/amd64_gpu_backends.ps1 -Compiler ./clself.exe -MetalCommand $mac -DirectXDevice 0
 ./tools/TransferGrid.ps1 -Compiler ./clself.exe -Backend Metal -MetalCommand $mac

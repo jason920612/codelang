@@ -18,6 +18,11 @@ public sealed partial class CodelangBuffers : IDisposable {
         public int LastWrite => (int)State[3];
         internal Buffer(Usage role) { Role=role; }
     }
+    public sealed class Readback {
+        internal readonly Buffer Storage;
+        public int Ticket { get; }
+        internal Readback(Buffer storage,int ticket) { Storage=storage; Ticket=ticket; }
+    }
     internal abstract class Allocation : IDisposable {
         internal long Size;
         internal abstract void Access(int offset, byte[] data, bool write);
@@ -178,19 +183,20 @@ public sealed partial class CodelangBuffers : IDisposable {
         if (status!=0) throw new ArgumentException("GPU contract rejected access, ABI status "+status);
         return frame;
     }
-    public Buffer Create(int bytes, Usage role) {
+    public Buffer Create(int bytes, Usage role) => CreateBuffer(bytes,role,null);
+    Buffer CreateBuffer(int bytes, Usage role, Func<Allocation> factory) {
         Check();
         if (((uint)role & ~240u)!=0) throw new ArgumentOutOfRangeException(nameof(role));
         var b=new Buffer(role);
         live.Add(b);
-        try { Replace(b,bytes,0); }
+        try { Replace(b,bytes,0,factory); }
         catch { live.Remove(b); throw; }
         return b;
     }
-    void Replace(Buffer b, int bytes, int op, Func<Allocation> image=null) {
+    void Replace(Buffer b, int bytes, int op, Func<Allocation> factory=null) {
         var next=Plan(b,allocate,op,bytes,Completed);
         Allocation fresh;
-        try { fresh=op==2 ? null : image!=null ? image() : driver.Allocate(bytes,b.Role); }
+        try { fresh=op==2 ? null : factory!=null ? factory() : driver.Allocate(bytes,b.Role); }
         catch (InvalidOperationException) { failed=true; throw; }
         var old=b.Data;
         b.Data=fresh;
@@ -225,6 +231,52 @@ public sealed partial class CodelangBuffers : IDisposable {
         b.State=next;
         return data;
     }
+    // Check the public side before allocating memory or moving host bytes.
+    // Each hidden staging buffer is used by exactly one GPU command.
+    Buffer Stage(int bytes,bool upload) => driver is CodelangDirectX12 dx
+        ? CreateBuffer(bytes,Usage.Staging,()=>dx.AllocateStage(bytes,upload))
+        : Create(bytes,Usage.Staging);
+    public int UploadAsync(Buffer dst,int offset,int writeAfter,byte[] data) {
+        if (data==null) throw new ArgumentNullException(nameof(data));
+        var write=Plan(dst,transfer,1,offset,data.Length,writeAfter,Submitted);
+        deferred.EnsureCapacity(deferred.Count+1);
+        var stage=Stage(data.Length,true);
+        try {
+            Upload(stage,0,data);
+            var read=Plan(stage,transfer,0,0,data.Length,0,Submitted);
+            int ticket=Commit(stage,0,read,dst,offset,write,data.Length,0);
+            Retire(stage);
+            return ticket;
+        } catch {
+            // A driver failure may have left the buffer in flight. Drain owns it.
+            if (!failed && stage.LastUse==0) Release(stage);
+            throw;
+        }
+    }
+    public Readback ReadAsync(Buffer src,int offset,int readAfter,int bytes) {
+        var read=Plan(src,transfer,0,offset,bytes,readAfter,Submitted);
+        var stage=Stage(bytes,false);
+        try {
+            var write=Plan(stage,transfer,1,0,bytes,0,Submitted);
+            var snapshot=new Readback(stage,Submitted+1);
+            Commit(src,offset,read,stage,0,write,bytes,0);
+            return snapshot;
+        } catch {
+            if (!failed && stage.LastUse==0) Release(stage);
+            throw;
+        }
+    }
+    public byte[] Receive(Readback snapshot) {
+        if (snapshot==null) throw new ArgumentNullException(nameof(snapshot));
+        var stage=snapshot.Storage;
+        var value=Read(stage,0,stage.Capacity);
+        Release(stage);
+        return value;
+    }
+    public void Discard(Readback snapshot) {
+        if (snapshot==null) throw new ArgumentNullException(nameof(snapshot));
+        Retire(snapshot.Storage);
+    }
     static void Apply(Entry kernel, ReadOnlySpan<uint> input, Span<uint> output) {
         var frame=new long[2];
         for (int i=0;i<input.Length;i++) {
@@ -257,6 +309,9 @@ public sealed partial class CodelangBuffers : IDisposable {
         if (src==dst) throw new ArgumentException("Submission requires distinct allocations");
         var read=Plan(src,transfer,0,start,bytes,readAfter,Submitted);
         var write=Plan(dst,transfer,1,offset,bytes,writeAfter,Submitted);
+        return Commit(src,start,read,dst,offset,write,bytes,groups);
+    }
+    int Commit(Buffer src,int start,long[] read,Buffer dst,int offset,long[] write,int bytes,int groups) {
         int hazards=(int)(read[9]|write[9]);
         long[] uses=null;
         Order order=default;

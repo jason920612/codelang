@@ -41,6 +41,9 @@ sh tests/amd64_gpu.sh ./clself
 | `Create(bytes, role)` | 容量為 1 至 2,147,483,647 位元組。角色為 Staging 或 Vertex、Index、Uniform、Storage 的組合。新配置沒有可讀資料。 |
 | `Upload(buffer, offset, data)` | 同步寫入緩衝區。允許覆蓋或緊接已初始化範圍追加，不能留下空洞。須先確認所有使用者完成。 |
 | `Read(buffer, offset, bytes)` | 同步取回位元組。整段必須已初始化，且先前的寫入已確認完成。允許與其他讀取重疊。 |
+| `UploadAsync(dst, offset, writeAfter, data)` | 將輸入複製到獨立的暫存緩衝區，排入 GPU 寫入並回傳序號。須給目的地最後使用序號。 |
+| `ReadAsync(src, offset, readAfter, bytes)` | 以來源最後寫入序號排入 GPU 複製，回傳含 `Ticket` 的讀回請求。 |
+| `Receive(request)`、`Discard(request)` | 由同一宿主取回已完成的快照或放棄請求，兩者合計只能成功一次。 |
 | `Copy(src, start, readAfter, dst, offset, writeAfter, bytes)` | 送出一筆非同步複製，回傳從 1 開始的序號。兩個緩衝區必須不同、同屬此佇列且仍可用。分別聲明來源的最後寫入、目的地的最後使用。沒有前序時填 0。 |
 | `Poll()`、`Wait(serial)` | 查詢連續完成的序號，或等到指定序號。兩者都回收已完成的命令、圍欄和到期的延遲釋放。 |
 | `Resize(buffer, bytes)` | 等待由呼叫端明確完成。閒置時先配置新空間，成功才替換。原內容及依賴紀錄清空。 |
@@ -68,9 +71,34 @@ sh tests/amd64_gpu.sh ./clself
 
 [DirectX 12 介面](../tools/DirectX12.cs)預設每筆複製或運算都在同一條 DIRECT 佇列單獨呼叫一次 [ExecuteCommandLists](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandqueue-executecommandlists)。因此上一筆完成後才執行下一筆。預設堆積的緩衝區依賴[狀態自動提升與回復](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12#implicit-state-transitions)。若改成一次送出多份命令清單，必須重新判定屏障。單佇列策略允許 CPU 連續提交，但相互獨立的 GPU 工作仍依序執行。
 
-單佇列以同一個圍欄的遞增值記錄進度。上傳及讀回透過臨時 UPLOAD 或 READBACK 緩衝區完成，會[同步等待](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-seteventoncompletion)，可能連帶等到同佇列較早的操作。這些內部複製不增加公開序號。`Poll` 與 `Wait` 依提交順序對應實際完成值，只有[確認完成](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandallocator-reset)才重用命令配置器，突發工作結束後保留至多兩對已回收的命令清單及配置器。驅動回傳[裝置已移除](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-getcompletedvalue)時會報錯。
+單佇列以同一個圍欄的遞增值記錄進度。同步的 `Upload` 及 `Read` 透過臨時 UPLOAD 或 READBACK 緩衝區完成，會[同步等待](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-seteventoncompletion)，可能連帶等到同佇列較早的操作。這些內部複製不增加公開序號。`Poll` 與 `Wait` 依提交順序對應實際完成值，只有[確認完成](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandallocator-reset)才重用命令配置器，突發工作結束後保留至多兩對已回收的命令清單及配置器。驅動回傳[裝置已移除](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-getcompletedvalue)時會報錯。
 
 [Metal 介面](../tools/Metal.cs)透過明確指定的子程序送出工作。Mac 預設使用一條受追蹤的 Metal 佇列。`Upload`、`Read` 會傳送資料，`Copy` 與 `Dispatch` 只送出命令並等待提交回覆。結果會留在 Mac，直到讀回。通用契約和 [gpuMetalPlan](gpu_metal.cl) 在 AMD64 執行，實際命令完成與資源持有由 [Mac 宿主](../tools/MetalHost.swift)檢查。
+
+## 非同步上傳與讀回
+
+下例在等待前連續提交四筆命令。第二筆讀回使用獨立空間，即使稍後改寫來源並先取第四筆，也能讀到原值。
+
+```powershell
+./tools/Buffers.ps1 -Compiler ./clself -Backend Replay -Run {
+    param($gpu)
+    $a=$gpu.Create(4,'Storage')
+    $first=$gpu.UploadAsync($a,0,0,[byte[]](1,2,3,4))
+    $before=$gpu.ReadAsync($a,0,$first,4)
+    $edit=$gpu.UploadAsync($a,1,$before.Ticket,[byte[]](8,9))
+    $after=$gpu.ReadAsync($a,0,$edit,4)
+    $gpu.Retire($a)
+    $null=$gpu.Wait($after.Ticket)
+    $gpu.Receive($after) -join ','
+    $gpu.Receive($before) -join ','
+}
+```
+
+輸出 `1,8,9,4` 和 `1,2,3,4`。可把 `Replay` 改成所用的後端。每次排入上傳或讀回都占用一個公開序號，其他命令可以直接依賴它。可用 `Poll()` 確認進度。當 `Completed` 小於請求的 `Ticket`，`Receive` 會拒絕取回並保留請求。放棄時可立即 `Discard`，實際釋放仍等到複製完成。未取回的快照會占用空間直到放棄或關閉宿主。
+
+每筆非同步傳輸使用一份與資料長度相同的暫存緩衝區，計入 `AllocatedBytes`。上傳呼叫返回後可以修改原陣列，暫存緩衝區會在確認序號完成時回收。Vulkan 使用主機可見且一致的記憶體。DirectX 12 直接對 [UPLOAD 或 READBACK 堆積](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_heap_type)進行 CPU 存取，依[讀回規則](https://learn.microsoft.com/en-us/windows/win32/direct3d12/readback-data-using-heaps)在完成後才映射快照。OpenGL 和 Metal 使用各自的獨立緩衝區。
+
+非同步範圍是排入 GPU 的複製。配置、填入暫存資料、提交命令及取回快照仍由呼叫執行緒處理。遠端 Metal 在 `UploadAsync` 傳送輸入，在 `Receive` 才傳回快照，兩次網路傳輸都是同步的。需要限制記憶體用量時，定期確認完成並取走或放棄請求。[嚴格驗證範例](gpu_sequence.cl)中的 `gpuStaging` 證明上傳、讀回和覆寫的資源存取次序，實際資料內容另由[宿主驗收](../tests/amd64_staging.ps1)核對。
 
 ## 雙佇列排程
 
@@ -114,6 +142,8 @@ sh tests/amd64_gpu.sh ./clself
 
 ```powershell
 ./tests/amd64_transfers.ps1 -Compiler ./clself -Backend Replay
+./tests/amd64_staging.ps1 -Compiler ./clself -Backend Replay
+./tests/amd64_staging.ps1 -Compiler ./clself -Backend Vulkan
 ./tests/amd64_transfers.ps1 -Compiler ./clself -Backend Vulkan -Device 0
 ./tests/amd64_transfers.ps1 -Compiler ./clself -Backend OpenGL -Device 0
 ./tools/TransferGrid.ps1 -Compiler ./clself -Backend Vulkan -Device 0
@@ -121,7 +151,7 @@ sh tests/amd64_gpu.sh ./clself
 ./tools/TransferGrid.ps1 -Compiler ./clself.exe -Backend DirectX12 -Device 0
 ```
 
-[傳輸驗收](../tests/amd64_transfers.ps1)在第一次等待前連續送出六次複製，檢查依賴、拒絕後的狀態、延遲釋放、讀回、改變容量和帶著未完成命令關閉佇列。重播立即複製資料，但要等查詢或等待才推進可見的完成序號。
+[傳輸驗收](../tests/amd64_transfers.ps1)在第一次等待前連續送出六次複製，檢查依賴、拒絕後的狀態、延遲釋放、讀回、改變容量和帶著未完成命令關閉佇列。預設的單佇列重播立即複製資料，但要等查詢或等待才推進可見的完成序號。
 
 [網格量測](../tools/TransferGrid.ps1)使用 1,048,576 個頂點，每個有六個 binary32 值。每次先把 24 MiB 資料寫入暫存區，送出兩筆各 24 MiB 的複製，等待後讀回並核對每個位元組。測量含宿主呼叫、上傳、兩次複製、等待與讀回，排除準備資料、建立三個長期配置和逐位元組比對。DirectX 12 的臨時傳輸緩衝區配置及釋放計入時間。預熱一次後取五次中位數。另修改中心頂點四個位元組，核對其他資料未變。以下是本機量測，Vulkan 使用 Khronos 同步驗證。各自使用三個緩衝區，緩衝區容量總計 75,497,472 位元組，未計驅動內部及宿主陣列。
 

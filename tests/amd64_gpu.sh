@@ -104,6 +104,11 @@ check_access reject gpuSchedule 0 0 3 0 0 2
 check_access reject gpuSchedule 0 0 0 0 0 2147483647
 native "$seed" build "$project" gpuForkJoin --strict --separate -o "$work/gpuForkJoin"
 check_access 1 gpuForkJoin
+native "$seed" build "$project" gpuStaging --strict --separate -o "$work/gpuStaging"
+check_access 1 gpuStaging 1 0 2
+check_access 2147483647 gpuStaging 2147483647 2147483644 2147483646
+check_access reject gpuStaging 4 1 2
+check_access reject gpuStaging 4 2147483645 2147483647
 # Mac blits require aligned source, destination and byte count. The
 # fallback covers arbitrary byte regions. A dispatch instead binds lengths.
 check_access '7 4 8 64 1' gpuMetalPlan 0 0 0 0 68 72 4 8 64 0
@@ -233,4 +238,7 @@ reject_sequence 's/Read,0,uploaded,completed)/Read,0,uploaded,completed-1)/' 'pr
 reject_sequence 's/\[gpuSchedule,d,a\]/[gpuSchedule,d]/' 'missing-dependency a'
 reject_sequence 's/gpuSchedule(d,a,0,3)/gpuSchedule(d,a,0,1)/' 'precondition GpuSchedule'
 reject_sequence 's/\[join\] return join;/[join] return join-1;/' 'postcondition GpuForkJoin'
+reject_sequence 's/Read,0,length,completed)/Read,0,length,completed-1)/' 'precondition GpuHost'
+reject_sequence 's/Write,0,length,submitted+2,submitted+2)/Write,0,length,submitted+1,submitted+2)/' 'precondition GpuTransfer'
+reject_sequence 's/upload,BufferOp.Release,0,submitted+1)/upload,BufferOp.Release,0,submitted)/' 'precondition GpuAllocate'
 echo 'GPU transfer replay, RAW/WAR/WAW, bounds, serial and ownership checks passed'
