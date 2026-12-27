@@ -1,0 +1,7 @@
+project packages [
+    Base "pkg/base.cl" uses [] exports [twice],
+    Width "pkg/width.cl" uses [Base] exports [width],
+    Height "pkg/height.cl" uses [Base] exports [height],
+    App "app.cl" uses [Width, Height] exports [extent]
+];
+modules "packages.lock.json";

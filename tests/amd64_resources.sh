@@ -190,10 +190,21 @@ test "$(native "$work/text" 0 0 65535 8384511 262143 0 65535 4097)" = '262143 26
 # must all survive packing. Check both extreme signed text offsets.
 native "$seed" build "$work/slots.cl" mRel --strict -o "$work/relative"
 test "$(native "$work/relative" 8388604 524287 0 34359738367)" = '0 8388608 524288 288230376150925311'
-sed '/^intent MachineCondition/,$d' compiler/machine/lowering.cl > "$work/markers.cl"
+sed -n '/^intent MachineCacheStride/,/^intent MachineCondition/{ /^intent MachineCondition/!p; }' \
+    compiler/machine/lowering.cl > "$work/markers.cl"
+native "$seed" build "$work/markers.cl" mCacheStride --strict -o "$work/stride"
+native "$seed" build "$work/markers.cl" mCacheRow --strict -o "$work/row"
+for count in 256 512 1024 2048 4096; do
+    width=$((1048576 / count))
+    test "$(native "$work/stride" "$count")" = "$width"
+    test "$(native "$work/stride" "$((count / 2 + 1))")" = "$width"
+    test "$(native "$work/row" "$count" "$width")" = "$((1048576 - width))"
+done
 native "$seed" build "$work/markers.cl" mMarker --strict -o "$work/mark"
 test "$(native "$work/mark" 288230376150925311 80000 3 0 0 4 1)" = -631070
 test "$(native "$work/mark" 2199023335552 80000 3 0 0 4 131071)" = -368930
 test "$(native "$work/mark" 80000 80000 1 0 1018 1022 1)" = -2001022
+test "$(native "$work/mark" 80000 80000 1 0 4090 4094 1)" = -2004094
+test "$(native "$work/mark" 80000 80000 16377 0 0 4094 1)" = -1995910
 test "$(native "$work/mark" 80000 80000 3 0 0 4 1)" = 0
 echo 'AMD64 incremental text and local storage passed'

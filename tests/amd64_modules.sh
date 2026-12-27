@@ -123,7 +123,7 @@ printf 'unverified proc gap() uses [] { [] return 0; }\n' > "$work/other.cl"
 reject 'unverified-forbidden' check "$project"
 
 # The last declared module selects a non-contiguous set. None of the
-# 1022 skipped source files exists. Bound the complete closure separately.
+# 1022 skipped source files exists. Selecting all members must try to read them.
 awk 'BEGIN {
     print "project modules [Pricing \"pricing.cl\" uses [] exports [netPrice],"
     for(i=2;i<=1023;i++) print "M" i " \"m" i ".cl\" uses [] exports [f" i "],"
@@ -131,28 +131,33 @@ awk 'BEGIN {
 }' > "$project"
 native "$seed" build "$project" payable --module Checkout -o "$work/last"
 cmp "$work/only" "$work/last"
-reject 'limit selected modules' check "$project"
+status=0
+native "$seed" check "$project" > "$work/out" 2>"$work/errors" || status=$?
+test "$status" = 2
+grep -Fq 'm2.cl: cannot read file' "$work/errors"
 
-# Exactly 64 files in the selected dependency chain, with a valid
-# call in the final row. The next caller must fail before loading it.
+# Cross the former 64-file boundary with a real call. Every selected
+# member still needs its own dependency declarations.
 awk -v dir="$work" 'BEGIN {
     print "project modules ["
     for(i=1;i<=65;i++) {
         file="chain" i ".cl"
         prev=i-1
         print (i>1 ? "," : "") "M" i " \"" file "\" uses [" (prev ? "M" prev : "") "] exports [f" i "]"
-        if(i<=64) {
-            path=dir "/" file
-            print "intent I" i "(x:0..9) -> 0..9 { uses [" (prev ? "I" prev : "") "]; ensures result==x; }" > path
-            print "fn f" i " implements I" i " { return [x" (prev ? ",f" prev : "") "] = " (prev ? "f" prev "(x)" : "x") "; }" >> path
-            close(path)
-        }
+        path=dir "/" file
+        print "intent I" i "(x:0..9) -> 0..9 { uses [" (prev ? "I" prev : "") "]; ensures result==x; }" > path
+        print "fn f" i " implements I" i " { return [x" (prev ? ",f" prev : "") "] = " (prev ? "f" prev "(x)" : "x") "; }" >> path
+        close(path)
     }
     print "];"
 }' > "$project"
 native "$seed" build "$project" f64 --module M64 -o "$work/chain"
 test "$(native "$work/chain" 7)" = 7
-reject 'limit selected modules' check "$project" --module M65
+native "$seed" build "$project" f65 --module M65 -o "$work/expanded"
+test "$(native "$work/expanded" 7)" = 7
+sed 's/\[x,f64\]/[x]/' "$work/chain65.cl" > "$work/changed"
+mv "$work/changed" "$work/chain65.cl"
+reject 'chain65.cl:2: missing-dependency f64' build "$project" f65 --module M65 -o "$work/rejected"
 
 # Source changes can reuse callers. A visibility change with all bodies
 # unchanged still fails before the next executable is created.

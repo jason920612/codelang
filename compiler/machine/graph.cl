@@ -1,3 +1,16 @@
+// Checked declarations never use the raw suffix. After the pure
+// prefix has been verified, extra procedure labels may occupy the gap
+// below the first boundary stub (67001). Buffer IDs start at 71001.
+intent ProcedureLimit(checkedCount:0..1024) -> 1024..1408 {
+    uses [];
+    ensures result==(checkedCount<384 ? checkedCount+1024 : 1408) &&
+        result-checkedCount<=1024 && 65536+result<67001 &&
+        result*64+63<90176 && result*8+7<11272;
+}
+fn mProcedureLimit implements ProcedureLimit {
+    return [checkedCount] = checkedCount>=384 ? 1408 : checkedCount+1024;
+}
+
 // Source and graph blocks publish one linked sequence. At the outer
 // checked source block the caller owns the optional proof and closing brace.
 unverified proc graphBlock(depth,safe) uses [realUnchecked,laneExpand,error,wire,need,readWord,peek,currentToken,procBlock,after,action,invLine,row,invDeps,edges,invExpr,graphExpr,rankLine,rankDeps,rankExpr,yes,graphBlock,no] {
@@ -46,7 +59,8 @@ unverified proc graphBlock(depth,safe) uses [realUnchecked,laneExpand,error,wire
 // Source permits buffers between procedures. A version 2 graph puts
 // buffers first, then requires at least one explicit unverified procedure.
 // Each path enters readProcs just before the procedure name.
-unverified proc graphProcs(json) uses [nb,nextIndex,error,bufLine,row,readWord,builtin,len,builtinNames,registerSymbol,bufIndex,bufName,issue,need,size,integer,currentToken,readProcs,peek,field] {
+unverified proc graphProcs(json) uses [mProcedureLimit,pureCount,nf,nb,nextIndex,error,bufLine,row,readWord,builtin,len,builtinNames,registerSymbol,bufIndex,bufName,issue,need,size,integer,currentToken,readProcs,peek,field] {
+    [nf,mProcedureLimit,pureCount] nf[1] = mProcedureLimit(pureCount[0]);
     [json] if (json) { [field] field("buffers",0); [need] need("["); }
     [json,readWord] var more = json && !readWord("]");
     [more,json,peek,currentToken] while (json ? more : peek(currentToken,"$string")) {
@@ -234,7 +248,7 @@ unverified proc reportProcs(mode) uses [mCatalog,mByName,mQueue,precedes,mSavedC
                 [b] b = b+1;
             }
         }
-        [reportIndex,i,n,schedule] var f = reportIndex(i,n,schedule[i]);
+        [reportIndex,i,n,schedule] var f = reportIndex(i,n,i<n ? schedule[i] : 0);
         [mode] if (mode==2) {
             [put,reportHead,fnName,f,contract,exempt,multiResult,spec]
                 stream put(reportHead(fnName[f],contract[f],exempt[f],multiResult[spec[f]]));
@@ -251,8 +265,15 @@ unverified proc reportProcs(mode) uses [mCatalog,mByName,mQueue,precedes,mSavedC
 }
 
 // A one-hop view for an editor. Never expand the bodies of other functions.
-unverified proc showLocation(at) uses [put,files,quote,num,mSourcePages,mSourceOwner,mSourceNumber] {
+unverified proc showLocation(at) uses [mRecords,mGenericKey,mModuleName,mFileModule,mGenericReport,put,files,quote,num,mSourcePages,mSourceOwner,mSourceNumber] {
     [put] put("{\"file\":"); [quote,files,mSourcePages,mSourceOwner,at] quote(files[mSourceOwner(at,mSourcePages[at/32768])]);
     [put] put(",\"line\":"); [num,mSourcePages,mSourceNumber,at] num(mSourceNumber(at,mSourcePages[at/32768]));
+    [mRecords] if (mRecords["@generic"]) {
+        [mModuleName,mFileModule,mSourceOwner,at,mSourcePages] var instance=mModuleName[mFileModule[mSourceOwner(at,mSourcePages[at/32768])]];
+        [instance,mRecords,mGenericKey] var descriptor=instance ? mRecords[mGenericKey(instance)] : 0;
+        [descriptor] if (descriptor) {
+            [put,mGenericReport,instance,descriptor] stream put(mGenericReport(instance,descriptor%65536,descriptor/65536,1));
+        }
+    }
     [put] return put("}");
 }

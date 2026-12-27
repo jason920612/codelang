@@ -1,5 +1,5 @@
 // Print source (0), graph (1), a C expression (2) or an owned C string (3).
-unverified proc showExpr(e,mode) uses [realSpelling,realText,callHead,operatorText,graphTag,operatorClass,byte,outUnit,spec,extent,target,len,literalCode,literalRun,literalEnd,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
+unverified proc showExpr(e,mode) uses [realCast,mRecords,mVariantMember,mVariantNote,realSpelling,realText,callHead,operatorText,graphTag,operatorClass,byte,outUnit,spec,extent,target,len,literalCode,literalRun,literalEnd,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
     [realSpelling,op,e] var k = realSpelling(op[e]);
     [slot,e] var idx = slot[e];
     [val,e] var v = val[e];
@@ -25,6 +25,17 @@ unverified proc showExpr(e,mode) uses [realSpelling,realText,callHead,operatorTe
     }
     // A graph always prefixes each child with a comma. Other calls
     // separate arguments and borrow the result only for a C string.
+    [mode,k,target,e] if (mode==1 && k=="+" && target[e]) {
+        [target,e] var schema=target[e];
+        [put,mVariantNote,schema,v,mRecords,mVariantMember] stream put(
+            mVariantNote(schema,v,mRecords[mVariantMember(schema,v)],0));
+        [num,mRecords,mVariantMember,schema] num(mRecords[mVariantMember(schema,":")]);
+        [put] put(",");
+        [showExpr,child,e,mode] showExpr(child[e*8],mode);
+        [put] put(",");
+        [showExpr,child,e,mode] showExpr(child[e*8+1],mode);
+        [put] return put("]");
+    }
     [mode,k] if (mode==1 || k=="call") {
         [mode] if (mode==1) {
             [put] put("["); [quote,k] quote(k=="neg" ? "-" : k);
@@ -59,6 +70,11 @@ unverified proc showExpr(e,mode) uses [realSpelling,realText,callHead,operatorTe
     }
     [child,e] var x = child[e*8];
     [child,e] var y = child[e*8+1];
+    [realCast,k] if (realCast(k)) {
+        [put,k] put(k); [put] put("(");
+        [showExpr,x,mode] showExpr(x,mode);
+        [put] return put(")");
+    }
     [k] if (k=="#") {
         [put,native] put(native ? "((long long)cl_text_length(" : "#(");
         [showExpr,x,mode] showExpr(x,mode);
@@ -110,12 +126,37 @@ unverified proc showExpr(e,mode) uses [realSpelling,realText,callHead,operatorTe
 }
 // Type declarations share one parameter loop. The view precedes its
 // type in source and follows the closed type range in the graph.
-unverified proc showContract(f,s,json,includeUses) uses [put,contractHead,fnName,intentName,wide,exempt,effectRecord,uses,arity,argumentLabel,local,rawHead,showRange,parameterRow] {
+unverified proc showContract(f,s,json,includeUses) uses [mRecordSymbol,mRecordMapName,mRecordResultName,mGenericKey,mModuleName,mFileModule,mSourceOwner,mSourcePages,fnLine,mGenericReport,mRecords,mVariantHeader,mVariantMember,put,contractHead,fnName,intentName,wide,exempt,effectRecord,uses,arity,argumentLabel,local,rawHead,showRange,parameterRow] {
     [s] if (s) {
         [put,contractHead,fnName,f,intentName,s,wide,exempt,json]
             stream put(contractHead(fnName[f],intentName[s],wide[s],exempt[f],json));
         [json] if (json) {
             [includeUses] if (includeUses) { [put] put(",\"uses\":"); [effectRecord,uses,s] effectRecord(uses[s],1); }
+            [mRecords,mRecordSymbol,fnName,f] var base=mRecords["@result"] ? mRecords[mRecordSymbol(fnName[f],"@whole",0)] : 0;
+            [base] if (base) {
+                [mRecords,mRecordMapName,fnName,f] var info=mRecords[mRecordMapName(fnName[f])];
+                [put,mRecordResultName,info,base] stream put(mRecordResultName(info/65536,base,info%65536));
+            }
+            [mRecords] if (mRecords["@generic"]) {
+                [mModuleName,mFileModule,mSourceOwner,fnLine,f,mSourcePages] var instance=mModuleName[mFileModule[mSourceOwner(fnLine[f],mSourcePages[fnLine[f]/32768])]];
+                [instance,mRecords,mGenericKey] var descriptor=instance ? mRecords[mGenericKey(instance)] : 0;
+                [descriptor] if (descriptor) {
+                    [put,mGenericReport,instance,descriptor] stream put(mGenericReport(instance,descriptor%65536,descriptor/65536,1));
+                }
+            }
+            [mRecords] if (mRecords["@variant"]) {
+                [] var n=0;
+                [n,arity,f] while (n<arity[f]) {
+                    [mRecords,s,n] var shape=mRecords[65536+s*8+n];
+                    [shape,mRecords,mVariantMember] var cases=shape%16==1 ? mRecords[mVariantMember(shape/16,"@")] : 0;
+                    [cases] if (cases) {
+                        [put,mVariantHeader,mRecords,local,f,n,shape] stream put(
+                            mVariantHeader(mRecords[local[f*64+n]],shape/16,n+1,"0123456789"));
+                        [put,cases] put(cases);
+                    }
+                    [n] n=n+1;
+                }
+            }
             [put] put(",\"inputs\":[");
         }
     } else { [put,rawHead,fnName,f,json] stream put(rawHead(fnName[f],json)); }
@@ -134,7 +175,7 @@ unverified proc showContract(f,s,json,includeUses) uses [put,contractHead,fnName
 }
 
 // 0 source, 1 graph, 2 public contract, 3 proof interface, 4 imports and implementation.
-unverified proc showSource(f,mode) uses [spec,showContract,put,effectRecord,uses,pre,showExpr,requiresHead,updateSize,updateHeader,parameter,updateParam,updateIndex,updateValue,outcomeHead,multiResult,post,implementationHead,fnName,intentName,exempt,body,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
+unverified proc showSource(f,mode) uses [mEventId,mEventPolicy,quote,spec,showContract,put,effectRecord,uses,pre,showExpr,requiresHead,updateSize,updateHeader,parameter,updateParam,updateIndex,updateValue,outcomeHead,multiResult,post,implementationHead,fnName,intentName,exempt,body,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
     [mode] var json = mode!=0;
     [spec,f] var s = spec[f];
     // A proof lookup keys direct imports separately from the interface.
@@ -157,6 +198,10 @@ unverified proc showSource(f,mode) uses [spec,showContract,put,effectRecord,uses
             }
             [put,outcomeHead,json,n,multiResult,s] stream put(outcomeHead(json,n,multiResult[s]));
             [showExpr,post,s,json] showExpr(post[s],json);
+            [mode,mEventPolicy,mEventId,f] if (mode==2 && mEventPolicy[13] && mEventId[0]==f) {
+                [put] put(",\"provider\":{\"symbol\":"); [quote,mEventPolicy] quote(mEventPolicy[13]);
+                [put] put(",\"abi\":2,\"parameter\":"); [quote,mEventPolicy] quote(mEventPolicy[2]); [put] put("}");
+            }
             [mode] if (mode>=2) { [put] return put("}"); }
         }
     }

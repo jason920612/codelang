@@ -143,3 +143,12 @@ unverified proc traceDictionary(f,selector) uses [isExempt,traceHeader,traceFilt
 // touched modes need clearing before moving on to another site.
 buffer traceRefs[578];
 buffer traceMode[16905];
+
+// Call and site tables for context queries. The macOS project loads
+// only the call tables from calls.cl.
+buffer traceCalls[1057];
+// One bit per possible name. The ordered call list also tells us exactly
+// which rows to clear once the site has been consumed, even if filtered.
+buffer traceBits[2048];
+buffer traceSite[1];
+buffer tracePrinted[1];

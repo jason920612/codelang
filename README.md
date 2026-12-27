@@ -2,7 +2,7 @@
 
 Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉。編譯器預設驗證函數契約，並要求每條敘述明列依賴。AI 可以直接查詢一個變數在哪裡被讀取、改寫，以及傳給了哪些函數。
 
-[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [持續處理事件](#持續處理事件) · [完整分支](#用-match-檢查分支是否完整) · [具名列舉](#用列舉名稱描述狀態) · [記錄](#具名記錄與欄位依賴) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [浮點數與向量](#浮點數與向量運算) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
+[設計方向](DESIGN.md) · [模組](#按模組驗證與建置) · [泛型模組](#以同一份泛型模組操作不同型別) · [物件池](#以物件池檢查跨物件參照) · [持續處理事件](#持續處理事件) · [完整分支](#用-match-檢查分支是否完整) · [具名列舉](#用列舉名稱描述狀態) · [帶資料的列舉](#帶資料的列舉) · [記錄](#具名記錄與欄位依賴) · [Apple Silicon Mac](#在-apple-silicon-mac-上編譯) · [直接產生 AMD64 執行檔](#直接產生-amd64-執行檔) · [本機試用](#在本機試用) · [字串](#字串) · [浮點數與向量](#浮點數與向量運算) · [查詢依賴](#從變數查到相關程式碼) · [增量建置](#日常增量建置) · [驗證範圍](AUDIT.md) · [版本紀錄](CHANGELOG.md)
 
 自舉編譯器 `clself` 以 Codelang 撰寫。[Apple Silicon Mac](compiler/macos.clproj) 和 [Windows、Linux AMD64](compiler/self.clproj) 都能從一顆可信任的同平台種子直接驗證、產生機器碼、連結和重建編譯器。Mac 版還會自行簽署 Mach-O。整個流程無須 MSVC、GCC、Clang、CMake 或 Python。編譯器仍有豁免程序，尚不適合用於金融實盤。
 
@@ -97,7 +97,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.274/codelang-1.274-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.274/codelang-1.274-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.332/codelang-1.332-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.332/codelang-1.332-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -119,11 +119,65 @@ Linux
 
 第二行會輸出 `50`，第三行重建整個編譯器，第四行用新一代做交叉編譯。[套件說明](bootstrap/SELF.md) 包含三代比對方式。
 
-- 預設目標是執行編譯器的系統。Windows 產物為 PE32+，Linux 產物為靜態 ELF64。每次建置先檢查完整專案，再沿著入口的明列依賴產碼。組譯、連結都在記憶體內完成。每個 AMD64 輸出上限為 8 MiB，不寫入中間檔或磁碟快取。
+- 預設目標是執行編譯器的系統。Windows 執行檔為 PE32+，Linux 執行檔為靜態 ELF64。每次建置先檢查完整專案，再沿著入口的明列依賴產碼。組譯、連結都在記憶體內完成。每個 AMD64 輸出上限為 8 MiB，不寫入中間檔或磁碟快取。
 - `-o` 只建立新檔，已存在的路徑會被拒絕。也可用 `-o -` 將原始位元組交給支援二進位的管線。編譯或驗證失敗時不建立檔案。寫入發生 I/O 錯誤時，新檔可能不完整。
 - 預設拒絕豁免及原始緩衝區。`--strict` 另要求結果唯一。`--allow-procedures` 允許零參數的豁免程序入口，仍拒絕 `unverified fn`，也不能與 `--strict` 並用。`--self` 只用於建置編譯器，會核對契約、副作用及[逐程序豁免基準](compiler/self.clproj.limits.json)。
 - AMD64 的 `clself` 另支援 `context`、`check`、`diagnose`、`graph`、`source`、`contracts`、`effects`、`modules`、`events`、`exemptions` 和基準預覽。需要 `run` 時可執行 `./clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 使用 `.\clself.exe`，輸出取名為 `clc.exe`。
 - 主程式引數依形參順序傳入，陣列每個元素占一個引數。檢查失敗以狀態 2 結束。成功時先輸出結果，再按形參順序輸出受更新陣列的完整終值。
+
+### 匯出給 C 或 C++ 宿主
+
+`--library` 要求嚴格驗證並直接產生單一具名匯出的 Windows DLL 或 Linux 共享函式庫。宿主以 [C 標頭](tools/codelang.h) 傳入版本、格數和借用的數值陣列。記錄與固定陣列按契約順序展開，成功後才寫回可修改的陣列與結果。
+
+```sh
+./clself build examples/abi.clproj movePoint --library --separate -o point.so
+./clself build examples/abi.clproj movePoint --library --separate --target windows-amd64 -o point.dll
+```
+
+[呼叫方式與限制](tools/ABI.md)說明浮點格式、錯誤碼、有效指標和宿主責任。
+
+### 從 Codelang 呼叫宿主提供的函數
+
+[外部讀取範例](examples/foreign.clproj)宣告 `reads [foreign(readWeights)]`。宿主綁定同名回呼。程式取得兩個權重後，會先檢查實際格數、數值格式及上下限，再套用[加權計算](examples/foreign.cl)。
+
+```sh
+./clself events examples/foreign.clproj
+./clself context examples/foreign.clproj --links
+./clself build examples/foreign.clproj weightedPoint --library --separate -o weighted.so
+```
+
+每個專案支援一個具名同步讀取回呼。宿主負責載入函式庫及管理借用期間，外部程式仍未經證明。[雙向呼叫與信任範圍](tools/ABI.md#匯入一個具名的-c-回呼)
+
+### 使用桌面視窗或重播事件
+
+Windows AMD64 可用 PowerShell 7 執行 `pwsh -File tools/Window.ps1 -Compiler .\clself.exe`。用滑鼠拖曳或按住左右鍵轉動相機。兩平台皆可用 `window_replay.clproj` 重播相同的[受檢處理函數](examples/window.cl)。[事件格式與宿主責任](tools/WINDOW.md)
+
+### 繪製帶深度測試的立方體
+
+[GPU 標準庫](stdlib/GPU.md)提供資源階段、緩衝區界限及相機矩陣檢查。Windows AMD64 可用 `pwsh -File tools/Gpu.ps1 -Compiler .\clself.exe` 啟動旋轉立方體，加入 `-Png cube.png` 可離屏輸出。用 `./clself context stdlib/gpu.clproj gpuStep --links` 查詢受檢參數的讀寫。
+
+### 選取物件與編輯屬性
+
+Windows AMD64 執行 `pwsh -File tools/Inspector.ps1 -Compiler .\clself.exe`。選取物件、拖曳旋轉，或在屬性欄更改名稱與角度後按 Enter。兩平台都能重播相同的[編輯器事件](tools/INSPECTOR.md)。
+
+### 將頂點工作分區
+
+[工作群組](stdlib/JOBS.md)在匯合後才允許讀取完整結果。用 `./clself context stdlib/jobs.clproj jobGate done --links` 查看完成依賴。PowerShell 7 可用 `pwsh -File tools/Jobs.ps1 -Compiler .\clself.exe -Plan` 列出實際分區與同步點，移除 `-Plan` 會量測單工作者與四個工作者。
+
+### 接收網路事件
+
+[非阻塞 TCP 串流](stdlib/NETWORK.md)區分部分傳輸、暫無資料、正常結束、期限到期、取消及錯誤。用 `./clself context stdlib/network.clproj --links` 查看 `tcpStream` 與處理函數的依賴。兩平台皆可用 `stdlib/network_replay.clproj` 離線重播。
+
+### 將原生位址對回原始碼
+
+建置 AMD64 程式時可用 `--symbols` 把函數和行號附在同一個執行檔末端。一般建置不產生符號表。Linux 可直接列出位置。
+
+```sh
+./clself build stdlib/collections.clproj material --strict --separate --symbols -o material
+sh tools/claddr.sh ./material
+```
+
+Windows 使用 `.\tools\Resolve-Codelang.ps1 .\material.exe`。[查詢說明](tools/SYMBOLS.md)包含載入基址、返回位址、取樣統計和如何拒絕錯版映像。符號模式保留增量驗證，每輪重新產生機器碼以取得目前的來源位置。工具顯示除錯器提供的呼叫位置，行號精度為敘述或節點。
 
 ### 持續處理事件
 
@@ -162,6 +216,32 @@ printf 'start\nretry\nack\nack\nstart\ncancel\nack\n' | ./delivery 0 0
 ./clself events examples/delivery.clproj > delivery.json
 ./clself check examples/delivery.clproj --require-events delivery.json
 ```
+
+#### 跨事件保存堆積陣列
+
+[場景範例](examples/scene.clproj)用 `capacity` 決定堆積陣列的長度，`cells[capacity]` 保存資料，`used[1]` 記錄有效筆數。[事件函數](examples/scene.cl)會維持 `used[0]<=capacity`。正整數會追加一筆，滿了就保留現有資料。輸入 `0` 查詢筆數，輸入 `-1` 讀第一筆、`-2` 讀第二筆。查詢超出有效筆數時回傳 `-1`。
+
+```sh
+./clself build examples/scene.clproj scene --separate -o scene
+printf '%s\n' 42 16 -2 -1 -3 0 | ./scene 3 0 0
+```
+
+依序輸出 `1 2 16 42 -1 2`，每個數字占一行。三個啟動引數分別代表容量、填入所有格子的初值，以及目前的有效筆數。Windows 可使用 `@('42','16','-2','-1','-3','0') | .\scene.exe 3 0 0`。
+
+事件入口每個動態陣列接收一個初值，即使長度為零也會檢查。陣列長度由前面的唯讀整數參數決定。啟動時只配置一次，每次處理事件都會借用同一份資料。啟動時若無法配置，程式會在讀取事件前結束。預設可更新內容，容量固定。程式結束時由作業系統回收。
+
+#### 在事件之間擴容
+
+若載入資料時還不知道最終筆數，可在[專案](examples/grow_scene.clproj)裡宣告 `invariant [used,capacity] reserve cells(capacity,event)`。每次執行[處理函數](examples/grow_scene.cl)前，程式會比較整數事件值與目前容量。值較大且未超過容量參數的上限時，才嘗試配置。成功會保留舊資料、新增部分清零，然後更新容量。失敗、超限或請求較小時都保留原陣列。處理函數讀到的是實際容量，可以決定下一步。
+
+```sh
+./clself build examples/grow_scene.clproj scene --strict --separate -o scene
+printf '%s\n' -42 2 -71 1048577 -1000001 -3000099 -1000001 -1000002 0 | ./scene 1 0 0
+```
+
+依序輸出 `1 2 2 2 42 99 99 71 2`。範例用負數 `-1` 到 `-1000000` 追加正整數，正數要求容量，`0` 讀取筆數。`-1000001` 和 `-1000002` 讀取前兩筆，`-3000099` 將第一筆改成 99。超限請求 `1048577` 回傳舊容量 2。逐筆讀回時可以將標準輸出存檔。
+
+每個事件專案可指定一個陣列。容量參數須由它單獨使用，元素範圍必須包含零。請求須為與容量同單位的整數事件。入口不變式不得讀取這個陣列，若使用容量，只能將它放在最外層 `<` 或 `<=` 的直接右側，例如 `used[0]<=capacity`。擴容只會提高這個上界，因此保留原有不變式。`events` 報告會列出 `reserve` 的三個名稱，`--require-events` 也檢查這項宣告。
 
 #### 讓事件函數處理輸入結束與錯誤
 
@@ -276,6 +356,69 @@ match advance implements Advance {
 - `preview-enums` 供審查候選清單，會跳過專案內的基準，仍核對命令列指定的基準。選擇單一模組時也會保留整份列舉清單。平面 `source` 和 `graph` 無法保存專案宣告，因此拒絕展平含列舉的專案。請搭配 `contracts`、`enums` 和 `context --links` 查閱。
 - 使用雙參數輸入的事件專案若要替狀態命名，必須按既有順序宣告 `enum InputStatus [Line, End, Partial, Invalid, TooLong, ReadError];`。
 
+### 帶資料的列舉
+
+[匯入範例](examples/import_result.clproj)讓三個結果共用一個 `0..65535` 的整數位置。成功時是網格識別碼，資料截斷時是位移，格式不支援時是格式代號。
+
+```text
+enum Outcome [Loaded, Truncated, Unsupported];
+variant ImportResult(tag:0..2 @Outcome, value:0..65535)
+    [Loaded(mesh), Truncated(offset), Unsupported(format)];
+```
+
+[呼叫端](examples/decode.cl)用 `[importResult,data] return importResult(ImportResult{Truncated:data});` 建構並交給處理函數。[處理函數](examples/import_result.cl)的契約可使用 `item.tag` 和 `item.value`，實作逐一處理所有分支。
+
+```text
+match importResult implements Import {
+    [item.tag] payload [item.value]
+    Loaded { [item.Loaded.mesh] return item.Loaded.mesh; }
+    Truncated { [item.Truncated.offset] return -1-item.Truncated.offset; }
+    Unsupported { [item.Unsupported.format] return -65537-item.Unsupported.format; }
+}
+```
+
+每個分支取得一份具名的區域值。若在 `Truncated` 讀 `item.Loaded.mesh`，會收到 `unknown-value`。直接在分支內讀 `item.value` 會收到 `variant-access`。新增結果時，必須同步更新標籤範圍、欄位清單與每個 `match`。漏寫最後一支會收到 `match-gap item.tag expected Unsupported`。
+
+```sh
+./clself build examples/import_result.clproj decode --strict --separate --require-records examples/import_result.records.json -o decode
+./decode 1 17
+./clself contracts examples/import_result.clproj
+./clself context examples/import_result.clproj importResult item.Truncated.offset --links
+```
+
+範例把錯誤原因和資料編成兩段互不重疊的負數，輸入 `1 17` 會輸出 `-18`。這是範例的輸出約定。編譯器將 `variant` 當成兩個連續的參數位置。`contracts` 和 `records` 會列出分支名稱、欄位及綁定編號。查詢整個專案的 `context --links` 可同時看到列舉常數與對應的參數。
+
+Windows 和 Linux AMD64 每個函數可以接收一個這類參數，所有分支共用同一個整數範圍及單位。尚不支援巢狀使用或讓不同分支攜帶不同型別。
+
+#### 從函數回傳匯入結果
+
+[讀取函數](examples/read_mesh.cl)示範如何檢查已讀取的標頭。這個範例假設標頭需要八個位元組，支援的格式代號是 1。`-> ImportResult` 讓處理者保留原始的網格識別碼、截斷位移或格式代號。
+
+```text
+intent ReadMesh(available:0..65535, format:0..65535, mesh:0..65535) -> ImportResult {
+    uses [];
+    ensures result==(available<8 ? ImportResult{Truncated:available} :
+        format!=1 ? ImportResult{Unsupported:format} : ImportResult{Loaded:mesh});
+}
+```
+
+[呼叫端](examples/handle.cl)取得結果後，下一條敘述必須用 `return` 把它交給只接收這個型別的完整 `match`。讀取函數執行一次，呼叫端不能直接取出標籤或共用的整數，也不能把結果丟掉。
+
+```text
+[readMesh,available,format,mesh] var reply:ImportResult=readMesh(available,format,mesh);
+[importResult,reply] return importResult(reply);
+```
+
+```sh
+./clself build examples/handle.clproj handle --strict --separate --require-records examples/handle.records.json -o handle
+./handle 8 1 42
+./handle 7 1 42
+./handle 8 17 42
+./clself context examples/handle.clproj handle reply --links
+```
+
+三次輸出依序為 `42`、`-8`、`-65554`。回傳型別最多有 32,768 個標籤，資料須為不帶單位、從零開始且上限不超過 65,535 的整數。請把消費結果的函數選作執行檔入口。可用 `--require-records` 鎖定回傳型別和分支欄位，即使生產端和處理端分屬不同模組。
+
 ### 具名記錄與欄位依賴
 
 Windows 和 Linux AMD64 的[收貨範例](examples/parcel.clproj)把包裹和貨架分成兩種記錄。包裹有文字標籤和數量，貨架有一個包含前後兩排數值的庫存陣列。專案清單中的宣告如下。
@@ -308,8 +451,123 @@ record Shelf(stock[2 @Bin]:0..100 @Pieces);
 
 - `records` 按函數及參數順序列出選取範圍內實際使用的記錄欄位。全專案的 `context --links` 在 `recordFields` 提供相同清單。以 `function` 和 `binding` 連回函數內的讀寫及呼叫節點。`position` 從 0 起算。
 - `--require-records` 核對[欄位基準](examples/parcel.records.json)中的記錄名、型別名、欄位和順序。要固定數值範圍、單位及行為，另用 `--require-contracts`。涉及列舉順序時再用 `--require-enums`。
-- 記錄用作輸入參數。欄位可以是其他具名記錄、具範圍與單位的整數、字串或固定長度的整數陣列。依宣告順序逐層展開，每個末端欄位占一個參數位置，陣列也只占一個。整個函數最多八個位置。完整欄位名含根參數及點號最多 63 個位元組。
-- 含記錄宣告的專案啟用嚴格驗證。記錄可以先使用後宣告。未定義的型別、重複欄位和循環引用都會被拒絕，即使沒有函數使用這筆記錄。尚未支援整筆記錄回傳或透過 `source`、`graph` 匯出平面檔案。
+- 一般函數以記錄作為輸入參數時，欄位可以是其他具名記錄、具範圍與單位的整數、浮點數、字串或固定長度的整數陣列。依宣告順序逐層展開，每個末端欄位占一個參數位置，陣列也只占一個。整個函數最多八個位置。完整欄位名含根參數及點號最多 63 個位元組。
+- 含記錄宣告的專案啟用嚴格驗證。記錄可以先使用後宣告。未定義的型別、重複欄位和循環引用都會被拒絕，即使沒有函數使用這筆記錄。可用 `fn`、`proc` 和 `map` 回傳單欄變更後的整筆數值記錄。尚未支援透過 `source`、`graph` 匯出平面檔案。
+
+#### 建立本地記錄和記錄陣列
+
+[頂點型別](examples/vertex.clproj)由位置、法線、UV 和顏色組成，共 12 個數值欄位。[編輯範例](examples/vertex.cl)宣告 `[] var source:Vertex=0;` 和 `[] var mesh[3]:Vertex=0;`。每個欄位都以其型別的零初始化。下列敘述寫入指定頂點的 X 座標，並檢查法線的 Z 分量。
+
+```cl
+[mesh.position.x,index,next] mesh[index].position.x=next;
+[mesh.normal.z,index,light] assert mesh[index].normal.z==light;
+```
+
+```sh
+./clself build examples/vertex.clproj edit --strict --separate -o edit
+./edit 2 -18 -0.5 0.75 168
+./clself context examples/vertex.clproj edit mesh.normal.z --links
+```
+
+程式輸出 `-18`。每個末端欄位都有自己的綁定和型別，`context` 的 `at` 節點把欄位連到索引運算式。`records` 基準涵蓋記錄參數、`map` 宣告和 `variant` 回傳型別。本地數值記錄可有 1 至 15 個末端欄位，每個欄位占用一個本地位置。記錄陣列以固定長度宣告，每個欄位各占一個同長的陣列，合計仍受 1,024 格的本地限制。以零初始化時，各欄位範圍都必須包含零。本地記錄尚不支援字串或陣列欄位。一般函數傳參仍限共八個位置。
+
+#### 逐欄建構記錄
+
+可用具名初值建立單筆記錄，每個欄位都有自己的依賴。即使欄位範圍不含零，也可以直接建構。例如專案宣告 `record Interval(start:1..10, stop:2..11);`，而 `n` 的範圍是 `1..10`，則以下程式能證明 `stop` 恰好比 `start` 多一。
+
+```cl
+[] var span:Interval={
+    [n] start=n;
+    [span.start] stop=span.start+1;
+};
+```
+
+外層的 `[]` 保持空白。依型別宣告的順序列出所有末端欄位，每個欄位恰好一次。可以讀取較早建立的欄位，不能提前讀取後面的欄位。[頂點範例](examples/vertex_copy.cl)用 `[light] normal.z=light;` 設定巢狀欄位。執行 `./clself context examples/vertex_copy.clproj edit source.normal.z --links` 可看到該初值的來源行、讀取和寫入。
+
+#### 複製整筆記錄
+
+[整筆複製範例](examples/vertex_copy.cl)把頂點寫進陣列、修改位置，然後保存一份獨立的值。再覆寫同一格，已保存的座標仍是 `next`。
+
+```cl
+[mesh,index,source] mesh[index]=Vertex{source};
+[mesh.position.x,index,next] mesh[index].position.x=next;
+[mesh,index] var saved:Vertex=Vertex{mesh[index]};
+[mesh,index,source] mesh[index]=Vertex{source};
+[saved.position.x] return saved.position.x;
+```
+
+來源、明列的型別與目的地必須是同一個具名數值記錄。可從本地記錄、記錄陣列元素或數值記錄參數複製，也能用 `[source] saved=Vertex{source};` 覆寫現有本地值。整筆複製的索引可用整數常值或獨立純量名稱。先將計算結果或記錄欄位存入獨立純量，再拿來當索引。記錄陣列本身仍以零初始化。
+
+相依清單列出來源、索引和被寫入的陣列。整筆複製會展開為每個末端欄位各自的讀寫。用 `./clself context examples/vertex_copy.clproj edit mesh.normal.z --links` 可追到 `source.normal.z`、`index` 和 `saved.normal.z`。
+
+#### 函數回傳整筆具名記錄
+
+[整筆回傳範例](examples/vertex_return.clproj)沿用[頂點編輯器](examples/vertex_map.cl)的 12 欄記錄。它呼叫一般的 [`fn translate`](examples/translate_value.cl)，取得新的 `Vertex`，寫入陣列再按索引讀回。輸入頂點維持原值。
+
+```cl
+intent Translate(vertex:Vertex with position.x, delta:-50..50 @Metre) -> Vertex {
+    uses [];
+    requires vertex.position.x+delta>= -100 && vertex.position.x+delta<=100;
+    ensures result.position.x==vertex.position.x+delta;
+}
+fn translate implements Translate {
+    let next [vertex.position.x,delta] = vertex.position.x+delta;
+    return [next] = vertex with position.x=next;
+}
+```
+
+第一個參數的 `with position.x` 指定唯一可改的欄位。回傳型別必須與此參數同名。每個回傳點都要寫出相同的來源和欄位。其餘欄位依型別宣告順序從來源逐欄複製，法線與 UV 各有獨立的讀寫依賴。換成一般的 `proc` 時可以這樣寫。
+
+```cl
+proc translate implements Translate {
+    [vertex.position.x,delta] return vertex with position.x=vertex.position.x+delta;
+}
+```
+
+在呼叫端用 `[translate,source,delta] var moved:Vertex=translate(source,delta);` 接收結果。可用以下命令檢查完整依賴與建置結果。
+
+```sh
+./clself contracts examples/vertex_return.clproj
+./clself records examples/vertex_return.clproj
+./clself context examples/vertex_return.clproj edit moved.position.x --links
+./clself context examples/vertex_return.clproj edit mesh.normal.z --links
+./clself build examples/vertex_return.clproj edit --strict --separate -o edit
+./edit 2 -10 -8 -0.5 0.75 168
+```
+
+輸出 `-18`。契約的 `recordResult` 給出完整型別、來源、指定欄位與其餘欄位保留規則。`inputs` 的第一項和 `output` 記錄指定欄位的值域及單位。`records` 中的 `record` 與 `returns` 固定整筆型別，每個欄位另有 `preserved`。
+
+這個形式限 1 至 15 個數值欄位，第一個參數為記錄，另可有最多七個純量參數。一次只能更新一個欄位，多次修改可將回傳值交給下一次呼叫。輸入需是具名記錄，結果須由同型的單筆本地記錄接收。編譯器拒絕字串或借用欄位、同形異型、純量接收，及直接作為命令列或事件入口。需提供純量呼叫的轉換可用下面的 `map`。
+
+#### 以整筆記錄呼叫單欄轉換
+
+[頂點平移範例](examples/vertex_map.clproj)把 12 欄的 `Vertex` 交給 [`translate`](examples/translate.cl)，取得同型別的新頂點。宣告以 `on Vertex(position.x)` 指定唯一可以改變的欄位。第一個純量參數對應舊的 X 座標，純量回傳值決定新的 X 座標。
+
+```cl
+intent Translate(x:-100..100 @Metre, delta:-50..50 @Metre) -> -100..100 @Metre {
+    uses [];
+    requires x+delta>= -100 && x+delta<=100;
+    ensures result==x+delta;
+}
+map translate implements Translate on Vertex(position.x) {
+    [x,delta] return x+delta;
+}
+```
+
+呼叫端在契約的 `uses` 列出 `Translate`，用 `[translate,source,delta] var moved:Vertex=translate(source,delta);` 建立結果。其他 11 欄直接複製，原頂點維持不變。[呼叫端](examples/vertex_map.cl)再將結果寫入陣列並讀回，證明新的 X 座標等於原值加上位移量，三個法線分量和兩個 UV 分量都不變。
+
+```sh
+./clself build examples/vertex_map.clproj edit --strict --separate --require-records examples/vertex_map.records.json -o edit
+./edit 2 -10 -8 -0.5 0.75 168
+./clself context examples/vertex_map.clproj edit moved.position.x --links
+./clself context examples/vertex_map.clproj edit moved.normal.z --links
+```
+
+輸出 `-18`。第一個查詢列出 `translate`、`source.position.x` 和 `delta`。第二個只讀取 `source.normal.z`。如果額外參數也讀取同一個來源欄位，呼叫端仍須分別列出記錄和該欄位。編譯器核對後才合併同一欄位的讀取。
+
+- `map` 同時提供原有的純量呼叫和上面的整筆轉換。整筆形式只用於初始化單筆本地記錄，第一個實參須為同型的具名記錄，其他實參限數值常值或純量名稱。要傳入陣列中的頂點，先將該元素取出到本地記錄。
+- 轉換只支援數值記錄。每次指定一個末端欄位，該欄位與第一個參數、輸出必須有相同的數值種類及單位。呼叫處還要證明範圍和前置條件。可把結果交給另一個轉換。
+- `contracts` 記錄純量行為。`records` 和全專案 `context --links` 的 `recordFields` 列出記錄輸入、輸出、所選欄位，以及依宣告順序排列的欄位、巢狀型別與保留狀態。用 [`--require-records`](examples/vertex_map.records.json) 固定這些對應。
 
 #### 將巢狀記錄交給現有函數
 
@@ -452,6 +710,19 @@ cmake --build build --target check-reference
 兩次執行應分別輸出 `50` 和 `0`。折抵超過原價時，條件式不會呼叫要求被減數較大的 `sub`。
 
 ## 字串
+
+Windows 和 Linux AMD64 的[UTF-8 函式庫](stdlib/TEXT.md)支援逐字走訪、跨區塊驗證、長文字擴容和名稱清單。原有 `string` 維持位元組索引。長文字以 `u8` 堆積陣列保存，每個陣列最多容納 1,048,576 個文字位元組。切片前先驗證內容，端點以 Unicode 純量邊界判定。
+
+```sh
+./clself build stdlib/text.clproj readNames --strict --separate -o names
+./names 1
+./clself build stdlib/text.clproj editDocument --strict --separate -o edit
+./edit 4096 8192
+```
+
+第一個範例從名稱「A中」讀出「中」的值 `20013`。第二個範例將文字擴充至 4,100 位元組，改寫並讀回最後一個字元，輸出 `128578`。
+
+### 基本位元組字串
 
 [字串範例](examples/strings.cl) 讓未填姓名的使用者顯示為 `Guest`。`ensures` 要求所有非空姓名保持原樣。漏列 `[name]`、把姓名當成整數，或只在其中一條路徑回傳錯誤內容，都會在編譯時遭到拒絕。
 
@@ -695,10 +966,10 @@ python -B tools/audit_native.py --cc gcc
 | [運算式](compiler/frames.cl)、[流程](compiler/bookkeeping.cl)、[參數起點](compiler/frame_offsets.cl)、[呼叫](compiler/interpreter_stack.cl)、[實際長度](compiler/logical_width.cl) | 二十九項契約驗證程序邊界搜尋的每一步、節點配置、運算元順序、結構比對時排除呼叫與超過三個運算元的節點、逐項比對與兩側的剩餘列數上限、樹高與過深時的寫入拒絕、回傳值引用、節點欄位與子邊、執行入口、分支後繼、暫存格的登記與清除、命令列參數數量與起點、參數傳遞與純量範圍、節點計費、純量與資料流節點的槽位、節點結果寫入和下一筆排程的函數歸屬、運算元位置、返回位置的登記及清除、完整的 64 位元回傳值，以及陣列實際長度 |
 | [詞元、依賴與快取](compiler/bookkeeping.cl) | 四十一項契約驗證字串型別與具名長度的詞元判定、嚴格模式的拒絕順序、專案與命令列基準的選擇、宣告範圍與單位的同步寫入、專案成員的副檔名與路徑分段、三個詞元欄位的整體編碼與還原、引號內文字與語法符號的區別、比對或名稱檢查失敗時保持原位、游標更新、預讀界限、來源位置與字串識別、緩衝區讀寫分類、查詢篩選後清除讀寫標記、依賴與診斷清單的範圍及 JSON 格式、豁免與多解篩選、待處理佇列的去重、依賴走訪時名稱與編號的雙向核對、巢狀呼叫的區域陣列用量、直接引入的契約、命中次數、步數扣除、證明成本的記錄與還原、驗證狀態初始化、輸入區間複製與切分，以及檔案編號和行號的編碼與還原 |
 | [除法](compiler/division.cl) 與 [商餘關係](compiler/radix.cl) | 二十四項契約涵蓋有號商的端點選擇、常數餘數、同值算式的取用、因子與商的配對、商乘回除數及餘數的上下界、倍數再除與加減消項的運算元選擇、除零和溢位、相等加數的商餘結果、簡化條件、整倍數和部分份數的範圍、餘數的正負與大小、運算元紀錄、陣列舊值的直接索引、讀取快照的提示、版本上界與發布、寫入版本的有效範圍和縮小讀值範圍前的複製條件 |
-| [暫存規劃](compiler/radix.cl)、[C 暫存位置](compiler/addresses.cl)、[陣列位址](compiler/edge_rules.cl) | 十九項契約涵蓋文字編號的儲存位置、有效字面值、可寫切片重疊、切片合法起點、同一變數的相對位移、動態檢查的選擇、登記與位元順序、運算元的保存條件與暫存容量、C 暫存位置與切片端點比較式的格式、入口陣列界限與實體索引，以及本地或借入陣列位址 |
+| [陣列位址](compiler/addresses.cl) | 十九項契約涵蓋文字編號的儲存位置、有效字面值、可寫切片重疊、切片合法起點、同一變數的相對位移、動態檢查的選擇、登記與位元順序、運算元的保存條件與暫存容量、C 暫存位置與切片端點比較式的格式、入口陣列界限與實體索引，以及本地或借入陣列位址 |
 | [名稱](compiler/symbols.cl)、[依賴](compiler/edge_rules.cl)、[呼叫記錄與追蹤](compiler/trace_bindings.cl) | 五十一項契約驗證形參描述列與位置的對應、算式綁定時的 i32 字面值範圍、比較順序需求與字串登記、取詞錯誤分類、參數配置、陣列所屬意圖、參數與區域宣告的編號分隔、程式圖的運算式標籤、前綴和中綴運算子分類、運算元數量與型別、子節點順序及切片長度、名稱可見範圍、依賴標記、陣列宣告選擇、內建名稱表初始化、依名稱查詢參數個數、區域名稱與緩衝區、函數及內建操作的衝突判斷、算術運算子對應的 C 函數選擇、區域名稱的登記與查找、陣列參數的界限與單位、資料流節點的配置與行號、前置節點與執行層級、名稱、編號與來源位置的一致登記、意圖與實作的唯一連結、重複依賴的目標一致性、唯讀查詢不改變標記、依賴錯誤的分類、依賴清單的登記、結尾檢查、逐項查找與轉用索引的條件、索引與區間判斷，以及變數圖的計數器重設、宣告編號與來源位置的登記、類別名稱、重複引用的讀寫合併、呼叫去重、父子位置、名稱篩選、參數對應、區域宣告編號、讀寫權限及運算元位置 |
 | [型別與單位規則](compiler/unit_rules.cl) | 三十四項契約涵蓋從固定編碼取回字串編號、字串長度與固定位移的辨識、串接後的相對位置與分界、取回各段內容、單位字串的乘除方向、因子起點、名稱掃描及按順序插入、字串的指派與比較、切片端點與內容、切片重組後還原原文、入口切片位置的選擇、產生 C 切片函數、串接容量與索引分界、字串與其前綴的順序、兩段和三段串接的內容與長度、產生 C 字串複製函數、名稱的位元組順序、長度與符號值的對應、非空推導、相等條件對順序的影響、入口字串下界及可列印位元組的選取、字串與整數常值的型別判定順序、單位相容性、乘除與相消、指數更新及約分後的因子數量 |
-| [指令](compiler/format.cl)、[文字](compiler/unit_rules.cl)、[報告](compiler/trace_format.cl)與[原始碼格式](compiler/format_source.cl) | 四十八項契約驗證命令與報告模式、排程順序與欄位分隔、參數和區域宣告的型別範圍、前提與更新子句、敘述和迴圈證明子句的開頭、契約標頭、豁免程序標頭、參數名稱與分隔符號、原始碼和程式圖的實作開頭、節點名稱與單位、分割證明的變數、C 函數與程序的開頭、形參型別及唯讀限定、區域綁定與回傳、暫存和常值陣列的大小、模組參數型別與位置、命令列和模組及執行期入口的字串與數值引數、呼叫格式、區域變數圖的函數標頭、綁定名稱與類別欄位、命令列選項與引數數量、符號查詢和區域變數圖的選擇、驗證狀態標籤、符號路徑數、豁免摘要、緩衝區名稱格式、敘述開頭的名稱是否需要括號、原始碼與程式圖中的單位格式、陣列寬度的十進位表示、陣列形參在原始碼、契約及快取鍵的表示、直接輸出的函數資格、產生 C 名稱時的內容與順序、原始碼縮排寬度、C 模組的陣列型別名稱、字串常值中須跳脫的位元組、原文切片、三位八進位跳脫與結尾引號、呼叫開頭和運算子格式 |
+| [指令與輸出格式](compiler/format.cl) | 四十八項契約驗證命令與報告模式、排程順序與欄位分隔、參數和區域宣告的型別範圍、前提與更新子句、敘述和迴圈證明子句的開頭、契約標頭、豁免程序標頭、參數名稱與分隔符號、原始碼和程式圖的實作開頭、節點名稱與單位、分割證明的變數、C 函數與程序的開頭、形參型別及唯讀限定、區域綁定與回傳、暫存和常值陣列的大小、模組參數型別與位置、命令列和模組及執行期入口的字串與數值引數、呼叫格式、區域變數圖的函數標頭、綁定名稱與類別欄位、命令列選項與引數數量、符號查詢和區域變數圖的選擇、驗證狀態標籤、符號路徑數、豁免摘要、緩衝區名稱格式、敘述開頭的名稱是否需要括號、原始碼與程式圖中的單位格式、陣列寬度的十進位表示、陣列形參在原始碼、契約及快取鍵的表示、直接輸出的函數資格、產生 C 名稱時的內容與順序、原始碼縮排寬度、C 模組的陣列型別名稱、字串常值中須跳脫的位元組、原文切片、三位八進位跳脫與結尾引號、呼叫開頭和運算子格式 |
 | 自舉編譯器其餘部分 | 141 個程序均明列 `unverified proc`。仍檢查參數、作用域、每句依賴、直接存取、回傳和執行期邊界 |
 | [C 啟動編譯器](bootstrap/seed.c) | 由相同的 Codelang 來源生成。測試逐位元組比對重建結果，允許換行格式差異。另以 C 語法樹核對陳述式、函數呼叫、暫存索引、文字位置與緩衝區。核對範圍與數量見[編譯器審查](AUDIT.md) |
 | [C 執行期](bootstrap/cl_runtime.h) 與 [快取](bootstrap/local_cache.h) | 48 個函數定義均通過指定規則檢查。包含 32 個共用函數、停用快取時的 4 個替代函數，以及啟用 Windows 快取時的 12 個實作。各自的假設列在 [原生依賴圖](bootstrap/native.json) |
@@ -773,12 +1044,102 @@ Windows 使用 `.\clself.exe`、`-o shop.exe` 與 `.\shop.exe 80 30 6`。商品 
 {"modules":[{"name":"Pricing","file":"pricing.cl","uses":[],"exports":["netPrice"]},{"name":"Checkout","file":"checkout.cl","uses":["Pricing"],"exports":["payable"]}]}
 ```
 
-- 每個模組對應一個 `.cl` 檔案，先列提供功能的模組。模組名稱和來源路徑不可重複。每個模組至少公開一個函數。意圖與實作必須在同一個檔案內。載入的檔案共用函數與意圖名稱空間。
+- 每個模組對應一個 `.cl` 檔案，先列提供功能的模組。模組名稱不可重複。只有明列 `for` 型別的泛型實例能共用同一個來源路徑。每個模組至少公開一個函數。意圖與實作必須在同一個檔案內。載入的檔案共用函數與意圖名稱空間。
 - 模組的 `uses` 精確列出直接依賴。函數的意圖仍須宣告使用哪些契約，敘述仍須列出直接讀寫與呼叫。間接依賴不授予直接呼叫權。沒有列在 `exports` 的函數只供檔案內使用，不能當作建置入口。
 - 省略 `--module` 時驗證全部檔案。指定名稱後，編譯器檢查整份清單的結構，只讀取該模組與其直接、間接依賴的來源。入口必須由指定的模組公開。未載入的來源及其公開函數實作不在此次證明範圍內。可搭配 `--incremental` 與 `--events`。
-- 一份清單最多 1,024 個模組，每個模組最多 63 個直接依賴。預設模式可選取 64 份來源、合計最多 2 MiB。它一次載入全部選取的函數本體，合計上限為 131,071 個運算式。
+- 一份清單最多 1,024 個模組，每個模組最多 63 個直接依賴。AMD64 預設模式可選取 1,024 份來源，合計最多 2 MiB 和 1,024 個有契約的實作。它一次載入全部選取的函數本體，合計上限為 131,071 個運算式。
 - `modules` 輸出可作為審查基準。來源路徑相對於清單，公開函數依實作順序列出。用 `--require-modules path.json` 核對本次範圍，也可在清單結尾加上 `modules "surface.json";` 固定全專案的公開範圍。修改規格時用 `preview-modules` 取得候選清單。契約與副作用基準各自保護函數規格和存取行為。專案內指定任一全域基準時，編譯器拒絕選取不完整的範圍。
 - `source` 和 `graph` 會攤平選取的來源，無法保留模組邊界。需要強制執行公開規則時，請從模組清單建置。用 `./clself context examples/shop/shop.clproj netPrice --module Checkout` 可查到使用 `netPrice` 的 `payable`。未選取的 `Offers` 不會出現在呼叫者清單。
+
+### 跨專案共用本機套件
+
+用 `project packages` 讓每個來源以 `package Height "1.2" uses [Base "1.0"];` 宣告確切版本與直接依賴。專案的 `modules "packages.lock.json";` 核對來源、版本、內容摘要、公開型別、契約和副作用。套件專案強制嚴格驗證。版本衝突會列出兩條依賴路徑。[範例與升級步驟](tools/PACKAGES.md)說明如何審查變動和選取部分模組。內容摘要用於偵測本機變動，無法認證來源。
+
+```sh
+./clself build examples/packages/app.clproj extent --strict --separate -o extent
+./extent 7
+./clself check examples/packages/reader.clproj
+```
+
+### 以同一份泛型模組操作不同型別
+
+[專案清單](examples/slots_demo.clproj)把同一個[容器模組](examples/slots.cl)分別用在頂點和材質識別碼。兩個實例的值域、單位和依賴分開驗證。
+
+```text
+project modules [
+    Vertices "slots.cl" for Vertex uses [] exports [Vertices_fetch, Vertices_put],
+    Materials "slots.cl" for Material uses [] exports [Materials_fetch, Materials_put],
+    Model "slots_demo.cl" uses [Vertices, Materials] exports [lookup]
+];
+record Vertex(id:0..65535 @Vertex);
+record Material(id:0..255 @Material);
+```
+
+```text
+generic T(id:Value);
+
+intent _Fetch(n:1..1048576, items[n]:Value, index:0..1048575) -> Value {
+    uses [];
+    requires index<n;
+    ensures result==items[index];
+}
+proc _fetch implements _Fetch {
+    [items,index] return items[index];
+}
+```
+
+- `T` 代表 `for` 指定的具名記錄，`Value` 代表該記錄的 `id` 欄位型別。兩個參數名須不同且以大寫英文字母開頭。欄位名可自行選定。這一版限不含借用或字串的數值記錄，選定欄位必須是以記錄名為單位的整數，且 `Value` 必須單獨占用完整的型別位置。
+- 在模板中，以底線開頭的名稱加上實例名稱。兩個實例中的 `_fetch` 分別成為 `Vertices_fetch` 和 `Materials_fetch`。點號後的欄位名和單位名保持原樣。寫入函數接收具名的 `entry:T`，以 `updates items[index]=entry.id` 限定寫入。
+- [呼叫端](examples/slots_demo.cl)建立兩個堆積陣列，將動態長度切片分別交給兩個實例。即使值域相同，頂點和材質仍不能混用。這個容器儲存選定的欄位，沒有複製整筆記錄。
+- `modules`、`contracts`、`context --links` 和 `diagnose` 可追到實例、元素型別及欄位。編譯時按清單展開，沒有實例來源檔寫入磁碟。每個實例的函數及展開後的詞元都計入原有上限。
+
+```sh
+./clself build examples/slots_demo.clproj lookup --strict --separate --require-modules examples/slots_demo.modules.json -o lookup
+./lookup 8123 21 100 98
+./clself context examples/slots_demo.clproj Materials_fetch items --links
+./clself check examples/slots_demo.clproj --module Vertices
+```
+
+範例輸出 `8123`。只載入 `Vertices` 時，編譯器僅核對頂點實例。
+
+### 依名稱查材質與去除重複邊
+
+[映射與集合函式庫](stdlib/COLLECTIONS.md)用整數鍵直接定位資料。材質名稱透過前綴索引查找，無向邊的兩個方向共用同一個鍵。重複插入相同值會保留游標。新增、改寫或刪除成功後，舊游標回報失效。
+
+```sh
+./clself build stdlib/collections.clproj material --strict --separate -o material
+./material 2
+./material 3
+./material 4
+```
+
+[材質範例](stdlib/materials.cl)依序顯示改寫 oak 後的編號 `37`、刪除後查無資料的 `-1` 和仍保留的 ore 編號 `29`。整數鍵上限是 1,048,575。值支援完整的 `u32` 範圍。每格占 8 位元組，依鍵遞增走訪時會跳過空格。
+
+### 以物件池檢查跨物件參照
+
+若選取清單仍保存一條已刪除的邊，重用同一格後，原參照也必須失效。AMD64 的[物件池](stdlib/pool.cl)用三個欄位保存一個識別碼。以 `Edge` 為例，`id` 是版本，`slot` 是位置，`pool` 是池編號。必須保留整筆值。同形的 `Vertex` 無法交給 `Edges_resolve`。
+
+```sh
+./clself build stdlib/mesh.clproj split --strict --separate -o split
+./split 0 1
+./split 0 2
+./split 2 1
+./clself context stdlib/mesh.clproj Edges_drop key.id --links
+```
+
+[網格範例](stdlib/split.cl)在兩側共用的邊上加入頂點 3。前兩次輸出 `132` 和 `231`，依序表示沿兩個方向走到的頂點。第三次因第二條邊的位置已占用而輸出 `102`，中間的零表示仍從 1 直達 2。把第一個參數改為 `1` 可試中點已占用的情況。
+
+在自己的專案可沿用[清單](stdlib/mesh.clproj)的型別宣告及 `for Edge` 模組，將 `pool.cl` 放在清單可讀的位置。建立長度 `n` 為 2 到 1,048,576 的零初始化陣列，元素為 `0..2147483646 @Edge`。第 0 格保留給池編號，物件資料由呼叫端另存。每種型別共用一個相同元素型別、長度為 1 的計數器。
+
+| 函數 | 用途與失敗結果 |
+|---|---|
+| `Edges_open(n,cells[0,n],last)` | 分配池編號。重複開啟或編號耗盡時回傳 0，池與計數器保持原值。 |
+| `Edges_next(n,cells[0,n],slot)` | 預覽指定位置的下一個版本，直到池改變前有效。 |
+| `Edges_take(n,cells[0,n],slot)` | 在指定位置建立物件，回傳版本。這兩個操作都要求 `1 <= slot < n`。池未開啟、位置已占用或已退役時回傳 0。 |
+| `Edges_resolve(n,cells[0,n],Edge{key})` | 核對池、位置與版本。成功回傳可用的位置，失效時回傳 0。取用外部資料前先檢查結果。 |
+| `Edges_drop(n,cells[0,n],Edge{key})` | 成功回傳 1 並讓原識別碼失效。失敗回傳 0，池保持原值。外部資料由呼叫端清理。 |
+
+[生命週期範例](stdlib/lifecycle.cl)示範如何組合及保存整筆識別碼。同型池須共用持續遞增的計數器，並維持每個池的原始起點和版本資料。若自行重設、複製池狀態或重組識別碼，可能產生相同參照。函式庫不會自動分配空格或管理並行寫入。
 
 ### 逐個模組編譯
 
@@ -935,7 +1296,7 @@ printf 'second\n' | ./clself build examples/checkout.cl checkout --strict --incr
 
 - 請使用 UTF-8、LF 或 CRLF，行內容上限 4096 位元組。檔名中的空白會保留，不需要引號。結束輸入即退出。任何一輪失敗也會退出。
 - 每次成功後的 `bytes` 是該次執行檔的長度。使用 `-o -` 時，接收端應同時讀取標準輸出和標準錯誤，以免管線填滿。檢查命令的 `bytes` 固定為零。
-- Windows 和 Linux AMD64 第二輪應顯示 `native compiled=0 code_hits=2`，表示重用了兩個函數的機器碼。符合[快取條件](AUDIT.md#1254-amd64-字串與區域儲存快取)的已驗證函數可以包含字串常值、字串操作與區域陣列。每輪會重新配置私有儲存空間，並依當輪位置重算呼叫與資料位址。選取的實作合計最多 1,024、2,048 或 4,096 個時，每個函數的機器碼快取上限依序為 1,022、510 或 254 位元組。超長片段或跨越這些級距時會重新產碼，仍可重用符合條件的證明。從舊種子升級時，先用新來源連續自舉兩次，才能對超過 1,024 個函數的專案使用增量模式。
+- Windows 和 Linux AMD64 第二輪應顯示 `native compiled=0 code_hits=2`，表示重用了兩個函數的機器碼。符合[快取條件](AUDIT.md#1254-amd64-字串與區域儲存快取)的已驗證函數可以包含字串常值、字串操作與區域陣列。每輪會重新配置私有儲存空間，並依當輪位置重算呼叫與資料位址。同一塊記憶體依專案規模分配。實作合計最多 64、128、256、512、1,024、2,048 或 4,096 個時，每個函數的機器碼快取上限依序為 16,382、8,190、4,094、2,046、1,022、510 或 254 位元組。超長片段或跨越這些級距時會重新產碼，仍可重用符合條件的證明。從舊種子升級時，先用新來源連續自舉兩次，才能對超過 1,024 個函數的專案使用增量模式。
 - Mac 版目前只重用證明。各平台都會重新連結，快取只保留在目前程序，容量用完時重新驗證或編譯。關閉程序後不留下快取檔。
 
 ### C 參考版的磁碟快取
@@ -1173,7 +1534,9 @@ ensures result == (day * 24 + hour) * 60 + minute &&
 
 ## 浮點數與向量運算
 
-Windows 和 Linux AMD64 的 `clself` 支援 IEEE 754 binary64。範圍的兩個端點都寫成帶小數點的數字時，這個值就是 binary64。`f64` 代表全部有限值。[浮點範例](examples/f64.cl)在兩個數之間線性內插。
+在 Windows 和 Linux AMD64 上，用 `clself build compiler/reference.clproj main --allow-procedures -o clref` 建置參考前端，即可用 `./clref run examples/integer_lanes.cl prefixSum 5 --strict` 直接執行[有重疊寫入的整數向量](examples/integer_lanes.cl)，結果為 `26`。Windows 請加上 `.exe`。直譯器也能執行 `f64` 和 `f32`，例如 `./clref run examples/f64.cl tenths --strict` 會輸出 `0.30000000000000004`。用 `./clref run examples/heap_return.cl take 1048576 93 --strict` 可執行堆積陣列的建立、移動與釋放，結果為 `93`。`./clref emit-c examples/vectors.cl dot --strict > dot.c` 可輸出浮點向量內積的 C11 原始碼，支援逐次捨入與陣列寫回。`./clref emit-module examples/dynamic_views.cl reflectLocal --strict` 可匯出有固定入口、內部借用變長整數切片的獨立 C 模組。詳見[後端功能對照與 C 輸出](tests/BACKENDS.md)。
+
+Windows 和 Linux AMD64 的 `clself` 支援 IEEE 754 binary64 和[單精度 binary32](#用-f32-計算頂點位置)。範圍的兩個端點都寫成帶小數點的數字時，這個值就是 binary64。`f64` 代表全部有限值。[浮點範例](examples/f64.cl)在兩個數之間線性內插。
 
 ```text
 intent Mix<i64>(a: -10.0..10.0, b: -10.0..10.0, t: 0.0..1.0) -> -10.000000000000002..10.000000000000002 {
@@ -1195,13 +1558,169 @@ fn mix implements Mix {
 
 - 每次 `+`、`-`、`*`、`/` 和取負都捨入到最接近的值，平手時取偶數。編譯器用相同的捨入計算常數，`0.1 + 0.2` 的結果是 `0.30000000000000004`。
 - 每個值都是有限數，零只有一個。編譯器必須證明每個結果不溢位、除數的範圍不含零，否則分別回報 `overflow` 和 `division-by-zero`。執行時不會出現無限大、NaN 或負零。
-- 整數和 binary64 不能混用，也不提供轉換。兩種運算元相遇、對 binary64 取餘數，或把它當成陣列長度、索引、條件或迴圈遞減量，都會回報 `type`。比較兩個 binary64 的結果是整數 0 或 1。
+- 整數和 binary64 需要[明確轉換](#整數和浮點數互轉)。兩種運算元相遇、對 binary64 取餘數，或把它當成陣列長度、索引、條件或迴圈遞減量，都會回報 `type`。比較兩個 binary64 的結果是整數 0 或 1。
 - binary64 需要 `<i64>` 意圖，否則回報 `f64-width`。可用於一般單位、陣列、`updates`、區域變數和事件的持久狀態。列舉值、`match` 選擇值、`split` 的參數及事件輸入狀態碼 `0..5 @InputStatus` 須為整數。
 - 字面值寫成 `數字.數字`，可接指數，例如 `6.02e23` 或 `1.0e-9`。最多 18 位有效數字。非零字面值不能捨入成零或超出有限範圍，否則回報 `f64-literal`。命令列和事件輸入另外接受不帶小數點的寫法。輸出使用能讀回同一個值的最短十進位數字。 浮點字面值超過 4,096 位元組時，編譯器以等值的十進位係數和指數輸出，讓程式圖能重新讀入。
 - 每個中間運算都要通過有限性檢查。乘除法檢查區間的四個角。兩個運算元已證明同值時，`x*x` 的下界至少是零，`x-x` 的結果恰為零。僅有相同的宣告範圍不足以套用這兩條規則。
 - 內插採用上例的運算順序。只要能確認兩次讀取的 `a` 相同，且 `t` 在 0 到 1 之間，編譯器就能依 `b-a` 的捨入誤差收緊結果。代入 `a=-1.0e16`、`b=-1.0` 和 `t=1.0` 會得到 `0.0`，因此無法一律把結果限制在兩個端點之間。
 - `ensures result == ...` 以相同運算順序描述結果時可證明唯一。浮點加法和乘法不可逆，編譯器不會從 `result + 1.0 == x + 1.0` 推出 `result == x`。
 - 浮點數和向量敘述目前只由 Windows 和 Linux AMD64 的 `clself` 解析與編譯。豁免程序不能使用 binary64 字面值。
+
+### 整數和浮點數互轉
+
+[投影範例](examples/project_pixel.cl)先把視窗寬高轉成浮點數。寬高都以 `@Pixel` 為單位，相除後得到無單位的長寬比。轉回整數時，編譯器會確認最後所得的位置必定小於視窗寬度。
+
+```sh
+./clself build examples/project_pixel.cl pixel --strict -o pixel
+./pixel 1920 1080 0.5
+./clself build examples/project_pixel.cl tryPixel --strict -o tryPixel
+./tryPixel 1920.0 1920
+```
+
+第一個程式回傳 `540`。第二個程式接受任意有限座標，用 `x>=0.0 && x<toF64(width)` 先判斷能否轉換成有效像素，超出右邊界就回傳 `-1`。
+
+- `toF64(i)` 將有號 64 位元整數捨入至最接近的 binary64，剛好一半時取偶數。若已證明 `i` 位於閉區間 `[-2^53, 2^53]`，就能直接證明 `truncI64(toF64(i))==i`。
+- `truncI64(x)` 朝零截斷，`-1.5` 得到 `-1`。輸入須在 `[-2^63, 2^63)` 內，無法證明時回報 `overflow truncI64`。最大有號整數轉為 binary64 後等於 `2^63`，直接轉回會被拒絕。
+- 兩種運算都保留原單位。AMD64 編譯器保留這兩個函數名稱及 `toF32`。程式圖使用單一運算元的 `["toF64","width"]` 和 `["truncI64","x"]`。可用 `./clself context examples/project_pixel.cl pixel column --links` 查詢兩種轉換和來源欄位。
+
+### 用 f32 計算頂點位置
+
+[單精度範例](examples/f32.cl)用 `f32` 儲存座標，對兩格陣列分別縮放，再把第一格的值擴為 `f64`。投影函數則直接將整數寬高轉為單精度，證明最後的像素欄位在視窗內。
+
+```sh
+./clself build examples/f32.cl vertexScale --strict -o vertexScale
+./vertexScale 1.1 2.2 0.5
+./clself build examples/f32.cl address32 --strict -o address32
+./address32 1920 1080 0.5
+```
+
+第一個程式輸出 `0.550000011920929 0.550000011920929 1.100000023841858`，依序是回傳值和更新後的兩格。第二個輸出 `540`。
+
+- `f32` 代表全部有限 binary32 值，`f32 -64.0..64.0 @Pixel` 另有限制範圍和單位。使用 `<i64>` 意圖。四則運算每一步都取最接近的單精度值，平手取偶數。支援次正規數，正負零合併為零。可能溢位或除以零的運算要先用範圍或分支排除。
+- `toF32(i)` 直接從整數捨入，絕對值至多 2²⁴ 的整數可以精確轉回。`toF32(x)` 也能將 `f64` 縮成單精度，須證明結果有限。`toF64(x)` 可精確擴大 `f32`，`truncI64(x)` 對兩種浮點數都朝零截斷。三者保留單位。
+- 小數字面值預設為 `f64`，單精度常數可寫 `toF32(0.5)`，零初始化可寫 `0.0`。十進位的宣告端點、命令列和事件文字先轉成 binary64，再縮成 binary32。這可能讓剛好靠近中點的十進位數和直接轉單精度有一格差異。例如輸入 `1.0000000596046448` 會得到 `1.0`。非有限或溢位的外部輸入會被拒絕。
+- 記憶體中每個數值位置仍占 8 位元組，保存無損擴大的單精度值。輸出使用這個值的 binary64 十進位表示。需要交換緊密排列的四位元組頂點資料時，仍須另行處理二進位布局。
+
+### 無號整數與單精度位元
+
+Windows 和 Linux AMD64 可在參數、回傳值、區域變數、陣列與記錄欄位使用無號範圍。`u8`、`u16`、`u32` 分別表示 `0..255`、`0..65535`、`0..4294967295`。使用 `u32` 必須指定 `<i64>`。運算寬度仍依意圖宣告，窄化須能證明數值在目的範圍內，不自動截斷。程式圖和契約以等價範圍表示。內部每格仍占 8 位元組，外部檔案需按指定順序拆裝位元組。這三個名稱不能再用作記錄名稱。
+
+[單精度編碼範例](examples/word.cl)可用 `f32Bits(x)` 取得 binary32 的無號位元值，並以 `fromBitsF32(word)` 讀回，兩者都保留單位。這兩個函數名為保留名稱。解碼前必須證明位元值落在下列兩個有限區間之一。
+
+| 數值 | 可接受的位元值 |
+| --- | --- |
+| 非負 | 0 至 2,139,095,039 |
+| 負號位為 1 | 2,147,483,648 至 4,286,578,687 |
+
+指數為 255 的無限值和 NaN 一律拒絕。位元值 2,147,483,648 會解碼為零，再編碼時得到 0。需要逐位元相同時，請像範例的 `roundWord` 一樣另外排除負零。
+
+```sh
+./clself build examples/word.cl encode --strict -o encode
+./encode -1
+./clself build examples/word.cl decode --strict -o decode
+./decode 3212836864
+```
+
+兩次輸出依序是 `3212836864` 和 `-1.0`。
+
+### 二進位記錄與位元操作
+
+[二進位函式庫](stdlib/BINARY.md)提供 8、16、32 位元的遮罩與移位，支援大小端序的無號整數和單精度浮點讀寫。`recordAt` 驗證整批記錄的大小、對齊、步距及長度，`fieldOffset` 核對欄位與預期端序。位移量須小於位元寬度，右移補零，左移捨棄超出寬度的位元。
+
+```sh
+./clself build stdlib/binary.clproj triangleLE --strict --separate -o triangle
+./triangle
+```
+
+[三角形範例](stdlib/triangle.cl)從非零起點寫入三個頂點和三個 16 位元索引，讀回後驗證全部 58 個位元組，成功輸出 `1`。大端序入口為 `triangleBE`。遇到無限大、NaN 或負零，頂點讀取回傳 0 並保留三個原座標。
+
+### 從指定位移讀取二進位檔案
+
+[檔案事件](examples/inspect.clproj)使用 `reads [file] writes [stdout]`。處理函數收到唯讀的位元組區塊，以及實際讀取數量或終止碼。可選擇每次讀入 1 至 1,024 個位元組，短讀時剩餘區域清零。
+
+```sh
+./clself build examples/inspect.clproj inspect --strict --separate -o inspect
+./inspect 0 examples/inspect.cl
+```
+
+[範例](examples/inspect.cl)從位移零開始，逐段輸出長度、首位元組和最後一個有效位元組組成的數字，正常結束時再輸出零。[檔案事件說明](stdlib/FILES.md#直接讀取二進位檔案)列出開啟、定位、讀取和關閉失敗的處理方式。
+
+### 逐段寫入新檔案
+
+宣告 `writes [newfile(written),stdout]` 後，[處理函數](examples/copy.cl)可決定每段要寫多少位元組，下一次事件會帶回實際寫入量。目的檔已存在時會拒絕建立，舊檔保持原狀。
+
+```sh
+./clself build examples/copy.clproj copyFile --strict --separate -o copy
+./copy 0 model.bin candidate.bin
+```
+
+若已知來源應有的長度，可用[精確複製](examples/exact_copy.cl)拒絕截斷或超長資料。失敗可能留下部分檔案。只有程式成功退出後才採用新檔。[寫入契約和重試方式](stdlib/FILES.md#逐段寫入新檔案)
+
+### 核對分段檔案傳輸
+
+[檔案狀態函式庫](stdlib/FILES.md)依主機提供的傳輸量和結果，核對檔案識別碼、讀寫方向、64 位元位移和已初始化的前綴。可區分部分傳輸、檔尾、截斷、重試、取消及失敗。這一層只處理操作結果。實際分段讀寫可用上面的檔案事件。
+
+```sh
+./clself build stdlib/files.clproj retrySave --strict --separate -o save
+./save 0
+./save 1
+```
+
+[儲存範例](stdlib/recovery.cl)重試寫入後，關閉失敗會保留原編號 `1`，成功才會發布新編號 `3`。
+
+### 用平方根正規化向量
+
+Windows 和 Linux AMD64 的 `sqrt(x)` 接受非負、有限的 `f64` 或 `f32`，回傳相同精度的非負平方根。結果取最接近的可表示值，誤差至多半個末位單位（0.5 ulp）。編譯器保留函數名 `sqrt`。若輸入可能小於零，請先分支處理。驗證器也會拒絕開根號後帶有分數次方的單位，例如 `@Meter`。對 `@Meter*Meter/Second/Second` 開根號則得到 `@Meter/Second`。
+
+[格點向量範例](examples/root.cl)先證明長度非負，再用一公尺的格距區分零向量和可安全相除的向量。零向量的分量回傳 0。其他分量限制在 `[-1,1]`。範例的輸入為整數公尺，連續座標應另選尺度並處理極小長度。
+
+```sh
+./clself build examples/root.cl normalX --strict -o normalX
+./normalX 0 0
+./normalX 3 4
+```
+
+兩次輸出依序為 `0.0` 和 `0.6`。若要在程式內處理負數，可參考同檔的 `root64` 與 `root32`，兩者都用 `-1` 表示失敗。
+
+### 二至四維向量
+
+[向量庫](stdlib/vector.cl)使用雙精度陣列，分量按 X、Y、Z、W 排列，輸入範圍各為 ±10⁷⁰。把下表的 N 換成 2、3 或 4。接收輸出的陣列必須與輸入分開。
+
+| 呼叫 | 結果 |
+| --- | --- |
+| `addN(a,b,out)`、`subN(a,b,out)`、`scaleN(a,k,out)` | 寫入逐項和、差或純量乘積，回傳 0 |
+| `dotN(a,b)`、`lengthN(v)` | 回傳內積或非負長度 |
+| `normalizeN(v,out)` | 計算長度小於 10⁻⁷⁰ 時寫入零向量並回傳 0，其他情況寫入各分量除以長度的值並回傳 1 |
+| `cross2(a,b)`、`cross3(a,b,out)` | 二維回傳有向面積，三維寫入右手系外積並回傳 0 |
+
+```sh
+./clself build stdlib/vector.cl normalize3 --strict -o unit
+./unit 3 4 0 0 0 0
+```
+
+前三個數是向量，後三個是輸出陣列初值。結果為 `1 0.6 0.8 0.0`。每個正規化分量都已證明落在 [−1,1]。由於浮點捨入，重算長度不一定恰好為 1。
+
+### 位置、方向和旋轉
+
+[幾何專案](stdlib/geometry.clproj)把向量、角度、矩陣和四元數放在同一個右手座標系。矩陣按列連續儲存，乘在欄向量左邊。`composeAffine(a,b,out)` 先做 b 再做 a。位置會跟著平移，方向只受線性部分影響。
+
+```sh
+./clself build stdlib/geometry.clproj frameExample --strict --separate -o scene
+./scene
+```
+
+[範例](stdlib/scene.cl)把正 X 軸繞 Z 軸轉 90 度後平移 (3,4,5)，驗證位置與方向不同，並用反矩陣還原起點。執行成功輸出 `1`。四元數依 (x,y,z,w) 排列，角度用弧度。一般 4×4 矩陣可用 `mul4Row` 逐列相乘，仿射變換則一次組合 12 格。[幾何指南](stdlib/GEOMETRY.md)列出求逆、零長度、透視除數和誤差的處理方式。
+
+### 從方向求角度
+
+Windows 和 Linux AMD64 可直接使用[三角函式庫](stdlib/trig.clproj)。角度以弧度表示，從正 X 軸朝正 Y 軸為正。`atan2(y,x)` 回傳 [−π,π]，可直接交給 `sin` 和 `cos`。這兩個函數接受 [−π,π] 並回傳 [−1,1]。
+
+```sh
+./clself build stdlib/trig.clproj atan2 --strict --separate -o heading
+./heading 1 1
+```
+
+輸出約為 `0.7853981633974484`，也就是 45 度。方向分量各限於 ±10⁷⁰，計算長度小於 10⁻⁷⁰ 的向量視為無方向，回傳 0。函式庫使用雙精度，對有效輸入的絕對誤差上限為 10⁻¹²。編譯器驗證公式和範圍，誤差界另有[數學推導和數值比對](stdlib/TRIG.md)。[相機方向範例](stdlib/direction.cl)示範呼叫端如何使用這些範圍。
 
 ### 浮點誤差契約
 
@@ -1232,10 +1751,24 @@ proc axpy implements Axpy {
 ```
 
 - 這條敘述等同依序寫出 `out[0] = k * x[0] + y[0]` 到 `out[3] = k * x[3] + y[3]`。每一道都各自檢查範圍、索引和 `updates`。`source` 和 `graph` 輸出展開後的敘述。
-- 每個切片的寬度須為 1 到 1,024 的整數字面值，否則回報 `slice-length`。參與展開的切片寬度須相同，且起點內不能再展開切片，否則回報 `lane-width`。其餘運算元在每一道重新求值。直接作為函數引數的切片保留借用語意。
+- 直接參與展開的切片寬度須為 1 到 1,024 的整數字面值。參與展開的切片寬度須相同，且起點內不能再展開切片，否則回報 `lane-width`。其餘運算元在每一道重新求值。直接作為函數引數的切片保留借用語意。
 - 目標是純量時依序折疊。`total = total + x[0, 4] * y[0, 4]` 從左到右累加四個乘積，結果與逐項寫出的順序相同。
 - 整數陣列也能使用。在 AMD64 上，編譯器可以用一條 SSE2 指令處理兩個相鄰的 binary64 常數索引。動態索引依序求值，第一道的寫入可能改變第二道的位置。
 - 後面的道會讀到前面的道已寫入的值。來源與目標重疊時，請依[契約指定的陣列更新](#契約指定的陣列更新)的規則安排順序。
+
+### 動態切片的 SIMD 迴圈
+
+Windows 和 Linux AMD64 也能把[整段寫回](#動態切片與整段寫回)的相鄰兩格交給 SSE2。以[逐格乘加](examples/simd_slice.cl)為例，`updates data[each] = data[each] * 0.5 + 1.0;` 只讀本格的入口值。編譯器先驗證每次迭代都把相同公式寫回本格，再產生一次處理兩格的 `MULPD` 和 `ADDPD`。乘法和加法分別捨入。
+
+```sh
+./clself build examples/simd_slice.cl probe --strict -o probe
+./probe 17 19 16 -1
+./probe 17 19 17 -1
+```
+
+兩次都輸出 `0.5`。切片從位置 1 開始，位置 16 由最後一對處理，位置 17 由純量尾端處理。位置 0 和 18 在切片外，仍可分別讀到 `-2.0` 和 `-1.0`。
+
+只有已符合整段歸納規則、且公式由 binary64 數值常數、本格讀取、取負或四則運算構成時，才會啟用這項最佳化。起點無須對齊 16 位元組，剩餘不足兩格時不做向量載入。含條件選擇的公式、可能改變下一個索引的寫入、重疊搬移及依序累加仍使用原順序。
 
 ## 語意型別
 
@@ -1253,7 +1786,7 @@ proc axpy implements Axpy {
 
 ## 可驗證的區域狀態
 
-`proc` 預設必須實作意圖。可以使用區域變數、固定大小陣列、條件分支及迴圈。純量參數唯讀，所有路徑都須回傳整數。只有指定 `updates` 的程序能改動借入的陣列。`fn` 只能呼叫對外沒有寫入的實作，呼叫圖仍須無環。
+`proc` 預設必須實作意圖。可以使用區域變數、固定大小陣列、條件分支及迴圈。純量參數唯讀，所有路徑都須回傳契約指定的結果。只有指定 `updates` 的程序能改動借入的陣列。`fn` 只能呼叫對外沒有寫入的實作，呼叫圖仍須無環。
 
 ```text
 intent Count(n: 0..1000000000) -> 0..1000000000 {
@@ -1292,9 +1825,37 @@ proc countTo implements Count {
 
 - `[] var cells[4]: 0..100 = 0;` 宣告 4 個初值為零的整數。陣列由所在作用域擁有，可以在呼叫時依契約借出，不能取址或傳回給呼叫者。範圍省略時使用意圖指定的完整整數範圍。每次讀寫須能證明索引在界內，寫入值須符合宣告範圍。
 - [length.cl](examples/length.cl) 示範 `[n] var data[n]: -100..100 = 0;`。長度來自唯讀參數，依賴必須包含 `n`。參數下限可為零，上限為 1 到 1024。索引必須小於實際長度。C 以參數上限預留空間，修改上限時會使相應的 C 本體失效。
-- [heap.cl](examples/heap.cl) 示範 `[n] var data[heap n]: -100..100 = 0;`。**目前只有 Windows 和 Linux AMD64 的 `clself` 支援。** 長度同樣來自唯讀純量參數，下限可為零，上限為 1 到 1,048,576 個元素。儲存空間在執行到宣告時向作業系統取得，內容為零。`release`、區塊結束及每個 `return` 都會歸還，迴圈每輪重新取得。索引、生命週期、`seal` 與 `release` 的證明規則和固定陣列相同，釋放後使用、越界及重複釋放均在編譯時拒絕。作業系統無法提供空間時，程式在標準錯誤輸出 `runtime: out of memory` 並以檢查失敗的狀態結束，不會繼續執行。呼叫固定寬度的函數時傳入視窗，例如 `mark(first[0,64], 1)`。長度不能來自區域變數，陣列不能傳回或改變大小。Mac ARM64、C 參考版及 `clc run` 尚不支援這個語法。
+- [heap.cl](examples/heap.cl) 示範 `[n] var data[heap n]: -100..100 = 0;`。Windows 和 Linux AMD64 的 `clself` 可直接建置，`clref` 可直譯或輸出 C11。 長度同樣來自唯讀純量參數，下限可為零，上限為 1 到 1,048,576 個元素。原生程式在執行到宣告時向作業系統取得儲存空間，內容為零。`release`、區塊結束及每個 `return` 都會歸還，迴圈每輪重新取得。索引、生命週期、`seal` 與 `release` 的證明規則和固定陣列相同，釋放後使用、越界及重複釋放均在編譯時拒絕。未加 `reserve` 且作業系統無法提供空間時，程式在標準錯誤輸出 `runtime: out of memory` 並以檢查失敗的狀態結束，不會繼續執行。呼叫固定寬度的函數時傳入視窗，例如 `mark(first[0,64], 1)`。長度不能來自區域變數。函數可[傳回具名的堆積陣列](#傳回堆積陣列)。Mac ARM64 和原版 `clc` 尚不支援這個語法。`clref run` 只為寫入的資料保留儲存格，不模擬系統配置失敗。
+- [heap_move.cl](examples/heap_move.cl) 示範 AMD64 的等長所有權移交。寫成 `[data,n] var next[move n]: -100..100 = data;` 時，`next` 取得原配置與資料，`data` 立刻失效。來源必須是仍有效的區域堆積陣列，兩邊的長度參數、索引與元素單位、數值型別及範圍都要相同。若原本已經 `seal`，移交後仍為唯讀。整個操作只轉交指標，不配置第二個陣列。JSON 程式圖用 `[["move","n"],-100,100]` 表示這項宣告。
+- [heap_reserve.cl](examples/heap_reserve.cl) 示範可復原的配置與擴容。初次配置寫成 `[reserve,n] if (reserve(n)) { [n] var data[heap n]: 0..9 = 0; ... }`。擴容寫成 `[reserve,data,m] if (reserve(data,m)) { [data,m] var next[move m]: 0..9 = data; ... }`。成功分支的第一句必須使用相同的來源和長度。兩個位置都要列出直接依賴。
+- `m` 必須是非負的唯讀整數參數，允許宣告上限超過 1,048,576。實際要求超限、比原長度小或作業系統拒絕配置時，條件為假，舊陣列仍可讀寫。成功時新陣列保留原值，新增的格子全部初始化為零，原名稱失效。擴容只接受可寫的區域擁有者，增加容量時需要同時容納新舊兩份配置。若只是移交同一份配置，直接用 `[move n]`。
+- [heap_capacity.cl](examples/heap_capacity.cl) 示範分批加入資料。`reserve(n,capacity)` 配置 `capacity` 格，成功後的 `[n] var data[heap n]` 只能讀寫前 `n` 格。之後用 `reserve(data,m,capacity)` 搭配 `[data,m] var next[move m]` 將有效長度增加到 `m`。兩個條件的依賴都要列出 `capacity`。容量與長度適用相同的整數和索引單位規則。
+- 省略最後的容量參數時，要求的容量等於新長度。有效長度與容量都不能縮小，長度也不能超出容量。例如原長度 1、容量 10，想用到第 5 格時，應傳入新長度 5 和原容量 10。若只傳新長度 5，等同要求容量縮小到 5，條件會回傳假。容量值相同且長度合法時會直接沿用原配置，無須再次向作業系統申請空間。
+- 編譯器分別驗證配置成功和失敗時的結果。`keep` 示範兩條路徑都滿足同一個 `ensures`。`append` 用 `allows` 描述回傳值隨配置結果改變的情形，這種多解契約不能加 `--strict`。
+- [建構函數範例](examples/heap_builder.cl)中的 `[n,item,seed] var data[heap n]:0..100=seed(n,item);` 由呼叫端配置並持有陣列。編譯器會把清零的整個陣列當作最後一個引數傳給 `seed`，依它的 `updates` 驗證哪些格子改變、哪些仍為零。放在 `reserve` 成功分支的第一行時，配置失敗會跳過建構。
+- 上述由呼叫端提供陣列的建構函數必須經過驗證、回傳無單位的整數 `0..0`，且只有最後一個動態陣列參數可以寫入。長度須傳入同一個唯讀參數，索引單位、元素型別、單位及範圍須相符，且範圍須包含零。呼叫端須宣告建構函數和引數的依賴。用 `context examples/heap_builder.cl make --links` 可從 `output.destination` 找到接收寫入的本地陣列。這個寫法不會把函數內部的配置傳回給呼叫端。
 - 區塊內每個敘述、`invariant` 及 `decreases` 的方括號均列出該表達式的直接依賴。陣列寫入也要列出陣列及目的索引讀取的名稱。
 - 若讀取位置和先前寫入位置可證明相同，驗證器會沿用該值。若當下無法確定，驗證器會保留讀取時的寫入紀錄，等比較條件足夠時再判斷。每條路徑最多保存 1,024 筆讀取快照，不同迴圈的入口狀態分開記錄。若寫入版本大於這條路徑上所有已記錄的版本，便能直接略過舊快照。其餘情況若最初一段讀取的索引都已確定，驗證器可以用記憶體中的提示找到先前的快照。必須核對陣列、版本及索引，否則從頭查找。資訊不足時只採用元素範圍。只變更不變量或遞減量會重驗該程序，產生的 C 本體可重用。
+
+### 傳回堆積陣列
+
+Windows 和 Linux AMD64 可以用 `-> heap data` 指定由函數建立並傳回的陣列。最後一個參數宣告它的名稱、長度和元素範圍，呼叫端只傳入前面的引數。
+
+```cl
+intent Create(n:1..1048576, item:0..100, data[n]:0..100) -> heap data {
+    uses [];
+    updates data[n-1]=item;
+    ensures result==n;
+}
+proc create implements Create {
+    [data,n,item] data[n-1]=item;
+    [data] return data;
+}
+```
+
+- `data` 在程序入口為全零，只有它可寫，須用 `updates` 指定寫入的內容。`ensures` 中的 `result` 代表可見長度，單位來自長度參數。所有分支都須傳回指定的陣列，其他本地配置在離開時釋放。
+- [完整範例](examples/heap_return.cl)的 `[n,item,create] var data[heap n]:0..100=create(n,item);` 取得唯一所有權，可用 `move` 移交、用 `release` 提早釋放，或等到離開作用域自動回收。不能自行傳入最後一個引數，也不能把傳回值當作數字。
+- 普通呼叫由 `create` 在入口配置。要自行處理配置失敗，可像 `tryTake` 一樣在 `reserve(n,room)` 成功分支的第一行接收陣列。此時直接使用保留的空間，失敗會跳過函數。`context examples/heap_return.cl take --links` 的 `output.ownership` 會標示 `return`。
 
 ### 在迴圈中寫回陣列
 
@@ -1307,7 +1868,7 @@ proc countTo implements Count {
 
 第二條命令輸出 `44 44 11 22 33`。第一個數字是回傳值，其餘四個是更新後的陣列。
 
-迴圈本體只要可能直接寫入借入的陣列，或透過呼叫把更新寫回這個陣列，驗證器就會在每條符號路徑上逐次檢查條件、不變量、遞減量和每筆寫入。即使多次執行同一行，每筆寫入都保有獨立的紀錄。若條件在第 16 次迭代後仍可能成立，會報 `update-loop`。這個上限也適用於包含這類寫入的外層迴圈。只更新區域陣列的迴圈仍可用歸納法驗證。
+針對一般單格 `updates`，迴圈本體只要可能直接寫入借入的陣列，或透過呼叫把更新寫回這個陣列，驗證器就會在每條符號路徑上逐次檢查條件、不變量、遞減量和每筆寫入。即使多次執行同一行，每筆寫入都保有獨立的紀錄。若條件在第 16 次迭代後仍可能成立，會報 `update-loop`。這個上限也適用於包含這類寫入的外層迴圈。只更新區域陣列的迴圈仍可用歸納法驗證。
 
 ### 哪些陣列值會保留
 
@@ -1382,7 +1943,7 @@ proc swapAt implements SwapAt {
 
 兩次分別回傳 `9` 和 `0`。
 
-- 切片只能直接傳給有契約的陣列參數。長度須為 1 到 1,024 的整數字面值，等於參數長度。起點可使用表達式，單位要符合底層陣列的索引單位。程式圖記為 `["slice","data","start",2]`。
+- 切片只能直接傳給有契約的陣列參數。固定長度切片的寬度須為 1 到 1,024 的整數字面值，等於參數長度。起點可使用表達式，單位要符合底層陣列的索引單位。程式圖記為 `["slice","data","start",2]`。
 - 編譯器先證明 `0 <= start` 且 `start <= 實際長度 - 切片長度`。例如實際長度是 `n` 的區域陣列可用 `requires start + 2 <= n;` 和非負的起點範圍。證明不了時回報 `slice-range`。
 - 起點由呼叫前的狀態決定，即使更新會改動用來算起點的元素，也不會移動借出的區段。唯讀切片可重疊。若同一陣列的兩個引數中有一個可寫，編譯器必須證明兩個切片完全分離。相鄰合法。即使只寫其中一格，也按整個借出區段檢查。無法證明時回報 `update-alias`。
 - 在豁免程序中，已知重疊的常數切片也會在編譯時被拒絕。執行時按引數順序計算每個起點一次，用底層緩衝區的實際容量檢查範圍。所有引數就緒後，先檢查仍未證明的分離條件，再形成指標並檢查借出的元素和前置條件。已通過證明的呼叫直接使用偏移量。
@@ -1401,6 +1962,45 @@ requires to+2 <= from || from+2 <= to;
 ```
 
 輸出 `8 4 7 1 2 1 2`。原本第 4 號位置的值是 `8`，第 2、3 號位置的值被複製到第 4、5 號位置。若從契約刪掉分離前提，編譯會報 `update-alias`。保留契約但在入口傳入重疊的起點 `2 3`，會在寫入前報 `precondition MovePair`。
+
+### 動態切片與整段寫回
+
+Windows 和 Linux AMD64 的 `clself` 支援執行時才知道長度的切片。[完整範例](examples/dynamic_views.cl) 把陣列中間的 `n` 格借給 `reflect`，前後各留一格。呼叫端用 `assert` 要求編譯器證明這兩格仍為 9 和 8。
+
+```cl
+intent Reflect(n: 0..100000, data[n]: 0..100) -> 0..100000 {
+    uses [];
+    updates data[each] = 100 - data[each];
+    ensures result == n;
+}
+proc reflect implements Reflect {
+    [] var each: 0..100000 = 0;
+    [each,n] while (each < n)
+        invariant [each,n] each <= n;
+        decreases [n,each] n - each;
+    {
+        [data,each] data[each] = 100 - data[each];
+        [each] each = each + 1;
+    }
+    [each] return each;
+}
+```
+
+呼叫寫成 `[reflect,data,n] var done = reflect(n, data[1,n]);`。第二個索引是長度，這裡借出從位置 1 開始的 `n` 格。空切片可以從陣列尾端的下一個位置開始。長度 0 時不會讀寫任何元素。
+
+```sh
+./clself build examples/dynamic_views.cl window --strict --proof-costs -o window
+./window 0 2
+./window 17 19
+./window 100000 100002
+```
+
+第二個引數是含頭尾兩格的配置長度。三次輸出依序為 `0`、`73`、`73`。Windows 使用 `.\clself.exe` 和 `.\window.exe`，建置時指定 `-o window.exe`。
+
+- 長度參數須在陣列前宣告，為範圍在 0 到 1,048,576 之內的整數。切片長度與對應的純量引數必須使用同一個名稱。編譯器分別核對起點、長度、索引單位、讀寫權限和不重疊條件。程式圖寫作 `["slice","data",1,"n"]`。動態切片由受檢程式碼借出，或借用[事件程式啟動時建立的陣列](#跨事件保存堆積陣列)。普通命令列入口和豁免程序仍不能直接傳入動態切片。
+- `updates data[each]` 表示從 0 到長度之前的每一格。右側可用數值常數、本格的入口值和純數值運算，不能讀其他格或呼叫函數。這種程序只列一條更新，依上例用 `each` 從零逐格遞增，迴圈內依序寫入該格並遞增一次，最後回傳純量名稱或數值常數。漏寫最後一格會報 `update-coverage`，寫錯位置會報 `update-index`，改寫公式會報 `update-value`。
+- 歸納步開始時，前面各格已更新，本格和後面各格尚未改動。迴圈只讀本格，再依契約寫回。編譯器驗證一次任意迭代的索引、算術、值域、不變量和遞減量。呼叫端保留一筆區間與入口版本，查詢某格時才套用更新公式。一次查詢最多回溯 32 層整段更新。
+- 整段寫回限借用呼叫端自己的區域或堆積陣列。普通單格更新仍可轉借。若外層迴圈以歸納法驗證，動態切片的寫入可能使驗證器失去整個陣列的舊值，這會讓部分合法斷言無法證明。入口條件的具體見證每個動態參數最多記錄 16 個不同索引。
 
 ### 可讀取陣列的前置條件
 
@@ -1461,7 +2061,7 @@ proc replace implements Replace {
 
 每條路徑都會從各形參宣告的更新筆數開始計算。直接寫入或把切片交給另一個程序修改，都會扣掉原始陣列的一筆。超出宣告時報 `update-multiple`，回傳前還有未完成的寫入則報 `update-required`。次數吻合後，仍須證明位置互異且寫入值正確。這些檢查都在編譯期完成。
 
-- 每個有契約的 `proc` 最多列出 16 條更新，可涵蓋多個陣列。每對指向同一陣列的索引須可證明相異。實作可用不同順序寫入，也可在分支內寫入，或將更新交給另一個有契約的程序。對借入陣列的寫入可放入能證明至多執行 16 次的迴圈。程序自己的區域陣列可以重複更新。
+- 每個有契約的 `proc` 最多列出 16 條單格更新，可涵蓋多個陣列。每對指向同一陣列的索引須可證明相異。實作可用不同順序寫入，也可在分支內寫入，或將更新交給另一個有契約的程序。對借入陣列的寫入可放入能證明至多執行 16 次的迴圈。AMD64 的 `updates data[each]` 另用歸納規則。程序自己的區域陣列可以重複更新。
 - 可寫引數必須是仍可寫入的具名陣列或其切片。長度、索引單位、元素單位與元素範圍都必須和契約相同。每個可寫切片都須與同次呼叫中其餘引數借用的區段分離。唯讀切片之間仍可重疊。已封存、已釋放或唯讀的借用不能轉成可寫。
 - 更新呼叫只能作為純量宣告、純量賦值或 `return` 的完整右式。條件、運算式內部、陣列賦值及斷言都不能隱藏這類呼叫。豁免程序另可用獨立呼叫敘述。
 - 程式圖和契約基準在 `requires` 欄位後記錄 `"updates":["data","position","value"]`。多條更新用三元組列表，保留宣告順序。副作用基準只列可寫參數，一個用 `"updates":"data"`，多個依參數順序列出，例如 `"updates":["left","right"]`。改變更新規格會重驗本體及直接呼叫者，改變可寫參數時也會更新 C 簽名。
@@ -1505,7 +2105,7 @@ intent Exchange(data[4]: 0..99, i: 0..3, j: 0..3) -> 0..99 {
 
 ### 陣列狀態與生命週期
 
-`[inventory] seal inventory;` 將可讀寫陣列永久轉為唯讀。`[inventory] release inventory;` 結束對此名稱的存取權，之後再讀寫、釋放或變更狀態都會被拒絕。結束存取不承諾清除舊資料。未提前釋放的陣列由所屬區塊結束生命週期，狀態轉移不產生額外的執行期操作。
+`[inventory] seal inventory;` 將可讀寫陣列永久轉為唯讀。`[inventory] release inventory;` 結束對此名稱的存取權，之後再讀寫、釋放或變更狀態都會被拒絕。結束存取不承諾清除舊資料。未提前釋放的陣列由所屬區塊結束生命週期。固定陣列的狀態轉移不產生額外的執行期操作。堆積陣列由當下的擁有者負責歸還記憶體。
 
 分支重新合流時，各條能繼續執行的路徑必須有相同的資源狀態。迴圈若會回到開頭，就必須恢復外層資源的入口狀態。直譯器讓互斥區塊重用同一段陣列空間，每次宣告都重新歸零。單一區塊內提早釋放的陣列仍佔用該區塊的空間預算。
 
@@ -1826,26 +2426,26 @@ ensures result >= x && result >= y && result >= z &&
 | 每條路徑的大小關係 | 96 條，含最多 32 條來自呼叫契約的直接關係 |
 | 每條路徑的算式記錄 | 96 筆。額外相等查詢的累計成本達 65,536 時停止新查詢，保留已取得的證明 |
 | 每個程序的 `updates` 條數 | 16 |
-| 每次進入可能寫回借入陣列的迴圈 | 最多 16 次迭代 |
+| 每次進入可能寫回借入陣列的迴圈 | 一般單格更新最多 16 次迭代。AMD64 整段更新依長度做歸納驗證 |
 | 每條路徑的陣列寫入紀錄、歸納迴圈版本 | 32,767 筆、8,191 次 |
-| 每個函數的借入陣列元素總和、區域陣列同時配置量、每條路徑的獨立仿射變數 | 1,024 個元素、1,024 個元素、16 個變數 |
+| 每個函數的 `inputCells`、區域陣列同時配置量、每條路徑的獨立仿射變數 | 1,024 格、1,024 格、16 個變數。固定長度參數逐格計算，AMD64 動態參數各占一個入口位置，實際長度見契約 |
 | 符號推導步數 | 預設每次建置 1,000,000 步。AMD64 可用 [分模組預算](#查詢驗證成本與設定預算) |
 | 單次記憶體輸出擷取、執行期文字池 | 各 4 MiB |
 | AMD64 執行檔大小 | 8 MiB，含檔頭、程式碼、常數和檔案對齊空間 |
 | run 具體執行步數 | 1,000,000 |
 | 原始檔合計或圖輸入大小 | AMD64 `clself` 預設 2 MiB，`--separate` 每份 2 MiB、模組合計 64 MiB。其他前端 1 MiB |
 | 每份來源、清單或圖輸入的換行數 | 最多 1,048,576 個 LF，最後一行可達第 1,048,577 行 |
-| 單輪來源檔、緩衝區數量 | 64 份來源（AMD64 `--separate` 可選取 1,024 份模組來源）、512 個緩衝區 |
+| 單輪來源檔、緩衝區數量 | AMD64 `clself` 最多 1,024 份來源，其他專案前端最多 64 份。緩衝區最多 512 個 |
 | AMD64 模組宣告、單一模組直接依賴 | 1,024、63 |
 | 專案依賴表 | 65,535 格，每個名稱占一格，每份清單另占一格作結尾，空清單也占一格。`--separate` 在模組間回收本體依賴 |
 | 有契約的實作數量、每函數參數、資料流節點含回傳 | 1,024（AMD64 `--separate` 全案 4,096，每批含直接匯入 1,024）、8、32 |
-| 純函數與程序合計、每程序可見參數與區域名稱合計 | 1,024（AMD64 `--separate` 全案 4,096）、64 |
+| 函數與程序合計、每程序可見參數與區域名稱合計 | AMD64 `clself` 的一般專案、單檔與程式圖可混合最多 1,408 個實作，其中有契約的實作和 `unverified proc` 各最多 1,024 個。其他前端合計最多 1,024 個。AMD64 `--separate` 全案最多 4,096 個有契約的實作。每程序最多 64 個名稱 |
 | 詞元表、運算式節點、運算式樹高度 | 1,048,576 格（每個來源檔的結尾各用一格）、131,071、64 |
 | 程序陳述式、區塊巢狀深度、豁免程序的 C 呼叫深度 | 16,383（`--separate` 按模組計算）、48、384 |
 
 單檔最多容納 1,048,575 個詞元，最後一格留給檔案結尾。括號本身不增加運算式樹高度，剖析時的遞迴深度上限另為 128。輸出原始碼時，前八層區塊每層縮排四格，之後每層再增加一格。
 
-直譯器依函數及運算式編號記錄求值位置。引數都算完才進入下一個呼叫框，最多容納 1,024 層有契約的函數。每一層各有 64 個純量槽和 1,024 個陣列槽。呼叫框起點必須對齊 64 格，借入的陣列只能指向尚未返回的上層呼叫框或獨立的入口引數區。整陣與切片都不得跨區。這與豁免程序的 C 呼叫深度計數分開。直譯器有獨立的 100 萬步執行預算。每次開始求值一個運算式節點用一步，從子節點返回時不重複計算，未走到的分支不計步。驗證通過的長迴圈仍可能超出這個預算。大型程式匯出的圖與文字若超出輸入上限，也可能無法重新讀取。
+直譯器依函數及運算式編號記錄求值位置。引數都算完才進入下一個呼叫框，最多容納 1,024 層有契約的函數。每一層各有 64 個純量槽和 1,024 個陣列槽。呼叫框起點必須對齊 64 格，借入的定長儲存區來自尚未返回的上層呼叫框或獨立的入口引數區。`clref` 還可向呼叫端借用仍存活的堆積陣列。整陣與切片都不得跨越各自的儲存範圍。這與豁免程序的 C 呼叫深度計數分開。直譯器有獨立的 100 萬步執行預算。每次開始求值一個運算式節點用一步，從子節點返回時不重複計算，未走到的分支不計步。驗證通過的長迴圈仍可能超出這個預算。大型程式匯出的圖與文字若超出輸入上限，也可能無法重新讀取。
 
 經 C 後端建置的程式需要足夠的執行緒堆疊。若每層同時保留 1,024 個 64 位元元素，1,024 層光是區域陣列就需 8 MiB。`tools/build.py` 在 Windows 以 GCC 連結時預留 16 MiB 堆疊。自行連結輸出或使用 OpenMP 時，請依 `effects` 的 `peakCells` 和工具鏈的額外開銷，為每個工作執行緒預留空間。
 

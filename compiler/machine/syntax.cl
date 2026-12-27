@@ -8,6 +8,159 @@ fn mIntegerLiteral implements MachineIntegerLiteral {
     return [kind,spelling] = spelling==0 && kind=="num" ? 1 : 0;
 }
 
+// The sign marks the first leaf. Keep the declared type with every
+// field so a later copy can check the actual in-scope bindings.
+intent LocalRecordId<i64>(schema:1..65535, root:1..65535, first:0..1) -> -4294967295..4294967295 {
+    uses [];
+    ensures result==(first==1 ? schema*65536+root : -(schema*65536+root));
+}
+fn mLocalRecordId implements LocalRecordId {
+    return [first,schema,root] = first==1 ? schema*65536+root : -(schema*65536+root);
+}
+
+// A copy may read an immutable numeric formal, or a local field.
+// A scalar without a record descriptor and a borrowed view both fail.
+intent RecordCopyType<i64>(mark:-4294967295..4294967295,
+        owner:-4294967295..4294967295, formal:0..1048575) -> 0..1 {
+    uses [];
+    requires mark>=65536 || mark<= -65536;
+    ensures result==((mark<0 ? -mark : mark)/65536==
+        (formal!=0 ? formal/16 : (owner<0 ? -owner : owner)/65536) ? 1 : 0);
+}
+fn mRecordCopyType implements RecordCopyType {
+    return [mark,formal,owner] = (mark<0 ? -mark : mark)/65536==
+        (formal!=0 ? formal/16 : (owner<0 ? -owner : owner)/65536) ? 1 : 0;
+}
+
+// An index is read once per leaf. Only a literal or a scalar name
+// independent of the destination is stable throughout the copy.
+intent RecordCopyForm(kind:string, indexKind:string, decimal:0..1) -> 0..1 {
+    uses [];
+    ensures result==(kind=="id" || kind=="at" &&
+        (indexKind=="id" || indexKind=="num" && decimal==0) ? 1 : 0);
+}
+fn mRecordCopyForm implements RecordCopyForm {
+    return [kind,indexKind,decimal] = kind=="id" || kind=="at" &&
+        (indexKind=="id" || indexKind=="num" && decimal==0) ? 1 : 0;
+}
+
+// The scalar kernel sees just the selected leaf. Every other value
+// comes from the same qualified source without calling the kernel.
+intent RecordMapSelect<i64>(mapping:0..4294967295, schema:1..65535,
+        countIn:0..8, plain:0..1) -> 0..65535 {
+    uses [];
+    ensures result==(mapping/65536==schema && countIn>0 && plain==1 ? mapping%65536 : 0);
+}
+fn mRecordMapSelect implements RecordMapSelect {
+    return [mapping,schema,countIn,plain] = plain==1 && countIn!=0 && mapping/65536==schema ? mapping%65536 : 0;
+}
+intent RecordMapLeaf(member:1..65535, selected:0..65535, whole:1..131071,
+        partId:1..131071) -> 1..131071 {
+    uses [];
+    ensures result==(member==selected ? whole : partId);
+}
+fn mRecordMapLeaf implements RecordMapLeaf {
+    return [member,selected,whole,partId] = member==selected ? whole : partId;
+}
+
+// Validate the complete source list before projection. A second
+// argument can explicitly read the selected field as well. One local
+// graph edge then accounts for both reads of the same binding.
+intent RecordMapEdge(member:1..65535, selected:0..65535, declared:1..65535,
+        root:1..65535, source:1..65535) -> 0..1 {
+    uses [];
+    requires root!=source;
+    ensures result==(selected==0 || declared==root || member==selected && declared!=source ? 1 : 0);
+}
+fn mRecordMapEdge implements RecordMapEdge {
+    return [member,selected,declared,root,source] =
+        selected==0 || declared==root || member==selected && declared!=source ? 1 : 0;
+}
+
+intent RecordCopyEdge(name:1..65535, source:1..65535, dest:0..65535,
+        readPath:1..65535, writePath:1..65535) -> 1..65535 {
+    uses [];
+    ensures result==(name==source ? readPath : name==dest ? writePath : name);
+}
+fn mRecordCopyEdge implements RecordCopyEdge {
+    return [name,source,readPath,dest,writePath] =
+        name==source ? readPath : name==dest ? writePath : name;
+}
+
+// One local binding per terminal field. Fixed record arrays use an
+// array per field, preserving the declared element and index units.
+intent LocalRecordField<i64>(name[1]:0..65535, extentCell[1]:0..1024,
+        indexCell[1]:0..65535, path:1..65535, width:0..1024,
+        indexTag:0..65535, owner[1]:-4294967295..4294967295, root:-4294967295..4294967295) -> 0..0 {
+    uses [];
+    updates name[0]=path;
+    updates extentCell[0]=width;
+    updates indexCell[0]=indexTag;
+    updates owner[0]=root;
+    ensures result==0;
+}
+proc mLocalRecordField implements LocalRecordField {
+    [name,path] name[0]=path;
+    [extentCell,width] extentCell[0]=width;
+    [indexCell,indexTag] indexCell[0]=indexTag;
+    [owner,root] owner[0]=root;
+    [] return 0;
+}
+
+// Initialization mode 0 needs a named source, 1 supplies literal zero,
+// and 2 supplies every leaf individually. Arrays still require zero.
+intent LocalRecordCheck(root:string, namedLength:0..1, mode:0..2,
+        reservedName:0..1, declared:1..65535, copied:0..65535, array:0..1) -> string {
+    uses [];
+    ensures result==(root=="result" || reservedName==1 || copied>0 && (declared!=copied || array==1) ?
+        "record-binding" : namedLength==1 ? "record-length" : mode==2 && array==1 ?
+        "record-array-initializer" : copied==0 && mode==0 ? "zero-initializer" : "");
+}
+proc mLocalRecordCheck implements LocalRecordCheck {
+    [root,reservedName] if (root=="result" || reservedName==1) { [] return "record-binding"; }
+    [copied,declared,array] if (copied!=0 && (copied!=declared || array==1)) { [] return "record-binding"; }
+    [namedLength] if (namedLength==1) { [] return "record-length"; }
+    [mode,array] if (mode==2 && array==1) { [] return "record-array-initializer"; }
+    [mode,copied] return copied==0 && mode==0 ? "zero-initializer" : "";
+}
+
+// The expected path is always the next leaf of the declared type.
+// Preserve the source position of the individual expression in reports.
+intent RecordInitializer(root:string, key:string, expected:string, line:1..129048577,
+        declaration[1]:0..129048577, statement[1]:0..129048577) -> 0..1 {
+    uses [RecordKey];
+    requires #root>0 && #root<=63 && #key>0 && #key<=63 && #expected>0 && #expected<=63;
+    updates declaration[0]=line;
+    updates statement[0]=line;
+    ensures result==(#root+#key<=62 && root+"."+key==expected ? 1 : 0);
+}
+proc mRecordInitializer implements RecordInitializer {
+    [declaration,line] declaration[0]=line;
+    [statement,line] statement[0]=line;
+    [mRecordKey,root,key,expected] return mRecordKey(root,key)==expected ? 1 : 0;
+}
+
+intent LocalRecordCollision(root:0..65535, name:1..65535, claimed:-65535..65535,
+        other:1..65535) -> 0..1 {
+    uses [];
+    ensures result==(root==0 ? (name==claimed ? 1 : 0) :
+        (root==claimed || root==other ? 1 : 0));
+}
+proc mLocalRecordCollision implements LocalRecordCollision {
+    [root] if (root==0) { [name,claimed] return name==claimed ? 1 : 0; }
+    [root,claimed,other] return root==claimed || root==other ? 1 : 0;
+}
+
+// Projection claims are shared across a function. The actual name
+// binding ends at block exit, just like a scalar local.
+intent LocalRecordType(claim:-65536..65536, schema:1..65535) -> 0..1 {
+    uses [];
+    ensures result==(claim==0 || claim== -1-schema ? 1 : 0);
+}
+fn mLocalRecordType implements LocalRecordType {
+    return [claim,schema] = claim==0 || claim== -1-schema ? 1 : 0;
+}
+
 // Zero broadcasts a scalar. A malformed subtree cannot be repaired by
 // combining it with a scalar or with a slice of any width.
 intent MachineLaneCount(left:-1..1024, right:-1..1024) -> -1..1024 {
@@ -33,11 +186,13 @@ fn mLaneIndex implements MachineLaneIndex {
 // Token kinds: identifier, integer, quoted string, punctuation.
 // Reserve a page for each file plus the maximum number of additional
 // pages covered by earlier bytes. No two files can claim the same page.
-// Pages 0..32 always belong to the project manifest. Ordinary builds
-// continue to use the shared source coordinate codec.
+// Pages 0..32 belong to the manifest or the standalone input. Both
+// ordinary projects and separate builds tag all selected members.
 intent SourcePage(file:1..1024, prior:0..67108864) -> 33..3104 {
     uses [];
-    ensures result==32+file+prior/32768;
+    ensures result==32+file+prior/32768 &&
+        (result-(32+file))*32768+prior%32768==prior &&
+        prior%32768>=0 && prior%32768<32768;
 }
 fn mSourcePage implements SourcePage {
     return [file,prior] = 32+file+prior/32768;
@@ -104,7 +259,7 @@ buffer files[1025];
 buffer tails[1025];
 buffer fileCount[1];
 
-unverified proc issue(at,code,detail) uses [mFlags,mProofSite,currentFn,reportProcs,diagnostics,diagnosticError,warn,files,mSourcePages,mSourceOwner,mSourceNumber,warnNum,failAt] {
+unverified proc issue(at,code,detail) uses [mRecords,mGenericKey,mModuleName,mFileModule,mGenericReport,mFlags,mProofSite,currentFn,reportProcs,diagnostics,diagnosticError,warn,files,mSourcePages,mSourceOwner,mSourceNumber,warnNum,failAt] {
     [mFlags,mProofSite,currentFn] if (mFlags[18] && mProofSite[0] && currentFn[0]) {
         [mProofSite,at] mProofSite[0] = at;
         [mProofSite,code] mProofSite[2] = code;
@@ -113,6 +268,13 @@ unverified proc issue(at,code,detail) uses [mFlags,mProofSite,currentFn,reportPr
     [diagnostics] if (diagnostics[0]) { [diagnosticError,at,code,detail] diagnosticError(at,code,detail); }
     [warn,files,mSourcePages,mSourceOwner,at] warn(files[mSourceOwner(at,mSourcePages[at/32768])]); [warn] warn(":");
     [warnNum,mSourcePages,mSourceNumber,at] warnNum(mSourceNumber(at,mSourcePages[at/32768])); [warn] warn(": ");
+    [mRecords] if (mRecords["@generic"]) {
+        [mModuleName,mFileModule,mSourceOwner,at,mSourcePages] var instance=mModuleName[mFileModule[mSourceOwner(at,mSourcePages[at/32768])]];
+        [instance,mRecords,mGenericKey] var descriptor=instance ? mRecords[mGenericKey(instance)] : 0;
+        [descriptor] if (descriptor) {
+            [warn,mGenericReport,instance,descriptor] warn(mGenericReport(instance,descriptor%65536,descriptor/65536,0));
+        }
+    }
     [failAt,code,detail] return failAt(0,code,detail);
 }
 
@@ -219,28 +381,48 @@ unverified proc readWord(request) uses [wordMode,wire,tokenKind,currentToken,nam
         pop(cursor,currentToken,tokens[nextToken(cursor,currentToken)],request,used);
     [value,error,wordError] return value<0 ? error(wordError(value)) : value;
 }
-// Mode 3 applies graph spelling rules even before the version is known.
-// Leave the cursor at the offending token until all digits are accepted.
-unverified proc integer(mode) uses [readWord,wire,tokenText,currentToken,integerToken,tokenKind,byte,error,integerHead,len,decimalStep,quoteInteger,decimalValue] {
-    [mode,readWord] var minus = mode==2 && readWord("-");
+// Modes 0..3 read only integers. Add 4 for an expression or range that
+// also permits a real spelling. The graph quotes all real spellings.
+// Defer graph integer canonicality until the whole token is classified.
+unverified proc integer(mode) uses [readWord,wire,tokenText,currentToken,integerToken,tokenKind,byte,error,len,decimalStep,realToken,realWord,integerHead,realUnchecked,realEdge,capture,put,finish,realParse,realNone,issue,row,decimalValue] {
+    [mode,readWord] var minus = mode%4==2 && readWord("-");
     [mode,wire] var json = mode==3 || wire[0]!=0;
     [tokenText,currentToken] var raw = tokenText(currentToken[0]);
     [integerToken,mode,json,minus,tokenKind,currentToken,byte,raw] var form =
-        integerToken(mode,json,minus,tokenKind(currentToken[0]),byte(raw,0));
+        integerToken(mode%4,json,minus,tokenKind(currentToken[0]),byte(raw,0));
     [form] if (!form) { [error] error("expected-integer"); }
     [form] var neg = form==2 || form==4;
-    [form] var i = form==4;
+    [form] var first = form==4;
+    [first] var i = first;
     [len,raw] var end = len(raw);
-    [integerHead,json,neg,end,i,byte,raw] if (!integerHead(json,neg,end-i,byte(raw,i))) { [error] error("range"); }
     [] var x = 0;
-    [i,end] while (i<end) {
-        [decimalStep,x,byte,raw,i,neg] x = decimalStep(x,byte(raw,i),neg);
-        [x] if (x>0) { [error] error("range"); }
+    [] var decision = 0;
+    [i,end,decision] while (i<end && !decision) {
+        [raw,i,byte] var c = byte(raw,i);
+        [x] if (x<=0) { [decimalStep,x,c,neg] x = decimalStep(x,c,neg); }
+        [x] if (x>0) {
+            [realToken,mode,json,form,i,first,c,byte,raw] decision =
+                realToken(mode,json,form,i>first,c,c==46 ? byte(raw,i+1) : 0);
+        }
         [i] i = i+1;
     }
-    [json,x,form,quoteInteger] if (json && quoteInteger(x)!=(form>2)) { [error] error("range"); }
+    [realWord,decision,x,neg,form,json,integerHead,end,first,byte,raw,realUnchecked] var route =
+        realWord(decision,x,neg,form>2,json,integerHead(json,neg,end-first,byte(raw,first)),realUnchecked[0]!=0);
+    [route] if (route<0) { [error] error("range"); }
+    [route] if (route==3) { [realEdge,raw] realEdge[0]=raw; [] return 0; }
+    [route] if (route) {
+        [route] if (route==2) {
+            [capture] capture(); [put] put("-"); [put,raw] put(raw);
+            [finish] raw = finish();
+        }
+        [realParse,raw] x = realParse(raw);
+        [x,realNone] if (x==realNone()) { [issue,row,currentToken,raw] issue(row(currentToken),"f64-literal",raw); }
+    } else {
+        [mode] if (mode>=4) { [realEdge] realEdge[0]=0; }
+        [decimalValue,x,neg] x = decimalValue(x,neg);
+    }
     [readWord] readWord(0);
-    [decimalValue,neg,x] return decimalValue(x,neg);
+    [x] return x;
 }
 
 // Each edge declaration is checked for exact set equality.
@@ -329,7 +511,7 @@ unverified proc make(k,v,at,n,level) uses [issue,nextIndex,eTop,newExpression,ma
 // A negative name supplies the completed first child of a source operator.
 // The two unused parser arguments then hold its optional second and third children.
 // Otherwise positive forms are graph nodes, and -9 and -8 are source brackets and calls.
-unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [error,readWord,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,currentToken,readyTag,saveDirect,mIntegerLiteral,realText] {
+unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [realCast,realUnchecked,mRecords,tokenKind,tokenText,tokens,nextToken,cursor,row,mVariantMember,target,error,readWord,peek,issue,graphExpr,parseExpr,pendingSlot,saveOperand,pendingArgs,eTop,need,op,val,make,currentToken,readyTag,saveDirect,mIntegerLiteral,realText] {
     [] var n = 0;
     [nameOrFirst] if (nameOrFirst<0) {
         [saveDirect,pendingArgs,pendingSlot,level,nameOrFirst,depth,form,eTop] n =
@@ -340,9 +522,29 @@ unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [error,read
         [form,readWord,peek,close,currentToken] var more = form>0 ? readWord(",") : peek(currentToken,"$string")!=close;
         [more] while (more) {
             [n] if (n>=8) { [issue,at] issue(at,"arity","too many arguments"); }
+            // A variant is created directly at a consuming call site.
+            // Parse the value once and retain the label's source position.
+            [form,mRecords,tokenKind,currentToken,tokenText,tokens,nextToken,cursor] var construct=form== -8 &&
+                mRecords["@variant"] && tokenKind(currentToken[0])==1 && tokenText(tokens[nextToken(cursor,currentToken)])=="{";
+            [construct] if (construct) {
+                [n] if (n>=7) { [issue,at] issue(at,"arity","too many arguments"); }
+                [readWord] var schema=readWord(-2);
+                [need] need("{");
+                [row,currentToken] var site=row(currentToken);
+                [readWord] var label=readWord(-2);
+                [mRecords,mVariantMember,schema,label] if (!mRecords[mVariantMember(schema,label)]) {
+                    [issue,site,label] issue(site,"variant-case",label);
+                }
+                [need] need(":");
+                [make,label,site] var tagId=make("case",label,site,0,0);
+                [target,tagId,schema] target[tagId]=schema;
+                [saveOperand,pendingArgs,pendingSlot,level,n,tagId,eTop] n=
+                    saveOperand(pendingArgs[pendingSlot(level,n),1],n,tagId,eTop[0]);
+            }
             [saveOperand,pendingArgs,pendingSlot,level,n,form,graphExpr,depth,parseExpr,eTop] n =
                 saveOperand(pendingArgs[pendingSlot(level,n),1],n,
                     form>0 ? graphExpr(depth+1) : parseExpr(1,depth+1,level+1),eTop[0]);
+            [construct] if (construct) { [need] need("}"); }
             [form,n,readWord] if (form==-9 && n==1 && readWord(":")) {
                 [] k = "span";
                 [] form = -10;
@@ -353,34 +555,29 @@ unverified proc readOperands(k,nameOrFirst,at,depth,level,form) uses [error,read
         [pendingArgs,pendingSlot,level] var width = pendingArgs[pendingSlot(level,1)];
         [readyTag,k,form,n,mIntegerLiteral,op,width,realText,val] var tag = readyTag(
             k,form,n,mIntegerLiteral(op[width],realText[width]),val[width],"neg","slice");
+        [tag,op,width] if (tag<0 && op[width]=="id") { [] tag = "slice"; }
         [tag,issue,at,nameOrFirst,k] k = tag>0 ? tag : issue(at,tag ? "slice-length" : "arity",tag ? nameOrFirst : k);
     }
-    [make,k,nameOrFirst,at,n,level] return make(k,nameOrFirst,at,n,level);
-}
-// The cursor is at a binary64 spelling. A source minus was consumed by the
-// caller and becomes part of the literal. The spelling is left in realEdge.
-unverified proc realWord(minus) uses [tokenText,currentToken,capture,put,finish,realParse,realNone,issue,row,readWord] {
-    [tokenText,currentToken] var spelling = tokenText(currentToken[0]);
-    [minus] if (minus) {
-        [capture] capture(); [put] put("-"); [put,spelling] put(spelling);
-        [finish] spelling = finish();
+    [form,k,realCast,nameOrFirst] if (form== -8 && k=="call" && realCast(nameOrFirst)) {
+        [realUnchecked] if (realUnchecked[0]) { [issue,at] issue(at,"type","cast in unverified definition"); }
+        [n] if (n!=1) { [issue,at,nameOrFirst] issue(at,"arity",nameOrFirst); }
+        [nameOrFirst] k=nameOrFirst;
+        [] nameOrFirst=0;
     }
-    [realParse,spelling] var key = realParse(spelling);
-    [key,realNone] if (key==realNone()) { [issue,row,currentToken,spelling] issue(row(currentToken),"f64-literal",spelling); }
-    [readWord] readWord(0);
-    [key] return key;
+    [make,k,nameOrFirst,at,n,level] return make(k,nameOrFirst,at,n,level);
 }
 // A negative literal is one node. Its value is the ordered key.
 // An unchecked statement has no parameter or operator types for binary64.
 // Reject at the literal, without recursively revisiting both expression trees.
 buffer realUnchecked[1];
-unverified proc realLiteral(minus,at) uses [realUnchecked,issue,realWord,make,realText,realEdge] {
-    [realUnchecked] if (realUnchecked[0]) { [issue,at] issue(at,"type","f64 in unverified definition"); }
-    [make,realWord,minus,at] var e = make("num",realWord(minus),at,0,0);
+unverified proc realLiteral(mode,at) uses [realUnchecked,issue,integer,make,realText,realEdge] {
+    [integer,mode] var value = integer(mode);
+    [realUnchecked,realEdge] if (realEdge[0] && realUnchecked[0]) { [issue,at] issue(at,"type","f64 in unverified definition"); }
+    [make,value,at] var e = make("num",value,at,0,0);
     [realText,e,realEdge] realText[e] = realEdge[0];
     [e] return e;
 }
-unverified proc primary(depth,level) uses [realToken,realLiteral,tokenText,readOperands,row,readWord,parseExpr,need,make,tokenKind,integer,currentToken,peek,operatorClass,byte] {
+unverified proc primary(depth,level) uses [mVariantMember,mEnumIndex,mEnumOrdinal,has,mVariantOffset,mRecordKey,realUnchecked,mRecords,op,target,val,issue,realLiteral,readOperands,row,readWord,parseExpr,need,make,tokenKind,currentToken,peek,operatorClass,byte] {
     [row,currentToken] var at = row(currentToken);
     [readWord] if (readWord("(")) {
         [parseExpr,depth,level] var sub = parseExpr(1,depth+1,level);
@@ -392,18 +589,45 @@ unverified proc primary(depth,level) uses [realToken,realLiteral,tokenText,readO
     [family] if (family>=5) {
         [readWord] readWord(0);
         [family,tokenKind,currentToken] if (family==6 && tokenKind(currentToken[0])==2) {
-            [realToken,tokenText,currentToken] if (realToken(tokenText(currentToken[0]))) { [realLiteral,at] return realLiteral(1,at); }
-            [make,integer,at] return make("num",integer(1),at,0,0);
+            [realLiteral,at] return realLiteral(5,at);
         }
         [readOperands,family,prefix,at,parseExpr,depth,level] return readOperands(
             family==6 ? "neg" : prefix,-parseExpr(8,depth+1,level+1),at,0,level,0);
     }
     [tokenKind,currentToken] var category = tokenKind(currentToken[0]);
-    [category,realToken,tokenText,currentToken] if (category==2 && realToken(tokenText(currentToken[0]))) { [realLiteral,at] return realLiteral(0,at); }
-    [category] if (category==2) { [make,integer,at] return make("num",integer(0),at,0,0); }
+    [category] if (category==2) { [realLiteral,at] return realLiteral(4,at); }
     [category] if (category==3) { [make,readWord,at] return make("text",readWord(0),at,0,0); }
     [readWord] var name = readWord(-2);
-    [readWord] if (readWord("[")) { [readOperands,name,at,depth,level] return readOperands("at",name,at,depth,level,-9); }
+    [mRecords,name,readWord] if (mRecords["@variant"] && mRecords[name]>=16777216 && readWord("{")) {
+        [mRecords,mVariantMember,name] var stride=mRecords[mVariantMember(name,":")];
+        [stride] if (!stride) { [issue,at,name] issue(at,"variant-output",name); }
+        [readWord] var label=readWord(-2);
+        [mRecords,mVariantMember,name] var tag=mRecords[mVariantMember(name,"#")];
+        [mEnumIndex,tag] var domain=mEnumIndex[tag];
+        [mEnumOrdinal,domain,has,label,at] var ordinal=mEnumOrdinal(
+            domain%65536,domain/65536,has(domain%65536,label,at,-1,1));
+        [ordinal] if (ordinal<0) { [issue,at,label] issue(at,"variant-case",label); }
+        [need] need(":");
+        [make,mVariantOffset,ordinal,stride,at] var offset=make("num",mVariantOffset(ordinal,stride),at,0,0);
+        [parseExpr,depth,level] var payload=parseExpr(1,depth+1,level+1);
+        [need] need("}");
+        [readOperands,offset,at,payload,level] var packed=readOperands("+",-offset,at,payload,level,0);
+        [target,packed,name] target[packed]=name;
+        [val,packed,label] val[packed]=label;
+        [packed] return packed;
+    }
+    [readWord] if (readWord("[")) {
+        [readOperands,name,at,depth,level] var element=readOperands("at",name,at,depth,level,-9);
+        [mRecords,realUnchecked,readWord] if (mRecords[0] && !realUnchecked[0] && readWord(".")) {
+            [op,element] if (op[element]!="at") { [issue,at,name] issue(at,"record-index",name); }
+            [mRecordKey,name,readWord] var path=mRecordKey(name,readWord(-2));
+            [path] if (!path) { [issue,at,name] issue(at,"record-field-limit",name); }
+            // Keep the indexed root until the owning declaration is known.
+            [target,element,name] target[element]=name;
+            [val,element,path] val[element]=path;
+        }
+        [element] return element;
+    }
     [readWord] if (readWord("(")) { [readOperands,name,at,depth,level] return readOperands("call",name,at,depth,level,-8); }
     [make,name,at] return make("id",name,at,0,0);
 }
@@ -431,35 +655,37 @@ unverified proc parseExpr(p,depth,level) uses [error,issue,primary,operandFloor,
 }
 
 // Common function index. Parameters and local slots are scoped per function.
-buffer nf[1];
-buffer fnName[1025];
-buffer fnLine[1025];
-buffer arity[1025];
-buffer uses[1025];
-buffer local[65600];
+// The second cell is enabled only while reading the raw suffix.
+buffer nf[2];
+buffer fnName[1409];
+buffer fnLine[1409];
+buffer arity[1409];
+buffer uses[1409];
+buffer local[90176];
 // The three namespaces have independent tables indexed by interned text.
 // Zero denotes absence and cannot be registered as a symbol.
 buffer fnIndex[65536];
 // Read the identifier once, before publishing any part of its row.
 // Intent and implementation names are allowed to coincide.
-unverified proc readDeclaration(isIntent) uses [nextIndex,nf,ns,error,row,currentToken,readWord,registerSymbol,intentIndex,intentName,intentLine,fnIndex,fnName,fnLine,issue] {
-    [nextIndex,isIntent,ns,nf] var id = nextIndex(isIntent ? ns[0] : nf[0],1025);
+unverified proc readDeclaration(isIntent) uses [realCast,nextIndex,nf,ns,error,row,currentToken,readWord,registerSymbol,intentIndex,intentName,intentLine,fnIndex,fnName,fnLine,issue] {
+    [nextIndex,isIntent,ns,nf] var id = nextIndex(isIntent ? ns[0] : nf[0],nf[1] && !isIntent ? nf[1]+1 : 1025);
     [id] if (!id) { [error] error("limit"); }
     [row,currentToken] var at = row(currentToken);
     [readWord] var name = readWord(-2);
+    [isIntent,realCast,name] if (!isIntent && realCast(name)) { [issue,at,name] issue(at,"reserved",name); }
     [isIntent] if (isIntent) {
         [registerSymbol,intentIndex,name,intentName,id,ns,intentLine,at] id =
             registerSymbol(intentIndex[name,1],intentName[id,1],ns,intentLine[id,1],name,id,at);
     } else {
         [registerSymbol,fnIndex,name,fnName,id,nf,fnLine,at] id =
-            registerSymbol(fnIndex[name,1],fnName[id,1],nf,fnLine[id,1],name,id,at);
+            registerSymbol(fnIndex[name,1],fnName[id,1],nf[0,1],fnLine[id,1],name,id,at);
     }
     [id] if (!id) { [issue,at,name] issue(at,"duplicate",name); }
     [id] return id;
 }
 // Intent parameters use spec indices, raw procedure parameters use the
 // disjoint tail of the function table. Keep locations after parsing ends.
-buffer argLine[8200];
+buffer argLine[11272];
 // Per-name slot hints are shared across functions. A hit must still match
 // the name and the active prefix of the current function's local row.
 buffer nameSlots[32768];
@@ -470,7 +696,7 @@ buffer nb[1];
 buffer bufName[513];
 buffer bufLine[513];
 buffer size[513];
-buffer body[1025];
+buffer body[1409];
 buffer stTop[1];
 buffer action[16384];
 buffer stLine[16384];
@@ -496,7 +722,7 @@ unverified proc laneWidth(e,inCall) uses [op,val,child,count,laneWidth,mLaneCoun
     [op,e] var k = op[e];
     [k] if (k=="slice") {
         [laneWidth,child,e] if (laneWidth(child[e*8],0)) { [] return -1; }
-        [inCall,val,child,e] return inCall ? 0 : val[child[e*8+1]];
+        [inCall,op,val,child,e] return inCall ? 0 : op[child[e*8+1]]=="num" ? val[child[e*8+1]] : -1;
     }
     [] var w = 0;
     [] var j = 0;
@@ -508,7 +734,7 @@ unverified proc laneWidth(e,inCall) uses [op,val,child,count,laneWidth,mLaneCoun
     }
     [w] return w;
 }
-unverified proc laneCopy(e,lane,level,keep) uses [op,loc,val,count,child,realText,make,pendingArgs,pendingSlot,mIntegerLiteral,mLaneIndex,laneCopy,issue] {
+unverified proc laneCopy(e,lane,level,keep) uses [target,op,loc,val,count,child,realText,make,pendingArgs,pendingSlot,mIntegerLiteral,mLaneIndex,laneCopy,issue] {
     [op,e] var k = op[e];
     [loc,e] var at = loc[e];
     [level] if (level>=60) { [issue,at] issue(at,"limit","expression height"); }
@@ -538,39 +764,280 @@ unverified proc laneCopy(e,lane,level,keep) uses [op,loc,val,count,child,realTex
     }
     [make,k,val,e,at,n,level] var r = make(k,val[e],at,n,level);
     [realText,r,e] realText[r] = realText[e];
+    // Keep the constructor, direct-argument and indexed-root markers.
+    [target,r,e] target[r]=target[e];
     [r] return r;
 }
 // Called once for each parsed statement, before it is linked to the next.
 // The result is the last statement of the expansion, or the statement itself.
-unverified proc laneExpand(i,safe) uses [wire,lhs,rhs,laneWidth,mLaneCount,issue,stLine,storeRow,stTop,error,action,deps,after,laneCopy] {
-    [action,i,wire,safe] if (action[i]!="set" || wire[0] || !safe) { [i] return i; }
+unverified proc laneExpand(i,safe) uses [mVariantMember,storeBounds,varLo,varHi,mVariantLimit,typed,readOperands,mMatchStatement,mVariantName,mRecordMapEdge,mRecordMapSelect,mRecordMapName,mRecordMapLeaf,count,mRecordInitializer,edges,need,row,graphExpr,mRecordCopyEdge,edge,edgeWindow,edgeTop,edgeIndex,declareEdge,finishEdges,seen,nextIndex,has,tokenText,mRecordCopyForm,child,mLocalRecordId,mLocalRecordCheck,mLocalRecordField,mLocalRecordType,target,mRecordChild,mRecordSymbol,mRecordKey,mRecords,mEnumIndex,currentFn,nf,contract,variable,varUnit,lengthName,indexUnit,extent,op,val,realText,realVar,varLine,setToken,cursor,currentToken,tokens,readWord,readRange,make,peek,len,byte,part,wire,lhs,rhs,laneWidth,mLaneCount,issue,stLine,storeRow,stTop,error,action,deps,after,laneCopy] {
+    [mRecords,i] var copying=mRecords[73736+i];
+    [] var selected=0;
+    [action,i] if (action[i]=="record") {
+        [variable,i] var root=variable[i];
+        [varUnit,i] var schema=varUnit[i];
+        [varUnit,i] varUnit[i]=0;
+        [stLine,i] var at=stLine[i];
+        [mRecords,mVariantName,schema] if (mRecords["@variant"] && mRecords[mVariantName(schema)]) {
+            [mRecords,mVariantMember,schema] var stride=mRecords[mVariantMember(schema,":")];
+            [stride,copying,op,rhs,i,extent,lengthName,mEnumIndex,root] if (!stride || copying ||
+                    op[rhs[i]]!="call" || extent[i] || lengthName[i] || mEnumIndex[root]) {
+                [issue,at,root] issue(at,"variant-match",root);
+            }
+            [mVariantName,schema] var unitId=mVariantName(schema);
+            [storeBounds,varLo,i,varHi,varUnit,mVariantLimit,mRecords,unitId,stride] storeBounds(
+                varLo[i,1],varHi[i,1],varUnit[i,1],0,mVariantLimit(mRecords[unitId],stride),unitId,1);
+            [typed,i] typed[i]=1;
+            [action,i] action[i]="var";
+            // Consume exactly this binding in the immediately following
+            // return. The producer is evaluated once even if it writes.
+            [peek,currentToken] if (peek(currentToken,"$string")!="[") { [issue,at,root] issue(at,"variant-unhandled",root); }
+            [row,currentToken] var site=row(currentToken);
+            [edges] var links=edges();
+            [readWord] if (!readWord("return")) { [issue,site,root] issue(site,"variant-unhandled",root); }
+            [readWord] var handler=readWord(-2);
+            [readWord,root] if (!readWord("(") || readWord(-2)!=root) { [issue,site,root] issue(site,"variant-unhandled",root); }
+            [need] need(")"); [need] need(";");
+            [storeRow,stTop] var next=storeRow(stTop,16383);
+            [next] if (!next) { [error] error("limit"); }
+            [make,root,site] var word=make("id",root,site,0,0);
+            [make,stride,site] var widthId=make("num",stride,site,0,0);
+            [readOperands,word,site,widthId] var tagId=readOperands("/",-word,site,widthId,0,0);
+            [target,tagId,schema] target[tagId]=schema;
+            // Subtraction preserves the symbolic identity of the payload
+            // for each known quotient, including a zero case offset.
+            [make,root,site] word=make("id",root,site,0,0);
+            [make,root,site] var dividend=make("id",root,site,0,0);
+            [make,stride,site] widthId=make("num",stride,site,0,0);
+            [readOperands,dividend,site,widthId] var index=readOperands("/",-dividend,site,widthId,0,0);
+            [make,stride,site] widthId=make("num",stride,site,0,0);
+            [readOperands,index,site,widthId] var offset=readOperands("*",-index,site,widthId,0,0);
+            [readOperands,word,site,offset] var payload=readOperands("-",-word,site,offset,0,0);
+            [target,payload,schema] target[payload]=schema;
+            [readOperands,tagId,site,payload] var invocation=readOperands("call",-tagId,site,payload,0,0);
+            [val,invocation,handler] val[invocation]=handler;
+            [mMatchStatement,stLine,next,deps,action,rhs,site,links,invocation] mMatchStatement(
+                stLine[next,1],deps[next,1],action[next,1],rhs[next,1],site,links,"return",invocation);
+            [after,i,next] after[i]=next;
+            [next] return next;
+        }
+        [rhs,i] var initial=rhs[i];
+        [copying,op,initial] if (!copying && op[initial]=="call") {
+            [mRecords,mRecordMapName,mEnumIndex,val,initial] var mapping=mEnumIndex[val[initial]]<0 ?
+                0 : mRecords[mRecordMapName(val[initial])];
+            [mRecordMapSelect,mapping,schema,count,initial,op,child] selected=mRecordMapSelect(
+                mapping,schema,count[initial],op[child[initial*8]]=="id");
+            [selected] if (!selected) { [issue,at,val,initial] issue(at,"record-map",val[initial]); }
+            // Keep extra arguments independent of the result being built.
+            [has,deps,i,val,initial,at] has(deps[i],val[initial],at,1,0);
+            [] var n=0;
+            [n,count,initial] while (n<count[initial]) {
+                [child,initial,n] var argId=child[initial*8+n];
+                [op,argId] if (op[argId]!="id" && op[argId]!="num") { [issue,at] issue(at,"record-map","expected scalar"); }
+                [op,argId] if (op[argId]=="id") {
+                    [val,argId] var key=val[argId];
+                    [has,deps,i,key,at] has(deps[i],key,at,1,0);
+                    [len,key,root,byte,part] if (len(key)>len(root) && byte(key,len(root))==46 && part(key,0,len(root))==root) {
+                        [issue,at,key] issue(at,"record-map-result",key);
+                    }
+                }
+                [n] n=n+1;
+            }
+            [has,deps,i,at] has(deps[i],0,at,0,0);
+            [schema] copying=schema;
+        }
+        [mLocalRecordCheck,root,lengthName,i,op,initial,val,realText,target,mEnumIndex,copying,schema,extent] var fault=mLocalRecordCheck(
+            root,lengthName[i]!=0,!initial ? 2 : op[initial]=="num" && !val[initial] && !realText[initial] && !target[initial] ? 1 : 0,
+            mEnumIndex[root]!=0,schema,copying,extent[i]!=0);
+        [fault] if (fault!="") { [issue,at,fault,root] issue(at,fault,root); }
+        [contract,currentFn,nf] var scope=contract[currentFn[0] ? currentFn[0] : nf[0]];
+        [mRecordSymbol,scope,root] var ownerKey=mRecordSymbol(scope,root,0);
+        [mLocalRecordType,mRecords,ownerKey,schema] if (!mLocalRecordType(mRecords[ownerKey],schema)) {
+            [issue,at,root] issue(at,"record-binding",root);
+        }
+
+        [extent,i] var width=extent[i];
+        [indexUnit,i] var tag=indexUnit[i];
+        [cursor] var saved=cursor[0];
+        [mRecords,schema] var layout=mRecords[schema];
+        [layout] var start=layout/16/1048576;
+        [setToken,cursor,currentToken,start,tokens] setToken(cursor,currentToken,start,tokens[start]);
+        [i] var r=i;
+        [] var more=1;
+        [more] while (more) {
+            [readWord] var member=readWord(-2);
+            [mRecordKey,root,member] var path=mRecordKey(root,member);
+            [path] if (!path) { [issue,at,root] issue(at,"record-field-limit",root); }
+            // Projections may have been seen before the local declaration.
+            // Check each projected parent, including same-shaped siblings.
+            [schema] var parent=schema;
+            [] var begin=0;
+            [] var k=0;
+            [byte,member,k] while (byte(member,k)) {
+                [byte,member,k] if (byte(member,k)==46) {
+                    [part,path,len,root,k] var prefix=part(path,0,len(root)+1+k);
+                    [mRecordChild,mRecords,mRecordSymbol,parent,part,member,begin,k,scope,prefix] parent=mRecordChild(
+                        mRecords[mRecordSymbol(parent,part(member,begin,k-begin),2)],
+                        mRecords[mRecordSymbol(scope,prefix,0)]);
+                    [parent] if (!parent) { [issue,at,prefix] issue(at,"record-binding",prefix); }
+                    [k] begin=k+1;
+                }
+                [k] k=k+1;
+            }
+            [peek,currentToken] if (peek(currentToken,"$string")!=":") { [issue,at,path] issue(at,"record-storage",path); }
+            [mLocalRecordField,variable,r,extent,indexUnit,path,width,tag,mRecords,i,root,mLocalRecordId,schema] mLocalRecordField(
+                variable[r,1],extent[r,1],indexUnit[r,1],path,width,tag,mRecords[73736+r,1],mLocalRecordId(schema,root,r==i));
+            [readRange,r,varUnit] if (readRange(r) || varUnit[r]=="$string") { [issue,at,path] issue(at,"record-storage",path); }
+            [action,r,copying] action[r]=copying ? "record-copy" : "var";
+            [varLine,r,i] varLine[r]=varLine[i];
+            [stLine,r,at] stLine[r]=at;
+            [deps,r,i] deps[r]=deps[i];
+            [copying,initial] if (!copying && initial) {
+                [rhs,r,i,initial,make,at] rhs[r]=r==i ? initial : make("num",0,at,0,0);
+                [realVar,r] if (realVar[r]) { [realText,rhs,r] realText[rhs[r]]="0.0"; }
+            }
+            [readWord] more=readWord(",");
+            [more] if (more) {
+                [storeRow,stTop] var next=storeRow(stTop,16383);
+                [next] if (!next) { [error] error("limit"); }
+                [after,r,next] after[r]=next;
+                [next] r=next;
+            }
+        }
+        [setToken,cursor,currentToken,saved,tokens] setToken(cursor,currentToken,saved,tokens[saved]);
+        [initial] if (!initial) {
+            // Each explicit field owns its edges and source position.
+            // The template list gives a finite, ordered completeness check.
+            [has,deps,i,at] has(deps[i],0,at,0,0);
+            [i] var fieldId=i;
+            [fieldId] while (fieldId) {
+                [row,currentToken] var line=row(currentToken);
+                [peek,currentToken] if (peek(currentToken,"$string")!="[") {
+                    [issue,line,variable,fieldId] issue(line,"record-field",variable[fieldId]);
+                }
+                [deps,fieldId,edges] deps[fieldId]=edges();
+                [readWord] var key=readWord(-2);
+                [mRecordInitializer,root,key,variable,fieldId,line,varLine,stLine] var matches=mRecordInitializer(
+                    root,key,variable[fieldId],line,varLine[fieldId,1],stLine[fieldId,1]);
+                [matches] if (!matches) {
+                    [issue,line,variable,fieldId] issue(line,"record-field",variable[fieldId]);
+                }
+                [need] need("=");
+                [rhs,fieldId,graphExpr] rhs[fieldId]=graphExpr(0);
+                [need] need(";");
+                [after,fieldId] fieldId=after[fieldId];
+            }
+            [peek,currentToken] if (peek(currentToken,"$string")=="[") { [issue,row,currentToken,root] issue(row(currentToken),"record-extra",root); }
+            [need] need("}");
+            [need] need(";");
+        }
+        [copying] if (!copying) { [r] return r; }
+    }
+    [copying,action,i,wire,safe] if (!copying && (action[i]!="set" || wire[0] || !safe)) { [i] return i; }
     [lhs,i] var sink = lhs[i];
-    [rhs,i] var value = rhs[i];
-    [mLaneCount,laneWidth,sink,value] var lanes = mLaneCount(laneWidth(sink,0),laneWidth(value,0));
+    [rhs,i] var whole=rhs[i];
+    [whole,selected,child] var value=selected ? child[whole*8] : whole;
+    [copying] var schema=copying;
+    [deps,i] var declared=deps[i];
+    [] var pos=0;
+    [] var stop=0;
+    [] var lanes=0;
+    [schema] if (schema) {
+        [sink,value] var operand=sink ? sink : value;
+        [operand] while (operand) {
+            [child,operand] var subscript=child[operand*8];
+            [mRecordCopyForm,op,operand,subscript,realText] if (!mRecordCopyForm(
+                    op[operand],op[subscript],realText[subscript]!=0)) {
+                [issue,stLine,i] issue(stLine[i],"record-copy","expected name or indexed element");
+            }
+            // A qualified index could coincide with a projected edge
+            // on just one leaf. Reject it before projecting the list.
+            [op,operand,subscript] if (op[operand]=="at" && op[subscript]=="id") {
+                [val,subscript] var key=val[subscript];
+                [] var offset=0;
+                [byte,key,offset] while (byte(key,offset)) {
+                    [byte,key,offset] if (byte(key,offset)==46) { [issue,stLine,i,key] issue(stLine[i],"record-index",key); }
+                    [offset] offset=offset+1;
+                }
+            }
+            [operand,value,op] if (operand==value || op[operand]=="at") {
+                [has,declared,val,operand,stLine,i] has(declared,val[operand],stLine[i],1,0);
+            }
+            [operand,sink,value] operand=operand==sink ? value : 0;
+        }
+        [mRecords,schema] var layout=mRecords[schema];
+        [layout] pos=layout/16/1048576;
+        [layout] stop=layout/16%1048576;
+        [layout] lanes=layout%16;
+    } else {
+        [mLaneCount,laneWidth,sink,value] lanes=mLaneCount(laneWidth(sink,0),laneWidth(value,0));
+    }
     [lanes] if (lanes<0) { [issue,stLine,i] issue(stLine[i],"lane-width","slices differ"); }
     [lanes] if (!lanes) { [i] return i; }
     [i] var r = i;
     [] var j = 0;
     [j,lanes] while (j<lanes) {
-        [j] if (j) {
+        // An initializer already has a declaration row for every field.
+        [j,sink] if (j && !sink) { [after,r] r=after[r]; }
+        [j,sink] if (j && sink) {
             [storeRow,stTop] var next = storeRow(stTop,16383);
             [next] if (!next) { [error] error("limit"); }
             [stLine,next,i] stLine[next] = stLine[i];
             [action,next] action[next] = "set";
-            // Every lane reads and writes the same names, so the list is shared.
+            // Ordinary vector lanes share the same names.
             [deps,next,i] deps[next] = deps[i];
             [after,r,next] after[r] = next;
             [next] r = next;
         }
-        [lhs,r,laneCopy,sink,j] lhs[r] = laneCopy(sink,j,0,0);
-        [rhs,r,laneCopy,value,j] rhs[r] = laneCopy(value,j,0,0);
+        [sink] if (sink) { [lhs,r,laneCopy,sink,j] lhs[r] = laneCopy(sink,j,0,0); }
+        [schema] if (!schema) { [rhs,r,laneCopy,value,j] rhs[r]=laneCopy(value,j,0,0); }
+        [schema] if (schema) {
+            // Walk the flattened declaration exactly once, in field order.
+            [pos,stop] if (pos>=stop) { [issue,stLine,i,schema] issue(stLine[i],"record-layout",schema); }
+            [tokenText,tokens,pos] var member=tokenText(tokens[pos]);
+            [pos,stop,tokenText,tokens] while (pos<stop && tokenText(tokens[pos])!=",") { [pos] pos=pos+1; }
+            [pos] pos=pos+1;
+            [sink,mRecordKey,val,member,variable,r] var dest=sink ? mRecordKey(val[sink],member) : variable[r];
+            [mRecordKey,val,value,member] var source=mRecordKey(val[value],member);
+            [dest,source] if (!dest || !source) { [issue,stLine,i,schema] issue(stLine[i],"record-field-limit",schema); }
+            [sink] if (sink) {
+                [val,lhs,r,dest] val[lhs[r]]=dest;
+                [mRecords,r,schema] mRecords[73736+r]=schema*65536;
+            }
+            [member,selected,mRecordMapLeaf,whole,value] var nodeId=mRecordMapLeaf(member,selected,whole,value);
+            [rhs,r,laneCopy,nodeId] rhs[r]=laneCopy(nodeId,0,0,0);
+            [member,selected,rhs,r,child] var sourceId=member==selected ? child[rhs[r]*8] : rhs[r];
+            [val,sourceId,source] val[sourceId]=source;
+            [member,selected] if (member==selected) { [target,rhs,r] target[rhs[r]]= -1; }
+
+            // Project only the declared roots. The normal binder still
+            // checks the index dependencies and rejects every extra edge.
+            [nextIndex,edgeTop] var base=nextIndex(edgeTop[0],65536);
+            [base] if (!base) { [error] error("limit"); }
+            [edgeWindow] edgeWindow[0]=0;
+            [base] var out=base;
+            [declared] var linkId=declared;
+            [edge,linkId] while (edge[linkId]) {
+                [mRecordMapEdge,selected,member,edge,linkId,val,value,source] if (
+                        mRecordMapEdge(member,selected,edge[linkId],val[value],source)) {
+                    [mRecordCopyEdge,edge,linkId,val,value,op,sink,source,dest] var name=mRecordCopyEdge(
+                        edge[linkId],val[value],op[sink]=="at" ? val[sink] : 0,source,dest);
+                    [declareEdge,edgeIndex,name,edge,out,base] out=declareEdge(edgeIndex[name,1],edge[out,1],base,out,name);
+                    [out] if (out<0) { [issue,stLine,i,name] issue(stLine[i],"duplicate",name); }
+                    [out] if (!out) { [error] error("limit"); }
+                }
+                [linkId] linkId=linkId+1;
+            }
+            [finishEdges,edgeTop,base,out,edge,seen] var head=finishEdges(edgeTop,base,out,edge[out],seen[out]);
+            [deps,r,head] deps[r]=head;
+        }
         [j] j = j+1;
     }
     [r] return r;
 }
 // Decode one row. A source expression statement begins with a name,
 // so its first expression is an assignment target or the complete call.
-unverified proc procBlock(safe,json) uses [need,storeRow,stTop,error,stLine,row,currentToken,deps,edges,readWord,tokens,nextToken,cursor,sourceAction,tokenKind,tokenText,graphExpr,action,varLine,variable,readRange,op,lhs,rhs,actionError] {
+unverified proc procBlock(safe,json) uses [mRecords,varUnit,need,storeRow,stTop,error,stLine,row,currentToken,deps,edges,readWord,tokens,nextToken,cursor,sourceAction,tokenKind,tokenText,graphExpr,action,varLine,variable,readRange,op,lhs,rhs,actionError] {
     [json] if (json) { [need] need("["); }
     [storeRow,stTop] var i = storeRow(stTop,16383);
     [i] if (!i) { [error] error("limit"); }
@@ -599,8 +1066,19 @@ unverified proc procBlock(safe,json) uses [need,storeRow,stTop,error,stLine,row,
         [varLine,i,row,currentToken] varLine[i] = row(currentToken);
         [variable,i,readWord] variable[i] = readWord(-2);
         [json] if (json) { [need] need(","); }
-        [safe] if (safe) { [readRange,i] readRange(i); }
-        [json] if (!json) { [need] need("="); }
+        [safe] if (safe) {
+            [readRange,i] var schema=readRange(i);
+            [schema] if (schema) {
+                // laneExpand consumes the type before ordinary binding.
+                [action,i] action[i]="record";
+                [varUnit,i,schema] varUnit[i]=schema;
+            }
+        }
+        [json] if (!json) {
+            [need] need("=");
+            // The record expander consumes the complete field block.
+            [action,i,readWord] if (action[i]=="record" && readWord("{")) { [i] return i; }
+        }
     }
     [k] if (k=="set") {
         [json] if (json) { [graphExpr,json] first = graphExpr(json); }
@@ -608,9 +1086,17 @@ unverified proc procBlock(safe,json) uses [need,storeRow,stTop,error,stLine,row,
         [lhs,i,first] lhs[i] = first;
         [json] if (json) { [need] need(","); }
     }
+    [k,action,i,safe,json,tokenKind,currentToken,mRecords,tokenText,tokens,nextToken,cursor] if (
+        (k=="set" || action[i]=="record") && safe && !json &&
+        tokenKind(currentToken[0])==1 && mRecords[tokenText(currentToken[0])]>=16777216 &&
+        tokenText(tokens[nextToken(cursor,currentToken)])=="{") {
+        [mRecords,i,readWord] mRecords[73736+i]=readWord(-2);
+        [need] need("{");
+    }
     [k] var branch = k=="if" || k=="while";
     [branch,json] if (branch && !json) { [need] need("("); }
     [rhs,i,k,json,first,graphExpr] rhs[i] = !json && k=="do" ? first : graphExpr(json);
+    [mRecords,i] if (mRecords[73736+i]) { [need] need("}"); }
     [branch] if (branch) {
         [need,json] need(json ? "," : ")");
     } else {
@@ -620,3 +1106,19 @@ unverified proc procBlock(safe,json) uses [need,storeRow,stTop,error,stLine,row,
     }
     [i] return i;
 }
+
+// Storage for procedures.cl. Table sizes follow this frontend's declaration limits.
+// Eight origins and their signed displacements. Binding all arguments
+// precedes planning. No recursive expression walk can intervene.
+buffer loanTerms[16];
+buffer guardPairs[16384];
+buffer lastGuard[1409];
+// Count temporary slots in the existing binding walk. Eager calls and
+// binary operators save earlier operands. Lazy branches reuse the same slots.
+buffer scratch[1409];
+buffer literalCount[1409];
+// A checked callee needs an ordinary boundary (1), a direct writer (2),
+// both (3), or neither (0). Call slots start at zero. Only the producer
+// immediately under a stream statement is marked as a direct writer.
+buffer boundaryUse[1025];
+buffer pureCount[1];

@@ -8,7 +8,6 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 native() { PATH='' "$@"; }
 {
-    cat compiler/amd64.cl
     sed '/^buffer mImage\[/,$d' compiler/machine/assembler.cl
     sed '/^buffer mBuiltin/,$d' compiler/machine/entry.cl
     sed '/^unverified proc mOsExit/,$d' compiler/machine/runtime.cl
@@ -40,6 +39,35 @@ check 158 mPop 0
 check 15f41 mPop 15
 check 1c0b60fc0950f mBool 5
 check 18f0f mBranch 15
+# Enumerate the four-bit fields independently of the encoder's arithmetic.
+# Split each register into a high extension bit and a three-bit index.
+dst=0
+while [ "$dst" -lt 16 ]; do
+    src=0
+    while [ "$src" -lt 16 ]; do
+        rex=$((0x48 | ((src & 8) >> 1) | (dst >> 3)))
+        modrm=$((0xc0 | ((src & 7) << 3) | (dst & 7)))
+        check "$(printf '1%02x89%02x' "$modrm" "$rex")" mRR 137 "$dst" "$src"
+        src=$((src+1))
+    done
+    prefix=
+    if [ "$dst" -ge 8 ]; then prefix=41; fi
+    check "$(printf '1%02x%s' "$((0x50 | (dst & 7)))" "$prefix")" mPush "$dst"
+    check "$(printf '1%02x%s' "$((0x58 | (dst & 7)))" "$prefix")" mPop "$dst"
+    check "$(printf '1c0b60fc09%x0f' "$dst")" mBool "$dst"
+    check "$(printf '18%x0f' "$dst")" mBranch "$dst"
+    dst=$((dst+1))
+done
+
+# Substituting the Jcc field in SETcc must fail before any image is written.
+sed 's/var opByte = 144+cc;/var opByte = 128+cc;/' "$work/ops.cl" > "$work/condition.cl"
+if native "$seed" build "$work/condition.cl" mBool --strict -o "$work/condition" 2>"$work/error"; then
+    echo 'accepted a Jcc field in SETcc' >&2
+    exit 1
+fi
+test ! -e "$work/condition"
+grep -Eq '(postcondition|proof-required) MachineBoolean$' "$work/error"
+
 check 13d8d4c mRipHead 141 15
 check 180458b48 mLocal 15 0
 check 1ffffff78858948 mLocal 16 1

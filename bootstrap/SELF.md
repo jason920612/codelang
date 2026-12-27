@@ -63,7 +63,9 @@ sha256sum clself next third
 2. 從 1.248 升級時，先用 [1.262 的來源](https://github.com/jason920612/codelang/releases/tag/v1.262)執行上方兩次建置。第一代仍有 1 MiB 限制。第二代可讀取 2 MiB，摘要應符合 `bootstrap/amd64-stage1.sha256`。
 3. 將第二代作為種子，切換到本版來源並使用新的輸出檔名再建置兩次，核對 `bootstrap/rebuilt.sha256`。
 
-AMD64 `clself` 的單檔、JSON 程式圖和每輪選取的來源合計各以 2 MiB 為限。每份輸入最多 1,048,576 個 LF。詞元表、運算式表和文字池仍有各自的上限。Linux 可用 `sh tests/amd64_input.sh ./clself` 核對讀入大小、行號與記憶體共用規則，用 `sh tests/amd64_capacity.sh ./clself` 核對運算式容量。
+AMD64 `clself` 的單檔與 JSON 程式圖各以 2 MiB 為限。一般專案和模組專案每輪最多選取 1,024 份來源，預設合計最多 2 MiB 和 1,024 個有契約的實作。`--separate` 的限制見下方分批建置說明。每份輸入最多 1,048,576 個 LF。詞元表、運算式表和文字池仍有各自的上限。Linux 可用 `sh tests/amd64_input.sh ./clself` 核對讀入大小、行號與記憶體共用規則，用 `sh tests/amd64_capacity.sh ./clself` 核對運算式容量。
+
+一般專案、單檔和第 2 版程式圖可在有契約的實作之後加上最多 1,024 個 `unverified proc`，兩類合計最多 1,408 個。`--strict` 仍會拒絕所有豁免。建置超過 1,024 個實作的混合專案前，請先用上述步驟取得 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)，可用 `bootstrap/amd64-stage2.sha256` 核對。Linux 可執行 `sh tests/amd64_procedures.sh ./clself` 核對數量限制、增量建置、自舉及豁免基準。
 
 - `-o` 只建立新檔。重跑時請指定新名稱。編譯失敗不會先截斷舊檔。輸出階段若磁碟發生錯誤，請捨棄未完成的新檔。`-o -` 會把二進位資料寫到標準輸出，只適合能保留原始位元組的接收端。
 - 在 AMD64 版 `build` 後面的選項加上 `--target windows-amd64` 或 `--target linux-amd64` 就能交叉編譯。從 Windows 複製到 Linux 後可能要補執行權限。
@@ -95,11 +97,93 @@ AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數�
 
 Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件碼、區域變數位移、指令寫入、64 位元立即數、十進位讀入與跳脫字元的編碼。腳本使用套件內的自舉編譯器與來源，無須外部組譯器。
 
+## AMD64 帶資料的列舉
+
+直接回傳可用 `./clself build examples/handle.clproj handle --strict --separate --require-records examples/handle.records.json -o handle`。執行 `./handle 8 1 42` 輸出 `42`，執行 `./handle 7 1 42` 輸出 `-8`。Linux 可用 `sh tests/amd64_variant_return.sh ./clself` 驗收。
+
+用 `./clself build examples/import_result.clproj decode --strict --separate --require-records examples/import_result.records.json -o decode` 建置匯入範例。執行 `./decode 1 17` 應輸出 `-18`。Linux 可用 `sh tests/amd64_variant.sh ./clself` 驗收。
+
+## AMD64 本地記錄
+
+用 `./clself build examples/vertex_map.clproj edit --strict --separate --require-records examples/vertex_map.records.json -o translate` 建置單欄轉換範例。執行 `./translate 2 -10 -8 -0.5 0.75 168` 應輸出 `-18`。Linux 可用 `sh tests/amd64_record_map.sh ./clself` 驗收。
+
+用 `./clself build examples/vertex_copy.clproj edit --strict --separate -o snapshot` 建置逐欄初始化與整筆複製範例。執行 `./snapshot 2 -18 -0.5 0.75 168` 應輸出 `-18`。範例會覆寫原本的陣列元素，並證明保存的值仍保有更新後的座標。Linux 可用 `sh tests/amd64_record_copy.sh ./clself` 驗收。
+
+用 `./clself build examples/vertex.clproj edit --strict --separate -o edit` 建置 12 欄頂點範例。執行 `./edit 2 -18 -0.5 0.75 168` 應輸出 `-18`。可用 `./clself context examples/vertex.clproj edit mesh.normal.z --links` 查看欄位和索引，Linux 可用 `sh tests/amd64_local_records.sh ./clself` 驗收。
+
 ## AMD64 堆積陣列
 
 `[n] var data[heap n]: 0..9 = 0;` 的長度來自唯讀參數，上限 1,048,576 個元素。空間在宣告時向作業系統取得，在 `release`、區塊結束和 `return` 歸還。Linux 可執行 `sh tests/amd64_heap.sh ./clself` 驗收。Mac 版不接受這個語法。
 
+同一個程序裡可寫 `[data,n] var next[move n]: 0..9 = data;` 把原配置移交給新名稱，舊名稱隨即失效。Linux 可用 `sh tests/amd64_move.sh ./clself` 驗收唯讀權限、生命週期與受限記憶體下的移交。
+
+要在配置失敗時保留舊資料，可用 `./clself build examples/heap_reserve.cl append -o append` 建置範例。配置成功時 `./append 2 3 52` 回傳 `54`，要求過大的 `./append 2 1048577 52` 則在原陣列修改舊值並回傳 `53`。Linux 可用 `sh tests/amd64_reserve.sh ./clself` 驗收初次配置與擴容失敗。
+
+若要預留空間，可用 `./clself build examples/heap_capacity.cl batch -o batch` 建置，再執行 `./batch 1 1024 1048576 29`。首次配置成功時回傳 `31`，失敗時回傳 `-1`。Linux 可用 `sh tests/amd64_heap_capacity.sh ./clself` 驗收可見範圍、原地增加長度與釋放完整容量。
+
+用 `./clself build examples/heap_builder.cl make --strict -o make` 建置堆積陣列的建構函數範例。執行 `./make 1000000 71` 會回傳 `71`。Linux 可用 `sh tests/amd64_heap_builder.sh ./clself` 驗收建構、移交及釋放。
+
+用 `./clself build examples/heap_return.cl take --strict -o take` 建置傳回堆積陣列的範例。執行 `./take 1048576 87` 會回傳 `87`。Linux 可用 `sh tests/amd64_heap_return.sh ./clself` 驗收跨函數移交、預留容量和失敗分支。
+
+動態切片可用 `./clself build examples/dynamic_views.cl window --strict -o window` 建置。`./window 100000 100002` 應回傳 `73`。Linux 可用 `sh tests/amd64_views.sh ./clself` 驗收整段更新、借用權限、區間外保留及修改匯入契約後的增量驗證。
+
+`./clself build examples/scene.clproj scene --separate -o scene` 建置可跨事件保存資料的範例。執行 `./scene 3 0 0` 後逐行輸入 `42`、`16`、`-1`，會依序收到 `1`、`2`、`42`。Linux 可用 `sh tests/amd64_event_views.sh ./clself` 驗收。
+
+用 `./clself build examples/grow_scene.clproj scene --strict --separate -o growing` 建置可擴容的場景。執行 `./growing 1 0 0` 後依序輸入 `-42`、`2`、`-71`、`-1000001`，輸出應為 `1`、`2`、`2`、`42`。Linux 可用 `sh tests/amd64_event_reserve.sh ./clself` 驗收多次擴容、配置失敗與資料保存。
+
+Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物的動態切片 SSE2 指令、增量重定位、奇數尾端與依序求值。
+
 ## 在 AMD64 按模組建置
+
+泛型模組可用 `./clself build examples/slots_demo.clproj lookup --strict --separate --require-modules examples/slots_demo.modules.json -o lookup` 建置。執行 `./lookup 8123 21 100 98` 應輸出 `8123`。Linux 可用 `sh tests/amd64_generic.sh ./clself` 核對型別、切片及快取隔離。
+
+用 `./clself build stdlib/mesh.clproj split --strict --separate -o split` 建置物件池範例。執行 `./split 0 1` 和 `./split 0 2` 應輸出 `132` 和 `231`。Linux 可用 `sh tests/amd64_pool.sh ./clself` 檢查刪除重用、跨池參照、版本耗盡和分割失敗。
+
+用 `./clself build examples/project_pixel.cl pixel --strict -o pixel` 建置整數和浮點數轉換範例。執行 `./pixel 1920 1080 0.5` 應輸出 `540`。Linux 可用 `sh tests/amd64_convert.sh ./clself` 核對正負邊界、捨入及超出範圍的處理。
+
+用 `./clself build examples/f32.cl address32 --strict -o address32` 建置單精度投影。執行 `./address32 1920 1080 0.5` 應輸出 `540`。Linux 可用 `sh tests/amd64_f32.sh ./clself` 核對單精度陣列、次正規數和跨精度轉換。
+
+用 `./clself build examples/root.cl normalX --strict -o normalX` 建置向量範例。執行 `./normalX 3 4` 應輸出 `0.6`。Linux 可用 `sh tests/amd64_sqrt.sh ./clself` 核對平方根的捨入、單位和負數分支。
+
+用 `./clself build stdlib/trig.clproj atan2 --strict --separate -o heading` 建置方向角範例。執行 `./heading 1 1` 應輸出約 `0.7853981633974484`。Linux 可用 `sh tests/amd64_trig.sh ./clself` 核對三角函數、象限和跨模組增量重用。
+
+用 `./clself build stdlib/vector.cl normalize2 --strict -o unit` 建置正規化範例。執行 `./unit 3 4 0 0` 應輸出 `1 0.6 0.8`。Linux 可用 `sh tests/amd64_vector.sh ./clself` 核對向量運算、下溢界線與驗證拒絕案例。
+
+用 `./clself build stdlib/geometry.clproj frameExample --strict --separate -o scene` 建置物件變換。執行 `./scene` 應輸出 `1`。Linux 可用 `sh tests/amd64_geometry.sh ./clself` 核對矩陣、四元數、投影、逆變換和快取分配。
+
+用 `./clself build examples/word.cl encode --strict -o encode` 建置單精度編碼器。執行 `./encode -1` 應輸出 `3212836864`。Linux 可用 `sh tests/amd64_word.sh ./clself` 核對無號範圍、次正規數、負零和非法編碼。
+
+用 `./clself build stdlib/binary.clproj triangleLE --strict --separate -o triangle` 建置二進位頂點範例。執行 `./triangle` 應輸出 `1`。Linux 可用 `sh tests/amd64_binary.sh ./clself` 核對大小端序、位元遮罩、移位、錯誤輸入及增量重用。
+
+用 `./clself build stdlib/text.clproj readNames --strict --separate -o names` 建置 UTF-8 名稱清單。執行 `./names 1` 應輸出 `20013`。Linux 可用 `sh tests/amd64_text.sh ./clself` 核對字元邊界、錯誤位置、跨區塊續讀、長文字擴容和增量重用。
+
+用 `./clself build stdlib/collections.clproj material --strict --separate -o material` 建置材質映射。執行 `./material 4` 應輸出 `29`。Linux 可用 `sh tests/amd64_collections.sh ./clself` 核對插入、覆寫、刪除、重複鍵、游標失效、成長及配置失敗。
+
+在建置命令加入 `--symbols` 可附加原生來源位置。Linux 使用 `sh tools/claddr.sh 執行檔`，Windows 使用 `.\tools\Resolve-Codelang.ps1 執行檔`。Linux 可用 `sh tests/amd64_symbols.sh ./clself` 檢查兩種目標的行號、增量更新和錯版拒絕。自舉比對重建摘要時請省略符號選項。
+
+[本機套件](../tools/PACKAGES.md)沿用自舉編譯器的模組驗證。執行 `./clself check examples/packages/app.clproj --separate` 可直接核對隨附的來源與版本。Linux 可用 `sh tests/amd64_packages.sh ./clself` 驗收兩個共用套件的專案、版本衝突和增量升級。編譯器自舉仍只使用本機來源和種子。
+
+執行 `./clself check examples/vertex_return.clproj --strict --separate` 可驗證一般函數回傳 12 欄頂點、寫進陣列並讀回後的保留性質。Linux 可用 `sh tests/amd64_record_return.sh ./clself` 一併驗收型別、依賴和暖建置。
+
+用 `./clself check stdlib/files.clproj --strict --separate` 驗證分段檔案傳輸的狀態契約。Linux 可用 `sh tests/amd64_files.sh ./clself` 驗收位置上限、錯誤回報與重試路徑。範例以已知的回報模擬主機，不會讀寫使用者的資料檔案。
+
+用 `./clself build examples/inspect.clproj inspect --strict --separate -o inspect` 建置實際讀取二進位檔案的程式，再用 `./inspect 0 examples/inspect.cl` 讀取範例來源。Linux 可用 `sh tests/amd64_file_input.sh ./clself` 驗收檔案定位、短讀清零、失敗終止與事件基準。
+
+用 `./clself build examples/copy.clproj copyFile --strict --separate -o copy` 建置分段複製程式，再用 `./copy 0 examples/copy.cl candidate.bin` 寫入尚不存在的新檔。Linux 可用 `sh tests/amd64_file_output.sh ./clself` 驗收短寫、取消、截斷及重試。
+
+用 `./clself build examples/abi.clproj movePoint --library --separate -o point.so` 產生 Linux AMD64 共享函式庫。在 Windows 執行 `.\clself.exe build examples/abi.clproj movePoint --library --separate -o point.dll`。兩者皆可用 `--target` 交叉建置。詳見[宿主介面](tools/ABI.md)。
+
+用 `./clself build examples/foreign.clproj weightedPoint --library --separate -o weighted.so` 建置需要宿主提供 `readWeights` 的入口。使用 `events examples/foreign.clproj` 核對[外部來源及借用約定](tools/ABI.md#匯入一個具名的-c-回呼)。
+
+用 `./clself build examples/window_replay.clproj windowStep --strict --separate -o replay` 重播相機輸入。Windows AMD64 可用 PowerShell 7 執行 `pwsh -File tools/Window.ps1 -Compiler .\clself.exe` 開啟[互動視窗](tools/WINDOW.md)。
+
+用 `./clself check stdlib/gpu.clproj --strict --separate` 檢查繪圖契約。Windows AMD64 可用 `pwsh -File tools/Gpu.ps1 -Compiler .\clself.exe -Png cube.png` 產生[離屏畫格](stdlib/GPU.md)。
+
+Windows AMD64 可用 `pwsh -File tools/Inspector.ps1 -Compiler .\clself.exe` 開啟[場景與屬性欄](tools/INSPECTOR.md)。兩平台可用 `examples/inspector_replay.clproj` 重播相同的事件。
+
+用 `./clself check stdlib/jobs.clproj --strict --separate` 驗證[分區工作與匯合](stdlib/JOBS.md)。Windows AMD64 可用 `pwsh -File tools/Jobs.ps1 -Compiler .\clself.exe` 執行批次頂點變換。
+
+用 `./clself events stdlib/network.clproj --separate` 查詢 [TCP 串流事件](stdlib/NETWORK.md)。Windows AMD64 可用 `pwsh -File tests/amd64_network.ps1 -Compiler .\clself.exe` 驗收本機回送連線。
 
 ```sh
 ./clself modules examples/shop/shop.clproj --module Checkout

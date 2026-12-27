@@ -73,54 +73,58 @@ fn mReadPlane implements MachineReadPlane {
 
 // REX.W, opcode, register-direct ModR/M.
 intent MachineRegisters<i64>(opcode:0..255, dst:0..15, src:0..15) -> 16777216..33554431 {
-    uses [PairBytes];
+    uses [];
     ensures result==((256+(192+8*(src%8)+dst%8))*256+opcode)*256+(72+4*(src/8)+dst/8);
 }
 proc mRR implements MachineRegisters {
-    [pairBytes,dst,src] var pair = pairBytes(dst,src);
-    [pair,dst,src] assert pair/256==72+4*(src/8)+dst/8 && pair%256==192+8*(src%8)+dst%8;
-    [pair,opcode] return ((256+pair%256)*256+opcode)*256+pair/256;
+    [src,dst] var rex = 72+4*(src/8)+dst/8;
+    [src,dst] var modrm = 192+8*(src%8)+dst%8;
+    [modrm,opcode,rex] var encoding = ((256+modrm)*256+opcode)*256+rex;
+    [encoding,rex,opcode,modrm] assert encoding%256==rex && encoding/256%256==opcode &&
+        encoding/256/256==256+modrm;
+    [encoding] return encoding;
 }
 
 // REX.B is required only for R8 through R15.
 intent MachinePush(reg:0..15) -> 336..87873 {
-    uses [StackPrefix];
+    uses [];
     ensures result==(reg<8 ? 256+80+reg : (256+80+reg%8)*256+65);
 }
 proc mPush implements MachinePush {
-    [stackPrefix,reg] var prefix = stackPrefix(reg);
+    [reg] if (reg<8) { [reg] return 256+80+reg; }
     [reg] var lastByte = 256+80+reg%8;
-    [prefix,lastByte] return prefix==0 ? lastByte : lastByte*256+prefix;
+    [lastByte] return lastByte*256+65;
 }
 
 intent MachinePop(reg:0..15) -> 344..89921 {
-    uses [StackPrefix];
+    uses [];
     ensures result==(reg<8 ? 256+88+reg : (256+88+reg%8)*256+65);
 }
 proc mPop implements MachinePop {
-    [stackPrefix,reg] var prefix = stackPrefix(reg);
+    [reg] if (reg<8) { [reg] return 256+88+reg; }
     [reg] var lastByte = 256+88+reg%8;
-    [prefix,lastByte] return prefix==0 ? lastByte : lastByte*256+prefix;
+    [lastByte] return lastByte*256+65;
 }
 
 // SETcc AL followed by MOVZX EAX,AL. This clears the rest of RAX.
 intent MachineBoolean<i64>(cc:0..15) -> 281474976710656..562949953421311 {
-    uses [ConditionBytes];
+    uses [];
     ensures result==(((((256+192)*256+182)*256+15)*256+192)*256+144+cc)*256+15;
 }
 proc mBool implements MachineBoolean {
-    [conditionBytes,cc] var opByte = conditionBytes(cc)%256;
+    [cc] var opByte = 144+cc;
     [opByte] return (((((256+192)*256+182)*256+15)*256+192)*256+opByte)*256+15;
 }
 
 // The displacement follows the two bytes of Jcc or the three bytes
 // of a RIP-relative memory instruction. It is linked separately.
 intent MachineBranch(cc:0..15) -> 98319..102159 {
-    uses [ConditionBytes];
+    uses [];
     ensures result==(256+128+cc)*256+15;
 }
 proc mBranch implements MachineBranch {
-    [conditionBytes,cc] return (256+conditionBytes(cc)/256)*256+15;
+    [cc] var opByte = 128+cc;
+    [opByte] return (256+opByte)*256+15;
 }
 
 intent MachineRipHead<i64>(opcode:0..255, reg:0..15) -> 16777216..33554431 {

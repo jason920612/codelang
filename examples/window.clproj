@@ -1,0 +1,2 @@
+project modules [Viewport "window.cl" uses [] exports [windowStep]];
+events windowStep(event) reads [foreign(nextWindowEvent)] writes [result] invariant [mode,key];

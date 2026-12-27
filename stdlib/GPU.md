@@ -1,0 +1,55 @@
+# 受檢的索引繪圖與 GPU 生命週期
+
+[GPU 專案](gpu.clproj)輸出兩個可重用的嚴格入口。Windows AMD64 的[選用示範](../tools/Gpu.ps1)需要 PowerShell 7、Windows Forms 和支援 GLSL 3.30、頂點陣列物件及離屏緩衝區的桌面 OpenGL 驅動。執行第一行可觀看旋轉，Esc 關閉。第二行建立真實隱藏視窗，驗收後寫出一張新 PNG。路徑已存在時拒絕覆寫。只帶 `-Png` 可單獨產生離屏影像。
+
+```powershell
+pwsh -NoProfile -File tools/Gpu.ps1 -Compiler .\clself.exe
+pwsh -NoProfile -File tools/Gpu.ps1 -Compiler .\clself.exe -Smoke -Png cube.png
+```
+
+兩個 AMD64 平台均可建置與查詢。Linux 端可在無螢幕、無 GPU 的環境驗收契約。此版本的 WGL 宿主只在 Windows 提供。
+
+```sh
+./clself context stdlib/gpu.clproj gpuStep vertex --links
+./clself effects stdlib/gpu.clproj
+./clself contracts stdlib/gpu.clproj --separate
+./clself enums stdlib/gpu.clproj
+./clself build stdlib/gpu.clproj gpuStep --library --separate -o step.so
+./clself build stdlib/gpu.clproj gpuCamera --library --separate -o camera.so
+sh tests/amd64_gpu.sh ./clself
+```
+
+## 介面
+
+[資源規則](gpu.cl)以一個裝置、一組網格和一對同尺寸的顏色及深度緩衝區為單位。每組使用獨立的狀態。以[版本 1](../tools/ABI.md)呼叫時，`gpuStep` 接受 14 個整數格。只有狀態碼為零才允許執行對應操作，拒絕時保持原狀。
+
+| 格 | 資料 | 存取 |
+| --- | --- | --- |
+| 0 | 階段，初始 Empty | 讀寫 |
+| 1、2 | 上次配置的寬與高，初始為零 | 讀寫 |
+| 3 | 操作編號 | 讀 |
+| 4、5 | 頂點總位元組、步距 | 讀 |
+| 6 至 8 | 索引總位元組、本次繪製的索引數、其中最大索引 | 讀 |
+| 9、10 | 相機矩陣與材質各自的位元組數 | 讀 |
+| 11、12 | 請求寬、高，各 0 至 4096 | 讀 |
+| 13 | 操作後的階段 | 寫 |
+
+| 操作 | 允許的原階段 | 下一階段與行為 |
+| --- | --- | --- |
+| 0 Upload | 0 Empty、1 Idle | 1 Idle，檢查布局後才上傳頂點與索引 |
+| 1 Resize | 1 Idle | 1 Idle，替換成對的顏色與深度目標，任一邊為零即暫停 |
+| 2 Draw | 1 Idle | 2 Busy，尺寸須相符且非零，讀網格、相機、材質，寫顏色與深度 |
+| 3 Finish | 2 Busy | 1 Idle，只能在驅動確認完成後送出 |
+| 4 Lose | 除 4 Closed | 3 Lost，清除尺寸，停止所有繪製，捨棄失效裝置 |
+| 5 Close | 除 2 Busy | 4 Closed，清除尺寸且不可重用 |
+
+Upload 和 Draw 要求頂點為六個連續 binary32 值，前三個是位置，後三個是顏色。索引是從偏移零開始的非空 uint32 三角形串列。檢查最大索引指向完整的 24 位元組頂點、三角形數目完整、索引讀取範圍以及 64 和 12 位元組的 uniform 大小。應用須從真實資料取得最大索引，跨呼叫保持資料一致。
+
+[相機](gpu_camera.cl)使用 23 格。前六格依序為水平與垂直投影比例、水平角的餘弦與正弦、俯仰角的餘弦與正弦。接著十六格以欄優先順序寫回矩陣，最後一格為整數零。前 22 格用 binary64。受檢算式指定透視投影與旋轉的乘積，宿主負責三角函數及最後轉成 binary32。
+
+## 驗收與信任範圍
+
+- 編譯器檢查上述數值條件、狀態轉移、矩陣算式及寫回。查詢反映 Codelang 參數的讀寫。GPU 物件與驅動呼叫不會自動出現在語言的依賴圖中。
+- [Windows 宿主](../tools/Gpu.cs)使用單一執行緒與私有 WGL 內容，固定 24 個頂點、36 個索引、RGBA8 和 DEPTH24_STENCIL8。顯示前將離屏結果複製到視窗，讀回時使用 BGRA8。每次送出都用 [glFinish](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glFinish.xml) 等待完成，不重疊多個畫格。實際記憶體、編譯及連結著色器、驅動完成訊號和像素正確性都依賴外部實作。
+- 建立失敗時會解除綁定並銷毀未共享的內容，連同已建立的資源一起釋放。繪製或配置出錯時整組失效。檢查作用中的內容、GL 錯誤、呈現結果，以及驅動有提供時的[重設狀態](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glGetGraphicsResetStatus.xml)。實際重設是否能被通知取決於平台。標記失效後須先呼叫 `Dispose()` 釋放舊內容，再建立新內容。
+- `-Smoke` 故意使片段著色器編譯失敗，接著在同一視窗重新建立裝置。先畫近面再畫遠面，核對中心仍為青綠色，旋轉半圈後改為紅色。再核對零尺寸、恢復尺寸、呈現、模擬失效、停止繪製與重複釋放。未觸發硬體重設。

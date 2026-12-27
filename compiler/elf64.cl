@@ -3,14 +3,14 @@
 // high halves of small constants and all section table fields.
 
 // ELF64, little endian, ET_DYN / EM_X86_64. The program header table
-// follows this 64-byte header. Execution begins at the second page.
-intent ElfHeader<i64>(words[16]: 0..4294967295, fieldCount: 3..4) -> 0..0 {
+// follows this 64-byte header. The five-header shared object has no process entry.
+intent ElfHeader<i64>(words[16]: 0..4294967295, fieldCount: 3..5) -> 0..0 {
     uses [];
     updates words[0] = 127 + 69 * 256 + 76 * 65536 + 70 * 16777216;
     updates words[1] = 2 + 256 + 65536;
     updates words[4] = 3 + 62 * 65536;
     updates words[5] = 1;
-    updates words[6] = 4096;
+    updates words[6] = fieldCount==5 ? 0 : 4096;
     updates words[8] = 64;
     updates words[13] = 64 + 56 * 65536;
     updates words[14] = fieldCount;
@@ -21,7 +21,7 @@ proc elfHeader implements ElfHeader {
     [words] words[1] = 65794;
     [words] words[4] = 4063235;
     [words] words[5] = 1;
-    [words] words[6] = 4096;
+    [words,fieldCount] words[6] = fieldCount==5 ? 0 : 4096;
     [words] words[8] = 64;
     [words] words[13] = 3670080;
     [words,fieldCount] words[14] = fieldCount;
@@ -29,7 +29,7 @@ proc elfHeader implements ElfHeader {
 }
 
 // Read-only PT_LOAD covers just the header and program header table.
-intent ElfHeaderLoad<i64>(words[14]: 0..4294967295, fieldCount: 3..4) -> 0..0 {
+intent ElfHeaderLoad<i64>(words[14]: 0..4294967295, fieldCount: 3..5) -> 0..0 {
     uses [];
     updates words[0] = 1;
     updates words[1] = 4;

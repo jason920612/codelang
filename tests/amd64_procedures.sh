@@ -1,0 +1,116 @@
+#!/bin/sh
+# The checked prefix and the raw suffix have separate admission rules.
+set -eu
+seed=$1
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+trap 'exit 1' HUP INT TERM
+native() { PATH='' "$@"; }
+# The seed and ARM frontend retain their original table layout. The
+# AMD64 copies should differ only in the bounds that follow function IDs.
+for unit in bookkeeping edge_rules format format_source trace_bindings binding_limits; do
+    legacy=$unit
+    if [ "$unit" = binding_limits ]; then legacy=symbols; fi
+    sed -e 's/\<1408\>/1024/g' -e 's/\<1407\>/1023/g' -e 's/\<11271\>/8199/g' \
+        -e 's/\<90119\>/65543/g' "compiler/machine/$unit.cl" | tr -d '\r' > "$d/reduced"
+    tr -d '\r' < "compiler/$legacy.cl" > "$d/original"
+    cmp "$d/original" "$d/reduced"
+done
+reject() {
+    reason=$1
+    shift
+    rc=0
+    native "$seed" "$@" >"$d/out" 2>"$d/err" || rc=$?
+    if [ "$rc" != 1 ] || ! grep -Fq "$reason" "$d/err"; then
+        tail -n 4 "$d/err" >&2
+        echo "Expected $reason, got status $rc" >&2
+        exit 1
+    fi
+    test ! -e "$d/rejected"
+}
+# Keep all 1,408 definitions reachable. Cross both ends of the checked
+# boundary and pass the eighth argument of the last raw procedure.
+awk 'BEGIN {
+    print "intent I1(x:0..9)->0..9 { uses []; ensures result==x; }"
+    print "fn p1 implements I1 { return [x] = x; }"
+    for(i=2;i<=1024;i++){
+        print "intent I" i "(x:0..9)->0..9 { uses [I" (i-1) "]; ensures result==x; }"
+        print "fn p" i " implements I" i " { return [x,p" (i-1) "] = p" (i-1) "(x); }"
+    }
+}' > "$d/checked"
+awk 'BEGIN {
+    print "unverified proc r1(x) uses [p1,p1024] { [p1,p1024,x] return p1024(p1(x)); }"
+    for(i=2;i<=382;i++) print "unverified proc r" i "(x) uses [r" (i-1) "] { [r" (i-1) ",x] return r" (i-1) "(x); }"
+    print "unverified proc machine() uses [final,num] { [final,num] num(final(0,1,2,3,4,5,6,7)); [] return 0; }"
+    print "unverified proc final(a,b,c,d,e,f,g,h) uses [r382] { [h,r382] return r382(h); }"
+}' > "$d/raw"
+cat "$d/checked" "$d/raw" > "$d/max.cl"
+native "$seed" check "$d/max.cl" > "$d/out"
+grep -Fq 'EXEMPT 384 procedures, 0 buffers; dependencies checked' "$d/out"
+reject 'unverified-forbidden r1' check "$d/max.cl" --strict
+native "$seed" context "$d/max.cl" machine > "$d/reach"
+grep -Fq '"r382","machine","final"]' "$d/reach"
+native "$seed" context "$d/max.cl" final --links > "$d/links"
+grep -Fq '"id":8,"name":"h","kind":"parameter"' "$d/links"
+grep -Fq '"calls":["r382"]' "$d/links"
+native "$seed" graph "$d/max.cl" > "$d/graph"
+native "$seed" source "$d/graph" > "$d/back.cl"
+for op in graph contracts effects exemptions; do
+    native "$seed" "$op" "$d/max.cl" > "$d/expected"
+    native "$seed" "$op" "$d/back.cl" > "$d/result"
+    cmp "$d/expected" "$d/result"
+done
+grep -Fq '"final":{"statements":1,"expressions":2,"dependencySlots":5}' "$d/result"
+printf '%s\n' "$d/warm" | native "$seed" build "$d/max.cl" machine --allow-procedures \
+    --incremental -o "$d/cold" 2>"$d/stats"
+grep -Fq 'incremental verified=0 proof_hits=1024 ' "$d/stats"
+grep -Fq 'native compiled=384 code_hits=1024' "$d/stats"
+native "$seed" build "$d/graph" machine --allow-procedures -o "$d/from-graph"
+cmp "$d/cold" "$d/warm"
+cmp "$d/cold" "$d/from-graph"
+test "$(native "$d/cold")" = 7
+
+# The first excess declaration must not enter any table. Retain the
+# independent limits of 1,024 contracts and 1,024 raw procedures.
+sed 's/\[h,r382\]/[h]/' "$d/max.cl" > "$d/bad.cl"
+reject 'missing-dependency r382' build "$d/bad.cl" machine --allow-procedures -o "$d/rejected"
+printf 'unverified proc extra() uses [] { [] return 0; }\n' >> "$d/max.cl"
+reject 'limit' build "$d/max.cl" machine --allow-procedures -o "$d/rejected"
+printf 'intent Extra()->0..0 { uses []; ensures result==0; }\nfn extra implements Extra { return [] = 0; }\n' >> "$d/checked"
+reject 'limit' check "$d/checked"
+awk 'BEGIN {
+    for(i=1;i<=1024;i++) print "unverified proc r" i "() uses [] { [] return 0; }"
+}' > "$d/raw.cl"
+native "$seed" check "$d/raw.cl" > "$d/out"
+grep -Fq 'EXEMPT 1024 procedures' "$d/out"
+printf 'unverified proc extra() uses [] { [] return 0; }\n' >> "$d/raw.cl"
+reject 'limit' check "$d/raw.cl"
+
+# Extend the real compiler across the original 1,024-entry boundary.
+# One symlink keeps generated baselines and test sources outside the tree.
+ln -s "$PWD/compiler" "$d/tree"
+p="$d/expanded.clproj"
+sed '/^\];/,$d; s|^    "|    "tree/|' compiler/self.clproj > "$p"
+printf '%s\n' ', "extra.cl"];' >> "$p"
+awk 'BEGIN {
+    for(i=1;i<=6;i++){
+        print "intent ExtraCheck" i "(x:0..9)->0..9 { uses []; ensures result==x; }"
+        print "fn extraCheck" i " implements ExtraCheck" i " { return [x] = x; }"
+    }
+}' > "$d/extra.cl"
+native "$seed" contracts "$p" > "$d/api.json"
+native "$seed" effects "$p" > "$d/eff.json"
+native "$seed" exemptions "$p" > "$p.limits.json"
+cmp "$p.limits.json" compiler/self.clproj.limits.json
+printf '%s\n' 'contracts "api.json"; effects "eff.json";' >> "$p"
+printf '%s\n' "$d/again" | native "$seed" build "$p" machine --allow-procedures \
+    --self --incremental -o "$d/expanded" 2>"$d/stats"
+grep -Fq 'incremental verified=0 proof_hits=' "$d/stats"
+cmp "$d/expanded" "$d/again"
+native "$d/expanded" build "$p" machine --allow-procedures --self -o "$d/next"
+cmp "$d/expanded" "$d/next"
+native "$d/next" build compiler/self.clproj machine --allow-procedures --self -o "$d/rebuilt"
+cmp "$seed" "$d/rebuilt"
+printf '{}\n' > "$p.limits.json"
+reject 'exemption-mismatch' build "$p" machine --allow-procedures --self -o "$d/rejected"
+echo 'AMD64 checked and raw procedure capacity, reachability, reports, reuse and self-hosting passed'

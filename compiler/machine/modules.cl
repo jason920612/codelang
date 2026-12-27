@@ -84,15 +84,15 @@ proc mModuleSelect implements ModuleSelect {
 
 // Compact into the ordinary file table. An unselected member consumes
 // no parser space. Overflow cannot advance the count or alias a file.
-intent ModuleSlot(total[1]:0..1024, slotCell[1]:0..1024, allMembers:0..1, capacity:64..1024) -> -1..1024 {
+intent ModuleSlot(total[1]:0..1024, slotCell[1]:0..1024, allMembers:0..1) -> -1..1024 {
     uses [];
-    requires slotCell[0]<=1 && total[0]<=capacity;
-    updates total[0] = (allMembers==1 || slotCell[0]==1) && total[0]<capacity ? total[0]+1 : total[0];
-    updates slotCell[0] = allMembers==0 && slotCell[0]==0 ? 0 : total[0]==capacity ? slotCell[0] : total[0]+1;
-    ensures result == (allMembers==0 && slotCell[0]==0 ? 0 : total[0]==capacity ? -1 : total[0]+1);
+    requires slotCell[0]<=1;
+    updates total[0] = (allMembers==1 || slotCell[0]==1) && total[0]<1024 ? total[0]+1 : total[0];
+    updates slotCell[0] = allMembers==0 && slotCell[0]==0 ? 0 : total[0]==1024 ? slotCell[0] : total[0]+1;
+    ensures result == (allMembers==0 && slotCell[0]==0 ? 0 : total[0]==1024 ? -1 : total[0]+1);
 }
 proc mModuleSlot implements ModuleSlot {
-    [allMembers,slotCell,total,capacity] var next = allMembers==0 && slotCell[0]==0 ? 0 : total[0]==capacity ? -1 : total[0]+1;
+    [allMembers,slotCell,total] var next = allMembers==0 && slotCell[0]==0 ? 0 : total[0]==1024 ? -1 : total[0]+1;
     [slotCell,next] slotCell[0] = next>0 ? next : slotCell[0];
     [total,next] total[0] = next>0 ? next : total[0];
     [next] return next;
@@ -250,7 +250,7 @@ proc mAssignSlot implements ModuleLinkSlot {
 }
 
 // Single-pass and raw compilations keep the original identity mapping.
-intent ModuleLinkId(localId:1..1024, assigned:0..4096) -> 1..4096 {
+intent ModuleLinkId(localId:1..1408, assigned:0..4096) -> 1..4096 {
     uses [];
     ensures result==(assigned==0 ? localId : assigned);
 }
@@ -339,12 +339,12 @@ proc mMatchOpening implements MatchOpening {
 // procedure bodies wait as well to retain declaration order in traces.
 intent ModuleForm(kind:string, separate:0..1, deferred:0..1) -> -1..2 {
     uses [];
-    ensures result==(kind=="match" ? 2 : kind=="proc" && (separate==1 || deferred==1) ? 1 :
+    ensures result==(kind=="match" ? 2 : kind=="map" || kind=="proc" && (separate==1 || deferred==1) ? 1 :
         separate==1 && kind!="intent" ? 0 : -1);
 }
 proc mModuleForm implements ModuleForm {
     [kind] if (kind=="match") { [] return 2; }
-    [kind,separate,deferred] if (kind=="proc" && (separate==1 || deferred==1)) { [] return 1; }
+    [kind,separate,deferred] if (kind=="map" || kind=="proc" && (separate==1 || deferred==1)) { [] return 1; }
     [separate,kind] return separate==1 && kind!="intent" ? 0 : -1;
 }
 
@@ -589,7 +589,7 @@ intent ModuleClear<i64>(children[8]:0..131071,
         slotCell[1]:-9223372036854775808..9223372036854775807,
         targetCell[1]:-9223372036854775808..9223372036854775807,
         valueCell[1]:-9223372036854775808..9223372036854775807,
-        spelling[1]:0..65535, realKind[1]:0..1) -> 0..0 {
+        spelling[1]:0..65535, realKind[1]:0..2) -> 0..0 {
     uses [];
     updates children[0] = 0;
     updates children[1] = 0;
@@ -857,10 +857,180 @@ fn mEnumInput implements EnumInput {
         ordinal==3 ? "Invalid" : ordinal==4 ? "TooLong" : "ReadError";
 }
 
-// Record types are validated by the ordinary formal-parameter reader
-// before any source is loaded. Preserve the token interval (excluding
-// parentheses) and the number of fields. The end is exclusive.
-intent RecordLayout<i64>(first:1..1048575, stop:1..1048575, fields:1..8) -> 1..17592186044415 {
+// The retained template records the token interval without parentheses
+// and a four-bit leaf count. Wide local records need no argument slots.
+intent RecordMembers(prior:0..15, indirect:0..1) -> 0..15 {
+    uses [];
+    ensures result==(prior==15 || prior>=8 && indirect==1 ? 0 : prior+1)
+        && (result==0 || result<=8 || indirect==0);
+}
+proc mRecordMembers implements RecordMembers {
+    [prior,indirect] if (prior==15 || prior>=8 && indirect==1) { [] return 0; }
+    [prior] return prior+1;
+}
+
+// A module's argument is written in the manifest. The template must
+// bind a record type and one of its scalar projections explicitly.
+intent GenericKey(instance:string) -> string {
+    uses [];
+    requires #instance>0 && #instance<=63;
+    ensures result=="@generic/"+instance;
+}
+fn mGenericKey implements GenericKey {
+    return [instance] = "@generic/"+instance;
+}
+// A reusable template is an immutable interval of already scanned
+// tokens, including EOF. Never retain a borrowed read() result.
+intent GenericSpan<i64>(first:0..1048574, stop:1..1048575, bytes:0..2097152) -> 4398046511104..4611686018427387903 {
+    uses [];
+    requires first<stop;
+    ensures result==(stop*1048576+first)*4194304+bytes &&
+        result%4194304==bytes && result/4194304%1048576==first && result/4194304/1048576==stop;
+}
+proc mGenericSpan implements GenericSpan {
+    [first,stop,bytes] return (stop*1048576+first)*4194304+bytes;
+}
+intent GenericSource(instance:string) -> string {
+    uses [];
+    requires #instance>0 && #instance<=63;
+    ensures result=="@template/"+instance;
+}
+fn mGenericSource implements GenericSource {
+    return [instance] = "@template/"+instance;
+}
+intent GenericReport(instance:string, element:string, fieldName:string, json:0..1) -> string {
+    uses [];
+    requires #instance>0 && #instance<=63 && #element>0 && #element<=63 && #fieldName<=63;
+    ensures result==(json==1 ?
+        ",\"instance\":\""+instance+"\",\"element\":\""+element+"\",\"field\":\""+fieldName+"\"" :
+        instance+"<"+element+(fieldName=="" ? "" : "."+fieldName)+"> ");
+}
+fn mGenericReport implements GenericReport {
+    return [instance,element,fieldName,json] = json==1 ?
+        ",\"instance\":\""+instance+"\",\"element\":\""+element+"\",\"field\":\""+fieldName+"\"" :
+        instance+"<"+element+(fieldName=="" ? "" : "."+fieldName)+"> ";
+}
+intent GenericPath(first:0..1024, previous:0..65535, current:0..65535) -> 0..1 {
+    uses [];
+    ensures result==(first==0 || previous!=0 && current!=0 ? 1 : 0);
+}
+fn mGenericPath implements GenericPath {
+    return [first,previous,current] = first==0 || previous!=0 && current!=0 ? 1 : 0;
+}
+intent GenericField(schema:1..65535, kind:0..196608, indirect:0..1,
+        first:0..255, second:0..255, distinct:0..1) -> 0..1 {
+    uses [];
+    ensures result==(kind==schema*3+1 && indirect==0 && distinct==1 &&
+        first>=65 && first<=90 && second>=65 && second<=90 ? 1 : 0);
+}
+fn mGenericField implements GenericField {
+    return [schema,kind,indirect,first,second,distinct] = kind==schema*3+1 && indirect==0 && distinct==1 &&
+        first>=65 && first<=90 && second>=65 && second<=90 ? 1 : 0;
+}
+intent GenericName(instance:string, member:string) -> string {
+    uses [];
+    requires #instance>0 && #instance<=63 && #member>0 && #member<=63;
+    ensures result==(#instance+#member<=63 ? instance+member : "");
+}
+fn mGenericName implements GenericName {
+    return [instance,member] = #instance+#member<=63 ? instance+member : "";
+}
+intent GenericToken<i64>(word:524288..67658620665855, element:1..65535, scalar:1..65535,
+        leading:0..255, typeSite:0..1, groupSite:0..1, memberSite:0..1) -> -1..3 {
+    uses [];
+    ensures result==(word/65536%8!=1 || memberSite==1 ? 0 : word%65536==element ?
+        (typeSite==1 || groupSite==1 ? 1 : -1) :
+        word%65536==scalar ? (typeSite==1 ? 2 : -1) : leading==95 ? 3 : 0);
+}
+proc mGenericToken implements GenericToken {
+    [word,memberSite] if (word/65536%8!=1 || memberSite==1) { [] return 0; }
+    [word,element] if (word%65536==element) { [typeSite,groupSite] return typeSite==1 || groupSite==1 ? 1 : -1; }
+    [word,scalar] if (word%65536==scalar) { [typeSite] return typeSite==1 ? 2 : -1; }
+    [leading] return leading==95 ? 3 : 0;
+}
+
+// Contextual keywords also remain valid identifiers inside expressions.
+intent RecordReturnSite(form:0..1, previous:string, kind:0..7, name:string) -> 0..1 {
+    uses [];
+    ensures result==(kind==1 && name=="return" && (form==1 ? previous=="]" :
+        previous=="{" || previous==";") ? 1 : 0);
+}
+fn mRecordReturnSite implements RecordReturnSite {
+    return [name,kind,form,previous] = name!="return" || kind!=1 ? 0 :
+        (form==0 ? previous=="{" || previous==";" : previous=="]") ? 1 : 0;
+}
+
+// A record-valued return always preserves the declared source. Only
+// its chosen leaf is computed by the verified numeric body.
+intent RecordReturnPrefix<i64>(words[4]:524288..67658620665855,
+        baseName:1..65535, change:1..65535, member:1..65535, equals:1..65535) -> 0..1 {
+    uses [TokenKind,TokenText];
+    ensures result==(words[0]/65536%8==1 && words[0]%65536==baseName &&
+        words[1]/65536%8==1 && words[1]%65536==change &&
+        words[2]/65536%8==1 && words[2]%65536==member &&
+        words[3]/65536%8==4 && words[3]%65536==equals ? 1 : 0);
+}
+fn mRecordReturnPrefix implements RecordReturnPrefix {
+    return [words,tokenKind,tokenText,baseName,change,member,equals] =
+        tokenKind(words[0])==1 && tokenText(words[0])==baseName &&
+        tokenKind(words[1])==1 && tokenText(words[1])==change &&
+        tokenKind(words[2])==1 && tokenText(words[2])==member &&
+        tokenKind(words[3])==4 && tokenText(words[3])==equals ? 1 : 0;
+}
+
+intent RecordResultName(schema:string, root:string, member:string) -> string {
+    uses [];
+    requires #schema>0 && #schema<=63 && #root>0 && #root<=63 && #member>0 && #member<=63;
+    ensures result==",\"recordResult\":{\"type\":\""+schema+"\",\"source\":\""+root+
+        "\",\"field\":\""+member+"\",\"preserveOthers\":true}";
+}
+fn mRecordResultName implements RecordResultName {
+    return [schema,root,member] = ",\"recordResult\":{\"type\":\""+schema+"\",\"source\":\""+root+
+        "\",\"field\":\""+member+"\",\"preserveOthers\":true}";
+}
+
+// A map has an ordinary scalar contract plus one named field.
+// The untouched fields retain their own types, values and dependency edges.
+intent RecordMapName(name:string) -> string {
+    uses [];
+    requires #name>0 && #name<=63;
+    ensures result=="@map/"+name;
+}
+fn mRecordMapName implements RecordMapName {
+    return [name] = "@map/"+name;
+}
+intent RecordMapField(schema:string, member:string) -> string {
+    uses [];
+    requires #schema>0 && #schema<=63 && #member>0 && #member<=63;
+    ensures result=="@field/"+schema+"/"+member;
+}
+fn mRecordMapField implements RecordMapField {
+    return [schema,member] = "@field/"+schema+"/"+member;
+}
+intent RecordMapKey<i64>(schema:1..65535, member:1..65535) -> 65537..4294967295 {
+    uses [];
+    ensures result==65536*schema+member && result/65536==schema && result%65536==member;
+}
+fn mRecordMapKey implements RecordMapKey {
+    return [schema,member] = schema*65536+member;
+}
+intent RecordMapKind(unit:0..65535, real:0..2, indirect:0..1) -> 0..196608 {
+    uses [];
+    ensures result==(indirect==1 ? 0 : 1+unit*3+real);
+}
+fn mRecordMapKind implements RecordMapKind {
+    return [unit,real,indirect] = indirect==1 ? 0 : 1+unit*3+real;
+}
+intent RecordMapSignature(fieldKind:0..196608, input:0..196608, output:0..196608,
+        sizeHint:0..8) -> 0..1 {
+    uses [];
+    ensures result==(fieldKind>0 && sizeHint>0 && fieldKind==input && fieldKind==output ? 1 : 0);
+}
+fn mRecordMapSignature implements RecordMapSignature {
+    return [fieldKind,input,output,sizeHint] = sizeHint>0 && input==fieldKind && output==fieldKind && fieldKind>0 ? 1 : 0;
+}
+
+intent RecordLayout<i64>(first:1..1048575, stop:1..1048575, fields:1..15) -> 1..17592186044415 {
     uses [];
     requires stop>=first+4*fields-1;
     ensures result==(first*1048576+stop)*16+fields &&
@@ -874,7 +1044,7 @@ proc mRecordLayout implements RecordLayout {
 intent RecordRetire<i64>(name[1]:0..65535, unit[1]:0..65535, indexTag[1]:0..65535,
         width[1]:0..1024, loCell[1]:-9223372036854775808..9223372036854775807,
         hiCell[1]:-9223372036854775808..9223372036854775807, position[1]:0..129048577,
-        realKind[1]:0..1) -> 0..0 {
+        realKind[1]:0..2) -> 0..0 {
     uses [];
     updates name[0] = 0;
     updates unit[0] = 0;
@@ -1059,12 +1229,12 @@ proc mRecordArgument implements RecordArgument {
 intent RecordReference(before:string, afterName:string, inInputs:0..1) -> 0..1 {
     uses [];
     ensures result==(inInputs==1 || before=="var" || before=="let" || before=="intent" ||
-        before=="fn" || before=="proc" || before=="match" || before=="implements" ||
+        before=="fn" || before=="proc" || before=="map" || before=="match" || before=="implements" ||
         before=="buffer" || before=="@" || afterName=="(" ? 0 : 1);
 }
 fn mRecordReference implements RecordReference {
     return [before,afterName,inInputs] = inInputs==1 || before=="var" || before=="let" || before=="intent" ||
-        before=="fn" || before=="proc" || before=="match" || before=="implements" ||
+        before=="fn" || before=="proc" || before=="map" || before=="match" || before=="implements" ||
         before=="buffer" || before=="@" || afterName=="(" ? 0 : 1;
 }
 
@@ -1153,11 +1323,11 @@ proc mRecordChild implements RecordChild {
 }
 
 // A qualified name fits in 63 bytes. With at least one byte per
-// component and one dot between names, at most 30 intermediate types
-// can contribute 66 bytes each to the ordered list.
+// component and one dot between names, a map can retain 31 ancestors.
+// Each contributes up to 66 bytes including the separator and quotes.
 intent RecordTrail(prior:string, childName:string) -> string {
     uses [];
-    requires #prior<=1914 && #childName>0 && #childName<=63;
+    requires #prior<=1980 && #childName>0 && #childName<=63;
     ensures result==prior+(prior=="" ? "\"" : ",\"")+childName+"\"";
 }
 fn mRecordTrail implements RecordTrail {
@@ -1194,33 +1364,242 @@ proc mRecordToken implements RecordToken {
     [stop] return stop-1;
 }
 
+// Each variant has an enum tag and one shared integer word. The
+// declared branch determines the only local name for that word.
+intent VariantName(schema:string) -> string {
+    uses [];
+    requires #schema>0 && #schema<=63;
+    ensures result=="@variant/"+schema;
+}
+fn mVariantName implements VariantName {
+    return [schema] = "@variant/"+schema;
+}
+intent VariantMember(schema:string, label:string) -> string {
+    uses [];
+    requires #schema>0 && #schema<=63 && #label>0 && #label<=63;
+    ensures result=="@case/"+schema+"/"+label;
+}
+fn mVariantMember implements VariantMember {
+    return [schema,label] = "@case/"+schema+"/"+label;
+}
+intent VariantClaim(binding[1]:0..65535, name:1..65535, prior:0..65534) -> 0..65534 {
+    uses [];
+    updates binding[0]=binding[0]!=0 || prior==65534 ? binding[0] : name;
+    ensures result==(binding[0]!=0 || prior==65534 ? 0 : prior+1);
+}
+proc mVariantClaim implements VariantClaim {
+    [binding,prior] if (binding[0]!=0 || prior==65534) { [binding] binding[0]=binding[0]; [] return 0; }
+    [binding,name] binding[0]=name;
+    [prior] return prior+1;
+}
+intent VariantField(position:1..15, key:string, plain:0..1, cases:1..65534, sizeHint:0..65534) -> 0..1 {
+    uses [];
+    ensures result==(plain==1 && (position==1 && key=="tag" && cases==sizeHint ||
+        position==2 && key=="value" && sizeHint==0) ? 1 : 0);
+}
+proc mVariantField implements VariantField {
+    [plain] if (plain==0) { [] return 0; }
+    [position,key,cases,sizeHint] return position==1 && key=="tag" && cases==sizeHint ||
+        position==2 && key=="value" && sizeHint==0 ? 1 : 0;
+}
+
+// Preserve the order of the tag domain even if the field names were
+// listed in a different order. IDs match context --links.
+intent VariantEntry(label:string, fieldName:string) -> string {
+    uses [];
+    requires #label>0 && #label<=63 && #fieldName>0 && #fieldName<=63;
+    ensures result=="{\"case\":\""+label+"\",\"field\":\""+fieldName+"\"}";
+}
+fn mVariantEntry implements VariantEntry {
+    return [label,fieldName] = "{\"case\":\""+label+"\",\"field\":\""+fieldName+"\"}";
+}
+intent VariantHeader(instance:string, schema:string, slotId:1..7, digits:string) -> string {
+    uses [];
+    requires #instance>0 && #instance<=63 && #schema>0 && #schema<=63 && digits=="0123456789";
+    ensures result==",\"variant\":{\"record\":\""+instance+"\",\"type\":\""+schema+
+        "\",\"tagBinding\":"+digits[slotId:slotId+1]+",\"valueBinding\":"+digits[slotId+1:slotId+2]+",\"cases\":[";
+}
+fn mVariantHeader implements VariantHeader {
+    return [instance,schema,digits,slotId] = ",\"variant\":{\"record\":\""+instance+"\",\"type\":\""+schema+
+        "\",\"tagBinding\":"+digits[slotId:slotId+1]+",\"valueBinding\":"+digits[slotId+1:slotId+2]+",\"cases\":[";
+}
+
+// A constructor occupies the same two consecutive input slots as the
+// matching variant. Convert its label only after checking nominal identity.
+intent VariantArgument(kindCell[1]:1..65535, valueCell[1]:0..65535, unitCell[1]:1..65535,
+        shapes[2]:0..1048575, unitId:0..65535, ordinal:-1..65533, numberTag:1..65535) -> 0..1 {
+    uses [];
+    updates kindCell[0]=shapes[0]==unitCell[0]*16+1 && shapes[1]==unitCell[0]*16+2 && unitId>0 && ordinal>=0 ? numberTag : kindCell[0];
+    updates valueCell[0]=shapes[0]==unitCell[0]*16+1 && shapes[1]==unitCell[0]*16+2 && unitId>0 && ordinal>=0 ? ordinal : valueCell[0];
+    updates unitCell[0]=shapes[0]==unitCell[0]*16+1 && shapes[1]==unitCell[0]*16+2 && unitId>0 && ordinal>=0 ? unitId : unitCell[0];
+    ensures result==(shapes[0]==unitCell[0]*16+1 && shapes[1]==unitCell[0]*16+2 && unitId>0 && ordinal>=0 ? 1 : 0);
+}
+proc mVariantArgument implements VariantArgument {
+    [shapes,unitCell,unitId,ordinal] if (shapes[0]!=unitCell[0]*16+1 || shapes[1]!=unitCell[0]*16+2 || unitId==0 || ordinal<0) {
+        [kindCell] kindCell[0]=kindCell[0];
+        [valueCell] valueCell[0]=valueCell[0];
+        [unitCell] unitCell[0]=unitCell[0];
+        [] return 0;
+    }
+    [kindCell,numberTag] kindCell[0]=numberTag;
+    [valueCell,ordinal] valueCell[0]=ordinal;
+    [unitCell,unitId] unitCell[0]=unitId;
+    [] return 1;
+}
+
+intent VariantAccess(ctx:-65536..32799, position:8..8199,
+        marker:0..24583, direct:0..1) -> 0..1 {
+    uses [];
+    ensures result==(ctx==0 || ctx== -1 || ctx< -1 && direct==1 && marker==position ? 1 : 0);
+}
+fn mVariantAccess implements VariantAccess {
+    return [ctx,direct,marker,position] = ctx==0 || ctx== -1 ||
+        ctx< -1 && direct==1 && position==marker ? 1 : 0;
+}
+
+intent VariantLocal(nameCell[1]:0..65535, lineCell[1]:0..129048577, typeCell[1]:0..1,
+        mark[1]:0..24583, path:1..65535, at:1..129048577, position:8..8199) -> 0..0 {
+    uses [];
+    updates nameCell[0]=path;
+    updates lineCell[0]=at;
+    updates typeCell[0]=1;
+    updates mark[0]=position;
+    ensures result==0;
+}
+proc mVariantLocal implements VariantLocal {
+    [nameCell,path] nameCell[0]=path;
+    [lineCell,at] lineCell[0]=at;
+    [typeCell] typeCell[0]=1;
+    [mark,position] mark[0]=position;
+    [] return 0;
+}
+
+// A returned variant uses one nonnegative i32. Its payload interval
+// must start at zero. No unused values lie between consecutive cases.
+intent VariantStride<i64>(lowerBound:-9223372036854775808..9223372036854775807,
+        upperBound:-9223372036854775808..9223372036854775807, unitId:0..65535, cases:1..65534) -> 0..65536 {
+    uses [];
+    ensures result==(lowerBound==0 && upperBound>=0 && upperBound<=65535 &&
+        unitId==0 && cases<=32768 ? upperBound+1 : 0);
+}
+proc mVariantStride implements VariantStride {
+    [lowerBound,upperBound,unitId,cases] if (lowerBound!=0 || upperBound<0 || upperBound>65535 ||
+        unitId!=0 || cases>32768) { [] return 0; }
+    [upperBound] return upperBound+1;
+}
+intent VariantLimit<i64>(cases:1..32768, stride:1..65536) -> 0..2147483647 {
+    uses [];
+    ensures result==cases*stride-1;
+}
+fn mVariantLimit implements VariantLimit {
+    return [cases,stride] = cases*stride-1;
+}
+intent VariantOffset(ordinal:0..32767, stride:1..65536) -> 0..2147418112 {
+    uses [];
+    ensures result==ordinal*stride;
+}
+fn mVariantOffset implements VariantOffset {
+    return [ordinal,stride] = ordinal*stride;
+}
+
+// Internal result units start with @. Neither plain literals nor
+// multiplication or division can cross this nominal boundary.
+intent VariantPair(a:0..65536, b:0..65536, mode:-1..1, tagged:0..1) -> 0..1 {
+    uses [];
+    ensures result==(tagged==0 || mode==0 && a==b ? 1 : 0);
+}
+fn mVariantPair implements VariantPair {
+    return [tagged,mode,a,b] = tagged==0 || mode==0 && a==b ? 1 : 0;
+}
+intent VariantConsumer(shape[2]:0..1048575, schema:1..65535, arityCount:0..8) -> 0..1 {
+    uses [];
+    ensures result==(arityCount==2 && shape[0]==schema*16+1 && shape[1]==schema*16+2 ? 1 : 0);
+}
+fn mVariantConsumer implements VariantConsumer {
+    return [arityCount,shape,schema] = arityCount==2 && shape[0]==schema*16+1 &&
+        shape[1]==schema*16+2 ? 1 : 0;
+}
+
+// Use the same constructor identity in the proof key and link report.
+// A changed stride invalidates even the zero-offset constructor.
+intent VariantNote(schema:string, label:string, fieldName:string, trace:0..1) -> string {
+    uses [];
+    requires #schema>0 && #schema<=63 && #label>0 && #label<=63 && #fieldName>0 && #fieldName<=63;
+    ensures result==(trace==1 ?
+        ",\"variant\":\""+schema+"\",\"case\":\""+label+"\",\"field\":\""+fieldName+"\"" :
+        "[\"variant\",\""+schema+"\",\""+label+"\",\""+fieldName+"\",");
+}
+fn mVariantNote implements VariantNote {
+    return [trace,schema,label,fieldName] = trace==1 ?
+        ",\"variant\":\""+schema+"\",\"case\":\""+label+"\",\"field\":\""+fieldName+"\"" :
+        "[\"variant\",\""+schema+"\",\""+label+"\",\""+fieldName+"\",";
+}
+intent VariantOutput(schema:string, tag:string) -> string {
+    uses [];
+    requires #schema>0 && #schema<=63 && #tag>0 && #tag<=63;
+    ensures result=="\"variant\",\""+schema+"\",{\"tag\":\""+tag+"\",\"stride\":";
+}
+fn mVariantOutput implements VariantOutput {
+    return [schema,tag] = "\"variant\",\""+schema+"\",{\"tag\":\""+tag+"\",\"stride\":";
+}
+
 // Common fields occupy slots 0..2. Modules and event declarations
 // keep their own metadata and cannot index the common policy array.
-intent ProjectField(keyword:string, modular:0..1) -> -1..7 {
+intent ProjectField(keyword:string, modular:0..1) -> -1..8 {
     uses [];
     ensures result==(keyword=="strict" ? 0 : keyword=="contracts" ? 1 :
         keyword=="effects" ? 2 : keyword=="modules" && modular==1 ? 3 :
-        keyword=="events" ? 4 : keyword=="enum" ? 5 : keyword=="enums" ? 6 : keyword=="record" ? 7 : -1);
+        keyword=="events" ? 4 : keyword=="enum" ? 5 : keyword=="enums" ? 6 : keyword=="record" ? 7 : keyword=="variant" ? 8 : -1);
 }
 fn mProjectField implements ProjectField {
     return [keyword,modular] = keyword=="strict" ? 0 : keyword=="contracts" ? 1 :
         keyword=="effects" ? 2 : keyword=="modules" && modular==1 ? 3 :
-        keyword=="events" ? 4 : keyword=="enum" ? 5 : keyword=="enums" ? 6 : keyword=="record" ? 7 : -1;
+        keyword=="events" ? 4 : keyword=="enum" ? 5 : keyword=="enums" ? 6 : keyword=="record" ? 7 : keyword=="variant" ? 8 : -1;
+}
+
+// The host delivers one fixed-size byte block and a signed
+// byte count. All terminal events have a fully zeroed payload.
+intent FileEventInputs<i64>(payload:0..1,countName:0..1,plain:0..2,cellsIn:0..1024,
+        lowByte:-9223372036854775808..9223372036854775807,highByte:-9223372036854775808..9223372036854775807,
+        minCount:-9223372036854775808..9223372036854775807,maxCount:-9223372036854775808..9223372036854775807) -> -1..1 {
+    uses [];
+    ensures result==(payload==0 || plain==0 || cellsIn==0 || lowByte!=0 || highByte!=255 ? 0 :
+        countName==0 || minCount!= -4*plain || maxCount!=cellsIn ? -1 : 1);
+}
+proc mFileEventInputs implements FileEventInputs {
+    [payload,plain,cellsIn,lowByte,highByte] if (payload==0 || plain==0 || cellsIn==0 || lowByte!=0 || highByte!=255) { [] return 0; }
+    [countName,minCount,maxCount,cellsIn,plain] return countName==1 && minCount== -4*plain && maxCount==cellsIn ? 1 : -1;
+}
+
+// The fresh-file sink acknowledges progress on the preceding block.
+// Neither this count nor the source block belongs to persistent state.
+intent FileEventOutput<i64>(scalar:0..1,integerResult:0..1,outputLimit:0..1024,
+        lowAck:-9223372036854775808..9223372036854775807,highAck:-9223372036854775808..9223372036854775807,
+        minResult:-9223372036854775808..9223372036854775807,maxResult:-9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result==(scalar==1 && integerResult==1 && outputLimit>0 && lowAck==0 &&
+        highAck==outputLimit && minResult>= -8 && maxResult<=outputLimit && minResult<=maxResult ? 1 : 0);
+}
+proc mFileEventOutput implements FileEventOutput {
+    [scalar,integerResult,outputLimit,lowAck,highAck] if (scalar==0 || integerResult==0 || outputLimit==0 || lowAck!=0 || highAck!=outputLimit) { [] return 0; }
+    [minResult,maxResult,outputLimit] return minResult>= -8 && minResult<=maxResult && maxResult<=outputLimit ? 1 : 0;
 }
 
 // Entry points for inductive streams are selected by the manifest.
 // A declared status channel consumes two scalar positions. The producer
 // can deliver any of the six outcomes, so the tagged interval is exact.
 // Return 0 for a bad payload, -1 for a bad status and 1 for a valid pair.
-intent EventInputs<i64>(named:0..1, reported:0..1, text:0..1, statusNamed:0..1,
+// Mode 2 binds a fixed numeric provider reply, without a status slot.
+intent EventInputs<i64>(named:0..1, reported:0..2, text:0..1, statusNamed:0..1,
                         integerStatus:0..1, minCode:-9223372036854775808..9223372036854775807,
                         maxCode:-9223372036854775808..9223372036854775807, width:0..1024) -> -1..1 {
     uses [];
-    ensures result==(named==0 ? 0 : reported==0 ? (width==0 ? 1 : 0) : text==0 ? 0 :
+    ensures result==(named==0 ? 0 : reported==2 ? (text==0 ? 1 : 0) : reported==0 ? (width==0 ? 1 : 0) : text==0 ? 0 :
         width==0 && statusNamed==1 && integerStatus==1 && minCode==0 && maxCode==5 ? 1 : -1);
 }
 proc mEventInputs implements EventInputs {
     [named] if (named==0) { [] return 0; }
+    [reported] if (reported==2) { [text] return text==0 ? 1 : 0; }
     [reported] if (reported==0) { [width] return width==0 ? 1 : 0; }
     [text] if (text==0) { [] return 0; }
     [width,statusNamed,integerStatus,minCode,maxCode] return width==0 && statusNamed==1 && integerStatus==1 && minCode==0 && maxCode==5 ? 1 : -1;
@@ -1269,11 +1648,95 @@ proc mEventGuard implements EventGuard {
     [callee,handler,predicate] return callee!=handler ? 0 : predicate;
 }
 
+// An event may grow one named view before dispatch. The payload must
+// be a plain integer in the same units as its immutable length. The
+// supplied capacity name is checked against the view declaration.
+intent EventReservation(view:0..8199, startup:0..7, length:0..7,
+        named:0..1, zeroFits:0..1, integerInput:0..1, sameInput:0..1,
+        sameUnit:0..1) -> 0..7 {
+    uses [];
+    ensures result==(view>=8 && length<view%8 && view%8<startup && named==1 &&
+        zeroFits==1 && integerInput==1 && sameInput==1 && sameUnit==1 ? view%8 : 0)
+        && (result==0 || length<result && result<startup);
+}
+proc mEventReservation implements EventReservation {
+    [view,length,startup] if (view<8 || length>=view%8 || view%8>=startup) { [] return 0; }
+    [named,zeroFits,integerInput,sameInput,sameUnit,view] return
+        named==1 && zeroFits==1 && integerInput==1 && sameInput==1 && sameUnit==1 ? view%8 : 0;
+}
+
+// A stronger capacity preserves a lower bound on the capacity.
+// Other occurrences are rejected, including any reference to a
+// replaced mapping. An unrelated predicate is unchanged by growth.
+intent EventGrowthReference(view:0..7, length:0..7, position:0..6,
+        comparison:string, directRight:0..1) -> 0..1 {
+    uses [];
+    ensures result==(view==0 || position!=view && (position!=length ||
+        directRight==1 && (comparison=="<" || comparison=="<=")) ? 1 : 0);
+}
+proc mEventGrowthReference implements EventGrowthReference {
+    [view] if (view==0) { [] return 1; }
+    [view,position] if (view==position) { [] return 0; }
+    [position,length,directRight,comparison] return position!=length ||
+        directRight==1 && (comparison=="<" || comparison=="<=") ? 1 : 0;
+}
+
+// Two baseline paths, the package mode, then five cells per module.
+// Row zero holds the manifest fingerprint. The remaining rows use
+// project ordinals even when only a dependency closure is selected.
+intent PackageRow(member:0..1024) -> 3..5123 {
+    uses [];
+    ensures result==3+member*5 && (result-3)/5==member && result+4<5128;
+}
+fn mPackageRow implements PackageRow {
+    return [member] = 3+member*5;
+}
+
+// This detects source changes in a local graph. It is not a signature.
+// Each component includes every input byte, including line endings.
+intent PackageStep<i64>(stateKey:0..4611686014132420608,octet:0..255) -> 0..4611686014132420608 {
+    uses [];
+    ensures result==(stateKey/2147483647*1000003+octet+1)%2147483647*2147483647+
+        (stateKey%2147483647*1000033+octet+1)%2147483647;
+}
+fn mPackageStep implements PackageStep {
+    return [stateKey,octet] = (stateKey/2147483647*1000003+octet+1)%2147483647*2147483647+
+        (stateKey%2147483647*1000033+octet+1)%2147483647;
+}
+
+// Preserve the first request and the first different request so that
+// the order in which consumers are visited cannot hide a conflict.
+intent PackageNeed(requests[2]:0..67174399,consumer:1..1024,versionId:1..65535) -> 0..0 {
+    uses [];
+    updates requests[0]=requests[0]==0 ? consumer*65536+versionId : requests[0];
+    updates requests[1]=requests[0]!=0 && requests[0]%65536!=versionId && requests[1]==0 ?
+        consumer*65536+versionId : requests[1];
+    ensures result==0;
+}
+proc mPackageNeed implements PackageNeed {
+    [requests,consumer,versionId] var other=requests[0]!=0 && requests[0]%65536!=versionId && requests[1]==0 ?
+        consumer*65536+versionId : requests[1];
+    [requests,consumer,versionId] requests[0]=requests[0]==0 ? consumer*65536+versionId : requests[0];
+    [requests,other] requests[1]=other;
+    [] return 0;
+}
+
+intent PackageConflict(requests[2]:0..67174399,versionId:1..65535) -> 0..1 {
+    uses [];
+    ensures result==(requests[1]!=0 || requests[0]!=0 && requests[0]%65536!=versionId ? 1 : 0);
+}
+fn mPackageConflict implements PackageConflict {
+    return [requests,versionId] = requests[1]!=0 || requests[0]!=0 && requests[0]%65536!=versionId ? 1 : 0;
+}
+
 buffer mSourceWindow[2];
 // Manifest line, handler name, input name and dependency list.
 // Source row, handler, line parameter, invariant list, optional status
 // parameter and the exclusive end of the persistent argument prefix.
-buffer mEventPolicy[6];
+// Optional reservation: view, capacity, request and resolved view slot.
+// File input flag, block size and optional output progress parameter.
+// A named, host-provided read callback is mutually exclusive with file/stdin.
+buffer mEventPolicy[14];
 buffer mEventId[1];
 
 // These tables describe only the manifest. The ordinary tokenizer,
@@ -1283,8 +1746,8 @@ buffer mModulePathOwner[65536];
 buffer mModuleName[1025];
 buffer mModulePath[1025];
 buffer mModuleFile[1025];
-// Optional module and enum baselines in BaselinePath order.
-buffer mProjectLocks[2];
+// Baseline paths, package flag, version/digest/bytes and two requests.
+buffer mProjectLocks[5128];
 buffer mModuleLine[1025];
 buffer mModuleImports[65536];
 buffer mModuleLast[1025];
@@ -1332,290 +1795,9 @@ buffer mEnumIndex[65536];
 // a projection, and intent/path a declaration or pending claim. Direct
 // members use type@member and type>key retains intermediate type names.
 // Slots 65536+p hold the formal shapes.
-buffer mRecords[73736];
-
-unverified proc manifest(root,limitId) uses [realVar,nextIndex,mRecordVisit,mRecordRegister,mRecordPublish,mRecordClaim,mRecordAppend,mRecordEnd,mRecordKey,mRecordSymbol,encodeToken,setToken,tokenKind,tokenText,tokenPosition,tokens,mEnumRange,mRecords,cursor,wide,readParams,inputs,mRecordLayout,parameterRow,parameter,argLine,mRecordRetire,paramUnit,indexUnit,extent,lower,upper,mRecordReset,viewCells,strings,mEnums,mEnumIndex,mEnumDeclare,edgeTop,has,mProjectField,mEventPolicy,edges,projectPolicy,need,len,byte,part,fileCount,error,memberPath,readWord,files,issue,row,peek,currentToken,mFlags,mModuleIndex,mModulePathOwner,mModuleName,mModulePath,mModuleLine,mModuleClaim,mModuleRow,mModuleImport,mModuleImports,mModuleLast,mModulePublic,mModuleLeft,mModuleSlots,mModuleSelect,mModuleSlot,mFileModule,mModuleUse,mModuleFile,mProjectLocks] {
-    [readWord] var modular = readWord("modules");
-    [modular,mFlags] if (!modular && (mFlags[10] || mFlags[11])) { [issue,root] issue(1,"expected-modules",root); }
-    [need] need("[");
-    [len,root] var prefix = len(root);
-    [prefix,byte,root] while (prefix && byte(root,prefix-1)!=47 && byte(root,prefix-1)!=92) { [prefix] prefix = prefix-1; }
-    [part,root,prefix] var directory = part(root,0,prefix);
-    [] var more = 1;
-    [] var i = 0;
-    [more] while (more) {
-        [i] i = i+1;
-        [i,modular] if (i>(modular ? 1024 : 64)) { [error] error("limit"); }
-        [row,currentToken] var at = row(currentToken);
-        [modular] if (modular) {
-            [readWord] var id = readWord(-2);
-            [mModuleClaim,mModuleIndex,id,i] var uniqueName = mModuleClaim(mModuleIndex[id,1],i);
-            [uniqueName] if (!uniqueName) {
-                [issue,at,id] issue(at,"duplicate-module",id);
-            }
-            [mModuleName,i,id] mModuleName[i] = id;
-            [mModuleLine,i,at] mModuleLine[i] = at;
-        }
-        [readWord] var relative = readWord(-1);
-        [memberPath,directory,relative] var path = memberPath(directory,relative,0);
-        [mModuleFile,i,relative] mModuleFile[i] = relative;
-        [mModuleClaim,mModulePathOwner,path,i] var uniquePath = mModuleClaim(mModulePathOwner[path,1],i);
-        [uniquePath] if (!uniquePath) {
-            [issue,at,path] issue(at,"duplicate-source",path);
-        }
-        [mModulePath,i,path] mModulePath[i] = path;
-        [modular] if (modular) {
-            [need] need("uses"); [need] need("[");
-            [] var n = 0;
-            [readWord] var next = !readWord("]");
-            [next] while (next) {
-                [n] if (n>=63) { [error] error("limit"); }
-                [readWord] var dep = readWord(-2);
-                [mModuleIndex,dep] var provider = mModuleIndex[dep];
-                [mModuleImport,mModuleLast,provider,mModuleImports,mModuleRow,i,n] var ok = mModuleImport(
-                    mModuleLast[provider,1],mModuleImports[mModuleRow(i,n),1],i,provider);
-                [ok] if (ok!=1) { [issue,at,ok,dep] issue(at,ok ? "unknown-or-late-module" : "duplicate-import",dep); }
-                [n] n = n+1;
-                [readWord] next = readWord(",");
-                [next] if (!next) { [need] need("]"); }
-            }
-            [need] need("exports"); [need] need("[");
-            [] next = 1;
-            [next] while (next) {
-                [readWord] var key = readWord(-2);
-                [mModuleClaim,mModulePublic,key,i] var uniqueExport = mModuleClaim(mModulePublic[key,1],i);
-                [uniqueExport] if (!uniqueExport) {
-                    [issue,at,key] issue(at,"duplicate-export",key);
-                }
-                [mModuleLeft,i] if (mModuleLeft[i]>=1024) { [error] error("limit"); }
-                [mModuleLeft,i] mModuleLeft[i] = mModuleLeft[i]+1;
-                [readWord] next = readWord(",");
-            }
-            [need] need("]");
-        }
-        [readWord] more = readWord(",");
-    }
-    [need] need("]"); [need] need(";");
-    [peek,currentToken] while (peek(currentToken,"$string")) {
-        [peek,currentToken] var fieldName = peek(currentToken,"$string");
-        [mProjectField,fieldName,len,modular] var fieldIndex = mProjectField(len(fieldName)>4096 ? "" : fieldName,modular);
-        [fieldIndex] if (fieldIndex<0) { [error] error("trailing-data"); }
-        [need,fieldName] need(fieldName);
-        [fieldIndex] if (fieldIndex==7) {
-            [row,currentToken] var schemaLine = row(currentToken);
-            [readWord] var schema = readWord(-2);
-            [schema,mRecords,mEnumIndex] if (schema=="string" || schema=="f64" || mRecords[schema] || mEnumIndex[schema]) {
-                [issue,schemaLine,schema] issue(schemaLine,"record-name",schema);
-            }
-            // Index complete top-level names first, including unused
-            // declarations. The ordinary parameter reader checks all
-            // leaf syntax and ranges after the type graph is available.
-            [cursor] var opening = cursor[0];
-            [need] need("(");
-            [] var nested = 0;
-            [] var another = 1;
-            [peek,currentToken] if (peek(currentToken,"$string")==")") { [issue,schemaLine,schema] issue(schemaLine,"empty-record",schema); }
-            // Every direct member needs at least one parameter slot.
-            // Bound the number of child visits before expansion starts.
-            [] var members = 0;
-            [another] while (another) {
-                [members,nextIndex] members = nextIndex(members,9);
-                [members] if (!members) { [error] error("arity"); }
-                [readWord] var fieldKey = readWord(-2);
-                [] var childType = 0;
-                [readWord,tokenKind,currentToken,tokenText] if (readWord(":") && tokenKind(currentToken[0])==1 &&
-                        tokenText(currentToken[0])!="string" && tokenText(currentToken[0])!="f64") {
-                    [readWord] childType = readWord(-2);
-                    [] nested = 1;
-                } else {
-                    [peek,currentToken] var partWord = peek(currentToken,"$string");
-                    [partWord] while (partWord && partWord!="," && partWord!=")" && partWord!=";") {
-                        [tokenKind,currentToken] if (tokenKind(currentToken[0])==3) { [error] error("record-syntax"); }
-                        [readWord] readWord(0);
-                        [peek,currentToken] partWord = peek(currentToken,"$string");
-                    }
-                }
-                [mRecordClaim,mRecords,mRecordSymbol,schema,fieldKey,childType] var accepted = mRecordClaim(
-                        mRecords[mRecordSymbol(schema,fieldKey,2),1],childType,0);
-                [accepted] if (!accepted) {
-                    [issue,schemaLine,fieldKey] issue(schemaLine,"duplicate-field",fieldKey);
-                }
-                [readWord] another = readWord(",");
-            }
-            [need] need(")");
-            [mRecordRegister,mRecords,schema,tokens,opening,nested] mRecordRegister(
-                mRecords[0,1],mRecords[schema,1],tokens[opening-2,1],opening,nested);
-        } else {
-            [fieldIndex] if (fieldIndex==5) {
-                [row,currentToken] var enumLine = row(currentToken);
-                [readWord] var tag = readWord(-2);
-                [mRecords,tag] if (mRecords[tag]) { [issue,enumLine,tag] issue(enumLine,"record-name",tag); }
-                [edges] var first = edges();
-                [mEnums] var ordinal = mEnums[0]+1;
-                [ordinal] if (ordinal>1024) { [error] error("limit"); }
-                [mEnumDeclare,mEnums,mEnumIndex,tag,ordinal,first,edgeTop] var added = mEnumDeclare(
-                    mEnums[0,1],mEnumIndex[tag,1],mEnums[ordinal,1],tag,first,edgeTop[0]);
-                [added] if (added!=1) { [issue,enumLine,added,tag] issue(enumLine,added ? "duplicate-enum" : "empty-enum",tag); }
-                [has,first,enumLine] if (has(first,"proof",enumLine,-1,1)) { [issue,enumLine] issue(enumLine,"reserved","proof"); }
-            } else {
-                [fieldIndex] if (fieldIndex==4) {
-                    [mEventPolicy] if (mEventPolicy[1]) { [error] error("duplicate-policy"); }
-                    [mEventPolicy,row,currentToken] mEventPolicy[0] = row(currentToken);
-                    [mEventPolicy,readWord] mEventPolicy[1] = readWord(-2);
-                    [need] need("(");
-                    [mEventPolicy,readWord] mEventPolicy[2] = readWord(-2);
-                    [readWord] if (readWord(",")) {
-                        [mEventPolicy,readWord] mEventPolicy[4] = readWord(-2);
-                    }
-                    [need] need(")");
-                    [need] need("reads"); [need] need("["); [need] need("stdin"); [need] need("]");
-                    [need] need("writes"); [need] need("["); [need] need("stdout"); [need] need("]");
-                    [need] need("invariant");
-                    [mEventPolicy,edges] mEventPolicy[3] = edges();
-                    [mFlags] mFlags[9] = 1;
-                } else {
-                    [fieldIndex] if (fieldIndex==3 || fieldIndex==6) {
-                        [fieldIndex] var lockId = fieldIndex==6;
-                        [mProjectLocks,lockId] if (mProjectLocks[lockId]) { [error] error("duplicate-policy"); }
-                        [mProjectLocks,lockId,memberPath,directory,readWord] mProjectLocks[lockId] = memberPath(directory,readWord(-1),1);
-                    } else {
-                        [projectPolicy,fieldIndex] if (projectPolicy[fieldIndex]) { [error] error("duplicate-policy"); }
-                        [projectPolicy,fieldIndex,memberPath,directory,readWord] projectPolicy[fieldIndex] = fieldIndex ? memberPath(directory,readWord(-1),1) : 1;
-                    }
-                }
-            }
-        }
-        [need] need(";");
-    }
-
-    // Resolve child layouts before publishing the enclosing layout.
-    // The active entries themselves carry the return addresses. Retry
-    // only this definition when a child finishes. Incomplete copies
-    // at the tail are disposable and never visible to any signature.
-    [limitId] var tail = limitId+1;
-    [mRecords] var head = mRecords[0];
-    [head] while (head) {
-        [mRecordVisit,mRecords,tokenText,tokens,head] var opening = mRecordVisit(mRecords[tokenText(tokens[head-1]),1],0);
-        [opening] while (opening>0) {
-            [tokenText,tokens,opening] var schema = tokenText(tokens[opening-1]);
-            [opening] var begin = opening;
-            [] var wait = 0;
-            [tokens,opening] if (tokens[opening-2]%2) {
-                [tail] if (tail>1048575) { [issue,schema] issue(1,"limit",schema); }
-                [tail] begin = tail;
-                [tail] var dest = tail;
-                [opening] var pos = opening;
-                [] var copying = 1;
-                [copying,wait] while (copying && !wait) {
-                    [tokens,pos] var word = tokens[pos];
-                    [tokenText,word] var name = tokenText(word);
-                    [tokenKind,word,name] copying = tokenKind(word)!=4 || name!=")";
-                    [pos] var first = pos;
-                    [pos] var stop = pos+1;
-                    [] var childType = 0;
-                    [pos,opening,peek,tokens] if (pos==opening+1 || peek(tokens[pos-1,1],"$string")==",") {
-                        [mRecords,mRecordSymbol,schema,name] childType = mRecords[mRecordSymbol(schema,name,2)]-1;
-                    }
-                    [childType] if (childType) {
-                        [mRecordVisit,mRecords,childType,opening] wait = mRecordVisit(mRecords[childType,1],opening);
-                        [wait] if (wait<0) {
-                            [issue,tokenPosition,word,wait,childType] issue(tokenPosition(word),wait== -1 ? "record-cycle" : "record-type",childType);
-                        }
-                        [wait] if (!wait) {
-                            [mRecords,childType] first = mRecords[childType]/16/1048576;
-                            [mRecords,childType] stop = mRecords[childType]/16%1048576;
-                        }
-                    }
-                    [wait] if (!wait) {
-                        [mRecordEnd,dest,stop,first] var bound = mRecordEnd(dest,stop-first);
-                        [bound] if (bound<0) { [issue,tokenPosition,word,schema] issue(tokenPosition(word),"limit",schema); }
-                        [first] var src = first;
-                        [src,stop] while (src<stop) {
-                            [tokens,src] var copied = tokens[src];
-                            [childType,src,first,peek,tokens] if (childType && (src==first || peek(tokens[src-1,1],"$string")==",")) {
-                                [mRecordKey,name,tokenText,copied] var path = mRecordKey(name,tokenText(copied));
-                                [path] if (!path) { [issue,tokenPosition,word,name] issue(tokenPosition(word),"record-field-limit",name); }
-                                [encodeToken,tokenPosition,word,path] copied = encodeToken(tokenPosition(word),1,path);
-                            }
-                            [mRecordAppend,tokens,dest,limitId,bound,copied] dest = mRecordAppend(tokens[dest,1],limitId,dest,bound,copied);
-                            [src] src = src+1;
-                        }
-                        [pos,childType] pos = pos+(childType ? 3 : 1);
-                    }
-                }
-                [wait] if (!wait) {
-                    [tokens,dest,limitId] tokens[dest] = tokens[limitId];
-                    [dest] tail = dest;
-                }
-            }
-            [wait] if (wait) { [wait] opening = wait; }
-            else {
-                [setToken,cursor,currentToken,begin,tokens] setToken(cursor,currentToken,begin,tokens[begin]);
-                [wide] wide[1] = 1;
-                [readParams] readParams(1);
-                [inputs] var fieldCount = inputs[1];
-                [mRecordPublish,mRecords,schema,mRecordLayout,begin,cursor,fieldCount] opening = mRecordPublish(
-                    mRecords[schema,1],mRecordLayout(begin+1,cursor[0]-1,fieldCount));
-                [fieldCount] while (fieldCount) {
-                    [fieldCount] fieldCount = fieldCount-1;
-                    [fieldCount] var p = 8+fieldCount;
-                    [parameterRow,p] var d = parameterRow(p);
-                    [mEnumRange,mEnumIndex,paramUnit,p,realVar,d,lower,upper] if (!mEnumRange(
-                        mEnumIndex[paramUnit[p]]/65536,realVar[d],lower[p],upper[p])) {
-                        [issue,argLine,p,paramUnit] issue(argLine[p],"enum-range",paramUnit[p]);
-                    }
-                    [mRecordRetire,parameter,p,paramUnit,indexUnit,d,extent,lower,upper,argLine,realVar] mRecordRetire(
-                        parameter[p,1],paramUnit[p,1],indexUnit[d,1],extent[d,1],lower[p,1],upper[p,1],argLine[p,1],realVar[d,1]);
-                }
-                [mRecordReset,inputs,viewCells,strings,wide] mRecordReset(inputs[1,1],viewCells[1,1],strings[0,1],wide[1,1]);
-            }
-        }
-        [tokens,head] head = tokens[head-2]/2;
-    }
-    [setToken,cursor,currentToken,limitId,tokens] setToken(cursor,currentToken,limitId,tokens[limitId]);
-    [modular,mEventPolicy,mEnums,mRecords] if (modular || mEventPolicy[1] || mEnums[0] || mRecords[0]) { [projectPolicy] projectPolicy[0] = 1; }
-    [mFlags] var focus = mFlags[10];
-    [focus] if (focus) {
-        [mModuleIndex,focus] var chosen = mModuleIndex[focus];
-        [chosen] if (!chosen) { [issue,focus] issue(1,"unknown-module",focus); }
-        [mModuleSlots,chosen] mModuleSlots[chosen] = 1;
-        [chosen] var j = chosen;
-        [j] while (j) {
-            [mModuleSlots,j] if (mModuleSlots[j]) {
-                [mModuleRow,j] var d = mModuleRow(j,0);
-                [mModuleImports,d] while (mModuleImports[d]) {
-                    [mModuleImports,d] var targetId = mModuleImports[d];
-                    [mModuleSelect,mModuleSlots,targetId,j] mModuleSelect(mModuleSlots[targetId,1],j,targetId,mModuleSlots[j]);
-                    [d] d = d+1;
-                }
-            }
-            [j] j = j-1;
-        }
-    }
-    [] var member = 1;
-    [member,i] while (member<=i) {
-        [mModuleSlot,fileCount,mModuleSlots,member,focus,mFlags] var fileId = mModuleSlot(fileCount,mModuleSlots[member,1],!focus,mFlags[12] ? 1024 : 64);
-        [fileId] if (fileId<0) { [issue,mModuleLine,member] issue(mModuleLine[member],"limit","selected modules"); }
-        [fileId] if (fileId) {
-            [files,fileId,mModulePath,member] files[fileId] = mModulePath[member];
-            [modular] if (modular) {
-                [mFileModule,fileId,member] mFileModule[fileId] = member;
-                [mModuleRow,member] var pos = mModuleRow(member,0);
-                [mModuleImports,pos] while (mModuleImports[pos]) {
-                    [mModuleUse,pos] mModuleUse[pos] = 1;
-                    [pos] pos = pos+1;
-                }
-            }
-        }
-        [member] member = member+1;
-    }
-    // Contracts, effects and module reports shrink under selection. The
-    // enum report always covers every declaration in the manifest.
-    [fileCount,i,projectPolicy,mProjectLocks] if (fileCount[0]!=i && (projectPolicy[1] || projectPolicy[2] || mProjectLocks[0])) {
-        [issue,focus] issue(1,"module-requires-full-project",focus);
-    }
-    [tail] return tail;
-}
+// 73736+i stores +(type*65536+root) on the first local leaf and
+// its negative on later leaves. Copy assignments use type*65536.
+buffer mRecords[90120];
 
 buffer mBodyStart[4097];
 buffer mBodyEnd[4097];
@@ -1625,13 +1807,72 @@ buffer mMatchPath[3];
 // Bind exactly the interval (prior,last]. The first pass has registered
 // all names. Resume any bodies deferred by match or separate builds.
 // All three representations share the same checks and dependency order.
-unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses [mImportPeak,mCatalogPeak,schedule,mLive,mLinkId,mCatalogName,cellsUsed,peakCells,realVar,mRecords,mRecordArgument,eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,mSourcePages,mSourceOwner,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,mModuleRow,mModuleImports,checkUnits,ownedText,sortFn,verify] {
+unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses [mRecordReturnSite,mRecordSymbol,mRecordMapName,tokenPosition,tokenKind,mRecordReturnPrefix,outUnit,byte,part,len,mVariantConsumer,mVariantArgument,mVariantName,mVariantMember,mVariantLocal,mRecordKey,storeRow,variable,varLine,typed,storeBounds,varLo,varHi,varUnit,mEventReservation,mEventGrowthReference,writeTarget,lengthName,lengthSlot,mImportPeak,mCatalogPeak,schedule,mLive,mLinkId,mCatalogName,cellsUsed,peakCells,realVar,mRecords,mRecordArgument,eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,mSourcePages,mSourceOwner,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,mModuleRow,mModuleImports,checkUnits,ownedText,sortFn,verify] {
     [separate,stTop] var earlier = separate ? stTop[0] : 0;
     [prior] var f = prior+1;
     [f,last] while (f<=last) {
         [mLinkId,f,mLive] var object = mLinkId(f,mLive[f]);
-        [separate,mBodyForm,object] if (separate || mBodyForm[object]) {
+        [] var variant=0;
+        [] var payload=0;
+        [mRecords] if (mRecords["@variant"]) {
+            [outUnit,spec,f] var output=outUnit[spec[f]];
+            [output,byte] if (output && byte(output,0)==64) {
+                [mRecords,mVariantMember,fnName,f,part,output,len] mRecords[mVariantMember(fnName[f],"$")]=part(output,9,len(output)-9);
+            }
+            [spec,f] var pos=spec[f]*8;
+            [pos,spec,f,arity] while (pos<spec[f]*8+arity[f]) {
+                [mRecords,pos] var shape=mRecords[65536+pos];
+                [shape,mRecords,mVariantName] if (shape%16==1 && mRecords[mVariantName(shape/16)]) {
+                    [variant,mBodyForm,object] if (variant || mBodyForm[object]<2) {
+                        [issue,fnLine,fnName,f] issue(fnLine[f],"variant-match",fnName[f]);
+                    }
+                    [shape] variant=shape/16;
+                    [pos] payload=pos+1;
+                }
+                [pos] pos=pos+1;
+            }
+        }
+        [separate,mBodyStart,object] if (separate || mBodyStart[object]) {
+            [currentFn,f] currentFn[0]=f;
             [mBodyStart,object] var pos = mBodyStart[object];
+            // Require the same whole-record source and field on every
+            // return. Drop only the checked prefix, keeping source spans.
+            [mRecords,mRecordSymbol,fnName,f] var root=mRecords["@result"] ? mRecords[mRecordSymbol(fnName[f],"@whole",0)] : 0;
+            [root] if (root) {
+                [mRecords,mRecordMapName,fnName,f] var leaf=mRecords[mRecordMapName(fnName[f])]%65536;
+                [mBodyForm,object] var form=mBodyForm[object];
+                [form] if (form>=2) { [issue,fnLine,f,fnName] issue(fnLine[f],"record-result-context",fnName[f]); }
+                [pos] var scan=pos;
+                [pos] var dest=pos;
+                [mBodyEnd,object] var limitId=mBodyEnd[object];
+                [scan,limitId] while (scan<limitId) {
+                    [tokens,scan] var word=tokens[scan];
+                    [tokens,dest,word] tokens[dest]=word;
+                    [dest] dest=dest+1;
+                    [scan] scan=scan+1;
+                    [scan,pos,mRecordReturnSite,form,tokenText,tokens,tokenKind,word] if (scan>pos+1 &&
+                            mRecordReturnSite(form,tokenText(tokens[scan-2]),tokenKind(word),tokenText(word))) {
+                        [form] if (!form) {
+                            [scan,limitId,tokenText,tokens] while (scan<limitId && tokenText(tokens[scan])!="=") {
+                                [tokens,dest,scan] tokens[dest]=tokens[scan];
+                                [dest] dest=dest+1;
+                                [scan] scan=scan+1;
+                            }
+                            [scan,limitId] if (scan>=limitId) { [error] error("record-return"); }
+                            [tokens,dest,scan] tokens[dest]=tokens[scan];
+                            [dest] dest=dest+1;
+                            [scan] scan=scan+1;
+                        }
+                        [scan,limitId,mRecordReturnPrefix,tokens,root,leaf] if (scan+4>=limitId ||
+                                !mRecordReturnPrefix(tokens[scan,4],root,"with",leaf,"=")) {
+                            [issue,tokenPosition,word,leaf] issue(tokenPosition(word),"record-return",leaf);
+                        }
+                        [scan] scan=scan+4;
+                    }
+                }
+                [dest,tokens,limitId] tokens[dest]=tokens[limitId];
+                [mBodyEnd,object,dest] mBodyEnd[object]=dest;
+            }
             [mModuleResume,pos,mBodyEnd,object,f,mBodyForm,nodeCount,cursor,currentToken,tokens] var block =
                 mModuleResume(pos,mBodyEnd[object],mBodyForm[object],nodeCount[f,1],cursor,currentToken,tokens[pos]);
             [block] if (block>=2) {
@@ -1651,6 +1892,15 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                 [domain] var members = domain%65536;
                 [lower,argId] var expected = lower[argId];
                 [upper,argId] var ceiling = upper[argId];
+                [] var values=0;
+                [variant] if (variant) {
+                    [argId,payload] if (argId+1!=payload) { [issue,row,currentToken,selector] issue(row(currentToken),"variant-match",selector); }
+                    [need] need("payload");
+                    [edges] values=edges();
+                    [edge,values,parameter,payload] if (edge[values]!=parameter[payload] || edge[values+1]) {
+                        [issue,row,currentToken,parameter,payload] issue(row(currentToken),"variant-payload",parameter[payload]);
+                    }
+                }
                 [mMatchSpace,stTop,body,f,block] var arms = mMatchSpace(stTop,body[f,1],block-2);
                 [arms] if (arms<0) { [error] error("limit"); }
                 [] var ordinal = 0;
@@ -1677,6 +1927,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                         }
                         [labels] if (labels==1) { [stop] start = stop; }
                         [labels,readWord] labels = labels==1 && readWord("..") ? 2 : 0;
+                        [variant,labels] if (variant && labels) { [issue,at,selector] issue(at,"variant-range",selector); }
                     }
                     [absent,mMatchInterval,expected,start,stop,lower,argId,ceiling] more = absent ? -1 :
                         mMatchInterval(expected,start,stop,lower[argId],ceiling);
@@ -1698,9 +1949,9 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                             mMatchPath,yes[statement,1],no[statement,1],mMatchPath[2]/2);
                         [pivot] if (pivot) {
                             [make,selector,at] var keyExpr = make("id",selector,at,0,0);
-                            [make,stop,at] var boundary = make("num",stop,at,0,0);
-                            [mEnumEndpoint,target,boundary,tag,domain,stop] mEnumEndpoint(target[boundary,1],tag,domain,stop);
-                            [readOperands,keyExpr,at,boundary] var fork = readOperands("<=",-keyExpr,at,boundary,0,0);
+                            [make,stop,at] var pivotExpr = make("num",stop,at,0,0);
+                            [mEnumEndpoint,target,pivotExpr,tag,domain,stop] mEnumEndpoint(target[pivotExpr,1],tag,domain,stop);
+                            [readOperands,keyExpr,at,pivotExpr] var fork = readOperands("<=",-keyExpr,at,pivotExpr,0,0);
                             [mMatchStatement,stLine,statement,deps,action,rhs,at,selection,fork] mMatchStatement(
                                 stLine[statement,1],deps[statement,1],action[statement,1],rhs[statement,1],at,selection,"if",fork);
                         }
@@ -1721,6 +1972,25 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                     }
                     [mMatchStatement,stLine,statement,deps,action,rhs,at,selection,predicate] mMatchStatement(
                         stLine[statement,1],deps[statement,1],action[statement,1],rhs[statement,1],at,selection,"assert",predicate);
+                    [variant] if (variant) {
+                        [edge,members,start] var label=edge[members+start];
+                        [mRecordKey,mRecords,selector,label] var path=mRecordKey(mRecords[selector],label);
+                        [path] if (path) {
+                            [mRecordKey,path,mRecords,mVariantMember,variant,label] path=mRecordKey(path,mRecords[mVariantMember(variant,label)]);
+                        }
+                        [path] if (!path) { [issue,at,selector] issue(at,"record-field-limit",selector); }
+                        [storeRow,stTop] var binding=storeRow(stTop,16383);
+                        [binding] if (!binding) { [error] error("limit"); }
+                        [make,parameter,payload,at] var leaf=make("id",parameter[payload],at,0,0);
+                        [mVariantLocal,variable,binding,varLine,typed,target,leaf,path,at,payload] mVariantLocal(
+                            variable[binding,1],varLine[binding,1],typed[binding,1],target[leaf,1],path,at,payload);
+                        [storeBounds,varLo,binding,varHi,varUnit,lower,payload,upper,paramUnit] storeBounds(
+                            varLo[binding,1],varHi[binding,1],varUnit[binding,1],lower[payload],upper[payload],paramUnit[payload],1);
+                        [mMatchStatement,stLine,binding,deps,action,rhs,at,values,leaf] mMatchStatement(
+                            stLine[binding,1],deps[binding,1],action[binding,1],rhs[binding,1],at,values,"var",leaf);
+                        [after,statement,binding] after[statement]=binding;
+                        [binding] statement=binding;
+                    }
                     [graphBlock,nesting] var arm = graphBlock(nesting,1);
                     [arm] if (!arm) { [issue,at,selector] issue(at,"match-empty",selector); }
                     [nesting] if (!nesting) { [need] need("}"); }
@@ -1775,12 +2045,34 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                 [] var j = 0;
                 [j,count,callId] while (j<count[callId]) {
                     [child,callId,j] var input = child[callId*8+j];
-                    [op,input] var named = op[input]=="id";
-                    [mRecordArgument,mRecords,callee,j,named,val,input] var key = mRecordArgument(
-                        mRecords[65536+callee*8+j],named ? mRecords[val[input]] : 0,named);
-                    [key] if (key<0) { [issue,loc,input,val,callId] issue(loc[input],"record-argument",val[callId]); }
-                    [key] if (key) { [val,input,key] val[input] = key; }
-                    [j] j = j+1;
+                    [op,input,target] if (op[input]=="/" && target[input]) {
+                        [mVariantConsumer,mRecords,callee,target,input,arity,fnIndex,val,callId] if (!mVariantConsumer(
+                                mRecords[65536+callee*8,2],target[input],arity[fnIndex[val[callId]]])) {
+                            [issue,loc,input,val,callId] issue(loc[input],"variant-handler",val[callId]);
+                        }
+                        [] j=2;
+                    } else {
+                        [op,input] if (op[input]=="case") {
+                            [callee,j] var pos=callee*8+j;
+                            [paramUnit,pos] var unitId=paramUnit[pos];
+                            [mEnumIndex,unitId] var domain=mEnumIndex[unitId];
+                            [domain,mEnumOrdinal,has,val,input,loc] var ordinal=domain>0 ?
+                                mEnumOrdinal(domain%65536,domain/65536,has(domain%65536,val[input],loc[input],-1,1)) : -1;
+                            [mVariantArgument,op,input,val,target,mRecords,pos,unitId,ordinal] var accepted=mVariantArgument(
+                                    op[input,1],val[input,1],target[input,1],mRecords[65536+pos,2],unitId,ordinal,"num");
+                            [accepted] if (!accepted) {
+                                [issue,loc,input,val,callId] issue(loc[input],"variant-argument",val[callId]);
+                            }
+                            [j] j=j+2;
+                        } else {
+                            [op,input] var named = op[input]=="id";
+                            [mRecordArgument,mRecords,callee,j,named,val,input] var key = mRecordArgument(
+                                mRecords[65536+callee*8+j],named ? mRecords[val[input]] : 0,named);
+                            [key] if (key<0) { [issue,loc,input,val,callId] issue(loc[input],"record-argument",val[callId]); }
+                            [key] if (key) { [val,input,key] val[input] = key; }
+                            [j] j = j+1;
+                        }
+                    }
                 }
             }
             [callId] callId = callId+1;
@@ -1803,7 +2095,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
         // Deferred lets are added in declaration order before binding.
         [] var j = 0;
         [j,arity,f,nodeCount] while (j<arity[f]+nodeCount[f]-1) {
-            [j,arity,f,separate] if (j>=arity[f] && separate) {
+            [j,arity,f,separate,mBodyStart] if (j>=arity[f] && (separate || mBodyStart[f])) {
                 [f,j,arity] var rowId = f*32+j-arity[f];
                 [nodeName,rowId] var name = nodeName[rowId];
                 [name,fnIndex,mCatalogName] if (name=="result" || fnIndex[name] || mCatalogName[name]) { [issue,nodeIdLine,rowId,name] issue(nodeIdLine[rowId],"reserved",name); }
@@ -1818,13 +2110,34 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                 [j] j = j+1;
             }
         }
-        [separate] if (separate) { [local,f,j] local[f*64+j] = "result"; }
+        [separate,mBodyStart,f] if (separate || mBodyStart[f]) { [local,f,j] local[f*64+j] = "result"; }
         // The proof and its dependency report refer to the same parameter.
         [split,f] if (split[f]) {
             [splitSlot,f,localIndex,local,arity,split,nameSlots] splitSlot[f] = localIndex(local[f*64,64],arity[f],split[f],nameSlots[split[f]/2]);
         }
         [pre,s,bindName,f] if (pre[s] && !bindName(pre[s],f,0,0)) { [issue,intentLine,s] issue(intentLine[s],"type","requires"); }
         [mEventId,f] if (mEventId[0]==f) {
+            [] var sizeSlot=0;
+            [mEventPolicy] if (mEventPolicy[6]) {
+                [writeTarget,parameter,s,mEventPolicy] var outputPos=writeTarget(parameter[s*8,8],s,mEventPolicy[6]);
+                [outputPos] var viewRow=16384+outputPos;
+                [s,mEventPolicy] var requestPos=s*8+mEventPolicy[5];
+                [lengthSlot,viewRow] sizeSlot=lengthSlot[viewRow];
+                [mEventPolicy,mEventReservation,outputPos,sizeSlot,lengthName,viewRow,lower,upper,realVar,requestPos,paramUnit,s] mEventPolicy[9]=
+                    mEventReservation(outputPos,mEventPolicy[5],sizeSlot,lengthName[viewRow]==mEventPolicy[7],
+                        lower[outputPos]<=0 && upper[outputPos]>=0,
+                        !mEventPolicy[4] && !realVar[16384+requestPos] && paramUnit[requestPos]!="$string",
+                        mEventPolicy[8]==mEventPolicy[2],paramUnit[requestPos]==paramUnit[s*8+sizeSlot]);
+                [mEventPolicy] if (!mEventPolicy[9]) { [issue,mEventPolicy] issue(mEventPolicy[0],"event-reserve",mEventPolicy[6]); }
+                // Never change the bound of a second mapping.
+                [s] var otherPos=s*8;
+                [otherPos,requestPos] while (otherPos<requestPos) {
+                    [otherPos,outputPos,lengthName,mEventPolicy] if (otherPos!=outputPos && lengthName[16384+otherPos]==mEventPolicy[7]) {
+                        [issue,mEventPolicy,parameter,otherPos] issue(mEventPolicy[0],"event-shared-length",parameter[otherPos]);
+                    }
+                    [otherPos] otherPos=otherPos+1;
+                }
+            }
             // Each source expression is a contiguous postorder tree.
             // Start at its leftmost leaf, including nested index and
             // slice operands. Check the list even on a proof cache hit.
@@ -1834,6 +2147,10 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                 [mEventReference,op,first,slot,mEventPolicy] var mark = mEventReference(op[first],slot[first],mEventPolicy[5]);
                 [mark] if (mark<0) { [issue,loc,first,val] issue(loc[first],"event-input-invariant",val[first]); }
                 [mark] if (mark) {
+                    [mEventGrowthReference,mEventPolicy,sizeSlot,mark,op,pre,s,first,child] if (!mEventGrowthReference(
+                        mEventPolicy[9],sizeSlot,mark-1,op[pre[s]],first==child[pre[s]*8+1])) {
+                        [issue,loc,first,val] issue(loc[first],"event-growth-invariant",val[first]);
+                    }
                     [has,mEventPolicy,parameter,s,mark,loc,first] has(mEventPolicy[3],parameter[s*8+mark-1],loc[first],mark,0);
                 }
                 [first] first = first+1;
@@ -1920,710 +2237,4 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
     }
     [verify,prior,last] verify(prior,last);
     [remaining] return remaining;
-}
-
-// Keep a distinct EOF per file. All pure definitions precede the procedure
-// index, even when the first file contains only an entry point or buffers.
-unverified proc loadProgram(root,entryName,windows,separate,preview) uses [mSavedField,mCatalogIntent,mCatalogDefinition,mCatalogReach,mCatalog,mProvider,mCatalogName,mSignature,mHeaderAt,mIntentAt,mUseAt,mIntentEnd,mObject,mNeeded,mQueue,mAssignSlot,mLinkSlot,mClearFields,mPopStatement,mPopEdge,stTop,edgeTop,edgeWindow,edgeIndex,seen,action,stLine,deps,lhs,rhs,yes,no,after,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realTyped,realLow,realHigh,varUnit,indexUnit,realVar,realOutLow,realText,realExpr,mRecordProjection,mRecordChild,mRecordTrail,part,mRecordSection,mRecords,mRecordShape,mRecordToken,intentName,mRecordClaim,mRecordReference,mRecordSymbol,mRecordField,mRecordForm,mRecordKey,encodeToken,mRecordMarker,mRecordWidth,mRecordEnd,tokenKind,tokenText,tokenPosition,mEnumExpression,mEnumOrdinal,has,mEnumTokens,mEnumCode,mEnumName,mEnums,mEnumRange,mEnumIndex,mEnumInput,intentLine,inputs,outUnit,outLo,outHi,sourceSection,nextToken,mModuleForm,mSourceAdvance,mSourceWindow,byte,mEventPolicy,mEventId,arity,mStartup,parameterRow,parameter,mModuleEntry,mModulePublic,mModuleIndex,mFlags,mSourcePages,mSourceOwner,fnLine,mEventBinding,mEventInputs,paramUnit,lower,upper,files,lex,read,setToken,cursor,currentToken,tokens,readWord,manifest,mFileModule,issue,field,wire,integer,error,need,fileCount,mModuleBytes,len,mCoordinate,mSourcePage,mSourceTag,peek,graphFn,readDeclaration,contract,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,nodeCount,mMatchOpening,mModuleBrace,tails,nf,readPure,ns,pureCount,link,fnIndex,reached,spec,edge,mInit,mRip,eTop,resolve,mFunction,mModuleClear,child,slot,target,evalValue,mModuleRetire,op,val,loc,height,count,writeSite,mProofRange,scheduled,mProofProgress,graphProcs,checkProcs,mStaged,mLive,mStamp,mCatalogStage,mCatalogPublish,mCatalogImport,mCatalogEdge,mReportOrder,mReportPaths,mReportSplit,mSavedContract,mSavedEffect,proofHits,fnName,interfaceMatch,mProofRank,state,schedule,peakCells,argLine,multiResult,paths,split,arg,projectPolicy,capture,showSource,effectRecord,finish,mMark,mApplication,updateCount,local,updateSize,updateParam,updateIndex,updateValue,updateLine,nodeName,nodeLine,nodeExpr,nodeDeps,nodeIdLine,order,wave,declaredUnit,nodeUnit,realNode,intentIndex,impl,wide,pre,post,realOutHigh,realUse,preLine,postLine,body,splitSlot,cut,splitLine,visitParent,orderedUse,solution,cellsUsed,viewCells,writeCount,ownedText,exempt,mImportPeak,uses] {
-    [files,root] files[0] = root;
-    [] var seq = 0;
-    [] var remaining = 0;
-    [] var deferred = 0;
-    [] var next = 0;
-    [] var total = 0;
-    [] var i = 0;
-    // File zero is a single input or the project itself. Its token
-    // range can be reused unless it holds active record templates.
-    [i,fileCount] while (i<=fileCount[0]) {
-        [read,files,i] var src = read(files[i]);
-        [len,src] var bytes = len(src);
-        [] var page = 0;
-        [i] if (i) {
-            [separate] if (separate) {
-                [mSourcePage,i,total] page = mSourcePage(i,total);
-                [] var offset = 0;
-                [offset,bytes] while (offset<=32 && offset<=bytes/32768) {
-                    [mSourceTag,mSourcePages,page,offset,i] var tag = mSourceTag(mSourcePages[page+offset,1],i,offset);
-                    [tag] if (!tag) {
-                        [issue,root] issue(1,"source-overlap",root);
-                    }
-                    [offset] offset = offset+1;
-                }
-            }
-            [mModuleBytes,total,bytes,separate] total = mModuleBytes(total,bytes,separate);
-            [total] if (total<0) { [issue,mCoordinate,i,page] issue(mCoordinate(i,page,1),"limit","project bytes"); }
-        }
-        [mSourceAdvance,mSourceWindow,bytes] var scan = mSourceAdvance(mSourceWindow,bytes,-1);
-        [scan] while (scan>0) {
-            [mSourceAdvance,mSourceWindow,bytes,byte,src,scan] scan = mSourceAdvance(mSourceWindow,bytes,byte(src,scan-1));
-        }
-        [scan] if (scan<0) { [issue,mCoordinate,i,page] issue(mCoordinate(i,page,1),"limit","source lines"); }
-        [lex,src,next,i,page] var end = lex(src,next,i,page);
-        // Compact references and parameter groups in place. Each marker
-        // yields at least one token, so backward expansion never overwrites
-        // a marker or an ordinary source word which is still needed.
-        [i,mRecords,tokenKind,tokens,next,tokenText] if (i ? mRecords[0] :
-                tokenKind(tokens[next])==1 && tokenText(tokens[next])=="project") {
-            [i] var phase = i ? 3 : 0;
-            [next] var from = next;
-            [next] var compact = next;
-            [next] var expanded = next;
-            [] var scope = 0;
-            [] var inInputs = 0;
-            [from,end] while (from<end) {
-                [tokens,from] var word = tokens[from];
-                [from,next,tokenText,tokens] var prev = from==next ? 0 : tokenText(tokens[from-1]);
-                [phase,mRecordSection,word] phase = mRecordSection(phase,word,";","events");
-                [from,end,mRecordForm,tokens,prev,phase] var form = phase>=2 && from+3<=end ?
-                    mRecordForm(tokens[from,4],phase,prev=="(" || prev=="," ? 1 : prev=="[" ? 2 : 0,".",":","{","}") : 0;
-                [i,word,tokenText,prev,from,next,tokenKind] if (i && (from==next || prev=="}") &&
-                        tokenKind(word)==1 && tokenText(word)=="intent") {
-                    [tokens,from,tokenText] scope = tokenText(tokens[from+1]);
-                    [] inInputs = 1;
-                }
-                [i,prev,word,tokenKind,tokens,from,tokenText] if (i && prev=="implements" && tokenKind(word)==1 &&
-                        tokenText(tokens[from+1])=="{") { [tokenText,word] scope = tokenText(word); }
-                [word,tokenText] if (tokenText(word)==")") { [] inInputs = 0; }
-                [inInputs,prev,tokenKind,word,form] if (inInputs && (prev=="(" || prev==",") && tokenKind(word)==1 && form==0) {
-                    [] form = 4;
-                }
-                [] var growth = 1;
-                [form] if (form) {
-                    [tokenText,word] var leftName = tokenText(word);
-                    [tokenText,tokens,from,end] var rightName = from+2<=end ? tokenText(tokens[from+2]) : 0;
-                    [tokenPosition,word] var where = tokenPosition(word);
-                    // Fold the complete source path before inspecting
-                    // its closing delimiter or claiming a projection.
-                    [form,mEnumIndex,leftName,mRecords] if (form==1 && !mEnumIndex[leftName] || form==3 && mRecords[leftName]) {
-                        [from,end,mRecordForm,tokens] while (from+5<=end &&
-                                mRecordForm(tokens[from+2,4],3,0,".",":","{","}")==1) {
-                            [mRecordKey,rightName,tokenText,tokens,from] rightName = mRecordKey(rightName,tokenText(tokens[from+4]));
-                            [rightName] if (!rightName) { [issue,where,leftName] issue(where,"record-field-limit",leftName); }
-                            [from] from = from+2;
-                        }
-                        [form,tokenKind,tokens,from,tokenText] if (form==3 && (tokenKind(tokens[from+3])!=4 || tokenText(tokens[from+3])!="}")) {
-                            [issue,where,leftName] issue(where,"record-projection",leftName);
-                        }
-                    }
-                    [form,mEnumIndex,leftName] if (form==1 && !mEnumIndex[leftName]) {
-                        [mRecordReference,prev,tokenText,tokens,from,inInputs] if (!mRecordReference(prev,tokenText(tokens[from+3]),inInputs)) {
-                            [issue,where,leftName] issue(where,"record-reference",leftName);
-                        }
-                        [mRecordKey,leftName,rightName] var path = mRecordKey(leftName,rightName);
-                        [path] if (!path) { [issue,where,leftName] issue(where,"record-field-limit",leftName); }
-                        [encodeToken,where,path] word = encodeToken(where,1,path);
-                        [from] from = from+2;
-                    }
-                    [form,inInputs] if ((form==2 || form==4) && inInputs || form==3 && !inInputs) {
-                        [form,leftName,rightName] var schema = form==3 ? leftName : form==2 ? rightName : 0;
-                        [schema,mRecords] var layout = schema ? mRecords[schema] : 0;
-                        [form,leftName,rightName] var instance = form==3 ? rightName : leftName;
-                        [scope,form,layout] if (scope && (form!=3 || layout)) {
-                            [mRecordSymbol,scope,instance] var ownerKey = mRecordSymbol(scope,instance,0);
-                            [mRecordClaim,mRecords,ownerKey,layout,schema,form] var claim = mRecordClaim(
-                                mRecords[ownerKey,1],layout ? schema : 0,form==3);
-                            [claim] if (!claim) {
-                                [issue,where,instance] issue(where,"record-binding",instance);
-                            }
-                        }
-                        [layout] if (layout) {
-                            [instance,mEnumIndex] if (instance=="result" || mEnumIndex[instance]) {
-                                [issue,where,instance] issue(where,"record-binding",instance);
-                            }
-                            [mRecordMarker,where,instance,schema,form] word = -mRecordMarker(where,instance,schema,form-2);
-                            [mRecordWidth,layout,form] growth = mRecordWidth(layout/16/1048576,layout/16%1048576,layout%16,form-2);
-                            [from,form] from = from+form;
-                        }
-                    }
-                }
-                [mRecordEnd,expanded,growth] expanded = mRecordEnd(expanded,growth);
-                [expanded] if (expanded<0) { [issue,files,i] issue(1,"limit",files[i]); }
-                [tokens,compact,word] tokens[compact] = word;
-                [compact] compact = compact+1;
-                [from] from = from+1;
-            }
-            [tokens,expanded,end] tokens[expanded] = tokens[end];
-            [expanded] end = expanded;
-            // The manifest has only contractions. Its record templates
-            // will be indexed after compaction by the signature reader.
-            [i,compact,next] while (i && compact>next) {
-                [compact] compact = compact-1;
-                [tokens,compact] var code = -tokens[compact];
-                [code] if (code<0) {
-                    [mRecordToken,tokens,expanded,compact,code] expanded = mRecordToken(
-                        tokens[expanded-1,1],compact,expanded,-code);
-                } else {
-                    [code] var where = code/2/65536/65536;
-                    [code] var instance = code/2/65536%65536;
-                    [mRecords,code] var layout = mRecords[code/2%65536];
-                    [layout] var start = layout/16/1048576;
-                    [layout] var pos = layout/16%1048576;
-                    [layout] var ordinal = layout%16;
-                    [pos,start] while (pos>start) {
-                        [pos] pos = pos-1;
-                        [tokenText,tokens,pos] var name = tokenText(tokens[pos]);
-                        [pos,start,tokenText,tokens] var isField = pos==start || tokenText(tokens[pos-1])==",";
-                        [isField] if (isField) {
-                            [mRecordKey,instance,name] name = mRecordKey(instance,name);
-                            [name] if (!name) { [issue,where,instance] issue(where,"record-field-limit",instance); }
-                            [mRecordProjection,code,instance,tokenText,tokens,pos,mRecordSymbol,name] var typedName = code%2 ?
-                                mRecordProjection(code/2%65536,instance,tokenText(tokens[pos])) : mRecordSymbol(code/2%65536,name,1);
-                            [mRecords,typedName,mRecordField,code,ordinal,name] mRecords[typedName] =
-                                -mRecordField(code/2%65536,ordinal,name);
-                            [ordinal] ordinal = ordinal-1;
-                            [code] if (code%2) { [typedName] name = typedName; }
-                            else { [mRecords,name,instance] mRecords[name] = instance; }
-                        }
-                        [code,isField,name] if (!(code%2) || isField || name==",") {
-                            [mRecordToken,tokens,expanded,compact,encodeToken,where,tokenKind,pos,name] expanded = mRecordToken(
-                                tokens[expanded-1,1],compact,expanded,encodeToken(where,tokenKind(tokens[pos]),name));
-                        }
-                    }
-                }
-            }
-            [i,expanded,next] if (i && expanded!=next) { [issue,files,i] issue(1,"record-layout",files[i]); }
-        }
-        [mEnums] if (mEnums[0]) {
-            [next] var pos = next;
-            [pos,end] while (pos+3<=end) {
-                [tokens,pos,tokenText,mEnumExpression] if (tokenText(tokens[pos+1])=="." &&
-                        mEnumExpression(tokens[pos,4],".","{","..")) {
-                    [tokenText,tokens,pos] var tag = tokenText(tokens[pos]);
-                    [tokenText,tokens,pos] var member = tokenText(tokens[pos+2]);
-                    [tokenPosition,tokens,pos] var at = tokenPosition(tokens[pos]);
-                    [mEnumIndex,tag] var layout = mEnumIndex[tag];
-                    [layout] if (layout<=0) { [issue,at,tag] issue(at,"enum-domain",tag); }
-                    [layout] var first = layout%65536;
-                    [mEnumOrdinal,first,layout,has,member,at] var ordinal =
-                        mEnumOrdinal(first,layout/65536,has(first,member,at,-1,1));
-                    [ordinal] if (ordinal<0) { [issue,at,member] issue(at,"enum-member",member); }
-                    [mEnumName,tag,member] var key = mEnumName(tag,member);
-                    [mEnumTokens,tokens,pos,key,mEnumIndex,mEnumCode,tag,ordinal] mEnumTokens(
-                        tokens[pos,3],key,"(",")",mEnumIndex[key,1],mEnumCode(tag,ordinal));
-                    [remaining] remaining = remaining+1;
-                    [pos] pos = pos+2;
-                }
-                [pos] pos = pos+1;
-            }
-        }
-        [setToken,cursor,currentToken,next,tokens] setToken(cursor,currentToken,next,tokens[next]);
-        [i] if (i) {
-            [end] next = end+1;
-            [peek,currentToken] if (peek(currentToken,"$string")=="project" || peek(currentToken,"$string")=="{") { [error] error("expected-source"); }
-        } else {
-            [readWord] if (readWord("project")) {
-                [manifest,root,end] var retained = manifest(root,end);
-                [mRecords] if (mRecords[0]) { [retained] next = retained; }
-            }
-            else {
-                [readWord] if (readWord("{")) {
-                    [field] field("version",0);
-                    [wire,integer] wire[0] = integer(3);
-                    [wire] if (wire[0]!=1 && wire[0]!=2) { [error] error("graph-version"); }
-                    [need] need(",");
-                }
-            }
-            [separate,mFileModule] if (separate && !mFileModule[1]) { [issue,root] issue(1,"expected-modules",root); }
-        }
-        // tails holds either the first raw token or the last declaration.
-        [i,fileCount] if (i || !fileCount[0]) {
-            [wire] if (wire[0]) { [readPure] readPure(); }
-            else {
-                [cursor,end,separate,sourceSection,currentToken,tokens,nextToken] while (cursor[0]<end &&
-                    (separate || sourceSection(currentToken,tokens[nextToken(cursor,currentToken)],"buffer","unverified","proc"))) {
-                    [peek,currentToken] var kind = peek(currentToken,"$string");
-                    [mModuleForm,len,kind,separate,deferred] var block = mModuleForm(len(kind)>4096 ? "" : kind,separate,deferred);
-                    [block,separate] if (block<0 && separate) {
-                        [cursor] var startAt = cursor[0];
-                        [need] need("intent");
-                        [readWord] var name = readWord(-2);
-                        [mCatalogIntent,mIntentAt,name,startAt] var added =
-                            mCatalogIntent(mIntentAt[0,1],mIntentAt[name,1],startAt);
-                        [added] if (!added) { [error] error("limit"); }
-                        [added] if (added<0) { [issue,tokenPosition,tokens,startAt,name] issue(tokenPosition(tokens[startAt]),"duplicate",name); }
-                        // Discover only the first list. The regular parser
-                        // will validate all tokens up to the saved endpoint.
-                        [readWord] while (!readWord("{")) {
-                            [cursor,end] if (cursor[0]>=end) { [error] error("expected-intent"); }
-                            [readWord] readWord(0);
-                        }
-                        [need] need("uses");
-                        [need] need("[");
-                        [mUseAt,name,cursor] mUseAt[name] = cursor[0];
-                        [mIntentEnd,name,cursor] mIntentEnd[name] = cursor[0];
-                        [] var depth = 1;
-                        [depth] while (depth) {
-                            [mIntentEnd,name,end] if (mIntentEnd[name]>=end) { [error] error("unterminated-intent"); }
-                            [mModuleBrace,depth,tokens,mIntentEnd,name,end] depth =
-                                mModuleBrace(depth,tokens[mIntentEnd[name]],"{","}",mIntentEnd[name,1],end);
-                        }
-                        [setToken,cursor,currentToken,mIntentEnd,name,tokens] setToken(cursor,currentToken,mIntentEnd[name],tokens[mIntentEnd[name]]);
-                    } else {
-                        [block] if (block<0) {
-                            [graphFn] graphFn(0);
-                        } else {
-                            [kind] if (kind=="unverified" || kind=="buffer") { [error] error("unverified-forbidden"); }
-                            [need,block] need(block==2 ? "match" : block ? "proc" : "fn");
-                            [] deferred = 1;
-                            [] var id = 0;
-                            [cursor] var nameAt = cursor[0];
-                            [] var key = 0;
-                            [] var signature = 0;
-                            [separate] if (separate) {
-                                [readWord] key = readWord(-2);
-                                [need] need("implements");
-                                [readWord] signature = readWord(-2);
-                                [mCatalog] id = mCatalog[0]+1;
-                                [id] if (id>4096) { [error] error("limit"); }
-                            } else {
-                                [readDeclaration] id = readDeclaration(0);
-                                [need] need("implements");
-                                [contract,id,readWord] contract[id] = readWord(-2);
-                                [nodeCount,id] nodeCount[id] = 1;
-                            }
-                            [need] need("{");
-                            [mModuleHeader,mBodyForm,id,mBodyStart,mBodyEnd,block,cursor] var depth = mModuleHeader(
-                                mBodyForm[id,1],mBodyStart[id,1],mBodyEnd[id,1],block,cursor[0]);
-                            [depth] while (depth) {
-                                [mBodyEnd,id,end] if (mBodyEnd[id]>=end) { [error] error("unterminated-body"); }
-                                [block] if (block==2) {
-                                    [mMatchOpening,mBodyForm,id,depth,tokens,mBodyEnd] mMatchOpening(
-                                        mBodyForm[id,1],depth,tokens[mBodyEnd[id]],"{","proof",tokens[mBodyEnd[id]-1]);
-                                }
-                                [mModuleBrace,depth,tokens,mBodyEnd,id,end] depth =
-                                    mModuleBrace(depth,tokens[mBodyEnd[id]],"{","}",mBodyEnd[id,1],end);
-                            }
-                            [separate] if (separate) {
-                                [mCatalogDefinition,mCatalog,mCatalogName,key,mProvider,signature,id,mSignature] var registered =
-                                    mCatalogDefinition(mCatalog[0,1],mCatalogName[key,1],mProvider[signature,1],
-                                        mCatalog[id,1],mSignature[id,1],key,signature);
-                                [registered] if (registered<=0) {
-                                    [issue,tokenPosition,tokens,nameAt,registered,key,signature] issue(tokenPosition(tokens[nameAt]),"duplicate",registered ? key : signature);
-                                }
-                                [mHeaderAt,id,nameAt] mHeaderAt[id] = nameAt;
-                            }
-                            [setToken,cursor,currentToken,mBodyEnd,id,tokens] setToken(cursor,currentToken,mBodyEnd[id],tokens[mBodyEnd[id]]);
-                        }
-                    }
-                }
-            }
-            [separate] if (separate) { [tails,i,mCatalog] tails[i] = mCatalog[0]; }
-            else {
-                [tails,i,cursor] tails[i] = cursor[0];
-                [seq,wire,peek,currentToken] seq = seq || wire[0]==2 || peek(currentToken,"$string");
-            }
-        }
-        [i] i = i+1;
-    }
-    [separate] if (separate) {
-        // Check the bijection before following a single declared edge.
-        [mIntentAt] if (!mIntentAt[0]) { [error] error("missing-intent"); }
-        [] var g = 1;
-        [g,mCatalog] while (g<=mCatalog[0]) {
-            [mIntentAt,mSignature,g] if (!mIntentAt[mSignature[g]]) {
-                [issue,tokenPosition,tokens,mHeaderAt,g,mSignature] issue(tokenPosition(tokens[mHeaderAt[g]]),"unknown-intent",mSignature[g]);
-            }
-            [g] g = g+1;
-        }
-        [mIntentAt,mCatalog] if (mIntentAt[0]!=mCatalog[0]) {
-            [] var key = 1;
-            [mIntentAt,key,mProvider] while (key<65535 && (!mIntentAt[key] || mProvider[key])) { [key] key = key+1; }
-            [issue,tokenPosition,tokens,mIntentAt,key] issue(tokenPosition(tokens[mIntentAt[key]-1]),"missing-implementation",key);
-        }
-        [mEventPolicy,mCatalogName] if (mEventPolicy[1] && !mCatalogName[mEventPolicy[1]]) {
-            [issue,mEventPolicy] issue(mEventPolicy[0],"event-entry",mEventPolicy[1]);
-        }
-        [] var pass = 1;
-        [pass] while (pass>=0) {
-            [] g = 1;
-            [g,mCatalog] while (g<=mCatalog[0]) {
-                [mAssignSlot,mObject,g,mModulePublic,mCatalog,pass] var assigned = mAssignSlot(
-                    mObject[0,1],mObject[g,1],mModulePublic[mCatalog[g]]!=0,pass);
-                [assigned] if (assigned<0) { [error] error("module-link"); }
-                [g] g = g+1;
-            }
-            [pass] pass = pass-1;
-        }
-        [mObject,mCatalog] if (mObject[0]!=mCatalog[0]) { [error] error("module-link"); }
-        // Plan native inclusion only. Binding and proof admission still
-        // check the real calls and their exact declared dependencies.
-        [entryName] if (entryName) {
-            [mCatalogName,entryName] var rootId = mCatalogName[entryName];
-            [rootId] if (!rootId) { [issue,entryName] issue(1,"unknown-entry",entryName); }
-            [mCatalogReach,mNeeded,rootId,mQueue] var tail = mCatalogReach(mNeeded[rootId,1],mQueue[0,1],0,rootId);
-            [] var head = 0;
-            [head,tail] while (head<tail) {
-                [mUseAt,mSignature,mQueue,head] var list = mUseAt[mSignature[mQueue[head]]];
-                [setToken,cursor,currentToken,list,tokens] setToken(cursor,currentToken,list,tokens[list]);
-                [readWord] if (!readWord("]")) {
-                    [] var more = 1;
-                    [more] while (more) {
-                        [mProvider,readWord] var callee = mProvider[readWord(-2)];
-                        [callee] if (callee) {
-                            [mCatalogReach,mNeeded,callee,mQueue,tail] tail = mCatalogReach(mNeeded[callee,1],mQueue[tail,1],tail,callee);
-                        }
-                        [readWord] more = readWord(",");
-                    }
-                    [need] need("]");
-                }
-                [head] head = head+1;
-            }
-            [mInit,windows] mInit(windows);
-            [mRip] mRip("jmp","module:entry");
-        }
-    }
-    // Small projects keep the shared contract prefix. Larger projects
-    // link one file at a time, with only its direct providers in memory.
-    [mCatalog] var rolling = mCatalog[0]>1024;
-    [arg] var cmd = arg(1);
-    [cmd,mFlags,preview,projectPolicy] var wantContracts = cmd=="contracts" || cmd=="preview-contracts" || mFlags[5] || !preview && projectPolicy[1];
-    [cmd,mFlags,preview,projectPolicy] var wantEffects = cmd=="effects" || cmd=="preview-effects" || mFlags[6] || !preview && projectPolicy[2];
-    [edgeTop] var permanent = edgeTop[0];
-    [] var hitTotal = 0;
-    [] var batch = 1;
-    [batch] while (batch) {
-        [rolling,tails,batch] var before = rolling ? tails[batch-1] : 0;
-        [rolling,tails,batch,mCatalog] var stopAt = rolling ? tails[batch] : mCatalog[0];
-        [] var importedEnd = 0;
-        [separate] if (separate) {
-            [before] var sourceId = before+1;
-            [rolling,sourceId,stopAt] while (rolling && sourceId<=stopAt) {
-                [mUseAt,mSignature,sourceId] var pos = mUseAt[mSignature[sourceId]];
-                [setToken,cursor,currentToken,pos,tokens] setToken(cursor,currentToken,pos,tokens[pos]);
-                [readWord] if (!readWord("]")) {
-                    [] var more = 1;
-                    [more] while (more) {
-                        [readWord] var requested = readWord(-2);
-                        [mProvider,requested] var index = mProvider[requested];
-                        [index,before,stopAt] if (index && (index<=before || index>stopAt)) {
-                            [mCatalogStage,mStaged,index,batch,before,stopAt,mStamp,mLive] var staged =
-                                mCatalogStage(mStaged[index,1],batch,index,before,stopAt,mStamp[index],mLive[0]);
-                            [staged] if (staged== -2) { [issue,tokenPosition,tokens,mHeaderAt,sourceId,requested] issue(tokenPosition(tokens[mHeaderAt[sourceId]]),"missing-import",requested); }
-                            [staged] if (staged<0) { [issue,tokenPosition,tokens,mHeaderAt,sourceId] issue(tokenPosition(tokens[mHeaderAt[sourceId]]),"limit","module signatures"); }
-                            [staged] if (staged) {
-                                [mLive,staged,index] mLive[staged] = index;
-                                [mLive,staged] mLive[0] = staged;
-                            }
-                        }
-                        [readWord] more = readWord(",");
-                    }
-                    [need] need("]");
-                }
-                [sourceId] sourceId = sourceId+1;
-            }
-            [stopAt,before,mLive] var liveCount = stopAt-before+mLive[0];
-            [liveCount] if (liveCount>1024) { [issue,tokenPosition,tokens,mHeaderAt,stopAt] issue(tokenPosition(tokens[mHeaderAt[stopAt]]),"limit","module signatures"); }
-            [] var rowId = 1;
-            [rowId,liveCount] while (rowId<=liveCount) {
-                [rowId,mLive] var imported = rowId<=mLive[0];
-                [imported,mLive,rowId,before] var g = imported ? mLive[rowId] : before+rowId-mLive[0];
-                [mLive,rowId,g] mLive[rowId] = g;
-                [mSignature,g] var key = mSignature[g];
-                [mIntentAt,key] var start = mIntentAt[key]-1;
-                [setToken,cursor,currentToken,start,tokens] setToken(cursor,currentToken,start,tokens[start]);
-                [graphFn] graphFn(0);
-                [cursor,mIntentEnd,key] if (cursor[0]!=mIntentEnd[key]) { [error] error("module-intent"); }
-                [mHeaderAt,g] var at = mHeaderAt[g];
-                [setToken,cursor,currentToken,at,tokens] setToken(cursor,currentToken,at,tokens[at]);
-                [readDeclaration] var f = readDeclaration(0);
-                [contract,f,key] contract[f] = key;
-                [nodeCount,f] nodeCount[f] = 1;
-                [mLinkSlot,f,mObject,g] mLinkSlot[f] = mObject[g];
-                [reached,f,mNeeded,g] reached[f] = mNeeded[g];
-                [f,rowId,ns,fnName,mCatalog,g,intentName,key] if (f!=rowId || ns[0]!=f || fnName[f]!=mCatalog[g] || intentName[f]!=key) {
-                    [error] error("module-link");
-                }
-                [imported] if (imported) {
-                    [mCatalogImport,mStamp,g,f,state,mProofRank,schedule,mImportPeak,interfaceMatch] mCatalogImport(
-                        mStamp[g],f,state[f,1],mProofRank[f,1],schedule[f-1,1],mImportPeak[f,1],interfaceMatch[f,1]);
-                    [eTop] importedEnd = eTop[0];
-                }
-                // An out-of-window function name is still reserved.
-                [] var p = 0;
-                [rolling,p,inputs,f] while (rolling && p<inputs[f]) {
-                    [parameter,f,p] var param = parameter[f*8+p];
-                    [mCatalogName,param] if (mCatalogName[param]) { [issue,argLine,f,p,param] issue(argLine[f*8+p],"reserved",param); }
-                    [p] p = p+1;
-                }
-                [rowId] rowId = rowId+1;
-            }
-            [scheduled,mLive] scheduled[0] = mLive[0];
-            [mProofProgress,mLive] mProofProgress[0] = mLive[0];
-        }
-        [rolling,ns,nf,seq] if (!rolling && !ns[0] && (nf[0] || !seq)) { [error] error("missing-intent"); }
-        [pureCount,nf] pureCount[0] = nf[0];
-        // Capture group identity at each parameter before linking plain
-        // field names. Slot 65536+p is disjoint from every interned name.
-        [mRecords] if (mRecords[0]) {
-            [] var owner = 1;
-            [owner,ns] while (owner<=ns[0]) {
-                [] var n = 0;
-                [n,inputs,owner] while (n<inputs[owner]) {
-                    [owner,n] var p = owner*8+n;
-                    [parameter,p] var key = parameter[p];
-                    [mRecords,key] var prefix = mRecords[key];
-                    [prefix] if (prefix>0 && prefix<=65535) {
-                        [mRecords,mRecordSymbol,intentName,owner,prefix] var schema =
-                            mRecords[mRecordSymbol(intentName[owner],prefix,0)]-1;
-                        [mRecords,mRecordSymbol,schema,key] var descriptor = -mRecords[mRecordSymbol(schema,key,1)];
-                        [mRecordShape,mRecords,p,schema,key,descriptor] mRecordShape(mRecords[65536+p,1],schema,key,descriptor);
-                        [rolling,owner,mLive] if (rolling && owner>mLive[0]) {
-                            [mSavedField,mLive,owner,n,descriptor] mSavedField[mLive[owner]*8+n] = descriptor;
-                        }
-                        // A nested projection may precede the formal. Walk
-                        // only this leaf's actual parents before any reuse.
-                        [schema] var parent = schema;
-                        [len,prefix] var start = len(prefix)+1;
-                        [start] var k = start;
-                        [] var trail = 0;
-                        [byte,key,k] while (byte(key,k)) {
-                            [byte,key,k] if (byte(key,k)==46) {
-                                [part,key,k] var branch = part(key,0,k);
-                                [mRecordChild,mRecords,mRecordSymbol,parent,part,key,start,k,intentName,owner,branch] parent = mRecordChild(
-                                    mRecords[mRecordSymbol(parent,part(key,start,k-start),2)],
-                                    mRecords[mRecordSymbol(intentName[owner],branch,0)]);
-                                [parent] if (!parent) { [issue,intentLine,owner,branch] issue(intentLine[owner],"record-binding",branch); }
-                                [mRecordTrail,trail,parent] trail = mRecordTrail(trail,parent);
-                                [k] start = k+1;
-                            }
-                            [k] k = k+1;
-                        }
-                        [trail] if (trail) { [mRecords,mRecordSymbol,schema,key,trail] mRecords[mRecordSymbol(schema,key,3)] = trail; }
-                    }
-                    [n] n = n+1;
-                }
-                [owner] owner = owner+1;
-            }
-        }
-        [link] link();
-        [mEnums] if (mEnums[0]) {
-            [] var s = 1;
-            [s,ns] while (s<=ns[0]) {
-                [] var n = 0;
-                [n,inputs,s] while (n<=inputs[s]) {
-                    [n,inputs,s] var output = n==inputs[s];
-                    [s,n] var p = s*8+n;
-                    [output,outUnit,s,paramUnit,p] var unit = output ? outUnit[s] : paramUnit[p];
-                    [mEnumIndex,unit] var enumWidth = mEnumIndex[unit]/65536;
-                    [mEnumRange,enumWidth,output,realOutLow,s,realVar,parameterRow,p,outLo,lower,outHi,upper] if (!mEnumRange(
-                            enumWidth,output ? realOutLow[s]!=0 : realVar[parameterRow(p)],
-                            output ? outLo[s] : lower[p],output ? outHi[s] : upper[p])) {
-                        [issue,intentLine,s,unit] issue(intentLine[s],"enum-range",unit);
-                    }
-                    [n] n = n+1;
-                }
-                [s] s = s+1;
-            }
-        }
-        [mEventPolicy,rolling,fnIndex,mLive] if (mEventPolicy[1] && (!rolling || fnIndex[mEventPolicy[1]]>mLive[0])) {
-            [mEventPolicy] var handler = mEventPolicy[1];
-            [fnIndex,handler] var candidate = fnIndex[handler];
-            [arity,candidate] var params = arity[candidate];
-            [spec,candidate,params] var input = params ? spec[candidate]*8+params-1 : 0;
-            [mEventPolicy] var reported = mEventPolicy[4]!=0;
-            [extent,parameterRow,input] var lastWidth = input ? extent[parameterRow(input)] : 0;
-            [params,input,reported] var payload = params<=reported ? 0 : input-reported;
-            [mStartup,params,lastWidth,reported,mRecords,payload,input] var startup =
-                mStartup(params,lastWidth,1,reported,mRecords[65536+payload],mRecords[65536+input]);
-            [mEventInputs,payload,parameter,mEventPolicy,reported,paramUnit,input,realVar,parameterRow,lower,upper,lastWidth] var validInput =
-                mEventInputs(payload && parameter[payload]==mEventPolicy[2],reported,paramUnit[payload]=="$string",
-                    parameter[input]==mEventPolicy[4],input && paramUnit[input]=="InputStatus" && !realVar[parameterRow(input)],
-                    lower[input],upper[input],lastWidth);
-            [candidate,mFileModule,mSourcePages,mSourceOwner,fnLine] var owner = candidate ? mFileModule[mSourceOwner(fnLine[candidate],mSourcePages[fnLine[candidate]/32768])] : 0;
-            [owner,mModuleEntry,mModulePublic,handler,mModuleIndex,mFlags] var visible =
-                !owner || mModuleEntry(owner,mModulePublic[handler],mModuleIndex[mFlags[10]]);
-            [mEventBinding,candidate,entryName,handler,visible,startup,validInput] var bound = mEventBinding(
-                candidate,!entryName || entryName==handler,visible,startup,validInput==1);
-            [bound] if (bound<0) {
-                [issue,mEventPolicy,bound,handler,validInput] return issue(mEventPolicy[0],bound== -1 ? "event-entry" :
-                    bound== -2 ? "module-entry" : "event-parameter",bound== -3 ? mEventPolicy[validInput<0 ? 4 : 2] : handler);
-            }
-            [mEnumIndex] var statusId = mEnumIndex["InputStatus"]%65536;
-            [reported,statusId] if (reported && statusId) {
-                [] var code = 0;
-                [code] while (code<6) {
-                    [mEnumInput,code] var label = mEnumInput(code);
-                    [edge,statusId,code,label] if (edge[statusId+code]!=label) {
-                        [issue,mEventPolicy,label] issue(mEventPolicy[0],"event-enum",label);
-                    }
-                    [code] code = code+1;
-                }
-            }
-            [mEventId,bound] mEventId[0] = bound;
-            [mEventPolicy,startup] mEventPolicy[5] = startup;
-        }
-        [separate] if (separate) {
-            [eTop,rolling] var floorId = rolling ? 0 : eTop[0];
-            [edgeTop,rolling,permanent] var edgeFloor = rolling ? permanent : edgeTop[0];
-            [batch] var fileId = batch;
-            [mLive] var prior = mLive[0];
-            [fileId,fileCount,rolling,batch] while (fileId<=(rolling ? batch : fileCount[0])) {
-                [tails,fileId,rolling,nf] var last = rolling ? nf[0] : tails[fileId];
-                [resolve,prior,last,fileId,floorId,remaining,importedEnd] remaining = resolve(prior,last,1,fileId==1 ? 0 : floorId,remaining,importedEnd);
-                [prior] var f = prior+1;
-                [f,last] while (f<=last) {
-                    [rolling] if (rolling) {
-                        [mLive,f] var g = mLive[f];
-                        [multiResult,f] if (multiResult[f]) {
-                            [issue,intentLine,f,intentName] issue(intentLine[f],"unique-intent-required",intentName[f]);
-                        }
-                        [mCatalogPublish,mStamp,g,mProofRank,f,prior,last,peakCells,interfaceMatch] var published =
-                            mCatalogPublish(mStamp[g,1],mProofRank[f],prior,last,peakCells[f],interfaceMatch[f]);
-                        [published] if (!published) { [error] error("module-order"); }
-                        [mReportOrder,before,mProofRank,f,prior,g] mReportOrder[before+mProofRank[f]-prior] = g;
-                        [mReportOrder] mReportOrder[0] = mReportOrder[0]+1;
-                        [mReportPaths,g,paths,f] mReportPaths[g] = paths[f];
-                        [mReportSplit,g,split,f] mReportSplit[g] = split[f];
-                        [mEventId,f,wantContracts] if (f==mEventId[0] || wantContracts) {
-                            [capture] capture();
-                            [showSource,f] showSource(f,2);
-                            [mSavedContract,g,finish] mSavedContract[g] = finish();
-                        }
-                        [mEventId,f,wantEffects] if (f==mEventId[0] || wantEffects) {
-                            [capture] capture();
-                            [effectRecord,f] effectRecord(f,2);
-                            [mSavedEffect,g,finish] mSavedEffect[g] = finish();
-                        }
-                    }
-                    [reached,f] if (reached[f]) { [mFunction,f] mFunction(f); }
-                    [f] f = f+1;
-                }
-                // Generate the entry before discarding its guard, but publish
-                // nothing until all members and all requested locks pass.
-                [rolling,entryName] if (rolling && entryName) {
-                    [fnIndex,entryName] var candidate = fnIndex[entryName];
-                    [candidate,prior] if (candidate>prior) {
-                        [mModuleEntry,mFileModule,fileId,mModulePublic,entryName,mModuleIndex,mFlags] if (!mModuleEntry(
-                                mFileModule[fileId],mModulePublic[entryName],mModuleIndex[mFlags[10]])) {
-                            [issue,fnLine,candidate,entryName] issue(fnLine[candidate],"module-entry",entryName);
-                        }
-                        [mMark] mMark("module:entry");
-                        [mApplication,candidate] mApplication(candidate);
-                    }
-                }
-                [eTop] var e = eTop[0];
-                [fileId,fileCount,e,floorId] while (fileId<fileCount[0] && e>floorId) {
-                    [mModuleClear,child,e,slot,target,evalValue,realText,realExpr] mModuleClear(
-                        child[e*8,8],slot[e,1],target[e,1],evalValue[e,1],realText[e,1],realExpr[e,1]);
-                    [mModuleRetire,eTop,floorId,op,e,val,loc,height,count,writeSite] e = mModuleRetire(
-                        eTop,floorId,op[e,1],val[e,1],loc[e,1],height[e,1],count[e,1],writeSite[e,1]);
-                }
-                // All reachable bodies have been emitted and every body has
-                // been verified. The next batch starts with empty local rows.
-                [stTop] var line = stTop[0];
-                [fileId,fileCount,line] while (fileId<fileCount[0] && line) {
-                    [mClearFields,line,action,stLine,deps,lhs,rhs,yes,no,after] mClearFields(
-                        action[line,1],stLine[line,1],deps[line,1],lhs[line,1],rhs[line,1],yes[line,1],no[line,1],after[line,1]);
-                    [mClearFields,line,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells] mClearFields(
-                        variable[line,1],varLine[line,1],varLo[line,1],varHi[line,1],extent[line,1],lengthName[line,1],lengthSlot[line,1],heapCells[line,1]);
-                    [mClearFields,line,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt] mClearFields(
-                        typed[line,1],varSlot[line,1],memOffset[line,1],invDeps[line,1],invExpr[line,1],rankDeps[line,1],rankExpr[line,1],scopeAt[line,1]);
-                    [mClearFields,line,invLine,rankLine,statementAfter,lastStore,havocTag,loopKind,realVar,realTyped] mClearFields(
-                        invLine[line,1],rankLine[line,1],statementAfter[line,1],lastStore[line,1],havocTag[line,1],loopKind[line,1],realVar[line,1],realTyped[line,1]);
-                    [mPopStatement,stTop,line,realLow,realHigh,varUnit,indexUnit] line = mPopStatement(
-                        stTop,realLow[line,1],realHigh[line,1],varUnit[line,1],indexUnit[line,1]);
-                }
-                [edgeTop] var linkId = edgeTop[0];
-                [fileId,fileCount,linkId,edgeFloor] while (fileId<fileCount[0] && linkId>edgeFloor) {
-                    [edge,linkId] var key = edge[linkId];
-                    [rolling] if (rolling) { [mCatalogEdge,edgeIndex,key,edgeWindow] mCatalogEdge(edgeIndex[key,1],edgeWindow); }
-                    [mPopEdge,edgeTop,edgeFloor,edge,linkId,seen,edgeIndex,key,edgeWindow] linkId = mPopEdge(
-                        edgeTop,edgeFloor,edge[linkId,1],seen[linkId,1],edgeIndex[key,1],edgeWindow);
-                }
-                [last] prior = last;
-                [fileId] fileId = fileId+1;
-            }
-        } else {
-            [resolve,nf,remaining] remaining = resolve(0,nf[0],0,0,remaining,0);
-        }
-        // No unexamined suffix may remain, even with an empty final batch.
-        [mProofRange,nf,scheduled,mProofProgress] if (!mProofRange(nf[0],nf[0],nf[0],scheduled[0],mProofProgress[0])) {
-            [error] error("module-order");
-        }
-        [rolling] if (rolling) {
-            [hitTotal,proofHits] hitTotal = hitTotal+proofHits[0];
-            [proofHits] proofHits[0] = 0;
-        }
-        [rolling,batch,fileCount] if (rolling && batch<fileCount[0]) {
-            // Clear all fields whose validity was tied to this window.
-            // The manifest, tokens, proof stamps and image survive intact.
-            [nf] var f = nf[0];
-            [f] while (f) {
-                [f,inputs] var p = f*8+inputs[f];
-                [f,p] while (p>f*8) {
-                    [p] p = p-1;
-                    [parameterRow,p] var d = parameterRow(p);
-                    [mClearFields,p,argLine,parameter,lower,upper,paramUnit,updateCount,mRecords,realTyped,d] mClearFields(
-                        argLine[p,1],parameter[p,1],lower[p,1],upper[p,1],paramUnit[p,1],updateCount[p,1],mRecords[65536+p,1],realTyped[d,1]);
-                    [mClearFields,d,varLo,varHi,varUnit,indexUnit,extent,realVar,realLow,realHigh] mClearFields(
-                        varLo[d,1],varHi[d,1],varUnit[d,1],indexUnit[d,1],extent[d,1],realVar[d,1],realLow[d,1],realHigh[d,1]);
-                    [lengthName,d] lengthName[d] = 0;
-                    [lengthSlot,d] lengthSlot[d] = 0;
-                    [lastStore,d] lastStore[d] = 0;
-                }
-                [f] var j = f*64;
-                [j,f] while (j<f*64+64) {
-                    [mClearFields,j,local] mClearFields(
-                        local[j,1],local[j+1,1],local[j+2,1],local[j+3,1],local[j+4,1],local[j+5,1],local[j+6,1],local[j+7,1]);
-                    [j] j = j+8;
-                }
-                [f,updateSize] var k = f*16+updateSize[f];
-                [k,f] while (k>f*16) {
-                    [k] k = k-1;
-                    [updateParam,k] updateParam[k] = 0;
-                    [updateIndex,k] updateIndex[k] = 0;
-                    [updateValue,k] updateValue[k] = 0;
-                    [updateLine,k] updateLine[k] = 0;
-                }
-                [f,nodeCount] var n = f*32+nodeCount[f];
-                [n,f] while (n>f*32) {
-                    [n] n = n-1;
-                    [mClearFields,n,nodeName,nodeLine,nodeExpr,nodeDeps,nodeIdLine,order,wave,declaredUnit] mClearFields(
-                        nodeName[n,1],nodeLine[n,1],nodeExpr[n,1],nodeDeps[n,1],nodeIdLine[n,1],order[n,1],wave[n,1],declaredUnit[n,1]);
-                    [nodeUnit,n] nodeUnit[n] = 0;
-                    [realNode,n] realNode[n] = 0;
-                }
-                [intentIndex,intentName,f] intentIndex[intentName[f]] = 0;
-                [mClearFields,f,mLive,mLinkSlot,reached,mProofRank,interfaceMatch,exempt,mImportPeak,fnIndex,fnName] mClearFields(
-                    mLive[f,1],mLinkSlot[f,1],reached[f,1],mProofRank[f,1],interfaceMatch[f,1],exempt[f,1],mImportPeak[f,1],fnIndex[fnName[f],1]);
-                [mClearFields,f,fnName,fnLine,arity,uses,intentName,intentLine,spec,impl] mClearFields(
-                    fnName[f,1],fnLine[f,1],arity[f,1],uses[f,1],intentName[f,1],intentLine[f,1],spec[f,1],impl[f,1]);
-                [mClearFields,f,contract,wide,inputs,outLo,outHi,outUnit,pre,post] mClearFields(
-                    contract[f,1],wide[f,1],inputs[f,1],outLo[f,1],outHi[f,1],outUnit[f,1],pre[f,1],post[f,1]);
-                [mClearFields,f,realOutLow,realOutHigh,realUse,preLine,postLine,multiResult,nodeCount,body] mClearFields(
-                    realOutLow[f,1],realOutHigh[f,1],realUse[f,1],preLine[f,1],postLine[f,1],multiResult[f,1],nodeCount[f,1],body[f,1]);
-                [mClearFields,f,split,splitSlot,cut,splitLine,state,visitParent,schedule,orderedUse] mClearFields(
-                    split[f,1],splitSlot[f,1],cut[f,1],splitLine[f,1],state[f,1],visitParent[f,1],schedule[f-1,1],orderedUse[f,1]);
-                [mClearFields,f,paths,solution,cellsUsed,viewCells,updateSize,writeCount,peakCells,ownedText] mClearFields(
-                    paths[f,1],solution[f,1],cellsUsed[f,1],viewCells[f,1],updateSize[f,1],writeCount[f,1],peakCells[f,1],ownedText[f,1]);
-                [f] f = f-1;
-            }
-            [mLive] mLive[0] = 0;
-            [ns] ns[0] = 0;
-            [nf] nf[0] = 0;
-            [mEventId] mEventId[0] = 0;
-            [batch] batch = batch+1;
-        } else { [] batch = 0; }
-    }
-    [rolling] if (rolling) {
-        [mCatalog,mReportOrder] if (mReportOrder[0]!=mCatalog[0]) { [error] error("module-order"); }
-        [mCatalog,pureCount] pureCount[0] = mCatalog[0];
-        [proofHits,hitTotal] proofHits[0] = hitTotal;
-    }
-    [remaining] if (remaining) { [issue,root] issue(1,"enum-expression",root); }
-    [seq] if (seq) {
-        [fileCount] var j = fileCount[0]!=0;
-        [j,fileCount] while (j<=fileCount[0]) {
-            [setToken,cursor,currentToken,tails,j,tokens] setToken(cursor,currentToken,tails[j],tokens[tails[j]]);
-            [graphProcs,wire] graphProcs(wire[0]);
-            [j] j = j+1;
-        }
-        [wire] if (wire[0]) {
-            [need] need("}");
-            [peek,currentToken] if (peek(currentToken,"$string")) { [error] error("trailing-data"); }
-        }
-        [nf,pureCount] if (nf[0]==pureCount[0]) { [error] error("missing-procedure"); }
-        [checkProcs] checkProcs();
-    }
-    [seq] return seq;
 }

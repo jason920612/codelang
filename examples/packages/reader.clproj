@@ -1,0 +1,5 @@
+project packages [
+    Base "pkg/base.cl" uses [] exports [twice],
+    Width "pkg/width.cl" uses [Base] exports [width]
+];
+modules "reader.lock.json";

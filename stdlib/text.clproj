@@ -1,0 +1,8 @@
+project modules [
+    Utf8 "utf8.cl" uses [] exports [utf8Decode, utf8Char, utf8Next],
+    Text "text.cl" uses [] exports [utf8Width, utf8Slice, utf8Room, utf8Error, utf8Append, utf8Part],
+    Stream "stream.cl" uses [] exports [utf8Step, utf8Feed],
+    Names "names.cl" uses [] exports [nameCommit, nameStart, nameEnd, nameByte],
+    Editor "editor.cl" uses [Utf8, Text, Stream, Names] exports [readNames, retryChunk, nameLimits],
+    Document "document.cl" uses [Utf8, Text] exports [letters, editDocument]
+];

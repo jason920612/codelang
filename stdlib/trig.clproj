@@ -1,0 +1,4 @@
+project modules [
+    Angles "trig.cl" uses [] exports [sin, cos, atan2],
+    Camera "direction.cl" uses [Angles] exports [direction]
+];

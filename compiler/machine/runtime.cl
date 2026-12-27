@@ -316,8 +316,9 @@ unverified proc mOsExit() uses [mWindows,mRaw,mApi] {
 
 // One synchronous transfer. RBX = file, RSI = address, RDI = remaining.
 // Linux may interrupt a syscall before transferring a single byte.
-unverified proc mTransfer(reading) uses [mWindows,mRaw,mApi,mRip,mFresh,mMark,mImm,mNext] {
-    [reading] var failure = reading ? "sys_file_error" : "bad";
+unverified proc mTransfer(mode) uses [mWindows,mRaw,mApi,mRip,mFresh,mMark,mImm,mNext] {
+    [mode] var reading=mode==1;
+    [mode,reading] var failure = reading ? "sys_file_error" : mode==2 ? "file_write_failed" : "bad";
     [mWindows] if (mWindows[0]) {
         [mRaw] mRaw("4889d9 4889f2 4989f8 4c8d4c2428 48c744242000000000");
         [mApi,reading] mApi(reading ? "ReadFile" : "WriteFile");
@@ -811,7 +812,7 @@ unverified proc mAppend(asText,cell,asReal) uses [mReal,mRip,mFresh,mRaw,mMark,m
     }
     [mRip] return mRip("call","io_decimal");
 }
-unverified proc mFinish(terminalSlot) uses [mReal,mRealText,mEmit,mLocal,mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mOsExit,mFrameCode,mParseNumber,mStrings,mFlags] {
+unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mEmit,mLocal,mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mOsExit,mFrameCode,mParseNumber,mStrings,mFlags] {
     // The newline has its own reserved slot.
     [mRaw] mRaw("c6070a 48ffc7"); [mRip] mRip("lea rsi","io_buffer"); [mRaw] mRaw("4829f7");
     [mWindows] if (mWindows[0]) {
@@ -830,15 +831,25 @@ unverified proc mFinish(terminalSlot) uses [mReal,mRealText,mEmit,mLocal,mRaw,mR
         // legacy interface. The handler cannot change scalar arguments.
         [terminalSlot] if (terminalSlot) {
             [mEmit,mLocal,terminalSlot] mEmit(mLocal(terminalSlot,0));
-            [mRaw] mRaw("4883f801");
-            [mRip] mRip("je","event_end");
-            [mRip] mRip("ja","bad");
+            [mEventPolicy] if (mEventPolicy[10]) {
+                [mRip] mRip("test rax je","event_end");
+                [mRip] mRip("js","file_failure");
+            } else {
+                [mRaw] mRaw("4883f801");
+                [mRip] mRip("je","event_end");
+                [mRip] mRip("ja","bad");
+            }
         }
         [mRip] mRip("jmp","event_next");
         [mMark] mMark("event_end");
     }
     [mWindows] var statusReg = mWindows[0] ? 1 : 7;
     [mImm,statusReg] mImm(statusReg,0); [mRip] mRip("jmp","io_exit");
+    [mEventPolicy] if (mEventPolicy[10]) {
+        [mMark] mMark("file_failure");
+        [mImm,statusReg] mImm(statusReg,1);
+        [mRip] mRip("jmp","io_exit");
+    }
     [mMark] mMark("bad"); [mImm,statusReg] mImm(statusReg,2);
     [mMark] mMark("io_exit"); [mOsExit] mOsExit();
 
@@ -880,14 +891,19 @@ unverified proc mFinish(terminalSlot) uses [mReal,mRealText,mEmit,mLocal,mRaw,mR
 // has an address and the system returns each mapping when it is freed.
 // Both entries preserve all registers other than RAX, RCX and RDX.
 unverified proc mHeap() uses [mWindows,mImports,mMark,mRaw,mApi,mRip,mLit] {
+    [mWindows] if (mWindows[0]) { [mImports] mImports(1); }
+    // Both entries share the same mapping code. Only an unconditional
+    // allocation treats a null result as fatal.
+    [mMark] mMark("alloc");
+    [mRip] mRip("call","try_heap");
+    [mRip] mRip("test rax je","heap_fail");
+    [mRaw] mRaw("c3");
+    [mMark] mMark("try_heap");
     [mWindows] if (mWindows[0]) {
-        [mImports] mImports(1);
-        [mMark] mMark("alloc");
         [mRaw] mRaw("4150 4151 4152 4153 55 4889e5 4883e4f0 4883ec40");
         // VirtualAlloc(NULL, bytes, MEM_COMMIT|MEM_RESERVE, PAGE_READWRITE)
         [mRaw] mRaw("488d14cd08000000 31c9 41b800300000 41b904000000");
         [mApi] mApi("VirtualAlloc");
-        [mRaw] mRaw("4885c0"); [mRip] mRip("je","heap_fail");
         [mRaw] mRaw("4889ec 5d 415b 415a 4159 4158 c3");
         [mMark] mMark("free");
         [mRaw] mRaw("4885c0"); [mRip] mRip("je","heap_done");
@@ -909,11 +925,12 @@ unverified proc mHeap() uses [mWindows,mImports,mMark,mRaw,mApi,mRip,mLit] {
         [mApi] mApi("WriteFile");
         [mRip] return mRip("jmp","bad");
     }
-    [mMark] mMark("alloc");
     // mmap(NULL, bytes, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
     [mRaw] mRaw("56 57 4150 4151 4152 4153 488d34cd08000000 31ff ba03000000");
     [mRaw] mRaw("41ba22000000 4983c8ff 4531c9 b809000000 0f05 483d00f0ffff");
-    [mRip] mRip("ja","heap_fail");
+    [mRip] mRip("jbe","heap_ok");
+    [mRaw] mRaw("31c0");
+    [mMark] mMark("heap_ok");
     [mRaw] mRaw("415b 415a 4159 4158 5f 5e c3");
     [mMark] mMark("free");
     [mRaw] mRaw("4885c0"); [mRip] mRip("je","heap_done");

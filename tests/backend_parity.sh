@@ -1,0 +1,617 @@
+#!/bin/sh
+# Compare the same programs and rejection reasons on each native host.
+# "reference" reads a checked source directly. "portable" and "cross"
+# pass an expanded scalar graph to the original Codelang front end.
+set -eu
+mode=${1:-}
+seed=${2:-}
+case "$mode" in
+    native|run|reference|portable|cross) test -n "$seed" || exit 2 ;;
+    *) echo "Usage: $0 native|run|reference|portable|cross COMPILER [optional-C-compiler]" >&2; exit 2 ;;
+esac
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+native() { PATH='' "$@"; }
+expect() {
+    want=$1
+    shift
+    got=$(native "$@")
+    if [ "$got" != "$want" ]; then
+        echo "$*: expected $want, got $got" >&2
+        exit 1
+    fi
+}
+reject() {
+    reason=$1
+    shift
+    status=0
+    native "$@" > "$work/out" 2> "$work/log" || status=$?
+    if [ "$status" != 1 ] || ! grep -Fq "$reason" "$work/log"; then
+        echo "$*: expected $reason, exit $status" >&2
+        cat "$work/log" >&2
+        exit 1
+    fi
+}
+evaluate() {
+    src=$1
+    entry=$2
+    answer=$3
+    shift 3
+    if [ "$mode" = run ]; then
+        expect "$answer" "$seed" run "$src" "$entry" "$@" --strict
+    else
+        image="$work/$entry"
+        if [ ! -f "$image" ]; then
+            native "$seed" build "$src" "$entry" --strict -o "$image"
+        fi
+        expect "$answer" "$image" "$@"
+    fi
+}
+
+# With an optional C compiler, count allocations and exercise the
+# permitted failure paths. The generated program itself is unchanged.
+hosted_case() {
+    hosted_src=$1
+    hosted_name=$2
+    hosted_result=$3
+    hosted_mode=$4
+    shift 4
+    hosted_image="$work/hosted-$hosted_name"
+    if [ ! -f "$hosted_image.c" ]; then
+        native "$ref" emit-c "$hosted_src" "$hosted_name" $hosted_mode > "$hosted_image.c"
+        grep -q 'int main(' "$hosted_image.c"
+        if [ -n "$cc" ]; then
+            if [ "${compare_hosted:-}" = numeric ]; then
+                "$cc" -O2 -std=c11 -pedantic-errors "$hosted_image.c" $mathlib -o "$hosted_image"
+            else
+                cp "$hosted_image.c" "$work/unit.c"
+                "$cc" -O2 -std=c11 -pedantic-errors "$work/monitor.c" -o "$hosted_image"
+            fi
+        fi
+    fi
+    if [ -n "$cc" ]; then expect "$hosted_result" "$hosted_image" "$@"; fi
+}
+
+heap_monitor() {
+    cat > "$work/monitor.c" <<'SOURCE'
+#include <stdlib.h>
+static int calls, live, peak, fail_at;
+static void *counted_alloc(size_t n, size_t width) {
+    if (++calls == fail_at) return NULL;
+    void *p = calloc(n, width);
+    if (p && ++live > peak) peak = live;
+    return p;
+}
+static void counted_free(void *p) {
+    if (p) --live;
+    free(p);
+}
+#define calloc counted_alloc
+#define free counted_free
+#define main generated_main
+#include "unit.c"
+#undef main
+static int setting(const char *key) {
+#ifdef _MSC_VER
+    char value[24];
+    size_t size;
+    if (getenv_s(&size, value, sizeof value, key)) exit(3);
+    return size ? atoi(value) : -1;
+#else
+    const char *value = getenv(key);
+    return value ? atoi(value) : -1;
+#endif
+}
+int main(int argc, char **argv) {
+    fail_at = setting("CL_FAIL_AT");
+    int total = setting("CL_CALLS"), maximum = setting("CL_PEAK");
+    int status = generated_main(argc, argv);
+    if (live || (total >= 0 && calls != total) || (maximum >= 0 && peak != maximum)) return 3;
+    return status;
+}
+SOURCE
+}
+
+# Compare the independent AMD64 and interpreted paths, with a fixed
+# expected string so a shared formatting or operand mistake also fails.
+compare_case() {
+    case_src=$1
+    case_fn=$2
+    case_want=$3
+    shift 3
+    evaluate "$case_src" "$case_fn" "$case_want" "$@"
+    expect "$case_want" "$ref" run "$case_src" "$case_fn" "$@" --strict
+    if [ "${compare_hosted:-no}" != no ]; then
+        hosted_case "$case_src" "$case_fn" "$case_want" --strict "$@"
+    fi
+}
+# The initial mapping and any permitted growth succeed in the sparse
+# interpreter. The same inputs also fit on both AMD64 acceptance hosts.
+reserve_case() {
+    file=$1
+    name=$2
+    expected=$3
+    shift 3
+    if [ ! -f "$work/$name" ]; then
+        native "$seed" build "$file" "$name" -o "$work/$name"
+    fi
+    expect "$expected" "$work/$name" "$@"
+    expect "$expected" "$ref" run "$file" "$name" "$@"
+    hosted_case "$file" "$name" "$expected" "" "$@"
+}
+
+reference_heap() {
+    compare_hosted=yes
+    heap_monitor
+    compare_case examples/heap.cl heapBack 0 0 0 42
+    compare_case examples/heap.cl heapBack -42 1000000 999999 -42
+    compare_case examples/heap.cl churn 1000 500000 1000
+    compare_case examples/heap_move.cl transfer 82 1048576 82
+    compare_case examples/heap_builder.cl make 10 1025 10
+    compare_case examples/heap_builder.cl last 0 0
+    compare_case examples/heap_builder.cl last 100 400
+    compare_case examples/heap_return.cl take 93 1048576 93
+    compare_case examples/heap_return.cl tryTake 73 4 3 73
+    compare_case examples/heap_return.cl tryTake 73 4 8 73
+    compare_case examples/dynamic_views.cl window 0 0 2
+    compare_case examples/dynamic_views.cl window 73 3 5
+    compare_case examples/dynamic_views.cl adjacent 42 100000 200000
+    compare_case examples/dynamic_views.cl reflectLocal 27 0 27
+    compare_case examples/dynamic_views.cl reflectLocal 73 4 27
+    reserve_case examples/heap_reserve.cl keep 91 1 2 1048576 91
+    reserve_case examples/heap_reserve.cl append 44 4 1048576 42
+    reserve_case examples/heap_reserve.cl append 43 4 3 42
+    reserve_case examples/heap_reserve.cl append 43 4 9223372036854775807 42
+    reserve_case examples/heap_capacity.cl batch 14 1 6 1048576 12
+    reserve_case examples/heap_capacity.cl resize 50 2 8 4 8 48
+    reserve_case examples/heap_capacity.cl resize 48 2 8 4 7 48
+    reserve_case examples/heap_capacity.cl resize 48 2 8 4 3 48
+
+    # The three writes share one bucket. Unlink an interior row, read
+    # the other owner, then allocate again at the same sites.
+    cat > "$work/collision.cl" <<'SOURCE'
+intent Pair(n:262144..262144) -> 33..33 { uses []; ensures result==33; }
+proc pair implements Pair {
+    [n] var a[heap n]:0..99=0;
+    [n] var b[heap n]:0..99=0;
+    [a] a[65537]=11;
+    [a] a[196608]=99;
+    [b] b[0]=22;
+    [a] var saved=a[65537]+a[0];
+    [a] release a;
+    [saved,b] return saved+b[0];
+}
+intent Twice(n:262144..262144) -> 66..66 { uses [Pair]; ensures result==66; }
+fn twice implements Twice { return [pair,n]=pair(n)+pair(n); }
+SOURCE
+    compare_case "$work/collision.cl" twice 66 262144
+    # Both arms share local slot numbers. The first releases before a
+    # new allocation. The second returns with two active lexical scopes.
+    cat > "$work/arms.cl" <<'SOURCE'
+intent Arms(n:1..9, choice:0..1) -> 7..8 { uses []; ensures result==7+choice; }
+proc arms implements Arms {
+    [n] var outer[heap n]:0..9=0;
+    [outer] outer[0]=7;
+    [choice] if (choice==0) {
+        [n] var first[heap n]:0..9=0;
+        [first] first[0]=9;
+        [first] release first;
+        [n] var last[heap n]:0..9=0;
+        [last,outer] last[0]=outer[0];
+    } else {
+        [n] var other[heap n]:0..9=0;
+        [other,outer] other[0]=outer[0]+1;
+        [other] return other[0];
+    }
+    [outer] return outer[0];
+}
+SOURCE
+    compare_case "$work/arms.cl" arms 7 9 0
+    compare_case "$work/arms.cl" arms 8 9 1
+    native "$seed" graph examples/heap_return.cl --strict > "$work/ret.json"
+    expect 93 "$ref" run "$work/ret.json" take 1048576 93 --strict
+    native "$ref" emit-c "$work/ret.json" take --strict > "$work/readback.c"
+    cmp "$work/readback.c" "$work/hosted-take.c"
+    if [ -n "$cc" ]; then
+        status=0
+        CL_FAIL_AT=1 native "$work/hosted-heapBack" 4 2 42 > "$work/out" 2> "$work/log" || status=$?
+        test "$status" = 2
+        test ! -s "$work/out"
+        test "$(tr -d '\r' < "$work/log")" = 'runtime: out of memory'
+        CL_CALLS=3 CL_PEAK=2 expect 7 "$work/hosted-arms" 9 0
+        CL_CALLS=2 CL_PEAK=2 expect 8 "$work/hosted-arms" 9 1
+        CL_CALLS=2000 CL_PEAK=2 expect 1000 "$work/hosted-churn" 500000 1000
+        CL_CALLS=1 expect 82 "$work/hosted-transfer" 1048576 82
+        CL_FAIL_AT=1 expect -1 "$work/hosted-append" 4 5 42
+        CL_FAIL_AT=2 expect 43 "$work/hosted-append" 4 5 42
+        CL_FAIL_AT=2 CL_CALLS=1 expect 14 "$work/hosted-batch" 1 6 1048576 12
+        CL_FAIL_AT=2 CL_CALLS=2 expect 48 "$work/hosted-resize" 2 8 4 16 48
+        CL_FAIL_AT=3 CL_CALLS=3 expect 91 "$work/hosted-keep" 1 2 1048576 91
+        echo 'C11 heap results, allocation failures and balanced releases passed'
+    fi
+    compare_hosted=no
+    reject 'unique-intent-required' "$ref" run examples/heap_capacity.cl batch 1 6 1048576 12 --strict
+    reject runtime-budget "$ref" run examples/heap_builder.cl last 100000 --strict
+    test ! -s "$work/out"
+    echo 'Interpreted heap loans, transfers, reserve and release passed'
+}
+
+reference_numbers() {
+    compare_hosted=numeric
+    cat > "$work/same.cl" <<'SOURCE'
+intent Same<i64>(x:f64) -> f64 { uses []; ensures result==x; }
+fn same implements Same { return [x]=x; }
+intent Under<i64>() -> 0.0..0.0 { uses []; ensures result==0.0; }
+fn under implements Under { return []=5.0e-324/2.0; }
+intent Edge<i64>(x:0..10) -> 0..10 { uses [ViaReal]; ensures result==x; }
+fn edge implements Edge { return [viaReal,x]=viaReal(x); }
+intent ViaReal<i64>(x:0..10) -> 0..10 { uses []; ensures result==x; }
+fn viaReal implements ViaReal { return [x]=truncI64(toF64(x)); }
+SOURCE
+    compare_case "$work/same.cl" same 5.0e-324 4.9e-324
+    compare_case "$work/same.cl" same 2.225073858507201e-308 2.2250738585072011e-308
+    compare_case "$work/same.cl" same 2.2250738585072014e-308 2.2250738585072014e-308
+    compare_case "$work/same.cl" same 1.7976931348623157e308 1.7976931348623157e308
+    compare_case "$work/same.cl" same 9007199254740992.0 9007199254740993
+    compare_case "$work/same.cl" same 9007199254740996.0 9007199254740995
+    compare_case "$work/same.cl" same 0.0 -0.0
+    compare_case "$work/same.cl" same 0.00001 '  +1E-5'
+    compare_case "$work/same.cl" same -1.0e-6 -1e-6
+    compare_case "$work/same.cl" same 1000000000000000.0 1e15
+    compare_case "$work/same.cl" same 1.0e16 1e16
+    compare_case "$work/same.cl" same 1.0e23 1e23
+    compare_case "$work/same.cl" under 0.0
+    compare_case "$work/same.cl" edge 9 9
+    compare_case "$work/ties.cl" down 1.0
+    compare_case "$work/ties.cl" up 1.0000000000000004
+    compare_case examples/f64.cl tenths 0.30000000000000004
+    compare_case examples/f64.cl mix 1.5 1 3 0.25
+    compare_case examples/f64.cl speed 10.438413361169102 100 9.58
+    compare_case examples/root.cl normalX 0.6 3 4
+    compare_case examples/root.cl root64 -1.0 -1
+    compare_case examples/f32.cl single 9007200328482816.0 9007199791611905
+    compare_case examples/f32.cl address32 540 1920 1080 0.5
+    compare_case examples/f32.cl vertexScale '0.010000000707805156 0.010000000707805156 -0.10000000149011612' 0.1 -1 0.1
+    compare_case examples/vectors.cl dot 1.0e-20 1 1e-20 -1 1e-20 1 1 1 1
+    compare_case examples/vectors.cl decay '0 0.5 1.0 1.5 2.0' 1 2 3 4 0.5
+    compare_case examples/vectors.cl axpy '0 -1.0 1.0 3.0 5.0' 0.5 -4 0 4 8 1 1 1 1 0 0 0 0
+    compare_case examples/root.cl root32 1.4142135381698608 2
+    compare_case examples/word.cl encode 0 -0.0
+    compare_case examples/word.cl encode 2139095039 3.40282355e38
+    compare_case examples/f32.cl single -9.223372036854776e18 -9223372036854775808
+    compare_case examples/float_bounds.cl within 1 0.30000000000000004 0.3 6.0e-17
+    compare_case examples/word.cl decode 1.401298464324817e-45 1
+    compare_case examples/word.cl decode 0.0 2147483648
+    compare_case examples/word.cl roundWord 4286578687 4286578687
+    compare_case examples/simd_slice.cl probe 1.75 8 10 4 1.5
+    compare_case examples/simd_slice.cl probe -1.0 0 2 1 0.5
+    # Each read must observe the previous lane's floating-point store.
+    cat > "$work/forward.cl" <<'SOURCE'
+intent Forward<i64>(start:-10.0..10.0) -> -7.0..13.0 {
+    uses [];
+    ensures result==((start+1.0)+1.0)+1.0;
+}
+proc forward implements Forward {
+    [] var v[4]:-10.0..13.0=0.0;
+    [v,start] v[0]=start;
+    [v] v[1,3]=v[0,3]+1.0;
+    [v] return v[3];
+}
+SOURCE
+    compare_case "$work/forward.cl" forward 3.5 0.5
+    compare_case "$work/forward.cl" forward -0.125 -3.125
+    sed 's/v\[0,3\]/v[0,2]/' "$work/forward.cl" > "$work/wrong-lanes.cl"
+    reject lane-width "$ref" emit-c "$work/wrong-lanes.cl" forward --strict
+    test ! -s "$work/out"
+    reject lane-width "$ref" run "$work/wrong-lanes.cl" forward 0.5 --strict
+    test ! -s "$work/out"
+    reject lane-width "$seed" build "$work/wrong-lanes.cl" forward --strict -o "$work/wrong-lanes"
+    test ! -e "$work/wrong-lanes"
+    # A multiply evaluated separately rounds to one. Fusing the
+    # subtraction would instead preserve the nonzero low bits.
+    cat > "$work/round.cl" <<'SOURCE'
+intent Separate<i64>(a:1.0000000000000002..1.0000000000000002,
+    b:0.9999999999999998..0.9999999999999998) -> 0.0..0.0 {
+    uses []; ensures result==0.0;
+}
+fn separate implements Separate { return [a,b]=a*b-1.0; }
+SOURCE
+    compare_case "$work/round.cl" separate 0.0 1.0000000000000002 0.9999999999999998
+    # An entire 1024-cell view may precede both text and numeric
+    # arguments. The absolute index then exceeds the maximum view width.
+    cat > "$work/wide.cl" <<'SOURCE'
+intent Wide<i64>(data[1024]:0..1, label:string, x:f64) -> f64 {
+    uses []; ensures result==x;
+}
+fn wide implements Wide { return [x]=x; }
+SOURCE
+    set -- $(awk 'BEGIN{for(i=0;i<1024;i++) print 0}')
+    compare_case "$work/wide.cl" wide 1.25 "$@" label 1.25
+    cat > "$work/text-real.cl" <<'SOURCE'
+intent Choose<i64>(name:string,x:f64) -> string {
+    uses [];
+    ensures result==(x<0.0 ? name : "guest");
+}
+fn choose implements Choose { return [x,name]=x<0.0 ? name : "guest"; }
+SOURCE
+    compare_case "$work/text-real.cl" choose value value -0.5
+    compare_case "$work/text-real.cl" choose guest value 0
+    compare_hosted=no
+    native "$seed" graph examples/vectors.cl --strict > "$work/floats.json"
+    native "$seed" contracts examples/vectors.cl --strict > "$work/real_contracts"
+    native "$seed" effects examples/vectors.cl --strict > "$work/real_effects"
+    native "$ref" emit-c "$work/floats.json" dot --strict \
+        --require-contracts "$work/real_contracts" --require-effects "$work/real_effects" > "$work/float_graph.c"
+    cmp "$work/float_graph.c" "$work/hosted-dot.c"
+    reject contract-mismatch "$ref" emit-c "$work/floats.json" dot --strict --require-contracts "$work/wrong-contracts.json"
+    test ! -s "$work/out"
+    reject effect-mismatch "$ref" emit-c "$work/floats.json" dot --strict --require-effects "$work/wrong-effects.json"
+    test ! -s "$work/out"
+    expect 1.0e-20 "$ref" run "$work/floats.json" dot 1 1e-20 -1 1e-20 1 1 1 1 --strict
+    expect Guest "$ref" run examples/strings.cl welcome '' --strict
+    cat > "$work/order.cl" <<'SOURCE'
+intent Order(n:0..2, a[1]:0..3) -> 0..5 { uses []; ensures result==n+a[0]; }
+fn ordered implements Order { return [n,a]=n+a[0]; }
+SOURCE
+    reject 'argument-range a' "$ref" run "$work/order.cl" ordered 3 4 --strict
+    reject 'argument-range n' "$ref" run "$work/order.cl" ordered 3 2 --strict
+    for invalid in '1e309' '1e-400' '2.4e-324' '1e' 'nan' 'inf' '0x1p-1' '1.' '++1' '1234567890123456789'; do
+        status=0
+        native "$ref" run "$work/same.cl" same "$invalid" --strict > "$work/out" || status=$?
+        test "$status" = 2 && test ! -s "$work/out" || { echo "unexpected result for $invalid" >&2; exit 1; }
+        if [ -n "$cc" ]; then
+            status=0
+            native "$work/hosted-same" "$invalid" > "$work/out" || status=$?
+            test "$status" = 2 && test ! -s "$work/out" || { echo "C accepted $invalid" >&2; exit 1; }
+        fi
+    done
+    reject 'division-by-zero' "$ref" emit-c "$work/zero.cl" invert --strict
+    test ! -s "$work/out"
+    reject 'division-by-zero' "$ref" run "$work/zero.cl" invert 1 --strict
+    test ! -s "$work/out"
+    if [ -n "$cc" ]; then echo 'C11 floating arguments, rounding, calls and vector writes passed'; fi
+    echo 'Interpreted floating arguments, rounding, calls and vector writes passed'
+}
+
+cat > "$work/ties.cl" <<'SOURCE'
+intent Down<i64>() -> 1.0..1.0 { uses []; ensures result==1.0; }
+fn down implements Down { return [] = 1.0+1.1102230246251565e-16; }
+intent Up<i64>() -> 1.0000000000000004..1.0000000000000004 { uses []; ensures result==1.0000000000000004; }
+fn up implements Up { return [] = 1.0000000000000002+1.1102230246251565e-16; }
+SOURCE
+cat > "$work/zero.cl" <<'SOURCE'
+intent Invert<i64>(x:-1.0..1.0) -> f64 { uses []; ensures result==1.0/x; }
+fn invert implements Invert { return [x] = 1.0/x; }
+SOURCE
+
+lanes=examples/integer_lanes.cl
+if [ "$mode" = reference ] || [ "$mode" = portable ] || [ "$mode" = cross ]; then
+    cc=${3:-}
+    # Windows CRTs supply the math functions directly. In particular,
+    # -lm asks the native LLVM linker for a nonexistent m.lib.
+    mathlib=-lm
+    case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) mathlib= ;; esac
+    ref=$work/reference
+    if [ "$mode" = cross ]; then
+        native "$seed" build compiler/macos.clproj machine --allow-procedures --self -o "$work/cross"
+    fi
+    if [ "$mode" = reference ]; then
+        project=compiler/reference.clproj
+        native "$seed" exemptions "$project" > "$work/limits"
+        cmp "$work/limits" "$project.limits.json"
+    else
+        project=compiler/compiler.cl
+    fi
+    native "$seed" build "$project" main --allow-procedures -o "$ref"
+    # Extract only the all-integer declaration from the mixed example.
+    awk '/^intent Halve</ {copy=1} /^proc halve / {body=1}
+        copy {print} body && /^}/ {exit}' examples/vectors.cl > "$work/halve.cl"
+    for src in "$lanes" "$work/halve.cl"; do
+        if [ "$src" = "$lanes" ]; then
+            entry=prefixSum
+            answer=26
+            set -- 5
+        else
+            entry=halve
+            answer='0 4 -3 500 -500'
+            set -- 9 -7 1000 -1000
+        fi
+        evaluate "$src" "$entry" "$answer" "$@"
+        for report in contracts effects graph; do
+            native "$seed" "$report" "$src" --strict > "$work/$report.json"
+        done
+        if [ "$mode" = cross ]; then
+            image="$work/$entry.macho"
+            native "$work/cross" build "$work/graph.json" "$entry" --strict --target macos-arm64 \
+                --require-contracts "$work/contracts.json" --require-effects "$work/effects.json" -o "$image"
+            test "$(od -An -tx1 -N8 "$image" | tr -d ' \n')" = cffaedfe0c000001
+        fi
+        native "$ref" graph "$work/graph.json" --strict > "$work/reloaded.json"
+        cmp "$work/graph.json" "$work/reloaded.json"
+        input=$work/graph.json
+        if [ "$mode" = reference ]; then
+            input=$src
+            native "$ref" graph "$input" --strict > "$work/direct.json"
+            cmp "$work/graph.json" "$work/direct.json"
+        fi
+        expect "$answer" "$ref" run "$input" "$entry" "$@" --strict \
+            --require-contracts "$work/contracts.json" --require-effects "$work/effects.json"
+        native "$ref" emit-c "$input" "$entry" --strict \
+            --require-contracts "$work/contracts.json" --require-effects "$work/effects.json" > "$work/result.c"
+        test -s "$work/result.c"
+        if [ "$entry" = prefixSum ]; then
+            sed 's/\["v","start"\]/["v"]/' "$work/graph.json" > "$work/incomplete.json"
+            reject 'missing-dependency start' "$ref" run "$work/incomplete.json" prefixSum 5 --strict
+            reject 'missing-dependency start' "$ref" emit-c "$work/incomplete.json" prefixSum --strict
+            test ! -s "$work/out"
+            cp "$work/contracts.json" "$work/wrong-contracts.json"
+            cp "$work/effects.json" "$work/wrong-effects.json"
+        else
+            reject 'contract-mismatch' "$ref" run "$input" halve "$@" --strict \
+                --require-contracts "$work/wrong-contracts.json"
+            reject 'effect-mismatch' "$ref" emit-c "$input" halve --strict \
+                --require-effects "$work/wrong-effects.json"
+            test ! -s "$work/out"
+        fi
+        if [ -n "$cc" ]; then
+            "$cc" -std=c11 "$work/result.c" -o "$work/reference-c"
+            expect "$answer" "$work/reference-c" "$@"
+        fi
+    done
+    if [ "$mode" = reference ]; then
+        for src in examples/heap.cl examples/vectors.cl examples/f64.cl examples/dynamic_views.cl; do
+            for report in contracts effects graph; do
+                native "$seed" "$report" "$src" --strict > "$work/expected"
+                native "$ref" "$report" "$src" --strict > "$work/actual"
+                cmp "$work/expected" "$work/actual"
+            done
+        done
+        reference_numbers
+        reference_heap
+        expect -34 "$ref" run "$lanes" prefixSum -10 --strict
+        expect 46 "$ref" run "$lanes" prefixSum 10 --strict
+        expect '0 4 -3 500 -500' "$ref" run examples/vectors.cl halve 9 -7 1000 -1000 --strict
+        sed 's/\[v,start\]/[v]/' "$lanes" > "$work/dep.cl"
+        reject 'missing-dependency start' "$ref" run "$work/dep.cl" prefixSum 5 --strict
+        sed 's/v\[0,3\]/v[0,2]/' "$lanes" > "$work/width.cl"
+        reject lane-width "$ref" emit-c "$work/width.cl" prefixSum --strict
+        test ! -s "$work/out"
+        reject reference-single-file "$ref" check "$project" --strict
+        echo 'unverified proc p() uses [] { [] return 0; }' > "$work/raw.cl"
+        reject reference-checked-only "$ref" check "$work/raw.cl"
+        # The wrapper signature is entirely integer. The heap occurs in
+        # a callee, after the entry in declaration order.
+        cat > "$work/nested.cl" <<'SOURCE'
+intent Entry() -> 0..0 { uses [Alloc]; ensures result==0; }
+fn entry implements Entry { return [alloc] = alloc(1); }
+intent Alloc(n:1..10) -> 0..0 { uses []; ensures result==0; }
+proc alloc implements Alloc {
+    [n] var a[heap n]:0..9 = 0;
+    [a] release a;
+    [] return 0;
+}
+SOURCE
+        native "$ref" check "$work/nested.cl" --strict > /dev/null
+        compare_case "$work/nested.cl" entry 0
+        hosted_case "$work/nested.cl" entry 0 --strict
+        sed 's/\[\] return 0;/[a] return a[0];/' "$work/nested.cl" > "$work/late.cl"
+        reject 'released a' "$ref" check "$work/late.cl" --strict
+        awk '/^proc reflect / {body=1} {print} body && /^}/ {exit}' examples/dynamic_views.cl > "$work/view.cl"
+        for op in run emit-c emit-header emit-module emit-parallel; do
+            if [ "$op" != run ] && [ "$op" != emit-c ]; then
+                reject 'reference-heap alloc' "$ref" "$op" "$work/nested.cl" entry --strict
+                test ! -s "$work/out"
+                reject reference-heap "$ref" "$op" examples/heap.cl heapBack --strict
+                test ! -s "$work/out"
+                reject reference-float "$ref" "$op" examples/f64.cl tenths --strict
+                test ! -s "$work/out"
+            fi
+            reject reference-view "$ref" "$op" "$work/view.cl" reflect --strict
+            test ! -s "$work/out"
+        done
+        compare_hosted=numeric
+        hosted_case examples/vectors.cl halve '0 4 -3 500 -500' --strict 9 -7 1000 -1000
+        compare_hosted=no
+        for op in emit-header emit-module emit-parallel; do
+            native "$ref" "$op" "$lanes" prefixSum --strict > "$work/out"
+            test -s "$work/out"
+        done
+        # Selecting the integer entry must give the same C as its
+        # standalone source, even with unrelated heap, view and real
+        # functions on both sides. Baselines still cover the whole file.
+        cat "$work/nested.cl" examples/vectors.cl "$work/view.cl" > "$work/mixed.cl"
+        cat "$work/mixed.cl" "$work/dep.cl" > "$work/invalid-mixed.cl"
+        for report in contracts effects graph; do
+            native "$seed" "$report" "$work/mixed.cl" --strict > "$work/mixed-$report.json"
+        done
+        for op in emit-header emit-module emit-parallel emit-c; do
+            native "$ref" "$op" "$work/halve.cl" halve --strict > "$work/isolated"
+            native "$ref" "$op" "$work/mixed.cl" halve --strict \
+                --require-contracts "$work/mixed-contracts.json" --require-effects "$work/mixed-effects.json" > "$work/$op.c"
+            cmp "$work/isolated" "$work/$op.c"
+            native "$ref" "$op" "$work/mixed-graph.json" halve --strict | cmp - "$work/isolated"
+            reject 'missing-dependency start' "$ref" "$op" "$work/invalid-mixed.cl" halve --strict
+            test ! -s "$work/out"
+            reject 'contract-mismatch' "$ref" "$op" "$work/mixed.cl" halve --strict --require-contracts "$work/wrong-contracts.json"
+            test ! -s "$work/out"
+            if [ "$op" != emit-c ]; then
+                reject 'reference-heap alloc' "$ref" "$op" "$work/mixed.cl" entry --strict
+                test ! -s "$work/out"
+            fi
+        done
+        # Public arguments stay fixed. The internal call borrows a
+        # subrange of a local array without pulling in an allocator.
+        views=examples/dynamic_views.cl
+        native "$ref" graph "$views" --strict > "$work/views.json"
+        for op in emit-header emit-module emit-parallel; do
+            native "$ref" "$op" "$views" reflectLocal --strict > "$work/loan-$op.c"
+            native "$ref" "$op" "$work/views.json" reflectLocal --strict | cmp - "$work/loan-$op.c"
+            if grep -Eq 'calloc|free\(|f_window|f_adjacent|cl_take|stdlib.h' "$work/loan-$op.c"; then
+                echo 'Hosted dependency in freestanding slice output' >&2
+                exit 1
+            fi
+            if [ "$op" != emit-header ]; then
+                grep -Fq 'static long long f_reflect(long long v0, long long *v1)' "$work/loan-$op.c"
+            fi
+            reject 'reference-heap window' "$ref" "$op" "$views" window --strict
+            test ! -s "$work/out"
+        done
+        if [ -n "$cc" ]; then
+            cat > "$work/caller.c" <<'SOURCE'
+#include "emit-header.c"
+#include "loan-emit-header.c"
+int main(void) {
+    for (int n=0; n<=4; n++) {
+        struct cl_result_reflectLocal loan = cl_api_reflectLocal(n,27);
+        if (loan.status || loan.value!=(n ? 73 : 27)) return 2;
+    }
+    struct cl_result_reflectLocal excess = cl_api_reflectLocal(5,27);
+    if (excess.status!=1 || excess.value) return 3;
+    struct cl_arg_halve_0 input = {{9, -7, 1000, -1000}};
+    struct cl_result_halve r = cl_api_halve(input);
+    if (r.status || r.value || r.updated.data[0]!=4 || r.updated.data[1]!=-3 ||
+        r.updated.data[2]!=500 || r.updated.data[3]!=-500 || input.data[0]!=9) return 1;
+    input.data[3] = 1001;
+    r = cl_api_halve(input);
+    return r.status!=1 || r.value || r.updated.data[0] || r.updated.data[1] ||
+        r.updated.data[2] || r.updated.data[3];
+}
+SOURCE
+            for op in emit-module emit-parallel; do
+                "$cc" -std=c11 -pedantic-errors "$work/$op.c" "$work/loan-$op.c" "$work/caller.c" -o "$work/api"
+                native "$work/api"
+            done
+        fi
+        echo 'Direct source, dependency closure and backend diagnostics passed'
+    fi
+    if [ "$mode" = cross ]; then echo 'Mach-O ARM64 outputs built, not executed'; fi
+    echo 'Integer lane graph, interpreter and C emission checks passed'
+    exit 0
+fi
+
+evaluate "$lanes" prefixSum -34 -10
+evaluate "$lanes" prefixSum 46 10
+evaluate examples/heap.cl heapBack 0 0 0 42
+evaluate examples/heap.cl heapBack 42 1000000 999999 42
+evaluate examples/heap.cl churn 1000 500000 1000
+evaluate examples/f64.cl tenths 0.30000000000000004
+evaluate examples/vectors.cl halve '0 4 -3 500 -500' 9 -7 1000 -1000
+evaluate examples/vectors.cl dot 1.0e-20 1 1e-20 -1 1e-20 1 1 1 1
+
+evaluate "$work/ties.cl" down 1.0
+evaluate "$work/ties.cl" up 1.0000000000000004
+
+cat > "$work/release.cl" <<'SOURCE'
+intent Late(n:1..100) -> 0..9 { uses []; ensures result==0; }
+proc late implements Late {
+    [n] var a[heap n]:0..9 = 0;
+    [a] release a;
+    [a] return a[0];
+}
+SOURCE
+reject 'released a' "$seed" check "$work/release.cl" --strict
+reject 'division-by-zero' "$seed" check "$work/zero.cl" --strict
+sed 's/v\[0,3\]/v[0,2]/' "$lanes" > "$work/width.cl"
+reject 'lane-width' "$seed" check "$work/width.cl" --strict
+echo 'Heap, binary64 and ordered lane checks passed'

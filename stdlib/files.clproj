@@ -1,0 +1,8 @@
+project modules [
+    File "file.cl" uses [] exports [fileOpen, fileTell, fileSeek, fileAdvance, fileClose],
+    Chunks "chunks.cl" uses [] exports [fileChunk, fileStatus, fileByte, filePublish],
+    Recovery "recovery.cl" uses [File, Chunks] exports [retryImport, retrySave]
+];
+enum Access [Closed, Read, Write];
+enum FileSignal [Ready, Ended, Again, Cancelled, Failed];
+enum FileStatus [Complete, Partial, End, Truncated, Retry, Cancelled, Failed, Invalid];

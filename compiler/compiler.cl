@@ -55,7 +55,7 @@ project [
     "interpret.cl",
     "graph.cl",
     "trace.cl",
-    "calls.cl",
+    "trace_expr.cl",
     "trace_sites.cl",
     "members.cl",
     "project.cl",

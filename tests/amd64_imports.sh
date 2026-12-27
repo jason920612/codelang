@@ -17,6 +17,7 @@ name_at() {
 check_pe() {
     exe=$1
     extra=$2
+    path_api=$3
     pe=$(word 60)
     # PE signature + COFF + 112 bytes gives the data directories.
     directories=$((pe+24+112))
@@ -36,7 +37,7 @@ check_pe() {
         name_at "$(($(word $((descriptor+12)))-3584))" "$library"
         if [ "$library" = kernel32.dll ]; then
             set -- WriteFile GetStdHandle ExitProcess GetCommandLineW WideCharToMultiByte \
-                MultiByteToWideChar CreateFileW ReadFile CloseHandle
+                "$path_api" CreateFileW ReadFile CloseHandle
             if [ "$extra" = 1 ]; then set -- "$@" GetLastError; fi
         else
             set -- CommandLineToArgvW
@@ -64,19 +65,27 @@ check_pe() {
 
 native "$seed" build examples/checkout.cl checkout --strict --target windows-amd64 -o "$work/plain"
 native "$seed" build examples/line_summary.clproj summarize --target windows-amd64 -o "$work/events"
-check_pe "$work/plain" 0
-check_pe "$work/events" 1
+native "$seed" build examples/copy.clproj copyFile --target windows-amd64 -o "$work/file"
+check_pe "$work/plain" 0 MultiByteToWideChar
+check_pe "$work/events" 1 MultiByteToWideChar
+check_pe "$work/file" 1 SetFilePointerEx
 
 # Exercise the actual checked constructors at the call site bounds.
 sed '/^buffer mWords/,$d' compiler/machine/images.cl > "$work/imports.cl"
 for entry in mApiSlot mApiCall; do
     native "$seed" build "$work/imports.cl" "$entry" --strict -o "$work/$entry"
 done
-test "$(native "$work/mApiSlot" GetLastError 0)" = -1
-test "$(native "$work/mApiSlot" GetLastError 1)" = 9
-test "$(native "$work/mApiSlot" CommandLineToArgvW 0)" = 10
-test "$(native "$work/mApiSlot" CommandLineToArgvW 1)" = 11
-test "$(native "$work/mApiSlot" unknown 1)" = -1
+for source in 0 1; do
+    test "$(native "$work/mApiSlot" GetLastError 0 "$source")" = -1
+    test "$(native "$work/mApiSlot" GetLastError 1 "$source")" = 9
+    test "$(native "$work/mApiSlot" CommandLineToArgvW 0 "$source")" = 10
+    test "$(native "$work/mApiSlot" CommandLineToArgvW 1 "$source")" = 11
+    test "$(native "$work/mApiSlot" unknown 1 "$source")" = -1
+done
+test "$(native "$work/mApiSlot" MultiByteToWideChar 1 0)" = 5
+test "$(native "$work/mApiSlot" MultiByteToWideChar 1 1)" = -1
+test "$(native "$work/mApiSlot" SetFilePointerEx 1 0)" = -1
+test "$(native "$work/mApiSlot" SetFilePointerEx 1 1)" = 5
 for index in 0 11; do
     for position in 1024 1048574 2097146 8388602; do
         packet=$(native "$work/mApiCall" "$index" "$position")

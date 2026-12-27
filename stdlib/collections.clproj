@@ -1,0 +1,7 @@
+project modules [
+    Map "map.cl" uses [] exports [mapGet, mapChange, mapVisit],
+    Set "set.cl" uses [Map] exports [setChange, setHas, edgeKey],
+    Prefix "prefix.cl" uses [] exports [trieDigit, trieByte],
+    Materials "materials.cl" uses [Prefix, Map] exports [material],
+    Collection_demo "collection_demo.cl" uses [Map, Set] exports [uniqueEdges, growMap, populateMap, lookupCost, manyDuplicates]
+];

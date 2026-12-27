@@ -20,39 +20,39 @@ fn mImportOffset implements MachineImportOffset {
 
 // No import can use a null terminator. The optional GetLastError
 // changes both the end of the first list and the base of the second.
-intent MachineApiSlot(name:string, extra:0..1) -> -1..11 {
+intent MachineApiSlot(name:string, extra:0..1, fileSource:0..1) -> -1..11 {
     uses [];
     ensures result==(name=="WriteFile" ? 0 : name=="GetStdHandle" ? 1 :
         name=="ExitProcess" ? 2 : name=="GetCommandLineW" ? 3 :
-        name=="WideCharToMultiByte" ? 4 : name=="MultiByteToWideChar" ? 5 :
+        name=="WideCharToMultiByte" ? 4 : name==(fileSource==1 ? "SetFilePointerEx" : "MultiByteToWideChar") ? 5 :
         name=="CreateFileW" ? 6 : name=="ReadFile" ? 7 : name=="CloseHandle" ? 8 :
         name=="GetLastError" && extra==1 ? 9 : name=="CommandLineToArgvW" ? 10+extra : -1)
         && result!=9+extra && result<=10+extra;
 }
 fn mApiSlot implements MachineApiSlot {
-    return [name,extra] = name=="WriteFile" ? 0 : name=="GetStdHandle" ? 1 :
+    return [name,extra,fileSource] = name=="WriteFile" ? 0 : name=="GetStdHandle" ? 1 :
         name=="ExitProcess" ? 2 : name=="GetCommandLineW" ? 3 :
-        name=="WideCharToMultiByte" ? 4 : name=="MultiByteToWideChar" ? 5 :
+        name=="WideCharToMultiByte" ? 4 : name==(fileSource==1 ? "SetFilePointerEx" : "MultiByteToWideChar") ? 5 :
         name=="CreateFileW" ? 6 : name=="ReadFile" ? 7 : name=="CloseHandle" ? 8 :
         name=="GetLastError" && extra==1 ? 9 : name=="CommandLineToArgvW" ? 10+extra : -1;
 }
 
-intent MachineImportName(index:0..11, extra:0..1) -> string {
+intent MachineImportName(index:0..11, extra:0..1, fileSource:0..1) -> string {
     uses [MachineApiSlot,MachineImportOffset];
     requires index<11+extra;
     ensures result==(index==0 ? "WriteFile" : index==1 ? "GetStdHandle" :
         index==2 ? "ExitProcess" : index==3 ? "GetCommandLineW" :
-        index==4 ? "WideCharToMultiByte" : index==5 ? "MultiByteToWideChar" :
+        index==4 ? "WideCharToMultiByte" : index==5 ? (fileSource==1 ? "SetFilePointerEx" : "MultiByteToWideChar") :
         index==6 ? "CreateFileW" : index==7 ? "ReadFile" : index==8 ? "CloseHandle" :
         index==9+extra ? "shell32.dll" : index==9 ? "GetLastError" : "CommandLineToArgvW");
 }
 proc mImportName implements MachineImportName {
-    [index,extra] var name:string = index==0 ? "WriteFile" : index==1 ? "GetStdHandle" :
+    [index,extra,fileSource] var name:string = index==0 ? "WriteFile" : index==1 ? "GetStdHandle" :
         index==2 ? "ExitProcess" : index==3 ? "GetCommandLineW" :
-        index==4 ? "WideCharToMultiByte" : index==5 ? "MultiByteToWideChar" :
+        index==4 ? "WideCharToMultiByte" : index==5 ? (fileSource==1 ? "SetFilePointerEx" : "MultiByteToWideChar") :
         index==6 ? "CreateFileW" : index==7 ? "ReadFile" : index==8 ? "CloseHandle" :
         index==9+extra ? "shell32.dll" : index==9 ? "GetLastError" : "CommandLineToArgvW";
-    [mApiSlot,name,extra,index] assert mApiSlot(name,extra)==(index==9+extra ? -1 : index);
+    [mApiSlot,name,extra,index,fileSource] assert mApiSlot(name,extra,fileSource)==(index==9+extra ? -1 : index);
     // Two hint bytes precede every function. Every name includes a NUL.
     [mImportOffset,index,extra,name] assert mImportOffset(index,extra)+
         (index==9+extra ? 0 : 2)+#name+1<=mImportOffset(index+1,extra);
@@ -210,6 +210,67 @@ proc mHeapImportLayout implements MachineHeapImports {
     [] return 0;
 }
 
+// The export directory starts at RVA 4096. Thirteen words precede
+// the DLL name. Reserve another sixteen bytes before the public name.
+// Names are limited to 63 bytes plus a NUL, before relocations at +144.
+intent MachinePeExport<i64>(directory[16]:0..4294967295,fields[5]:0..1024) -> 0..0 {
+    uses [];
+    updates directory[3]=4096+52;
+    updates directory[4]=1;
+    updates directory[5]=1;
+    updates directory[6]=1;
+    updates directory[7]=4096+40;
+    updates directory[8]=4096+44;
+    updates directory[9]=4096+48;
+    updates directory[10]=8192;
+    updates directory[11]=4096+68;
+    updates directory[12]=0;
+    updates fields[3]=512+144;
+    updates fields[4]=144+12;
+    ensures result==0;
+}
+proc mPeExport implements MachinePeExport {
+    [directory] directory[3]=4148;
+    [directory] directory[4]=1;
+    [directory] directory[5]=1;
+    [directory] directory[6]=1;
+    [directory] directory[7]=4136;
+    [directory] directory[8]=4140;
+    [directory] directory[9]=4144;
+    [directory] directory[10]=8192;
+    [directory] directory[11]=4164;
+    [directory] directory[12]=0;
+    [fields] fields[3]=656;
+    [fields] fields[4]=156;
+    [] return 0;
+}
+
+// DT_HASH, DT_STRTAB, DT_SYMTAB, DT_STRSZ, DT_SYMENT and DT_NULL
+// precede one bucket, two chain entries and two 24-byte symbols.
+intent MachineElfExport<i64>(words[16]:0..4294967295,page:4096..8396800,nameSize:1..63) -> 0..0 {
+    uses [];
+    updates words[0]=4;
+    updates words[2]=page+6*16;
+    updates words[4]=5;
+    updates words[6]=page+6*16+24+2*24;
+    updates words[8]=6;
+    updates words[10]=page+6*16+24;
+    updates words[12]=10;
+    updates words[14]=nameSize+2;
+    ensures result==0;
+}
+proc mElfExport implements MachineElfExport {
+    [words] words[0]=4;
+    [words,page] words[2]=page+96;
+    [words] words[4]=5;
+    [words,page] words[6]=page+168;
+    [words] words[8]=6;
+    [words,page] words[10]=page+120;
+    [words] words[12]=10;
+    [words,nameSize] words[14]=nameSize+2;
+    [] return 0;
+}
+
 // One output image per round. Padding, unused fields and BSS start at
 // zero. Each verified header writer receives a cleared array of DWORDs.
 buffer mWords[16];
@@ -239,7 +300,7 @@ unverified proc mCString(s) uses [mEmit,byte,len,mOctetPacket] {
 // For .idata only, RVA = file offset + 4096 - 512.
 // Heap support is decided after emitting or replaying every body.
 // Retain the ordinary import slots and replace only the PE header page.
-unverified proc mImports(heap) uses [mEmit,mFlags,bufIndex,mImportLayout,mHeapImportLayout,mImportSizes,mWords,mRecord,mPos,mImportEntry,mImportRow,mImage,mImportName,mImportOffset,mCString,mWordPacket] {
+unverified proc mImports(heap) uses [mEventPolicy,mEmit,mFlags,bufIndex,mImportLayout,mHeapImportLayout,mImportSizes,mWords,mRecord,mPos,mImportEntry,mImportRow,mImage,mImportName,mImportOffset,mCString,mWordPacket] {
     [mFlags,bufIndex] var extra = mFlags[9] || mFlags[3] && bufIndex["mNextOutput"];
     [mPos] var saved = mPos[0];
     [heap] if (heap) {
@@ -266,7 +327,7 @@ unverified proc mImports(heap) uses [mEmit,mFlags,bufIndex,mImportLayout,mHeapIm
             [mImportEntry,mImage,i,extra,offset] var textOffset = mImportEntry(mImage[512,208],i,extra,offset);
             [mPos,textOffset] mPos[0] = textOffset;
         }
-        [mCString,mImportName,i,extra] mCString(mImportName(i,extra));
+        [mCString,mImportName,i,extra,mEventPolicy] mCString(mImportName(i,extra,mEventPolicy[10]));
         [i] i = i+1;
     }
     [heap] if (heap) {
@@ -289,30 +350,50 @@ unverified proc mImports(heap) uses [mEmit,mFlags,bufIndex,mImportLayout,mHeapIm
 }
 
 // The heap layout holds three more table rows than the default one.
-unverified proc mApi(name) uses [mApiSlot,mImportSizes,mWindows,mPos,mEmit,mApiCall,mError] {
+unverified proc mApi(name) uses [mEventPolicy,mApiSlot,mImportSizes,mWindows,mPos,mEmit,mApiCall,mError] {
     [mImportSizes] var extra = mImportSizes[0]==104 || mImportSizes[0]==128;
-    [mApiSlot,name,extra] var i = name=="VirtualAlloc" ? 12+extra :
-        name=="VirtualFree" ? 13+extra : mApiSlot(name,extra);
+    [mApiSlot,name,extra,mEventPolicy] var i = name=="VirtualAlloc" ? 12+extra :
+        name=="VirtualFree" ? 13+extra : mApiSlot(name,extra,mEventPolicy[10]);
     [mWindows,i] if (!mWindows[0] || i<0) { [mError] return mError("invalid API"); }
     [mPos] if (mPos[0]>8388602) { [mError] return mError("image too large"); }
     [mEmit,mApiCall,i,mPos] return mEmit(mApiCall(i,mPos[0]));
 }
 
-unverified proc mPE(codeSize) uses [mImportSizes,mPos,mWords,mSizes,mZero,mDataBytes,mPage,mRecord,mError,peLayout,peDos,peCoff,peOptional,peWindows,peDirectories,peAddresses,peSection] {
+unverified proc mPE(codeSize) uses [mPeExport,mFlags,mCString,mImportSizes,mPos,mWords,mSizes,mZero,mDataBytes,mPage,mRecord,mError,peLayout,peDos,peCoff,peOptional,peWindows,peDirectories,peAddresses,peSection] {
+    [mFlags] var library=mFlags[21];
+    [library] if (library) {
+        [mPos] mPos[0]=512;
+        [mPeExport,mWords,mImportSizes] mPeExport(mWords,mImportSizes);
+        [mRecord] mRecord(13);
+        [mCString] mCString("codelang.dll");
+        [mPos] mPos[0]=580;
+        [mCString,library] mCString(library);
+        [mPos,mImportSizes] mPos[0]=mImportSizes[3];
+        [mWords] mWords[0]=8192; [mWords] mWords[1]=12;
+        [mRecord] mRecord(3);
+    }
     [peLayout,mSizes,codeSize,mDataBytes,mZero,mPage,mImportSizes] peLayout(mSizes,mImportSizes[4],codeSize,mDataBytes[0],mZero[0],mPage[0]);
     [mSizes] if (mSizes[5]>2147483647 || mSizes[0]!=512 || mSizes[6]!=512) { [mError] return mError("invalid PE layout"); }
     [mPos] mPos[0] = 0;
     [peDos,mWords] peDos(mWords);
     [mRecord] mRecord(16);
     [peCoff,mWords,mSizes] peCoff(mWords[0,6],mSizes[4]);
+    [library] if (library) { [mWords] mWords[5]=mWords[5]+536870912; }
     [mRecord] mRecord(6);
     [peOptional,mWords,mSizes,mZero] peOptional(mWords,mSizes[1],mSizes[3],mZero[0],mSizes[5],mSizes[6]);
+    [library] if (library) { [mWords] mWords[4]=0; }
     [mRecord] mRecord(16);
     [peWindows,mWords] peWindows(mWords[0,12]);
     [mRecord] mRecord(12);
-    [peDirectories,mWords,mImportSizes] peDirectories(mWords,3584+mImportSizes[1],mImportSizes[2]-mImportSizes[1],3584+mImportSizes[3],12);
-    [mRecord] mRecord(16);
-    [peAddresses,mWords,mImportSizes] peAddresses(mWords,4096,mImportSizes[0]);
+    [library] if (library) {
+        [mWords] mWords[0]=4096; [mWords] mWords[1]=144;
+        [mWords] mWords[10]=4240; [mWords] mWords[11]=12;
+        [mRecord] mRecord(16);
+    } else {
+        [peDirectories,mWords,mImportSizes] peDirectories(mWords,3584+mImportSizes[1],mImportSizes[2]-mImportSizes[1],3584+mImportSizes[3],12);
+        [mRecord] mRecord(16);
+        [peAddresses,mWords,mImportSizes] peAddresses(mWords,4096,mImportSizes[0]);
+    }
     [mRecord] mRecord(16);
     [peSection,mWords,mImportSizes] peSection(mWords[0,10],0,mImportSizes[4],4096,512,512);
     [mRecord] mRecord(10);
@@ -326,9 +407,10 @@ unverified proc mPE(codeSize) uses [mImportSizes,mPos,mWords,mSizes,mZero,mDataB
     [mPos,mSizes] return mPos[0]+mSizes[2];
 }
 
-unverified proc mELF(codeSize) uses [mPos,mWords,mZero,mDataBytes,mPage,mRecord,elfHeader,elfHeaderLoad,elfCode,elfData,elfStack] {
+unverified proc mELF(codeSize) uses [mFlags,mElfExport,mCString,len,mError,mPos,mWords,mZero,mDataBytes,mPage,mRecord,elfHeader,elfHeaderLoad,elfCode,elfData,elfStack] {
     [mDataBytes,mZero] var memory = mDataBytes[0]+mZero[0];
-    [memory] var n = memory ? 4 : 3;
+    [mFlags] var library=mFlags[21];
+    [memory,library] var n = library ? 5 : memory ? 4 : 3;
     [mPos] mPos[0] = 0;
     [elfHeader,mWords,n] elfHeader(mWords,n);
     [mRecord] mRecord(16);
@@ -340,17 +422,45 @@ unverified proc mELF(codeSize) uses [mPos,mWords,mZero,mDataBytes,mPage,mRecord,
         [elfData,mWords,mPage,mDataBytes,memory] elfData(mWords[0,14],mPage[0],0,mDataBytes[0],memory,0);
         [mRecord] mRecord(14);
     }
+    [library] if (library) {
+        [mPage] if (mPage[0]>8388352) { [mError] return mError("library too large"); }
+        [elfData,mWords,mPage] elfData(mWords[0,14],mPage[0],0,256,256,0);
+        [mRecord] mRecord(14);
+        [elfData,mWords,mPage] elfData(mWords[0,14],mPage[0],0,96,96,0);
+        [mWords] mWords[0]=2; [mWords] mWords[12]=8;
+        [mRecord] mRecord(14);
+    }
     [elfStack,mWords] elfStack(mWords[0,14]);
     [mRecord] mRecord(14);
+    [library] if (library) {
+        [mPos,mPage] mPos[0]=mPage[0];
+        [mElfExport,mWords,mPage,len,library] mElfExport(mWords,mPage[0],len(library));
+        [mRecord] mRecord(16);
+        [mWords] mWords[0]=11; [mWords] mWords[2]=24;
+        [mRecord] mRecord(8);
+        [mWords] mWords[0]=1; [mWords] mWords[1]=2; [mWords] mWords[2]=1;
+        [mRecord] mRecord(12);
+        [mWords] mWords[0]=1; [mWords] mWords[1]=65554;
+        // In separate mode this address is a jump to the wrapper.
+        // Leave st_size unknown instead of claiming all private bodies.
+        [mWords] mWords[2]=4096;
+        [mRecord] mRecord(6);
+        [mPos] mPos[0]=mPos[0]+1;
+        [mCString,library] mCString(library);
+        [mPage] return mPage[0]+256;
+    }
     [mPos,memory,mPage,codeSize] mPos[0] = memory ? mPage[0] : 4096+codeSize;
     [mPos,mDataBytes] return mPos[0]+mDataBytes[0];
 }
 
-unverified proc mLink() uses [mHeapUse,mHeap,incremental,warn,warnNum,emitted,codeHits,mFlags,mInteractive,mSymbols,mZero,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,dataPage] {
+unverified proc mLink() uses [mHistory,mEmit,mWordPacket,mSourceMarker,mSourceNumber,mSourcePages,mSourceOwner,files,mModuleName,mFileModule,mRaw,mHeapUse,mHeap,incremental,warn,warnNum,emitted,codeHits,mFlags,mInteractive,mSymbols,mZero,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,dataPage] {
     // The shared assembly pass reserves a final scratch word to mark
     // the reset boundary. The original self ABI has no reset loop.
     [mFlags,mInteractive] if (mFlags[3] && !mInteractive[0]) {
         [mZero,mSymbols] mZero[0] = mSymbols["wipe_end"]/4;
+    }
+    [mFlags,mHeapUse,mZero,mDataBytes] if (mFlags[21] && (mHeapUse[0] || mZero[0] || mDataBytes[0])) {
+        [mError] return mError("library requires stack-only numeric code");
     }
     // The allocator follows the last body, and only when one needs it.
     [mHeapUse] if (mHeapUse[0]) { [mHeap] mHeap(); }
@@ -374,6 +484,32 @@ unverified proc mLink() uses [mHeapUse,mHeap,incremental,warn,warnNum,emitted,co
         [warnNum,codeHits] warnNum(codeHits[0]);
         [warn] warn("\n");
     }
+    // Append a non-loaded map only after completing the original image.
+    // Keep the exact executable prefix. No source map can be detached
+    // from the image that determined these RVAs by an incremental hit.
+    [mFlags] if (mFlags[20]) {
+        [mFlags] if (mFlags[20]>=1048575) { [mError] return mError("symbol table too large"); }
+        [mPos,total] mPos[0]=total;
+        [] i=0;
+        [i,mFlags] while (i<mFlags[20]-1) {
+            [mHistory,i] var point=mHistory[i];
+            [mHistory,i] var tag=mHistory[i+1];
+            [point] var at=point%134217728;
+            [mEmit,mWordPacket,point] mEmit(mWordPacket(point/134217728));
+            [mEmit,mWordPacket,mSourceMarker,mSourceNumber,at,mSourcePages,tag] mEmit(mWordPacket(
+                mSourceMarker(mSourceNumber(at,mSourcePages[at/32768]),tag)));
+            [tag] if (tag && tag!=65536) {
+                [mCString,tag] mCString(tag);
+                [mSourceOwner,at,mSourcePages] var owner=mSourceOwner(at,mSourcePages[at/32768]);
+                [mCString,files,owner] mCString(files[owner]);
+                [mCString,mFileModule,mModuleName,owner] mCString(mFileModule[owner] ? mModuleName[mFileModule[owner]] : "");
+            }
+            [i] i=i+2;
+        }
+        [mEmit,mWordPacket,total] mEmit(mWordPacket(total));
+        [mRaw] mRaw("434c4d4150303031");
+        [mPos] return mPos[0];
+    }
     [total] return total;
 }
 
@@ -385,11 +521,11 @@ unverified proc mError(msg) uses [failAt] {
     [failAt,msg] return failAt(0,"amd64",msg);
 }
 
-unverified proc mInit(windows) uses [mNext,mWindows,mImports,mPos,mBias,mError] {
+unverified proc mInit(windows) uses [mFlags,mNext,mWindows,mImports,mPos,mBias,mError] {
     [mNext,windows] if (mNext[0] || windows<0 || windows>1) { [mError] return mError("invalid initialization"); }
     [mNext] mNext[0] = 80000;
     [mWindows,windows] mWindows[0] = windows;
-    [windows] if (windows) { [mImports] mImports(0); }
+    [windows,mFlags] if (windows && !mFlags[21]) { [mImports] mImports(0); }
     [mPos,windows] mPos[0] = windows ? 1024 : 4096;
     [mBias,windows] mBias[0] = windows ? 7168 : 0;
     [] return 0;

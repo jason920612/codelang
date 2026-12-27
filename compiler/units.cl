@@ -214,3 +214,13 @@ unverified proc dimension(optional) uses [row,factorState,wire,parseFactors,read
     [u] if (!u) { [issue,at] issue(at,"unit","reduces to scalar"); }
     [u] return u;
 }
+
+// Storage for effects.cl. Table sizes follow this frontend's declaration limits.
+// A direct access belongs to the owning procedure's dependency slot.
+// List one record at a time in buffer declaration order. The write pass
+// drains listedMode, including cells which were only read.
+buffer edgeMode[65536];
+buffer listedMode[513];
+buffer peakCells[1025];
+buffer reached[1025];
+buffer pending[1025];

@@ -1,0 +1,8 @@
+project modules [
+    Vectors "vector.cl" uses [] exports [add2, sub2, scale2, dot2, length2, normalize2, add3, sub3, scale3, dot3, length3, normalize3, add4, sub4, scale4, dot4, length4, normalize4, cross2, cross3],
+    Angles "trig.cl" uses [] exports [sin, cos, atan2],
+    Matrices "matrix.cl" uses [] exports [identity2, transpose2, mul2, apply2, identity3, transpose3, mul3, apply3, identity4, transpose4, apply4, mul4Row, affine4, translation, composeAffine, transformPoint, transformDirection, restorePoint, perspectiveDivide],
+    Inverse "inverse.cl" uses [] exports [inverse2, inverse3, inverseAffine],
+    Quaternions "quaternion.cl" uses [Matrices] exports [quatConjugate, quatMultiply, quatFromHalf, quatMatrix, rotate3, rigidTransform],
+    Scene "scene.cl" uses [Matrices, Inverse, Quaternions] exports [frameExample]
+];

@@ -19,12 +19,16 @@ intent RealExponent<i64>(mag:0..9218868437227405311) -> 1..2046 {
 fn realExponent implements RealExponent {
     return [mag] = mag<4503599627370496 ? 1 : mag/4503599627370496;
 }
-intent RealSignificand<i64>(mag:0..9218868437227405311) -> 0..9007199254740991 {
+// The key carries the sign. Truncating remainder keeps it on the
+// fraction as well, so normal keys add the signed hidden bit directly.
+intent RealSignificand<i64>(key:-9218868437227405311..9218868437227405311) -> -9007199254740991..9007199254740991 {
     uses [];
-    ensures result==(mag<4503599627370496 ? mag : mag%4503599627370496+4503599627370496);
+    ensures result==(key<= -4503599627370496 ? key%4503599627370496-4503599627370496 :
+        key<4503599627370496 ? key : key%4503599627370496+4503599627370496);
 }
-fn realSignificand implements RealSignificand {
-    return [mag] = mag<4503599627370496 ? mag : mag%4503599627370496+4503599627370496;
+proc realSignificand implements RealSignificand {
+    [key] if (key> -4503599627370496 && key<4503599627370496) { [key] return key; }
+    [key] return key%4503599627370496+(key<0 ? -4503599627370496 : 4503599627370496);
 }
 
 // A carry outside the finite range signals failure regardless of sign.
@@ -38,25 +42,21 @@ proc realSigned implements RealSigned {
     [minus,mag] return minus==1 ? -mag : mag;
 }
 
-// A decimal coefficient with 18 significant digits can absorb only
-// trailing zeroes. The caller accounts for each such zero in the scale.
-intent RealDecimalDigit<i64>(coefficient:0..999999999999999999, digitByte:48..57) -> -1..999999999999999999 {
+// Every fractional digit lowers the scale. Once 18 significant digits
+// fill the coefficient, only trailing zeroes may be dropped. Each raises
+// the scale by one, cancelling the change for a fractional zero.
+intent RealDecimalDigit<i64>(coefficient:0..999999999999999999, digitByte:48..57,
+        scale[1]:-2147483648..2147483647, fraction:0..1) -> -1..999999999999999999 {
     uses [];
+    requires scale[0]>= -2147483647 && scale[0]<=2147483646;
+    updates scale[0]=scale[0]+(coefficient<100000000000000000 ? 0 : 1)-fraction;
     ensures result==(coefficient<100000000000000000 ? coefficient*10+digitByte-48 :
         digitByte==48 ? coefficient : -1);
 }
-fn realDecimalDigit implements RealDecimalDigit {
-    return [coefficient,digitByte] = coefficient<100000000000000000 ?
+proc realDecimalDigit implements RealDecimalDigit {
+    [scale,coefficient,fraction] scale[0]=scale[0]+(coefficient>=100000000000000000 ? 1 : 0)-fraction;
+    [coefficient,digitByte] return coefficient<100000000000000000 ?
         coefficient*10+digitByte-48 : digitByte==48 ? coefficient : -1;
-}
-
-// The stored pattern keeps the magnitude and moves the sign to bit 63.
-intent RealBits<i64>(key: -9218868437227405311..9218868437227405311) -> -9223372036854775807..9218868437227405311 {
-    uses [];
-    ensures result == (key >= 0 ? key : -9223372036854775807 - 1 - key);
-}
-fn realBits implements RealBits {
-    return [key] = key < 0 ? -9223372036854775807 - 1 - key : key;
 }
 
 // Zero divides nothing. Callers test the whole divisor interval.
@@ -69,55 +69,71 @@ fn realSpansZero implements RealSpansZero {
     return [floor,roof] = floor > 0 || roof < 0 ? 0 : 1;
 }
 
-// Only the five renamed operators denote binary64 arithmetic.
-intent RealOperator(kind: string) -> 0..5 {
+// Only the five binary64 operators may enter packed evaluation.
+// Scalar evaluation also accepts the corresponding binary32 codes.
+intent RealOperator(kind:string, allowSingle:0..1) -> 0..15 {
     uses [];
-    ensures result == (kind == "f+" ? 1 : kind == "f-" ? 2 : kind == "f*" ? 3 :
-        kind == "f/" ? 4 : kind == "fneg" ? 5 : 0);
+    ensures result==(kind=="f+" ? 1 : kind=="f-" ? 2 : kind=="f*" ? 3 :
+        kind=="f/" ? 4 : kind=="fneg" ? 5 : allowSingle==0 ? 0 :
+        kind=="s+" ? 11 : kind=="s-" ? 12 : kind=="s*" ? 13 :
+        kind=="s/" ? 14 : kind=="sneg" ? 15 : 0);
 }
 fn realOperator implements RealOperator {
-    return [kind] = kind == "f+" ? 1 : kind == "f-" ? 2 : kind == "f*" ? 3 :
-        kind == "f/" ? 4 : kind == "fneg" ? 5 : 0;
+    return [kind,allowSingle] = kind=="f+" ? 1 : kind=="f-" ? 2 : kind=="f*" ? 3 :
+        kind=="f/" ? 4 : kind=="fneg" ? 5 : allowSingle==0 ? 0 :
+        kind=="s+" ? 11 : kind=="s-" ? 12 : kind=="s*" ? 13 :
+        kind=="s/" ? 14 : kind=="sneg" ? 15 : 0;
 }
 
 // Source and graph text keep the ordinary spelling of each operator.
 intent RealSpelling(kind: string) -> string {
     uses [];
     ensures result == (kind == "f+" ? "+" : kind == "f-" ? "-" : kind == "f*" ? "*" :
-        kind == "f/" ? "/" : kind == "fneg" ? "neg" : kind);
+        kind == "f/" ? "/" : kind == "fneg" ? "neg" :
+        kind=="s+" ? "+" : kind=="s-" ? "-" : kind=="s*" ? "*" : kind=="s/" ? "/" :
+        kind=="sneg" ? "neg" : kind=="i:f32" ? "toF32" : kind=="s:f64" ? "toF64" : kind=="s:sqrt" ? "sqrt" : kind);
 }
 fn realSpelling implements RealSpelling {
     return [kind] = kind == "f+" ? "+" : kind == "f-" ? "-" : kind == "f*" ? "*" :
-        kind == "f/" ? "/" : kind == "fneg" ? "neg" : kind;
+        kind == "f/" ? "/" : kind == "fneg" ? "neg" :
+        kind=="s+" ? "+" : kind=="s-" ? "-" : kind=="s*" ? "*" : kind=="s/" ? "/" :
+        kind=="sneg" ? "neg" : kind=="i:f32" ? "toF32" : kind=="s:f64" ? "toF64" : kind=="s:sqrt" ? "sqrt" : kind;
 }
 
-// The type checker renames an operator once both operands are binary64.
-// Remainder has no binary64 form. Zero rejects the operator.
-intent RealRename(kind: string) -> string {
+// realSpelling already recovered the source operator. Give each width
+// a distinct cache identity, and reject operators such as remainder.
+intent RealRename(kind:string, precision:1..2) -> string {
     uses [];
-    ensures result == (kind == "+" || kind == "f+" ? "f+" : kind == "-" || kind == "f-" ? "f-" :
-        kind == "*" || kind == "f*" ? "f*" : kind == "/" || kind == "f/" ? "f/" :
-        kind == "neg" || kind == "fneg" ? "fneg" : "");
+    ensures result==(kind=="+" ? (precision==1 ? "f+" : "s+") :
+        kind=="-" ? (precision==1 ? "f-" : "s-") :
+        kind=="*" ? (precision==1 ? "f*" : "s*") :
+        kind=="/" ? (precision==1 ? "f/" : "s/") :
+        kind=="neg" ? (precision==1 ? "fneg" : "sneg") : "");
 }
 fn realRename implements RealRename {
-    return [kind] = kind == "+" || kind == "f+" ? "f+" : kind == "-" || kind == "f-" ? "f-" :
-        kind == "*" || kind == "f*" ? "f*" : kind == "/" || kind == "f/" ? "f/" :
-        kind == "neg" || kind == "fneg" ? "fneg" : "";
+    return [kind,precision] = kind=="+" ? (precision==1 ? "f+" : "s+") :
+        kind=="-" ? (precision==1 ? "f-" : "s-") :
+        kind=="*" ? (precision==1 ? "f*" : "s*") :
+        kind=="/" ? (precision==1 ? "f/" : "s/") :
+        kind=="neg" ? (precision==1 ? "fneg" : "sneg") : "";
 }
 
 // At depth d below the first normal bin the quantum grows by 2^d.
 // Half the quantum in retained significand units is 2 * 256^(d/8) * 2^(d%8).
-intent RealHalf<i64>(d:0..53) -> 2..72057594037927936 {
+// Alignment also uses d=gap-1. Equal exponents need no scaling.
+// A gap of 56 or more shifts every extended significand bit out.
+intent RealHalf<i64>(d:-1..2044) -> 1..72057594037927936 {
     uses [];
-    ensures result==2*(d/8==0 ? 1 : d/8==1 ? 256 : d/8==2 ? 65536 :
-        d/8==3 ? 16777216 : d/8==4 ? 4294967296 : d/8==5 ? 1099511627776 : 281474976710656)*
-        (1+d%2)*(1+3*(d/2%2))*(1+15*(d/4%2));
+    ensures result==(d<0 ? 1 : d>=55 ? 72057594037927936 :
+        2*(d<8 ? 1 : d<16 ? 256 : d<24 ? 65536 :
+        d<32 ? 16777216 : d<40 ? 4294967296 : d<48 ? 1099511627776 : 281474976710656)*
+        (1+d%2)*(1+3*(d/2%2))*(1+15*(d/4%2)));
 }
-proc realHalf implements RealHalf {
-    [d] var group = d/8;
-    [group] var scale = group==0 ? 1 : group==1 ? 256 : group==2 ? 65536 :
-        group==3 ? 16777216 : group==4 ? 4294967296 : group==5 ? 1099511627776 : 281474976710656;
-    [scale,d] return 2*scale*(1+d%2)*(1+3*(d/2%2))*(1+15*(d/4%2));
+fn realHalf implements RealHalf {
+    return [d] = d<0 ? 1 : d>=55 ? 72057594037927936 :
+        2*(d<8 ? 1 : d<16 ? 256 : d<24 ? 65536 :
+        d<32 ? 16777216 : d<40 ? 4294967296 : d<48 ? 1099511627776 : 281474976710656)*
+        (1+d%2)*(1+3*(d/2%2))*(1+15*(d/4%2));
 }
 
 // Error radius for a rounded sum or difference, as a nonnegative key.
@@ -197,19 +213,362 @@ proc realJoin implements RealJoin {
     [bits] return bits>9218868437227405311 ? -1 : bits;
 }
 
+// The complete finite domain is the same for inferred locals and
+// the explicit declaration printed by the graph writer.
+intent RealLocal<i64>(kind:1..2, floorCell[1]:-9223372036854775808..9223372036854775807,
+                      roofCell[1]:-9223372036854775808..9223372036854775807) -> 0..0 {
+    uses [];
+    updates floorCell[0]=kind==2 ? -5183643170566569984 : -9218868437227405311;
+    updates roofCell[0]=kind==2 ? 5183643170566569984 : 9218868437227405311;
+    ensures result==0;
+}
+proc realLocal implements RealLocal {
+    [floorCell,kind] floorCell[0]=kind==2 ? -5183643170566569984 : -9218868437227405311;
+    [roofCell,kind] roofCell[0]=kind==2 ? 5183643170566569984 : 9218868437227405311;
+    [] return 0;
+}
+
+// A trial strictly between two binary32 values may round onto an
+// excluded endpoint. Move from the nearest value to the other neighbour.
+// The exponent of the trial selects the spacing on the correct side
+// of a power of two. Subnormal spacing is always 2^-149.
+intent SingleStep<i64>(biased:1..1150) -> 3936146074321813504..5075556780046548992 {
+    uses [];
+    ensures result==(biased<897 ? 874 : biased-23)*4503599627370496;
+}
+fn singleStep implements SingleStep {
+    return [biased] = (biased<897 ? 874 : biased-23)*4503599627370496;
+}
+
+// Above 2^53 every binary32 rounding midpoint is a multiple of
+// 2^29. Keep the side of each midpoint even when the exact input
+// cannot be packed into binary64. A nonempty tail maps to bit 10.
+intent SingleBridge<i64>(magnitude:0..9223372036854775807) -> 0..9223372036854775807 {
+    uses [];
+    ensures result==(magnitude<=9007199254740992 ? magnitude :
+        magnitude/2048*2048+(magnitude%2048==0 ? 0 : 1024));
+}
+proc singleBridge implements SingleBridge {
+    [magnitude] if (magnitude<=9007199254740992) { [magnitude] return magnitude; }
+    [magnitude] return magnitude/2048*2048+(magnitude%2048==0 ? 0 : 1024);
+}
+
+// Classify a binary64 exponent. For exponents 873..896 the quantum
+// is fixed at 2^-149. At 897 and above discard 29 fraction bits.
+// The -1 and -2 markers mean underflow to zero and definite overflow.
+intent SingleShift(biased:1..2046) -> -2..24 {
+    uses [];
+    ensures result==(biased<873 ? -1 : biased>1150 ? -2 : biased<897 ? 897-biased : 0);
+}
+fn singleShift implements SingleShift {
+    return [biased] = biased<873 ? -1 : biased>1150 ? -2 : biased<897 ? 897-biased : 0;
+}
+
+// The sign on an output spelling distinguishes f32 from f64, while
+// zero continues to mean an integer. Never print a signed text handle.
+intent RealResultKind(spelling:-65535..65535) -> 0..2 {
+    uses [];
+    ensures result==(spelling<0 ? 2 : spelling>0 ? 1 : 0);
+}
+fn realResultKind implements RealResultKind {
+    return [spelling] = spelling<0 ? 2 : spelling>0 ? 1 : 0;
+}
+
+// Source-level unsigned widths share the canonical integer interval,
+// including its proof, graph, cache key and unit. No implicit wrap.
+intent WordLimit<i64>(name:string) -> 0..4294967295 {
+    uses [];
+    ensures result==(name=="u8" ? 255 : name=="u16" ? 65535 : name=="u32" ? 4294967295 : 0);
+}
+fn wordLimit implements WordLimit {
+    return [name] = name=="u8" ? 255 : name=="u16" ? 65535 : name=="u32" ? 4294967295 : 0;
+}
+
+// Reject any interval crossing either exponent-255 band. On each
+// accepted interval the sign is fixed, including the two zero words.
+intent SingleFinite<i64>(first:-9223372036854775808..9223372036854775807,
+        last:-9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result==(first<=last && (first>=0 && last<=2139095039 ||
+        first>=2147483648 && last<=4286578687) ? 1 : 0);
+}
+fn singleFinite implements SingleFinite {
+    return [first,last] = first<=last && (first>=0 && last<=2139095039 ||
+        first>=2147483648 && last<=4286578687) ? 1 : 0;
+}
+
+// Widening a normal adds 896 to the biased exponent and 29 zero
+// fraction bits. A subnormal has fixed unit 2^-149 instead.
+intent SinglePattern<i64>(mag:0..5183643170566569984, divisor:1073741824..4503599627370496,
+        negative:0..1) -> 0..4286578687 {
+    uses [];
+    ensures result==(mag==0 ? 0 : negative*2147483648+
+        (mag>=4039728865751334912 ? (mag-4035225266123964416)/536870912 :
+        (4503599627370496+mag%4503599627370496)/divisor));
+}
+proc singlePattern implements SinglePattern {
+    [mag] if (mag==0) { [] return 0; }
+    [negative] var signPart=negative*2147483648;
+    [mag] if (mag>=4039728865751334912) {
+        [signPart,mag] return signPart+(mag-4035225266123964416)/536870912;
+    }
+    [signPart,mag,divisor] return signPart+(4503599627370496+mag%4503599627370496)/divisor;
+}
+
+intent SingleImage<i64>(pattern:8388608..2139095039) -> 4039728865751334912..5183643170566569984 {
+    uses [];
+    ensures result==pattern*536870912+4035225266123964416;
+}
+fn singleImage implements SingleImage {
+    return [pattern] = pattern*536870912+4035225266123964416;
+}
+
+// Unary real builtins never participate in paired arithmetic.
+intent RealCast(kind:string) -> 0..20 {
+    uses [];
+    ensures result==(kind=="toF64" ? 6 : kind=="truncI64" ? 7 : kind=="toF32" ? 8 :
+        kind=="i:f32" ? 9 : kind=="s:f64" ? 10 : kind=="sqrt" ? 17 : kind=="s:sqrt" ? 18 :
+        kind=="f32Bits" ? 19 : kind=="fromBitsF32" ? 20 : 0);
+}
+fn realCast implements RealCast {
+    return [kind] = kind=="toF64" ? 6 : kind=="truncI64" ? 7 : kind=="toF32" ? 8 :
+        kind=="i:f32" ? 9 : kind=="s:f64" ? 10 : kind=="sqrt" ? 17 : kind=="s:sqrt" ? 18 :
+        kind=="f32Bits" ? 19 : kind=="fromBitsF32" ? 20 : 0;
+}
+
+// The integer interval is exact through 2^24 in binary32 and 2^53 in binary64.
+intent RealExact<i64>(single:0..1, lowerKey:-9223372036854775808..9223372036854775807,
+                      upperKey:-9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result==(lowerKey>= (single==1 ? -16777216 : -9007199254740992) &&
+        lowerKey<=upperKey && upperKey<=(single==1 ? 16777216 : 9007199254740992) ? 1 : 0);
+}
+fn realExact implements RealExact {
+    let limit [single] = single==1 ? 16777216 : 9007199254740992;
+    return [lowerKey,upperKey,limit] = lowerKey>= -limit && lowerKey<=upperKey && upperKey<=limit ? 1 : 0;
+}
+
+// For |x|<2^63, truncate the magnitude m*2^(biased-1075) before
+// restoring the sign. No integer larger than 2^63-1024 can result.
+intent RealIntegral<i64>(mant:0..9007199254740991, biased:1..1085) -> 0..9223372036854774784 {
+    uses [RealHalf];
+    ensures result==(biased<1023 ? 0 : biased<1075 ?
+        mant*2/(2*((1075-biased)/8==0 ? 1 : (1075-biased)/8==1 ? 256 : (1075-biased)/8==2 ? 65536 :
+            (1075-biased)/8==3 ? 16777216 : (1075-biased)/8==4 ? 4294967296 :
+            (1075-biased)/8==5 ? 1099511627776 : 281474976710656)*
+            (1+(1075-biased)%2)*(1+3*((1075-biased)/2%2))*(1+15*((1075-biased)/4%2))) :
+        mant*(biased==1075 ? 1 : biased==1076 ? 2 : biased==1077 ? 4 :
+        biased==1078 ? 8 : biased==1079 ? 16 : biased==1080 ? 32 : biased==1081 ? 64 :
+        biased==1082 ? 128 : biased==1083 ? 256 : biased==1084 ? 512 : 1024));
+}
+proc realIntegral implements RealIntegral {
+    [biased] if (biased<1023) { [] return 0; }
+    [biased] if (biased<1075) {
+        [mant,realHalf,biased] return mant*2/realHalf(1075-biased);
+    }
+    [mant,biased] return mant*(biased==1075 ? 1 : biased==1076 ? 2 : biased==1077 ? 4 :
+        biased==1078 ? 8 : biased==1079 ? 16 : biased==1080 ? 32 : biased==1081 ? 64 :
+        biased==1082 ? 128 : biased==1083 ? 256 : biased==1084 ? 512 : 1024);
+}
+
+// A binary64 key of 1086*2^52 represents 2^63. Its negative is
+// the only accepted input at that magnitude. An invalid conversion
+// returns RealNone, strictly greater than the largest truncated value.
+intent RealLimit<i64>(key:-9218868437227405311..9218868437227405311) -> -1..1 {
+    uses [];
+    ensures result==(key< -4890909195324358656 || key>=4890909195324358656 ? -1 :
+        key== -4890909195324358656 ? 1 : 0);
+}
+fn realLimit implements RealLimit {
+    return [key] = key< -4890909195324358656 || key>=4890909195324358656 ? -1 :
+        key== -4890909195324358656 ? 1 : 0;
+}
+
+// A binary64 root >= 2^-511 dominates smaller magnitudes outright.
+// Above this cutoff the rounded square is normal and sqrt(RN(x*x))
+// rounds back to |x|. Nonnegative additions cannot lower that bound.
+// Return -1 on a match, zero to stop, otherwise the remaining depth.
+intent RealNormStep<i64>(budget:1..4, radius:0..9218868437227405311,
+        plus:0..1, prefix:0..1, suffix:0..1, matchSquare:0..1) -> -1..3 {
+    uses [];
+    ensures result==(radius<2305843009213693952 ? 0 :
+        matchSquare==1 && (plus==0 || prefix==1) ? -1 : plus==1 && suffix==1 ? budget-1 : 0);
+}
+proc realNormStep implements RealNormStep {
+    [radius] if (radius<2305843009213693952) { [] return 0; }
+    [matchSquare,plus,prefix] if (matchSquare==1 && (plus==0 || prefix==1)) { [] return -1; }
+    [plus,suffix,budget] return plus==1 && suffix==1 ? budget-1 : 0;
+}
+
+// Append two radicand bits to a prefix q*q+r, with r<=2*q.
+// The next root is either 2*q or 2*q+1. A negative result encodes
+// the second choice and the new remainder as -1-remainder.
+intent RealRootDigit<i64>(q:0..4503599627370495, r:0..9007199254740990,
+                          pair:0..3) -> -36028797018963963..36028797018963963 {
+    uses [];
+    requires r<=2*q;
+    ensures result==(4*r+pair>4*q ? 4*q-(4*r+pair) : 4*r+pair);
+}
+proc realRootDigit implements RealRootDigit {
+    [r,pair] var tail=4*r+pair;
+    [tail,q] if (tail>4*q) { [q,tail] return 4*q-tail; }
+    [tail] return tail;
+}
+
+// After 53 digits the exact square root lies in [q,q+1).
+// An integer remainder cannot equal the halfway threshold q+1/4.
+// A carry at the top bit automatically increments the result exponent.
+intent RealRootRound<i64>(biased:-51..2046, q:4503599627370496..9007199254740991,
+                          r:0..18014398509481982) -> 0..9218868437227405311 {
+    uses [];
+    requires r<=2*q;
+    ensures result==((biased+1023)/2-1)*4503599627370496+q+(r>q ? 1 : 0);
+}
+fn realRootRound implements RealRootRound {
+    return [biased,q,r] = ((biased+1023)/2-1)*4503599627370496+q+(r>q ? 1 : 0);
+}
+
+// A square root may halve every unit exponent only when each is even.
+intent RealRootUnit(power:-32..32) -> -16..17 {
+    uses [];
+    ensures result==(power%2==0 ? power/2 : 17);
+}
+fn realRootUnit implements RealRootUnit {
+    return [power] = power%2==0 ? power/2 : 17;
+}
+
 // IEEE 754 binary64 on ordered integer keys. A key is the sign and the
 // 63 magnitude bits of one finite value: -0 is not a value, so integer
 // order and equality of keys are exactly the order and equality of the
 // numbers. Every operation rounds to nearest, ties to even. A result
 // outside the finite range is reported and never represented.
-// A binary64 spelling has a point between two digits, in source and as a
-// quoted graph number. Its remaining form is checked when it is parsed.
-unverified proc realToken(text) uses [byte,digit] {
-    [byte,text] var i = byte(text,0)==45;
-    [i] var first = i;
-    [digit,byte,text,i] while (digit(byte(text,i))) { [i] i = i+1; }
-    [i,first,byte,text,digit] return i>first && byte(text,i)==46 && digit(byte(text,i+1));
+// DecimalStep rejected a byte, or an earlier digit overflowed i64.
+// Keep scanning an overflowing prefix (0), switch to a real spelling
+// (1 as written, 2 with a separate minus), or reject the token (-1).
+// Only graph forms 3 and 4 are quoted. Only digits after a sign count towards prior.
+intent RealToken(mode:0..6, json:0..1, form:1..4, prior:0..1,
+        c:0..255, next:0..255) -> -1..2 {
+    uses [Digit];
+    ensures result==(mode<4 || json==1 && form<=2 ? -1 :
+        c==46 ? (next>=48 && next<=57 && prior==1 ? (form==2 ? 2 : 1) : -1) :
+        c>=48 && c<=57 ? 0 : -1);
 }
+proc realToken implements RealToken {
+    [mode] if (mode<4) { [] return -1; }
+    [json,form] if (json==1 && form<=2) { [] return -1; }
+    [c] if (c!=46) { [digit,c] return digit(c)-1; }
+    [next,digit] if (digit(next)==0) { [] return -1; }
+    [prior] if (prior==0) { [] return -1; }
+    [form] return form==2 ? 2 : 1;
+}
+// Once a point is recognized, an overflow in the integer prefix is
+// immaterial. In an unchecked body, preserve the spelling for a diagnostic
+// at the first token (possibly the minus) without conversion or advance.
+// -1 invalid, 0 integer, 1 decimal, 2 prepend minus, 3 reject unchecked.
+intent RealWord<i64>(decision:-1..2, acc:-9223372036854775808..1, neg:0..1, quoted:0..1,
+        json:0..1, head:0..1, rawMode:0..1) -> -1..3 {
+    uses [JsonStringRequired];
+    ensures result==(decision<0 ? -1 : decision>0 ? (rawMode==1 ? 3 : decision) :
+        acc>0 || head==0 ||
+        json==1 && (acc< -9007199254740991 && quoted==0 || acc>= -9007199254740991 && quoted==1) ||
+        acc== -9223372036854775808 && neg==0 ? -1 : 0);
+}
+proc realWord implements RealWord {
+    [decision] if (decision<0) { [] return -1; }
+    [decision] if (decision>0) { [rawMode,decision] return rawMode==1 ? 3 : decision; }
+    [acc,head] if (acc>0 || head==0) { [] return -1; }
+    [json,quoteInteger,acc,quoted] if (json==1 && quoteInteger(acc)!=quoted) { [] return -1; }
+    [neg,acc] return neg==0 && acc== -9223372036854775808 ? -1 : 0;
+}
+// -1 marks a missing exponent digit. After reaching 10^7, retain
+// the prefix as real_read does. Input length is less than 10^7 so no
+// fractional prefix can cancel an exponent that has reached the cap.
+intent RealExponentDigit(scale:-1..99999999, c:48..57) -> 0..99999999 {
+    uses [];
+    ensures result==(scale>=10000000 ? scale : scale<0 ? c-48 : scale*10+(c-48));
+}
+proc realExponentDigit implements RealExponentDigit {
+    [scale] if (scale<0) { [c] return c-48; }
+    [scale] if (scale>=10000000) { [scale] return scale; }
+    [scale,c] return scale*10+c-48;
+}
+
+// The leading operand is exact at this scale. Retain three extra
+// bits of the other signed significand. If alignment loses any bit,
+// make the truncated quotient odd, moving away from zero even when
+// a negative fraction truncated to zero. No shift or sign loop.
+intent RealAdd<i64>(major:-9007199254740991..9007199254740991,
+        minor:-9007199254740991..9007199254740991, divisor:1..72057594037927936)
+        -> -144115188075855857..144115188075855857 {
+    uses [];
+    ensures result==major*8+minor*8/divisor+
+        (minor*8%divisor!=0 && minor*8/divisor%2==0 ? (minor<0 ? -1 : 1) : 0);
+}
+fn realAdd implements RealAdd {
+    return [major,minor,divisor] = major*8+minor*8/divisor+
+        (minor*8%divisor!=0 && minor*8/divisor%2==0 ? (minor<0 ? -1 : 1) : 0);
+}
+
+// For normalized significands write a=A*B+x, b=C*B+y, B=2^25.
+// Then a*b = A*C*B^2 + (A*y+x*C)*B + x*y. Return twice the
+// quotient by B^2 plus one iff the remainder is nonzero. The high
+// product fits 56 bits, the cross term 54 and the low sum 51.
+intent RealMul<i64>(a:4503599627370496..9007199254740991,
+                    b:4503599627370496..9007199254740991) -> 36028797018963968..144115188075855871 {
+    uses [];
+    ensures result==2*((a/33554432)*(b/33554432)+
+        ((a/33554432)*(b%33554432)+(a%33554432)*(b/33554432))/33554432+
+        ((a%33554432)*(b%33554432)+
+            (((a/33554432)*(b%33554432)+(a%33554432)*(b/33554432))%33554432)*33554432)/1125899906842624)+
+        (((a%33554432)*(b%33554432)+
+            (((a/33554432)*(b%33554432)+(a%33554432)*(b/33554432))%33554432)*33554432)%1125899906842624==0 ? 0 : 1);
+}
+proc realMul implements RealMul {
+    [a] var ah = a/33554432;
+    [a] var al = a%33554432;
+    [b] var bh = b/33554432;
+    [b] var bl = b%33554432;
+    [ah,bl,al,bh] var mid = ah*bl+al*bh;
+    [al,bl,mid] var tail = al*bl+(mid%33554432)*33554432;
+    [ah,bh,mid,tail] var q = ah*bh+mid/33554432+tail/1125899906842624;
+    [q,tail] return q*2+(tail%1125899906842624==0 ? 0 : 1);
+}
+
+// Seven radix-256 digits give floor(a*2^56/b) and a sticky bit.
+// After i digits a*256^i=q*b+r with 0<=r<b. Scaling r by 256
+// fits 61 bits. The loose result interval allows 511 for every digit,
+// but the equality below uses the exact remainders. Only the first
+// digit can exceed 255. Bit zero records whether the cut was inexact.
+intent RealDiv<i64>(a:4503599627370496..9007199254740991,
+                    b:4503599627370496..9007199254740991) -> 72057594037927936..576460752303423487 {
+    uses [];
+    ensures result==2*(((((((a*256/b)*256+
+        a*256%b*256/b)*256+
+        a*256%b*256%b*256/b)*256+
+        a*256%b*256%b*256%b*256/b)*256+
+        a*256%b*256%b*256%b*256%b*256/b)*256+
+        a*256%b*256%b*256%b*256%b*256%b*256/b)*256+
+        a*256%b*256%b*256%b*256%b*256%b*256%b*256/b)+
+        (a*256%b*256%b*256%b*256%b*256%b*256%b*256%b==0 ? 0 : 1);
+}
+proc realDiv implements RealDiv {
+    [a] var t = a*256;
+    [t,b] var q = t/b;
+    [t,b] t = t%b*256;
+    [q,t,b] q = q*256+t/b;
+    [t,b] t = t%b*256;
+    [q,t,b] q = q*256+t/b;
+    [t,b] t = t%b*256;
+    [q,t,b] q = q*256+t/b;
+    [t,b] t = t%b*256;
+    [q,t,b] q = q*256+t/b;
+    [t,b] t = t%b*256;
+    [q,t,b] q = q*256+t/b;
+    [t,b] t = t%b*256;
+    [q,t,b] q = q*256+t/b;
+    [q,t,b] return 2*q+(t%b==0 ? 0 : 1);
+}
+
 // Scratch integer for decimal conversion, in 30-bit limbs.
 buffer realLimb[56];
 
@@ -234,106 +593,126 @@ unverified proc realPack(mant,exp2,sticky) uses [realHalf,realEven,realJoin] {
     [realJoin,offset,realEven,mant,half,sticky] return realJoin(offset<0 ? 0 : offset,realEven(mant,half,sticky));
 }
 
-// Mode 1 adds and mode -1 subtracts. Both keys are finite.
-unverified proc realAdd(a,b,mode) uses [realPack,realExponent,realSignificand,realSigned] {
-    [a] var sa = a<0;
-    [b,mode] var sb = (b<0)!=(mode<0);
-    [a,sa] var ma = sa ? -a : a;
-    [b] var mb = b<0 ? -b : b;
-    [realExponent,ma] var ea = realExponent(ma);
-    [realExponent,mb] var eb = realExponent(mb);
-    [realSignificand,ma] ma = realSignificand(ma);
-    [realSignificand,mb] mb = realSignificand(mb);
-    [ea,eb] if (ea<eb) {
-        [ma] var m = ma; [mb] ma = mb; [m] mb = m;
-        [ea] var x = ea; [eb] ea = eb; [x] eb = x;
-        [sa] var s = sa; [sb] sa = sb; [s] sb = s;
+// Code 5 negates its second operand. Conversions use only the first.
+unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,singlePattern,singleFinite,realNone,realSigned,realPack,singleImage,realSignificand,realMul,realDiv,realRootDigit,realRootRound,singleStep,singleBridge,singleShift,realEven,realAdd,max,realLimit,realIntegral] {
+    [code] if (code==19) {
+        // Symbolic endpoints can be between adjacent binary32 values.
+        [realApply,a] var point=realApply(8,a,0);
+        [abs,point] var magnitude32=abs(point);
+        [realExponent,magnitude32] var power32=realExponent(magnitude32);
+        [power32,realHalf] var divisor32=power32>=874 && power32<=896 ?
+            realHalf(925-power32) : 1073741824;
+        [singlePattern,magnitude32,divisor32,point] return singlePattern(magnitude32,divisor32,point<0);
     }
-    [ea,eb] var d = ea-eb;
-    [ma] ma = ma*8;
-    [mb] mb = mb*8;
-    [d] if (d>60) { [mb] mb = mb!=0; }
-    else {
-        [] var lost = 0;
-        [d] while (d>0) {
-            [lost,mb] lost = lost || mb%2;
-            [mb] mb = mb/2;
-            [d] d = d-1;
+    [code] if (code==20) {
+        [singleFinite,a] if (!singleFinite(a,a)) { [realNone] return realNone(); }
+        [a] var pattern=a%2147483648;
+        [realSigned,pattern,realPack,singleImage,a] return realSigned(
+            pattern<8388608 ? realPack(pattern,-149,0) : singleImage(pattern),a>=2147483648);
+    }
+    // sqrt on the binary32 grid has at most 24 input bits. Even the
+    // closest nonzero distance to a squared midpoint is >= 2^-48 on
+    // [1,4), so rounding the root first to 53 bits cannot cross a tie.
+    [code] if (code==18) { [realApply,a] return realApply(8,realApply(17,a,0),0); }
+    // Normalize once for sqrt and for both scaled operations. Even the
+    // least subnormal reaches bit 52 in at most 52 exact doublings.
+    [code] if (code==17 || code==3 || code==4) {
+        [code,a,b] if (code==17 && a<0 || code==4 && !b) { [realNone] return realNone(); }
+        [a,code,b] if (!a || code==3 && !b) { [] return 0; }
+        [realSignificand,abs,a] var mant=realSignificand(abs(a));
+        [realExponent,abs,a] var power=realExponent(abs(a));
+        [mant] while (mant<4503599627370496) {
+            [mant] mant=mant*2;
+            [power] power=power-1;
         }
-        [lost,mb] if (lost && mb%2==0) { [mb] mb = mb+1; }
+        [code] if (code!=17) {
+            [realSignificand,abs,b] var mb=realSignificand(abs(b));
+            [realExponent,abs,b] var eb=realExponent(abs(b));
+            [mb] while (mb<4503599627370496) {
+                [mb] mb=mb*2;
+                [eb] eb=eb-1;
+            }
+            // Each normalized value is mant * 2^(power-1075).
+            // The product discards 50 bits, the ratio appends 56.
+            [code,realMul,realDiv,mant,mb] var packed=code==3 ? realMul(mant,mb) : realDiv(mant,mb);
+            [code,power,eb] var scale=code==3 ? power+eb-2100 : power-eb-56;
+            [realPack,packed,scale] var key=realPack(packed/2,scale,packed%2);
+            [realSigned,key,a,b] return realSigned(key,(a<0)!=(b<0));
+        }
+        // Normalize the radicand into [1,4), then extract 53 bits of
+        // sqrt(mant * 2^52) without materializing the 106-bit product.
+        [power] if (power%2==0) { [mant] mant=mant*2; }
+        [] var weight=4503599627370496;
+        [] var remaining=53;
+        [] var root=0;
+        [] var rem=0;
+        [remaining] while (remaining) {
+            [weight,mant] var pair=weight ? mant/weight : 0;
+            [weight] if (weight) {
+                [mant,weight] mant=mant%weight;
+                [weight] weight=weight/4;
+            }
+            [realRootDigit,root,rem,pair] var step=realRootDigit(root,rem,pair);
+            [root,step] root=2*root+(step<0);
+            [step] rem=step<0 ? -1-step : step;
+            [remaining] remaining=remaining-1;
+        }
+        [realRootRound,power,root,rem] return realRootRound(power,root,rem);
     }
-    [sa,sb,ma,mb] var total = sa==sb ? ma+mb : ma-mb;
-    [total] if (total==0) { [] return 0; }
-    [total,sa] var minus = total<0 ? !sa : sa;
-    [total] if (total<0) { [total] total = -total; }
-    [realPack,total,ea] var mag = realPack(total,ea-1078,0);
-    [realSigned,mag,minus] return realSigned(mag,minus);
-}
-
-unverified proc realMul(a,b) uses [realPack,realExponent,realSignificand,realSigned] {
-    [a,b] var minus = (a<0)!=(b<0);
-    [a] var ma = a<0 ? -a : a;
-    [b] var mb = b<0 ? -b : b;
-    [ma,mb] if (ma==0 || mb==0) { [] return 0; }
-    [realExponent,ma] var ea = realExponent(ma);
-    [realExponent,mb] var eb = realExponent(mb);
-    [realSignificand,ma] ma = realSignificand(ma);
-    [realSignificand,mb] mb = realSignificand(mb);
-    [ma] var a1 = ma/134217728;
-    [ma] var a0 = ma%134217728;
-    [mb] var b1 = mb/134217728;
-    [mb] var b0 = mb%134217728;
-    [a1,b0,a0,b1] var mid = a1*b0+a0*b1;
-    [a0,b0,mid] var tail = a0*b0+(mid%134217728)*134217728;
-    [a1,b1,mid,tail] var head = a1*b1+mid/134217728+tail/18014398509481984;
-    [tail] tail = tail%18014398509481984;
-    // The product is head * 2^54 + tail. Move tail bits up until
-    // head carries 55 bits or the tail is exhausted.
-    [ea,eb] var e2 = ea+eb-2096;
-    [] var p = 9007199254740992;
-    [head,p] while (head<18014398509481984 && p>0) {
-        [head,tail,p] head = head*2+tail/p;
-        [tail,p] tail = tail%p;
-        [p] p = p/2;
-        [e2] e2 = e2-1;
+    // Evaluate binary32 on exactly widened operands. The final narrowing
+    // is part of every arithmetic operation, including intermediate ones.
+    [code] if (code==16) {
+        [realApply,a] var nearest=realApply(8,a,0);
+        [a,nearest] if (a==nearest) { [a] return a; }
+        [realApply,nearest,singleStep,realExponent,abs,a] return
+            realApply(a>nearest ? 1 : 2,nearest,singleStep(realExponent(abs(a))));
     }
-    [realPack,head,e2,tail] var mag = realPack(head,e2,tail!=0);
-    [realSigned,mag,minus] return realSigned(mag,minus);
-}
-
-// The divisor is nonzero. 57 quotient bits leave a sticky remainder.
-unverified proc realDiv(a,b) uses [realNone,realPack,realExponent,realSignificand,realSigned] {
-    [a,b] var minus = (a<0)!=(b<0);
-    [a] var ma = a<0 ? -a : a;
-    [b] var mb = b<0 ? -b : b;
-    [mb] if (mb==0) { [realNone] return realNone(); }
-    [ma] if (ma==0) { [] return 0; }
-    [realExponent,ma] var ea = realExponent(ma);
-    [realExponent,mb] var eb = realExponent(mb);
-    [realSignificand,ma] ma = realSignificand(ma);
-    [realSignificand,mb] mb = realSignificand(mb);
-    [ma] while (ma<4503599627370496) { [ma] ma = ma*2; [ea] ea = ea-1; }
-    [mb] while (mb<4503599627370496) { [mb] mb = mb*2; [eb] eb = eb-1; }
-    [] var q = 0;
-    [] var n = 57;
-    [n] while (n>0) {
-        [ma,mb] if (ma>=mb) {
-            [q] q = q*2+1;
-            [ma,mb] ma = ma-mb;
-        } else { [q] q = q*2; }
-        [ma] ma = ma*2;
-        [n] n = n-1;
+    [code] if (code>=11) {
+        [realApply,code,a,b] a=realApply(code-10,a,b);
+        [] code=8;
     }
-    [realPack,q,ea,eb,ma] var mag = realPack(q,ea-eb-56,ma!=0);
-    [realSigned,mag,minus] return realSigned(mag,minus);
-}
-
-// One checked operation on two keys. Code 5 negates its second operand.
-unverified proc realApply(code,a,b) uses [realAdd,realMul,realDiv] {
-    [code] if (code==1) { [realAdd,a,b] return realAdd(a,b,1); }
-    [code] if (code==2) { [realAdd,a,b] return realAdd(a,b,-1); }
-    [code] if (code==3) { [realMul,a,b] return realMul(a,b); }
-    [code] if (code==4) { [realDiv,a,b] return realDiv(a,b); }
+    [code] if (code==10) { [a] return a; }
+    [code] if (code==9) {
+        [a,realSigned,realPack,singleBridge,abs] a=a== -9223372036854775808 ? -4890909195324358656 :
+            realSigned(realPack(singleBridge(abs(a)),0,0),a<0);
+        [] code=8;
+    }
+    [code] if (code==8) {
+        [a,realNone] if (a==realNone()) { [a] return a; }
+        [abs,a] var mag=abs(a);
+        [realExponent,mag] var biased=realExponent(mag);
+        [singleShift,biased] var shift=singleShift(biased);
+        [shift] if (shift== -1) { [] return 0; }
+        [shift] if (shift<0) { [realNone] return realNone(); }
+        [realEven,realSignificand,mag,realHalf,shift] var q=realEven(realSignificand(mag),realHalf(27+shift),0);
+        [realPack,q,biased,shift] var rounded=realPack(q,biased-1046+shift,0);
+        [rounded] if (rounded>5183643170566569984) { [realNone] return realNone(); }
+        [realSigned,rounded,a] return realSigned(rounded,a<0);
+    }
+    [code] if (code==1 || code==2) {
+        [realExponent,abs,a] var leftPower=realExponent(abs(a));
+        [realExponent,abs,b] var rightPower=realExponent(abs(b));
+        [realSignificand,a] var leftMant=realSignificand(a);
+        [realSignificand,code,b] var rightMant=realSignificand(code==1 ? b : -b);
+        [realHalf,abs,leftPower,rightPower] var unit=realHalf(abs(leftPower-rightPower)-1);
+        [leftPower,rightPower,realAdd,leftMant,rightMant,unit] var sum=leftPower>=rightPower ?
+            realAdd(leftMant,rightMant,unit) : realAdd(rightMant,leftMant,unit);
+        [realSigned,realPack,abs,sum,max,leftPower,rightPower] return
+            realSigned(realPack(abs(sum),max(leftPower,rightPower)-1078,0),sum<0);
+    }
+    [code] if (code==6) {
+        [a] if (a== -9223372036854775808) { [] return -4890909195324358656; }
+        [realSigned,realPack,abs,a] return realSigned(realPack(abs(a),0,0),a<0);
+    }
+    [code] if (code==7) {
+        [realLimit,a] var limit=realLimit(a);
+        [limit] if (limit<0) { [realNone] return realNone(); }
+        [limit] if (limit) { [] return -9223372036854775808; }
+        [abs,a] var magnitude=abs(a);
+        [realIntegral,realSignificand,magnitude,realExponent] var whole=
+            realIntegral(realSignificand(magnitude),realExponent(magnitude));
+        [a,whole] return a<0 ? -whole : whole;
+    }
     [b] return -b;
 }
 
@@ -341,21 +720,19 @@ unverified proc realApply(code,a,b) uses [realAdd,realMul,realDiv] {
 // exponent. At most 18 significant digits. The marker rejects malformed
 // text, a magnitude outside the finite range, and a nonzero literal
 // that would round to zero.
-unverified proc realParse(text) uses [realDecimalDigit,byte,len,realLimb,realPack,realNone,realEdge,capture,num,put,finish] {
+unverified proc realParse(text) uses [realExponentDigit,realDecimalDigit,byte,len,realLimb,realPack,realNone,realEdge,capture,num,put,finish] {
     [] var i = 0;
     [byte,text] var minus = byte(text,0)==45;
     [minus] if (minus) { [] i = 1; }
     [] var d = 0;
-    [] var e10 = 0;
+    // Scratch for the scale until the limb array is cleared below.
+    [realLimb] realLimb[0] = 0;
     [] var fraction = 0;
     [byte,text,i] var c = byte(text,i);
     [fraction] while (fraction<2) {
         [c] if (c<48 || c>57) { [realNone] return realNone(); }
         [c] while (c>=48 && c<=57) {
-            // Every fractional digit lowers the scale. A discarded
-            // trailing zero raises it, cancelling that change.
-            [e10,d,fraction] e10 = e10+(d>=100000000000000000)-fraction;
-            [realDecimalDigit,d,c] d = realDecimalDigit(d,c);
+            [realDecimalDigit,d,c,realLimb,fraction] d = realDecimalDigit(d,c,realLimb[0,1],fraction);
             [d] if (d<0) { [realNone] return realNone(); }
             [i] i = i+1;
             [byte,text,i] c = byte(text,i);
@@ -367,6 +744,7 @@ unverified proc realParse(text) uses [realDecimalDigit,byte,len,realLimb,realPac
         }
         [fraction] fraction = fraction+1;
     }
+    [realLimb] var e10 = realLimb[0];
     [c] if (c==101 || c==69) {
         [i] i = i+1;
         [byte,text,i] c = byte(text,i);
@@ -375,17 +753,13 @@ unverified proc realParse(text) uses [realDecimalDigit,byte,len,realLimb,realPac
             [i] i = i+1;
             [byte,text,i] c = byte(text,i);
         }
-        [] var scale = 0;
-        [] var shown = 0;
+        [] var scale = -1;
         [c] while (c>=48 && c<=57) {
-            // Keep the same bound as real_read. It exceeds the entire
-            // input so ignored digits cannot cancel a fractional prefix.
-            [scale] if (scale<10000000) { [scale,c] scale = scale*10+(c-48); }
-            [shown] shown = shown+1;
+            [scale,c,realExponentDigit] scale = realExponentDigit(scale,c);
             [i] i = i+1;
             [byte,text,i] c = byte(text,i);
         }
-        [shown] if (!shown) { [realNone] return realNone(); }
+        [scale] if (scale<0) { [realNone] return realNone(); }
         [e10,down,scale] e10 = down ? e10-scale : e10+scale;
     }
     [i,len,text] if (i!=len(text)) { [realNone] return realNone(); }
@@ -490,37 +864,98 @@ buffer realUse[1025];
 // monotone in each operand, so the corners of the operand intervals bound
 // each result conservatively. A corner outside the finite range rejects the
 // operation, as does a divisor interval that contains zero.
-unverified proc realValue(e,frame,code,at) uses [symbolic,child,lo,hi,realSpansZero,issue,realApply,min,realNone,interval,arithmeticTerm,op,sameTermOperand,productFloor,formRow,formKind,formA,formB,realWeight,realRadius,realExponent,max,abs,realEnvelope,realAdd] {
+unverified proc realValue(e,frame,code,at) uses [singleFinite,realNormStep,realExact,copyVal,symbolic,child,lo,hi,realSpansZero,issue,realApply,min,realNone,interval,arithmeticTerm,op,sameTermOperand,productFloor,formRow,formKind,formA,formB,realWeight,realRadius,realExponent,max,abs,realEnvelope] {
     [symbolic,child,e,frame] var x = symbolic(child[e*8],frame,0);
-    [code,x,symbolic,child,e,frame] var y = code==5 ? x : symbolic(child[e*8+1],frame,0);
+    [code] var operation=code;
+    [code] if (code>=11 && code<=15) { [code] code=code-10; }
+    [code] if (code>=19) {
+        [formRow,x] var origin32=formRow[x];
+        [formA,origin32] var arg32=formA[origin32];
+        [formKind,origin32] var kind32=formKind[origin32];
+        // Read-after-write is exact on the f32 grid. Write-after-read
+        // is exact only if the negative-zero bit pattern was excluded.
+        [arg32,code,kind32,hi,lo] if (arg32 && (code==20 && kind32=="f32Bits" ||
+                code==19 && kind32=="fromBitsF32" && (hi[arg32]<2147483648 || lo[arg32]>2147483648))) {
+            [copyVal,arg32] return copyVal(arg32,0);
+        }
+        [code,singleFinite,lo,hi,x] if (code==20 && !singleFinite(lo[x],hi[x])) {
+            [issue,at] issue(at,"f32-encoding","invalid word or exponent 255");
+        }
+    }
+    [code,lo,x] if ((code==17 || code==18) && lo[x]<0) { [issue,at] issue(at,"sqrt-domain","negative input"); }
+    [code] if (code==7 || code==8) {
+        [formRow,x] var rowId=formRow[x];
+        [formA,rowId] var original=formA[rowId];
+        [formKind,rowId] var source=formKind[rowId];
+        [code,source,original,realExact,lo,hi] if (original>0 && (code==8 && source=="s:f64" ||
+            code==7 && (source=="toF64" || source=="i:f32") &&
+            realExact(source=="i:f32",lo[original],hi[original]))) {
+            [copyVal,original] return copyVal(original,0);
+        }
+    }
+    [code,x,symbolic,child,e,frame] var y = code>=5 ? x : symbolic(child[e*8+1],frame,0);
     [code,realSpansZero,lo,y,hi] if (code==4 && realSpansZero(lo[y],hi[y])) {
-        [issue,at] issue(at,"division-by-zero","f64 divisor may be zero");
+        [issue,at,operation] issue(at,"division-by-zero",operation==14 ? "f32 divisor may be zero" : "f64 divisor may be zero");
     }
     // The same finite value subtracted from itself cannot overflow.
     [code,sameTermOperand,x,y] if (code==2 && sameTermOperand(x,y,-1)) { [interval] return interval(0,0,2); }
     [code,lo,x] var a = code==5 ? 0 : lo[x];
     [code,hi,x] var b = code==5 ? 0 : hi[x];
+    // Negative words run opposite to numeric order. A numeric range
+    // spanning zero has a zero lower word and its largest word at a.
+    [code,a,b] if (code==19 && b<0 || code==20 && a>=2147483648) {
+        [a] var oldLow=a;
+        [b] a=b;
+        [oldLow] b=oldLow;
+    }
     // Subtraction and negation reverse the second operand.
-    [realApply,code,a,lo,hi,y] var least = realApply(code,a,code==2 || code==5 ? hi[y] : lo[y]);
-    [realApply,code,b,lo,hi,y] var most = realApply(code,b,code==2 || code==5 ? lo[y] : hi[y]);
+    [realApply,operation,code,a,lo,hi,y] var least = realApply(operation,a,code==2 || code==5 ? hi[y] : lo[y]);
+    [realApply,operation,code,b,lo,hi,y] var most = realApply(operation,b,code==2 || code==5 ? lo[y] : hi[y]);
+    [code,a,b] if (code==19 && a<0 && b>=0) {
+        [max,least,most] most=max(least,most);
+        [] least=0;
+    }
     [code] if (code==3 || code==4) {
         // The two diagonal corners were evaluated above.
-        [realApply,code,a,hi,y] var p = realApply(code,a,hi[y]);
-        [realApply,code,b,lo,y] var q = realApply(code,b,lo[y]);
+        [realApply,operation,a,hi,y] var p = realApply(operation,a,hi[y]);
+        [realApply,operation,b,lo,y] var q = realApply(operation,b,lo[y]);
         // A failed corner exceeds every finite key and survives in max.
         [min,least,most,p,q] var floor = min(min(least,most),min(p,q));
         [max,least,most,p,q] most = max(max(least,most),max(p,q));
         [floor] least = floor;
     }
-    [least,most,realNone] if (least==realNone() || most==realNone()) { [issue,at] issue(at,"overflow","cannot prove finite f64 result"); }
+    [least,most,realNone] if (least==realNone() || most==realNone()) { [issue,at,code,operation] issue(at,"overflow",operation>=8 ? "cannot prove finite f32 result" : code==7 ? "truncI64" : "cannot prove finite f64 result"); }
     // The original operations, including all four product corners, have
     // passed overflow checks. Only matching values can form a square.
     [code] if (code==3) {
         [productFloor,least,sameTermOperand,x,y] least = productFloor(least,sameTermOperand(x,y,-1));
     }
+    // Only follow the actual left spine, never a reconstructed sum.
+    // A right leaf contributes a bound only if its entire prefix is
+    // nonnegative. Skipping a right operand needs its own sign check.
+    [operation,formKind,formRow,y] if (operation==4 && formKind[formRow[y]]=="sqrt") {
+        [formA,formRow,y] var radicand=formA[formRow[y]];
+        [] var budget=4;
+        [budget] while (budget>0) {
+            [formRow,radicand] var sumRow=formRow[radicand];
+            [formKind,sumRow] var plus=formKind[sumRow]=="f+";
+            [formA,sumRow,radicand,plus] var prefix=plus ? formA[sumRow] : radicand;
+            [formB,sumRow,radicand,plus] var suffix=plus ? formB[sumRow] : radicand;
+            [formRow,suffix] var leaf=formRow[suffix];
+            [formKind,leaf,sameTermOperand,x,formA,formB] var matched=formKind[leaf]=="f*" &&
+                sameTermOperand(x,formA[leaf],-1) && sameTermOperand(x,formB[leaf],-1);
+            [realNormStep,budget,lo,y,plus,prefix,suffix,matched] budget=
+                realNormStep(budget,lo[y],plus,lo[prefix]>=0,lo[suffix]>=0,matched);
+            [prefix] radicand=prefix;
+        }
+        [budget] if (budget<0) {
+            [least,max] least=max(least,-4607182418800017408);
+            [most,min] most=min(most,4607182418800017408);
+        }
+    }
     [] var rounded = 0;
     [] var centre = 0;
-    [code] if (code==1) {
+    [operation] if (operation==1) {
         // RN(RN(b-a)*t) lies between 0 and RN(b-a) when 0<=t<=1.
         // Thus a+product is bounded by a and b plus subtraction error.
         [formRow,y] var product = formRow[y];
@@ -535,7 +970,7 @@ unverified proc realValue(e,frame,code,at) uses [symbolic,child,lo,hi,realSpansZ
             }
         }
     }
-    [code] if (code==2) {
+    [operation] if (operation==2) {
         // RN(a+c)-a is c plus the rounding error of the addition.
         [formRow,x] var sum = formRow[x];
         [formKind,sum] if (formKind[sum]=="f+") {
@@ -547,16 +982,16 @@ unverified proc realValue(e,frame,code,at) uses [symbolic,child,lo,hi,realSpansZ
     [rounded] if (rounded) {
         [realRadius,realExponent,max,abs,lo,rounded,hi] var radius =
             realRadius(realExponent(max(abs(lo[rounded]),abs(hi[rounded]))));
-        [realEnvelope,least,a,realAdd,lo,centre,radius,code] least =
-            realEnvelope(least,a,realAdd(lo[centre],radius,-1),code==1,0);
-        [realEnvelope,most,b,realAdd,hi,centre,radius,code] most =
-            realEnvelope(most,b,realAdd(hi[centre],radius,1),code==1,1);
+        [realEnvelope,least,a,realApply,lo,centre,radius,code] least =
+            realEnvelope(least,a,realApply(2,lo[centre],radius),code==1,0);
+        [realEnvelope,most,b,realApply,hi,centre,radius,code] most =
+            realEnvelope(most,b,realApply(1,hi[centre],radius),code==1,1);
     }
     [interval,least,most] var v = interval(least,most,0);
     [arithmeticTerm,v,op,e,x,y] return arithmeticTerm(v,op[e],x,y);
 }
 // Only proveLoop requests the entry probe (2), whose result is a bit.
-unverified proc symbolic(e,frame,demand) uses [mProofSite,realOperator,realValue,loopPredicate,loopOperands,orderSign,decideRelation,widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [realCast,target,inRange,mRecords,mVariantMember,mProofSite,realOperator,realValue,loopPredicate,loopOperands,orderSign,decideRelation,widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads,collecting,pre,spec,currentFn,facts,arity,mergeSigns,disjointCount,recordChoice,choiceInfo,choiceKind,direction,choiceSite,activeCall,recordDistinct,disjointLeft,disjointRight,corner,opaque,origin] {
     [op,e] var k = op[e];
     [slot,e] var ordered = slot[e]==2;
     [] var probe = 0;
@@ -573,16 +1008,19 @@ unverified proc symbolic(e,frame,demand) uses [mProofSite,realOperator,realValue
     [k] if (k=="num" || k=="text") {
         [interval,k,textRank,len,val,e] return interval(k=="text" ? textRank(len(val[e]),val[e]) : val[e],0,2);
     }
+    // A restricted element expression has no free names or calls.
+    // Its sole permitted read denotes the previous version of this cell.
+    [frame,k] if (frame<0 && k=="at") { [checked,refine,copyVal,frame,at] return checked(refine(copyVal(-frame,0),at),at); }
     [k] if (k=="id") { [resolveRead,checked,refine,copyVal,env,frame,slot,e,at] return resolveRead(checked(refine(copyVal(env[frame+slot[e]],0),at),at),at,1); }
     [k] if (k=="call") { [symbolicCall,e,frame] return symbolicCall(e,frame); }
     else {
-        // Binary64 arithmetic has its own rule and takes no integer path below.
-        [realOperator,k] var realCode = realOperator(k);
+        // Floating-point arithmetic takes no integer path below.
+        [realOperator,realCast,k] var realCode = realOperator(k,1)+realCast(k);
         [realCode] if (realCode) { [realValue,e,frame,realCode,at] return realValue(e,frame,realCode,at); }
     }
     // Prove membership by containment before replaying alternatives.
     // Each row must be covered by a direct equality in this very query.
-    [k] if (k=="||") {
+    [k,frame] if (k=="||" && frame>=0) {
         [collectChoices,child,e,frame] var amount = collectChoices(child[e*8],child[e*8+1],frame,-1);
         [amount,choiceTarget] if (amount && choiceTarget[0]>=33) {
             [choiceTarget] var targetRow = choiceTarget[0];
@@ -629,6 +1067,12 @@ unverified proc symbolic(e,frame,demand) uses [mProofSite,realOperator,realValue
         [checked,arithmeticTerm,add,zero,x,at,k] return checked(arithmeticTerm(add(zero,x,-1,at),k,zero,x),at);
     }
     [symbolic,child,e,frame] var y = symbolic(child[e*8+1],frame,0);
+    // Check the payload itself before adding the case offset. A result
+    // within the full packed interval could still designate the next case.
+    [k,target,e,inRange,y,mRecords,mVariantMember] if (k=="+" && target[e] &&
+            !inRange(y,0,mRecords[mVariantMember(target[e],":")]-1)) {
+        [issue,at,target,e] issue(at,"variant-range",target[e]);
+    }
     [probe] if (probe) {
         [decideRelation,probe,orderSign,lo,x,hi,y] var truth = decideRelation(probe,orderSign(lo[x],hi[y]),orderSign(hi[x],lo[y]));
         [truth,orderAnswer,probe,knownOrder,x,y] return (truth==2 ? orderAnswer(probe,knownOrder(x,y,0)) : truth)==0;
@@ -794,6 +1238,36 @@ unverified proc symbolic(e,frame,demand) uses [mProofSite,realOperator,realValue
         // A length or byte term alone cannot provide ordering evidence.
         [ordered,orderCount,termCount] var prior = !ordered && orderCount[0] ? termCount[0] : 0;
         [prior,termOp] while (prior && termOp[prior-1]!="lex") { [prior] prior = prior-1; }
+        // An unconstrained text parameter can match the literal or miss
+        // it on either side. Rank order is private to the verifier. Keep
+        // only equality or a symmetric exclusion, never a directed sign.
+        [ordered,prior,frame,demand,collecting,pre,spec,currentFn,facts] if (!ordered && !prior &&
+                !frame && !demand && !collecting[0] && !pre[spec[currentFn[0]]] && facts[0]<32) {
+            [op,child,e] var reverseText = op[child[e*8]]=="text";
+            [child,e,reverseText] var subjectText = child[e*8+reverseText];
+            [op,subjectText,child,e,reverseText,slot,arity,currentFn,mergeSigns,predicate,ordered,collecting,orderSign,lo,x,hi,y,disjointCount] if (
+                    op[subjectText]=="id" && op[child[e*8+1-reverseText]]=="text" && slot[subjectText]<arity[currentFn[0]] &&
+                    mergeSigns(predicate,ordered,collecting[0],orderSign(lo[x],hi[y]),orderSign(hi[x],lo[y]),
+                        lo[x]<hi[x] || lo[y]<hi[y],disjointCount[0])) {
+                [sameTermOperand,x,y] if (sameTermOperand(x,y,-2)) { [interval,relation,predicate] return interval(relation(predicate,1),0,2); }
+                [knownOrder,x,y] if (knownOrder(x,y,0)==3) {
+                    [facts] var nextText = facts[0]+1;
+                    [recordChoice,facts,choiceInfo,nextText,choiceKind,direction,choiceSite,activeCall,e] recordChoice(
+                        facts,choiceInfo[nextText*3,3],choiceKind[nextText,1],direction[nextText,1],choiceSite(activeCall[0],e),0,1,3);
+                    [direction,nextText] if (direction[nextText]) {
+                        [recordDistinct,disjointCount,disjointLeft,disjointRight,x,y] recordDistinct(
+                            disjointCount,disjointLeft,disjointRight,x,y);
+                    } else {
+                        [addOrder,orderCount,orderLeft,orderRight,orderDir,x,y] addOrder(
+                            orderCount,orderLeft,orderRight,orderDir,x,y,0,0);
+                    }
+                    // Keep a witness only when this choice contains the lower corner.
+                    [corner,opaque,x,y,origin,direction,nextText] corner[0] = corner[0] && !opaque[x] && !opaque[y] &&
+                        (origin[x]!=origin[y])==direction[nextText];
+                    [interval,relation,predicate,direction,nextText] return interval(relation(predicate,direction[nextText]),0,2);
+                }
+            }
+        }
         [ordered,prior] if (ordered || prior) {
             [ordered] if (ordered) {
                 [knownOrder,x,y] if (knownOrder(x,y,1)==0) {

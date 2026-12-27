@@ -1,0 +1,2 @@
+project modules [Reader "inspect.cl" uses [] exports [inspect]];
+events inspect(block,count) reads [file] writes [stdout] invariant [];

@@ -110,6 +110,61 @@ reject 'f64-literal' <<SOURCE
 intent Huge<i64>() -> f64 { uses []; ensures result==1.0; }
 fn huge implements Huge { return [] = ${tiny}e100000; }
 SOURCE
+# An overflowing run of digits may still be the prefix of a finite
+# decimal. A range delimiter and an integer-only field cannot make it real.
+huge=$(printf '1%010000d' 0)
+cat > "$work/prefix.cl" <<SOURCE
+intent Prefix<i64>() -> -${huge}.0e-10000..${huge}.0e-10000 { uses []; ensures result== -1.0; }
+fn prefix implements Prefix { return [] = -${huge}.0e-10000; }
+intent Limit<i64>() -> -9223372036854775808..9223372036854775807 {
+    uses []; ensures result== -9223372036854775808;
+}
+fn limitValue implements Limit { return [] = -9223372036854775808; }
+intent Fraction<i64>() -> -0.5..0.5 { uses []; ensures result== -0.25; }
+fn fraction implements Fraction { return [] = -0.25; }
+SOURCE
+native "$seed" graph "$work/prefix.cl" > "$work/prefix.json"
+native "$seed" graph "$work/prefix.json" | cmp - "$work/prefix.json"
+build "$work/prefix.json" prefix
+expect -1.0
+build "$work/prefix.json" limitValue
+expect -9223372036854775808
+build "$work/prefix.json" fraction
+expect -0.25
+sed 's/"-9223372036854775808"/"-9223372036854775809"/g' "$work/prefix.json" > "$work/outside.json"
+reject_file 'range' "$work/outside.json"
+sed 's/"-0.25"/"-.25"/g' "$work/prefix.json" > "$work/missing.json"
+reject_file 'range' "$work/missing.json"
+reject 'range' <<'SOURCE'
+intent Invalid<i64>(v[2.0]:0..1) -> 0..0 { uses []; ensures result==0; }
+fn invalid implements Invalid { return [] = 0; }
+SOURCE
+reject ':2: type f64 in unverified definition' <<'SOURCE'
+unverified proc bad() uses [] {
+    [] return -
+        1.0e999;
+}
+SOURCE
+# Graph integers require quotes exactly outside the 53-bit safe interval.
+# A decimal exponent needs a digit even after an explicit sign.
+cat > "$work/number.cl" <<'SOURCE'
+intent Quoted<i64>() -> -9007199254740991..9007199254740992 { uses []; ensures result==9007199254740992; }
+fn quoted implements Quoted { return [] = 9007199254740992; }
+intent Hundreds<i64>() -> f64 { uses []; ensures result==100.0; }
+fn hundreds implements Hundreds { return [] = 1.0e+00002; }
+SOURCE
+native "$seed" graph "$work/number.cl" > "$work/number.json"
+native "$seed" graph "$work/number.json" | cmp - "$work/number.json"
+build "$work/number.json" hundreds
+expect 100.0
+for edit in 's/"9007199254740992"/9007199254740992/g' 's/-9007199254740991/"-9007199254740991"/' 's/-9007199254740991/-0/' 's/-9007199254740991/01/'; do
+    sed "$edit" "$work/number.json" > "$work/noncanonical.json"
+    reject_file 'range' "$work/noncanonical.json"
+done
+for exp in e e+ E- e1000000000000000000000 e-1000000000000000000000; do
+    sed "s/1[.]0e+00002/1.0$exp/" "$work/number.json" > "$work/exponent.json"
+    reject_file 'f64-literal' "$work/exponent.json"
+done
 # A long, valid source decimal still fits the quoted graph representation.
 cat > "$work/long.cl" <<SOURCE
 intent Long<i64>() -> -${tiny}e10000..${tiny}e10000 { uses []; ensures result==-1.0; }
@@ -159,8 +214,48 @@ intent Normal<i64>() -> 2.2250738585072014e-308..2.2250738585072014e-308 {
     uses []; ensures result==2.2250738585072014e-308;
 }
 fn normal implements Normal { return [] = 2.225073858507201e-308+5.0e-324; }
+// Keep the discarded bit on a negative addend and on a smaller
+// left operand. Adjacent values across the normal boundary cancel
+// down to the least negative subnormal. The last gap is 2045.
+intent NegativeTail<i64>() -> f64 { uses []; ensures result== -1.0000000000000002; }
+fn negativeTail implements NegativeTail { return [] = -1.0-1.1102230246251568e-16; }
+intent ReverseGap<i64>() -> f64 { uses []; ensures result== -0.9999999999999999; }
+fn reverseGap implements ReverseGap { return [] = 5.551115123125784e-17-1.0; }
+intent CancelLow<i64>() -> f64 { uses []; ensures result== -5.0e-324; }
+fn cancelLow implements CancelLow { return [] = -2.2250738585072014e-308+2.225073858507201e-308; }
+intent MaxGap<i64>() -> f64 { uses []; ensures result== -1.7976931348623157e308; }
+fn maxGap implements MaxGap { return [] = 5.0e-324-1.7976931348623157e308; }
+// Ties of opposite parity, then just above the second midpoint.
+intent ProductUp<i64>() -> 1.5000000000000004..1.5000000000000004 {
+    uses []; ensures result==1.5000000000000004;
+}
+fn productUp implements ProductUp { return [] = 1.0000000000000002*1.5; }
+intent ProductDown<i64>() -> 1.5000000000000009..1.5000000000000009 {
+    uses []; ensures result==1.5000000000000009;
+}
+fn productDown implements ProductDown { return [] = 1.0000000000000007*1.5; }
+intent ProductTail<i64>() -> 1.5000000000000013..1.5000000000000013 {
+    uses []; ensures result==1.5000000000000013;
+}
+fn productTail implements ProductTail { return [] = 1.0000000000000007*1.5000000000000002; }
+// The least subnormal needs all 52 normalizing shifts. The last
+// quotient is just above the midpoint between zero and that value.
+intent MixedProduct<i64>() -> f64 { uses []; ensures result== -8.881784197001251e-16; }
+fn mixedProduct implements MixedProduct { return [] = -5.0e-324*1.7976931348623157e308; }
+intent TinyRatio<i64>() -> f64 { uses []; ensures result==0.3333333333333333; }
+fn tinyRatio implements TinyRatio { return [] = 5.0e-324/1.5e-323; }
+intent WideRatio<i64>() -> f64 { uses []; ensures result== -5.562684646268003e-309; }
+fn wideRatio implements WideRatio { return [] = -1.0000000000000002/1.7976931348623157e308; }
+intent QuotientTail<i64>() -> f64 { uses []; ensures result==5.0e-324; }
+fn quotientTail implements QuotientTail { return [] = 5.0e-324/1.9999999999999998; }
 SOURCE
-for pair in evenDown:1.0 evenUp:1.0000000000000004 carry:2.0 under:0.0 tiny:1.0e-323 normal:2.2250738585072014e-308; do
+# Both ...08 and ...09 denote the even result. The CLI prints the lower spelling.
+for pair in evenDown:1.0 evenUp:1.0000000000000004 carry:2.0 under:0.0 tiny:1.0e-323 normal:2.2250738585072014e-308 \
+    negativeTail:-1.0000000000000002 reverseGap:-0.9999999999999999 \
+    cancelLow:-5.0e-324 maxGap:-1.7976931348623157e308 \
+    productUp:1.5000000000000004 productDown:1.5000000000000008 productTail:1.5000000000000013 \
+    mixedProduct:-8.881784197001251e-16 tinyRatio:0.3333333333333333 \
+    wideRatio:-5.562684646268003e-309 quotientTail:5.0e-324; do
     build "$work/boundary.cl" "${pair%:*}"
     expect "${pair#*:}"
 done

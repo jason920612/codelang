@@ -1,0 +1,3 @@
+project modules [Model "grow_scene.cl" uses [] exports [scene]];
+events scene(event) reads [stdin] writes [stdout]
+    invariant [used,capacity] reserve cells(capacity,event);
