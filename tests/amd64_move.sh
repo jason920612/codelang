@@ -33,6 +33,14 @@ for target in linux-amd64 windows-amd64; do
     cmp "$out" "$out.warm"
 done
 test "$(native "$work/linux-amd64" 1 0)" = 0
+# Moving the seal to the new owner and adding a proven assertion
+# before release must preserve both the heap cleanup and the return.
+sed '/seal owned/d; /release frozen/i\
+    [saved,item] assert saved == item;\
+    [frozen] seal frozen;
+' "$src" > "$work/run.cl"
+native "$seed" build "$work/run.cl" transfer --strict -o "$work/run"
+cmp "$work/linux-amd64" "$work/run"
 # One 8 MiB allocation fits. Two do not.
 test "$(ulimit -v 15000; native "$work/linux-amd64" 1048576 73)" = 73
 reject 'released initial' '/var owned/a\    [initial] release initial;'

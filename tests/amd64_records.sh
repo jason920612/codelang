@@ -58,6 +58,7 @@ bad 'record-reference item' 's/item:Parcel/item.label:string,item.units:0..50 @P
 bad 'update-index' 's/updates shelf.stock\[Bin.Front\]/updates shelf.stock[Bin.Back]/'
 bad 'update-value' 's/+accepted;/+0;/;s/shelf.stock,accepted/shelf.stock/'
 bad 'record-binding item' 's/item:Parcel/item:Parcel,item:0..1/'
+bad 'record-binding item' 's/item:Parcel/item:0..1,item:Parcel/'
 cp examples/parcel.cl "$work/"
 for line in 'record Empty();' 'record Many(x:string,x:0..1);' 'record Bin(v:0..1);' \
             'record Wrong(n:0..2 @Bin);' 'record Bad(v:1..0);'; do

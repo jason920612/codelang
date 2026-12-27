@@ -673,20 +673,18 @@ proc bodyStop implements BodyStop {
 // each proof-only run as -1-next, with -1 denoting the end of a block.
 // Live statements start at zero. Binding will supply their continuation.
 intent MarkStatement(flowLink[1]: -16384..16383, here: 1..16383, following: 0..16383,
-                     hint: -16384..0, kind: 1..65535, assertion: 1..65535,
-                     sealKind: 1..65535, releaseKind: 1..65535) -> 0..0 {
+                     hint: -16384..0, kind:string) -> 0..0 {
     uses [];
     requires flowLink[0] == 0 && (following == 0 ? hint == 0 : following > here) &&
         (hint >= -1 || (-1 - hint > following && -1 - hint > here));
-    updates flowLink[0] = kind == assertion || kind == sealKind || kind == releaseKind ?
+    updates flowLink[0] = kind == "assert" || kind == "seal" || kind == "release" ?
         (hint < 0 ? hint : -1 - following) : 0;
     ensures result == 0;
 }
 proc markStatement implements MarkStatement {
-    [kind,assertion,sealKind,releaseKind] var ghost = kind == assertion || kind == sealKind || kind == releaseKind ? 1 : 0;
     [hint,following] var skip = hint == 0 ? -1 - following : hint;
     [skip,here] assert skip == -1 || -1 - skip > here;
-    [flowLink,ghost,skip] flowLink[0] = ghost == 0 ? 0 : skip;
+    [flowLink,kind,skip] flowLink[0] = kind == "assert" || kind == "seal" || kind == "release" ? skip : 0;
     [] return 0;
 }
 

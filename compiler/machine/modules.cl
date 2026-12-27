@@ -1109,24 +1109,17 @@ proc mRecordSection implements RecordSection {
 }
 
 // A field reference, formal group, or explicit projection into a call.
-// Place 1 follows ( or comma. Place 2 follows [. The manifest may
-// only fold references, never declarations or whole-record projections.
-intent RecordForm<i64>(words[4]:524288..67658620665855, phase:0..3, place:0..2,
+intent RecordForm<i64>(words[4]:524288..67658620665855, permit:0..2,
         dot:1..65535, colon:1..65535, left:1..65535, right:1..65535) -> 0..3 {
-    uses [TokenKind,TokenText];
-    ensures result==((words[0]/65536)%8!=1 || (words[1]/65536)%8!=4 || (words[2]/65536)%8!=1 ? 0 :
-        words[1]%65536==dot ? (phase==3 || phase==2 && place>0 ? 1 : 0) :
-        phase!=3 || place!=1 ? 0 : words[1]%65536==colon ? 2 :
-        words[1]%65536==left && (words[3]/65536)%8==4 && (words[3]%65536==right || words[3]%65536==dot) ? 3 : 0);
+    uses [];
+    ensures result==(permit==0 || words[0]/65536%8!=1 || words[1]/65536%8!=4 || words[2]/65536%8!=1 ? 0 :
+        words[1]%65536==dot ? 1 : permit!=2 ? 0 : words[1]%65536==colon ? 2 :
+        words[1]%65536==left && words[3]/65536%8==4 && (words[3]%65536==right || words[3]%65536==dot) ? 3 : 0);
 }
-proc mRecordForm implements RecordForm {
-    [tokenKind,words] if (tokenKind(words[0])!=1 || tokenKind(words[1])!=4 || tokenKind(words[2])!=1) { [] return 0; }
-    [tokenText,words] var middle = tokenText(words[1]);
-    [middle,dot] if (middle==dot) { [phase,place] return phase==3 || phase==2 && place>0 ? 1 : 0; }
-    [phase,place] if (phase!=3 || place!=1) { [] return 0; }
-    [middle,colon] if (middle==colon) { [] return 2; }
-    [middle,left,tokenKind,words,tokenText,right,dot] return middle==left && tokenKind(words[3])==4 &&
-        (tokenText(words[3])==right || tokenText(words[3])==dot) ? 3 : 0;
+fn mRecordForm implements RecordForm {
+    return [permit,words,dot,colon,left,right] = permit==0 || words[0]/65536%8!=1 || words[1]/65536%8!=4 || words[2]/65536%8!=1 ? 0 :
+        words[1]%65536==dot ? 1 : permit!=2 ? 0 : words[1]%65536==colon ? 2 :
+        words[1]%65536==left && words[3]/65536%8==4 && (words[3]%65536==right || words[3]%65536==dot) ? 3 : 0;
 }
 
 // Prefix and member were separately checked as source identifiers.
@@ -2090,7 +2083,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
     [stTop] var point = stTop[0];
     [point,earlier] while (point>earlier) {
         [markStatement,statementAfter,point,after,action] markStatement(
-            statementAfter[point,1],point,after[point],statementAfter[after[point]],action[point],"assert","seal","release");
+            statementAfter[point,1],point,after[point],statementAfter[after[point]],action[point]);
         [point] point = point-1;
     }
     // Rebind the imported contracts in the same local coordinate space.
