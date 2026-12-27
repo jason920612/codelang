@@ -563,6 +563,8 @@ proc mSourceAdvance implements SourceAdvance {
     [progress] progress[0] = progress[0]+1;
     [progress,ch] progress[1] = ch==10 ? progress[1]+1 : progress[1];
     [mSourceDecision,progress,bytes] return mSourceDecision(progress[0],progress[1],bytes);
+    // The reset path does not inherit either counter from the previous file.
+    proof { split ch at 0; }
 }
 
 // The prefix contains only contracts. Retire nodes from the top down,

@@ -206,7 +206,7 @@ test "$(native "$work/reserve" 80000 3 0 0)" = '-1 80000 3 0'
 # the name, every occupied cell is protected, and only anonymous
 # reservations advance the anonymous cursor.
 reject_change() {
-    sed "$1" "$work/slots.cl" > "$work/wrong.cl"
+    sed "$1" "$work/${3:-slots}.cl" > "$work/wrong.cl"
     status=0
     native "$seed" check "$work/wrong.cl" --strict >"$work/log.bad" 2>&1 || status=$?
     if [ "$status" -ne 1 ] || ! grep -Fq "$2" "$work/log.bad"; then
@@ -228,11 +228,22 @@ native "$seed" build "$work/slots.cl" mRel --strict -o "$work/relative"
 test "$(native "$work/relative" 8388604 524287 0 34359738367)" = '0 8388608 524288 288230376150925311'
 sed -n '/^intent MachineCacheStart/,/^intent MachineCondition/{ /^intent MachineCondition/!p; }' \
     compiler/machine/lowering.cl > "$work/markers.cl"
+# Each of these boundary errors must fail its contract, even when the
+# modified implementation still handles ordinary fragments.
+reject_change '/^fn mCacheBase /,/^}/s/528386-bank/528385-bank/' 'proof-required MachineCacheBase' markers
+reject_change '/^fn mCacheSpan /,/^}/s/+3+n/+2+n/' 'proof-required MachineCacheSpan' markers
+reject_change '/^fn mCacheSize /,/^}/s/7\*n/8*n/' 'proof-required MachineCacheSize' markers
+reject_change '/^proc mReuseLabels /,/^}/s/packets>0/packets>=0/' 'update-value nextLabel' markers
+reject_change '/^proc mMarker /,/^}/s/label<first/label<=first/' 'proof-required MachineMarker' markers
 native "$seed" build "$work/markers.cl" mReuseLabels --strict -o "$work/reuse"
-test "$(native "$work/reuse" 262143 17 1 1 1)" = '1 262144 17'
-test "$(native "$work/reuse" 262143 17 2 1 1)" = '0 262143 17'
-test "$(native "$work/reuse" 80000 17 1 1 0)" = '0 80000 17'
-for fn in Start Slot Room Publish Byte Step; do
+# A rejected header cannot consume a label. A hit returns the entire
+# packet count and preserves the second cursor (the BSS byte count).
+test "$(native "$work/reuse" 262143 17 1 12)" = '12 262144 17'
+test "$(native "$work/reuse" 262143 17 2 12)" = '0 262143 17'
+test "$(native "$work/reuse" 80000 17 1 0)" = '0 80000 17'
+test "$(native "$work/reuse" 80000 17 -1 1)" = '0 80000 17'
+test "$(native "$work/reuse" 262144 17 0 16382)" = '16382 262144 17'
+for fn in Start Slot Room Publish Byte Step Base Span Size; do
     native "$seed" build "$work/markers.cl" "mCache$fn" --strict -o "$work/$fn"
 done
 # Both directions of a bank swap, including the very last directory slot.
@@ -242,7 +253,30 @@ for bank in 0 524288; do
     test "$(native "$work/Slot" "$bank" 1 0)" = "$((bank+2))"
     test "$(native "$work/Slot" "$bank" 4096 0)" = "$((bank+4097))"
     test "$(native "$work/Slot" "$bank" 4096 1)" = "$((524288-bank+4097))"
+    # The directory must point to the opposite bank, past its directory
+    # and with space for at least three header cells and one packet.
+    first=$((528386-bank))
+    last=$((1048572-bank))
+    test "$(native "$work/Base" "$bank" 65535 1 "$first")" = "$first"
+    test "$(native "$work/Base" "$bank" 1 1 "$last")" = "$last"
+    test "$(native "$work/Base" "$bank" 0 1 "$first")" = 0
+    test "$(native "$work/Base" "$bank" 1 0 "$first")" = 0
+    test "$(native "$work/Base" "$bank" 1 1 "$((bank+4098))")" = 0
+    test "$(native "$work/Base" "$bank" 1 1 "$((first-1))")" = 0
+    test "$(native "$work/Base" "$bank" 1 1 "$((last+1))")" = 0
+    test "$(native "$work/Span" "$last" 1)" = 1
+    test "$(native "$work/Span" "$last" 2)" = 0
+    test "$(native "$work/Span" "$first" 16382)" = 16382
+    test "$(native "$work/Span" "$first" 16383)" = 0
 done
+test "$(native "$work/Span" 4098 -1)" = 0
+test "$(native "$work/Span" 4098 0)" = 0
+test "$(native "$work/Size" 0 16382 114674)" = 16382
+test "$(native "$work/Size" 8388601 1 7)" = 1
+test "$(native "$work/Size" 8388602 1 7)" = 0
+test "$(native "$work/Size" 0 5 4)" = 0
+test "$(native "$work/Size" 0 1 8)" = 0
+test "$(native "$work/Size" 0 0 0)" = 0
 test "$(native "$work/Room" 4098)" = 16382
 test "$(native "$work/Room" 507903)" = 16382
 test "$(native "$work/Room" 507904)" = 16381
@@ -259,6 +293,15 @@ test "$(native "$work/Step" 7 7 10)" = -1
 test "$(native "$work/Step" 7 6 10)" = -1
 test "$(native "$work/Step" 7 11 10)" = -1
 native "$seed" build "$work/markers.cl" mMarker --strict -o "$work/mark"
+# Function IDs are always before the first private label. The last
+# record without a resource hint is one below 2^41.
+test "$(native "$work/mark" 65536 80000 1 0 0 4 1)" = 0
+test "$(native "$work/mark" 65537 80000 1 0 0 4 1)" = -65537
+test "$(native "$work/mark" 69632 80000 1 0 0 4 1)" = -69632
+test "$(native "$work/mark" 69633 80000 1 0 0 4 1)" = 0
+test "$(native "$work/mark" 80000 80001 1 0 0 4 1)" = 0
+test "$(native "$work/mark" 2199023255551 262143 1 0 0 4 1)" = -2000004
+test "$(native "$work/mark" 2199023335552 80000 2 0 0 4 1)" = -100001
 test "$(native "$work/mark" 288230376150925311 80000 3 0 0 4 1)" = -631070
 test "$(native "$work/mark" 2199023335552 80000 3 0 0 4 131071)" = -368930
 test "$(native "$work/mark" 80000 80000 1 0 1018 1022 1)" = -2001022

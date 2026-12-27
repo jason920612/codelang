@@ -176,7 +176,7 @@
 "mLane":{"statements":27,"expressions":189,"dependencySlots":120},
 "mVector":{"statements":27,"expressions":130,"dependencySlots":90},
 "mBlock":{"statements":167,"expressions":695,"dependencySlots":624},
-"mFunction":{"statements":136,"expressions":675,"dependencySlots":527},
+"mFunction":{"statements":132,"expressions":669,"dependencySlots":522},
 "mPrologue":{"statements":25,"expressions":85,"dependencySlots":85},
 "mReturn":{"statements":3,"expressions":8,"dependencySlots":11},
 "mGuard":{"statements":9,"expressions":29,"dependencySlots":37},

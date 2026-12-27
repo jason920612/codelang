@@ -44,6 +44,8 @@ proc mStartup implements MachineStartup {
     [events] if (events==0) { [params] return params; }
     [lastWidth,params,reported,mEventGroup,first,last] if (lastWidth!=0 || params<=reported || mEventGroup(first,last,reported)==0) { [] return -1; }
     [params,reported] return params-1-reported;
+    // Only a scalar suffix can supply the event input.
+    proof { split lastWidth at 1; }
 }
 
 // Reserve every scalar and fixed array before consuming variable input.
@@ -416,6 +418,8 @@ proc mSpvRange implements MachineSpvRange {
         code==137 ? (b[1]>0 ? (a[1]<b[1] ? a[1] : b[1]-1) : 4294967296) :
         code==132 && (a[1]<=65535 || b[1]<=65535) && a[1]*b[1]<=4294967295 ? a[1]*b[1] : 4294967296;
     [code,a,b] return (code==134 || code==137) && (a[1]>4294967295 || b[1]>4294967295 || b[0]==0) ? 0 : 1;
+    // Keep the division and remainder guards out of the earlier opcodes.
+    proof { split code at 134; }
 }
 
 // OpConstant and OpCopyObject have four words. Every binary instruction

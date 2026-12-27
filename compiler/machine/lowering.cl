@@ -218,48 +218,92 @@ proc mCountCode implements MachineCountCode {
 
 // A local displacement must stay inside this fragment. Reserve zero
 // for a cache miss, so an unhandled reference cannot turn into a byte.
+// The low 18 bits are the label and the next 23 the patch site.
+// Split at 2^41 to isolate data references. All function IDs are
+// below the first local label, which is at least 80000.
 intent MachineMarker<i64>(record:0..288230376151711743, first:80000..262144,
     binding:0..8589934591, imageBase:0..8395776, place:0..114670, bytes:4..114674, anchor:1..131071) -> -2114674..0 {
     uses [MachineDataMarker];
     requires record%262144>=65536 && place+4<=bytes;
-    ensures result == (record/262144/8388608!=0 ?
-        (binding%4==3 ? anchor-record/262144/8388608-500000 :
-        binding%4==2 && record/262144/8388608<=8192 ? -100000-record/262144/8388608 : 0) :
-        record%262144>65536 && record%262144<=69632 ? -(record%262144) :
-        record%262144>=first && binding%4==1 && binding/4-imageBase>=0 && binding/4-imageBase<=bytes ?
+    ensures result == (record>=2199023255552 ?
+        (binding%4==3 ? anchor-record/2199023255552-500000 :
+        binding%4==2 && record/2199023255552<=8192 ? -100000-record/2199023255552 : 0) :
+        record%262144<first ? (record%262144>65536 && record%262144<=69632 ? -(record%262144) : 0) :
+        binding%4==1 && binding/4-imageBase>=0 && binding/4-imageBase<=bytes ?
         binding/4-imageBase-place-4-2000000 : 0)
         && (result==0 || (result>= -69632 && result<= -65537) ||
             (result>= -631070 && result<= -368930) || (result>= -108192 && result<= -100001) ||
             (result>= -2114674 && result<= -1885326));
 }
 proc mMarker implements MachineMarker {
-    [record] var hint = record/262144/8388608;
-    [hint] if (hint!=0) {
-        [mDataMarker,binding,hint,anchor] return mDataMarker(binding%4,hint,anchor);
+    [record] if (record>=2199023255552) {
+        [mDataMarker,binding,record,anchor] return mDataMarker(binding%4,record/2199023255552,anchor);
     }
     [record] var label = record%262144;
-    [label] if (label>65536 && label<=69632) { [label] return -label; }
-    [label,first,binding] if (label<first || binding%4!=1) { [] return 0; }
+    [label,first] if (label<first) {
+        [label] return label>65536 && label<=69632 ? -label : 0;
+    }
+    [binding] if (binding%4!=1) { [] return 0; }
     [binding,imageBase] var destination = binding/4-imageBase;
     [destination,bytes] if (destination<0 || destination>bytes) { [] return 0; }
     [destination,place] return destination-place-4-2000000;
+    proof { split record at 2199023255552; }
 }
 
-// A hit consumes exactly the original label budget. No mutation on a
-// miss, including the last row when the label table is already full.
-intent MachineReuseLabels(nextLabel[2]:0..2147483647, used:0..182144,
-    bytes:0..114674, eligible:0..1) -> 0..1 {
+// Each saved header is followed by at least one packet. Adding the
+// current bank maps the previous payload to the upper half in both
+// directions. A stale pointer into our own bank is never a hit.
+intent MachineCacheBase<i64>(bank:0..524288, hit:0..65535, same:0..1,
+        saved:-2114674..144115188075855871) -> 0..1048572 {
+    uses [];
+    requires bank==0 || bank==524288;
+    ensures result==(hit>0 && same==1 && saved>=528386-bank && saved<=1048572-bank ? saved : 0)
+        && (result==0 || result>=524288-bank+4098 && result+3<1048576-bank);
+}
+fn mCacheBase implements MachineCacheBase {
+    return [hit,same,saved,bank] = hit>0 && same==1 && saved>=528386-bank &&
+        saved<=1048572-bank ? saved : 0;
+    proof { split bank at 1; }
+}
+
+// Keep all three header cells and the packets in the same bank.
+intent MachineCacheSpan<i64>(base:4098..1048572,
+        n:-2114674..144115188075855871) -> 0..16382 {
+    uses [];
+    ensures result==(n<1 || n>16382 || base%524288+3+n>524288 ? 0 : n) &&
+        (result==0 || base%524288+3+result<=524288);
+}
+fn mCacheSpan implements MachineCacheSpan {
+    return [n,base] = n<1 || n>16382 || base%524288+3+n>524288 ? 0 : n;
+}
+
+// A stored packet represents one to seven bytes of the image.
+intent MachineCacheSize<i64>(start:0..8388608,
+        n:0..16382, sizeBytes:-2114674..144115188075855871) -> 0..16382 {
+    uses [];
+    ensures result==(sizeBytes<n || sizeBytes>7*n || start+sizeBytes>8388608 ? 0 : n);
+}
+fn mCacheSize implements MachineCacheSize {
+    return [n,sizeBytes,start] = sizeBytes<n || sizeBytes>7*n || start+sizeBytes>8388608 ? 0 : n;
+}
+
+// Only a hit with enough anonymous labels advances the cursor.
+// Return the admitted packet count, or zero to compile this body again.
+intent MachineReuseLabels<i64>(nextLabel[2]:0..2147483647, used:-2114674..144115188075855871,
+        packets:0..16382) -> 0..16382 {
     uses [];
     requires nextLabel[0]>=80000 && nextLabel[0]<=262144;
-    updates nextLabel[0] = eligible==1 && bytes!=0 && nextLabel[0]+used<=262144 ?
+    updates nextLabel[0] = used>=0 && nextLabel[0]+used<=262144 && packets>0 ?
         nextLabel[0]+used : nextLabel[0];
-    ensures result == (eligible==1 && bytes!=0 && nextLabel[0]+used<=262144 ? 1 : 0);
+    ensures result==(used>=0 && nextLabel[0]+used<=262144 ? packets : 0);
 }
 proc mReuseLabels implements MachineReuseLabels {
-    [eligible,bytes,used,nextLabel] var ok:0..1 =
-        eligible==1 && bytes>0 && used<=262144-nextLabel[0] ? 1 : 0;
-    [nextLabel,ok,used] nextLabel[0] = ok==1 ? nextLabel[0]+used : nextLabel[0];
-    [ok] return ok;
+    [packets,used,nextLabel] if (used>=0 && nextLabel[0]+used<=262144 && packets>0) {
+        [nextLabel,used] nextLabel[0]=nextLabel[0]+used;
+        [packets] return packets;
+    }
+    [nextLabel] nextLabel[0]=nextLabel[0];
+    [] return 0;
 }
 
 // Signed x86 condition codes. Zero is not a comparison here.
@@ -895,7 +939,7 @@ unverified proc mBlock(f,i,n) uses [mFlags,mHistory,mPos,mBias,mSourcePoint,stLi
 // Source maps use this same bank only when native reuse is disabled.
 buffer mHistory[1048576];
 
-unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mLive,mCacheSlot,mCacheRoom,mCachePublish,mCacheByte,mCacheStep,mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
+unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mLive,mCacheSlot,mCacheRoom,mCachePublish,mCacheByte,mCacheStep,mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheBase,mCacheSpan,mCacheSize,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     // Raw procedures are local to a single unit. They have no module
     // slot and must never index the checked link table, even on a miss.
     [mLinkId,f,spec,mLinkSlot] var objectId = mLinkId(f,spec[f] ? mLinkSlot[f] : 0);
@@ -959,15 +1003,17 @@ unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mL
             [same,interfaceMatch,seen,d] same = same && interfaceMatch[seen[d]];
             [d] d = d+1;
         }
-        [cacheGet,objectId] var hit = cacheGet(3,objectId,0);
-        [mHistory,bank,mCacheSlot,objectId] var base=mHistory[mCacheSlot(bank,objectId,1)];
-        [] var reusable = 0;
-        [hit,same,base] if (hit && same && base) {
-            [mReuseLabels,mNext,mHistory,base] reusable = mReuseLabels(mNext,mHistory[base+1],mHistory[base],1);
+        // Check the directory entry before borrowing its header. A miss
+        // leaves both the label cursor and the output position untouched.
+        [mCacheBase,bank,cacheGet,objectId,same,mHistory,mCacheSlot] var base =
+            mCacheBase(bank,cacheGet(3,objectId,0),same,mHistory[mCacheSlot(bank,objectId,1)]);
+        [] var total=0;
+        [base] if (base) {
+            [mReuseLabels,mNext,mHistory,base,mCacheSize,start,mCacheSpan] total =
+                mReuseLabels(mNext,mHistory[base+1],
+                    mCacheSize(start,mCacheSpan(base,mHistory[base+2]),mHistory[base]));
         }
-        [reusable] if (reusable) {
-            [start,mHistory,base] if (start+mHistory[base]>8388608) { [mError] return mError("image too large"); }
-            [mHistory,base] var total=mHistory[base+2];
+        [total] if (total) {
             [room,total] var retain=total<=room;
             [] i=0;
             [i,total] while (i<total) {
