@@ -18,7 +18,7 @@ swift MetalHost.swift luminance.metal red.bin gray.bin
 od -An -tu4 gray.bin
 ```
 
-輸出為 `76`。輸入與輸出均為無標頭、小端序無號 32 位元陣列。宿主只接受 1 至 4,194,240 個完整元素，使用預設裝置，拒絕覆寫既有檔案。每次派送一個核心，等待指令完成才取回資料。可把 `luminance` 換成 `swapRB`、`invertWord` 或可使用不同網格寬度的 [`gridCell`](COMPUTE.md#每筆資料使用不同的除數)。
+輸出為 `76`。輸入與輸出均為無標頭、小端序無號 32 位元陣列。宿主只接受 1 至 4,194,240 個完整元素，使用預設裝置，拒絕覆寫既有檔案。每次派送一個核心，等待指令完成才取回資料。可把 `luminance` 換成 `swapRB`、`invertWord`、可使用不同網格寬度的 [`gridCell`](COMPUTE.md#每筆資料使用不同的除數) 或綠幕去背的 [`chromaKey`](COMPUTE.md#逐像素條件選值)。
 
 ## 從 AMD64 使用同一套佇列
 
@@ -83,7 +83,7 @@ $mac = @('ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
 
 ## 離線驗收資料
 
-在 Windows 或 Linux AMD64 上使用 PowerShell 7.4 以上和新的輸出資料夾。這一步建立一份可傳送的驗收資料，包含來源快照、群組數、輸入、四份 Metal 原始碼及同源 AMD64 CPU 的兩輪結果。若舊資料夾只有三個核心，請用以下指令重新產生，讓 `--verify` 能讀取 `gridCell`。完成後可刪除整個驗收資料夾。一般編譯不會產生這批資料。
+在 Windows 或 Linux AMD64 上使用 PowerShell 7.4 以上和新的輸出資料夾。這一步建立一份可傳送的驗收資料，包含來源快照、群組數、輸入、五份 Metal 原始碼及同源 AMD64 CPU 的兩輪結果。若舊資料夾缺少 `chromaKey`，請用以下指令重新產生，讓 `--verify` 能核對所有五個核心。完成後可刪除整個驗收資料夾。一般編譯不會產生這批資料。
 
 ```powershell
 pwsh -File tests/amd64_metal.ps1 -Compiler ./clself.exe -Output cases

@@ -26,6 +26,30 @@ CPU 回傳 `76`。輸入以最低位元組放紅色，其次是綠、藍和透�
 
 [DirectX 12](#directx-12) 和[Metal 目標](METAL.md)也接受相同的整數子集。要在同一套緩衝區介面驅動 Mac，請指定 `-Backend Metal` 和[宿主命令](METAL.md#從-amd64-使用同一套佇列)。可參考[相容性實測](GPU.md#相容性實測)選擇後端。
 
+## 逐像素條件選值
+
+[`chromaKey`](../examples/compute.cl) 可用來去掉綠幕。每個 RGBA8 像素獨立判斷。當綠色至少為 128 且嚴格大於紅、藍兩色，輸出透明黑。其他像素完整保留，包括原有透明度。
+
+```cl
+fn chromaKey implements ChromaKey {
+    let red [pixel] = pixel%256;
+    let green [pixel] = pixel/256%256;
+    let blue [pixel] = pixel/65536%256;
+    return [pixel,red,green,blue] = green>=128 && green>red && green>blue ? 0 : pixel;
+}
+```
+
+```sh
+./clself build examples/compute.cl chromaKey --strict -o key
+./key 4278255360
+./key 32896
+./clself build examples/compute.cl chromaKey --target spirv-compute -o key.spv
+```
+
+第一筆是純綠，輸出 `0`。第二筆的紅、綠都是 128，輸出 `32896`。目標也可換成 `metal-compute` 或 `hlsl-compute`。在下方的佇列範例指定 `-Kernel chromaKey` 即可載入同一份核心。
+
+GPU 先計算各個運算元，再選出結果。即使條件會排除某個分支，其中的除法與取餘數也必須安全。例如 `x == 0 ? 0 : 100/x` 在 CPU 可用，三個著色器目標都會拒絕。範圍分析合併兩個分支的上下界。例如 `x/(x > 32 ? 2 : 1)` 的除數範圍是 1 到 2，可以通過檢查。
+
 ## 同一份來源在 CPU 與 GPU 執行
 
 [選用宿主](../tools/Buffers.ps1)使用 PowerShell 7.4 或更新版本，從一份獨立的 `.cl` 快照編譯 CPU 函式庫和著色器。請使用可信任的編譯器與宿主。每個區塊共用一個運算管線，結束時清理臨時檔案。指定 `Replay` 可在沒有 Vulkan 的環境用 CPU 重播。指定 `Vulkan` 需要驅動程式、支援運算的佇列和可映射的一致性記憶體。選不到指定裝置會報錯。
@@ -106,14 +130,15 @@ Windows 和 Linux AMD64 均可直接輸出 HLSL。入口為 `codelang_compute`�
 ## 語言及介面限制
 
 - `spirv-compute`、`metal-compute` 與 `hlsl-compute` 都自動要求嚴格驗證。可用 `--module` 選擇模組，或用 `--incremental` 重用證明。拒絕 `--allow-procedures`、`--self`、`--separate`、`--library`、`--symbols`、`--events`。
-- 入口為無前提的整數 `fn`，輸入是單一無單位的 `0..4294967295` 純量，輸出範圍須完全在此區間。函數本體支援明列依賴的 `let`、正向參照、輸入、32 位元非負常數和整數 `+ - * / %`。呼叫、條件式及迴圈不在此子集內。
+- 入口為無前提的整數 `fn`，輸入是單一無單位的 `0..4294967295` 純量，輸出範圍須完全在此區間。函數本體支援明列依賴的 `let`、正向參照、輸入、32 位元非負常數和整數 `+ - * / %`。也支援 `== != < <= > >=`、`! && ||` 以及 `?:`。同一個條件式的兩支可以同為整數或同為布林值，最終輸出須為整數。仍不支援函數呼叫和迴圈。
+- 比較的兩側都要能完整表示為無號 32 位元整數。若 `x` 可達 4,294,967,295，`x+1 > x` 在 i64 成立，到了 GPU 卻可能因環繞而反轉。這時各目標會回報 `spirv-comparison`、`metal-comparison` 或 `hlsl-comparison`。
 - 加減乘保留低 32 位元。已驗證的輸出範圍使最後結果可精確表示。除數可為常數、名稱或整數運算式。對每個 `/` 和 `%`，[產碼範圍檢查](../compiler/machine/entry.cl)必須能確認被除數在 0 到 4,294,967,295 之間，除數在 1 到 4,294,967,295 之間。檢查在編譯時完成。
 - 例如 `pixel/(pixel%256+1)` 的除數介於 1 到 256，可以編譯。`pixel/(pixel+1)` 的除數在最大輸入時需要第 33 位元，截成 32 位元會變成零。因此即使 i64 來源合法也會拒絕。`(pixel+1)/2` 也會因無法保留完整被除數而被拒絕。範圍分析只使用各運算元的上下界，可能無法利用兩者之間的關係。
 - SPIR-V 入口 `main`，工作群組為 `64 × 1 × 1`。集合 0 的綁定 0 唯讀、綁定 1 唯寫，兩者有獨立的區塊型別，都是以 4 位元組為步幅的無號整數陣列。每次派送 1 至 4,194,240 個元素，群組數為 `(lanes+63)/64` 的整數商。兩個描述範圍均限制在作用中的前綴。每個執行個體先檢查兩邊的陣列長度，再按相同索引存取。
 
 ## 驗收和信任範圍
 
-[產碼契約](../compiler/machine/entry.cl)檢查共用的上下界公式與除法條件、SPIR-V 的常數階段、運算元編號、結果和模組上界，以及 Metal、HLSL 每行的運算、首行防護與末行寫回。編譯器仍須正確走訪依賴圖、傳入對應欄位並依序輸出。下方第一個驗收指令會單獨核對這些契約，再刻意改錯上下界、算術運算子及緩衝區保護條件等實作，確認編譯器會拒絕。
+[產碼契約](../compiler/machine/entry.cl)檢查共用的上下界公式、比較與除法條件、布林與整數選值、SPIR-V 的常數階段、運算元編號、結果和模組上界，以及 Metal、HLSL 每行的運算、首行防護與末行寫回。編譯器仍須正確走訪依賴圖、傳入對應欄位並依序輸出。下方第一個驗收指令會單獨核對這些契約，再刻意改錯上下界、算術運算子及緩衝區保護條件等實作，確認編譯器會拒絕。
 
 ```sh
 sh tests/amd64_compute.sh ./clself
@@ -126,7 +151,9 @@ pwsh -File tests/amd64_gpu_backends.ps1 -Compiler ./clself
 
 [原生驗收](../tests/amd64_compute.sh)可另用環境變數 `SPIRV_VAL` 和 `SPIRV_DIS` 指向開發者的 SPIRV-Tools，分別檢查 Vulkan 1.0 和 OpenGL 4.5 目標環境。建置和執行均不依賴這些工具。[運算驗收](../tests/amd64_compute.ps1)逐一比較 1、63、64、65、1,048,579 個元素的兩輪運算，並核對尾端 256 位元組保持不變。另有人工已知值、錯誤前序、角色、範圍、別名、過早讀回及延遲釋放的檢查。
 
-[跨後端驗收](../tests/amd64_gpu_backends.ps1)使用同一份 `swapRB`。第一次派送處理 130 個元素中的前 129 個，再用傳輸改寫其中一個。第二次處理全部 130 個元素，同時讀取著色器輸出、局部更新和原本的尾端。可帶 `-MetalCommand $mac` 加入 Metal，或帶 `-DirectXDevice 0` 加入 DirectX 12。所有參與的後端都須符合獨立推算的結果，並直接逐位元組比對。下表涵蓋四個範例，包含 `gridCell`。Metal 使用Windows 與 Linux AMD64產生的相同離線驗收資料，在 Mac 上執行一輪完整比對。
+[跨後端驗收](../tests/amd64_gpu_backends.ps1)使用同一份 `swapRB`。第一次派送處理 130 個元素中的前 129 個，再用傳輸改寫其中一個。第二次處理全部 130 個元素，同時讀取著色器輸出、局部更新和原本的尾端。可帶 `-MetalCommand $mac` 加入 Metal，或帶 `-DirectXDevice 0` 加入 DirectX 12。所有參與的後端都須符合獨立推算的結果，並直接逐位元組比對。
+
+下表各列均比對 `luminance`、`swapRB`、`invertWord`、`gridCell` 和 `chromaKey`。每個函數各跑兩輪。Metal 另以 Windows AMD64 準備的[離線資料](METAL.md#離線驗收資料)在 Mac 上核對。
 
 | 環境 | 每個函數的比對數 | 最大無號整數絕對誤差 |
 | --- | ---: | ---: |

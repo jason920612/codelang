@@ -732,17 +732,20 @@ unverified proc mStrings() uses [mMark,mRaw,mImm,mRip,mLit] {
 
 // Insert immediately after calling the raw entry. Preserve its return
 // value across flush. A failed final flush exits 2, other faults exit 1.
-unverified proc mRuntime() uses [mBss,mRaw,mImm,mRip,mMark,mFault,mSystem,mPool,mStream,mStrings,mFlags,mBorrowSource,size,bufIndex] {
+unverified proc mRuntime() uses [mBss,mRaw,mRip,mMark,mFault,mSystem,mPool,mStream,mStrings,mFlags,mInteractive,mBorrowSource,size,bufIndex] {
     [mBss] var finishing = mBss(8);
-    [mRaw] mRaw("50"); [mImm] mImm(0,1); [mRip,finishing] mRip("store rax",finishing); [mRip] mRip("call","flush");
+    // Save the result and set EAX to 1 for the final-flush flag.
+    [mRaw] mRaw("50 b801000000"); [mRip,finishing] mRip("store rax",finishing); [mRip] mRip("call","flush");
     [mRaw] mRaw("58"); [mRip] mRip("jmp","sys_exit");
     [mMark] mMark("bad"); [mRip,finishing] mRip("load rax",finishing); [mRaw] mRaw("48ffc0");
     [mRip] mRip("jmp","sys_exit");
     [mFault] mFault(2,0);
     // No application receives access to the proof store.
-    [mMark] mMark("rt_cacheOpen"); [mMark] mMark("rt_cacheGet"); [mMark] mMark("rt_cachePut");
+    [mInteractive] if (!mInteractive[0]) {
+        [mMark] mMark("rt_cacheOpen"); [mMark] mMark("rt_cacheGet"); [mMark] mMark("rt_cachePut");
+    }
     [mMark] mMark("rt_cacheCommit");
-    [mImm] mImm(0,0); [mRaw] mRaw("c3");
+    [mRaw] mRaw("31c0 c3");
     [mMark] mMark("rt_nargs"); [mRip] mRip("load rax","argc"); [mRaw] mRaw("c3");
     [mBorrowSource,mFlags,size,bufIndex] var borrowed =
         mBorrowSource(mFlags[3],size[bufIndex["mSourceWindow"]],size[bufIndex["mSourcePages"]]);

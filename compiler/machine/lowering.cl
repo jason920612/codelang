@@ -469,7 +469,7 @@ unverified proc mExpr(f,e) uses [mSingleKey,arity,mLinkId,mLinkSlot,realOperator
                 [j] j = j-1;
                 [mEmit,mPop,j] mEmit(mPop(j==3 ? 8 : j));
             }
-            [mRip,mBuiltin,v] return mRip("call",mBuiltin[v]);
+            [mRip,mBuiltin,v] return mRip("call",mBuiltin(v));
         }
         // Only raw-to-checked boundaries translate text handles. A direct
         // stream producer bypasses interning and writes its text once.

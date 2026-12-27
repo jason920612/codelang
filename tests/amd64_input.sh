@@ -93,7 +93,10 @@ buffer mImage2[1048576];
 buffer mOutput[1];
 buffer mHost[1];
 buffer mSourceWindow[2];
-unverified proc machine() uses [mImage,mImage2,mOutput,mHost,mSourceWindow,capture,put,arg,read,finish] {
+unverified proc machine() uses [mImage,mImage2,mOutput,mHost,mSourceWindow,capture,put,arg,read,finish,cacheOpen,cacheGet,cachePut,cacheCommit] {
+    // Neither a normal program nor a noninteractive self build owns a proof store.
+    [cacheOpen,cacheGet,cachePut,cacheCommit] if (cacheOpen(0) || cacheGet(1,1,0) ||
+        cachePut(1,1,0,"1") || cacheCommit()) { [] return 3; }
     [mImage,mImage2,mOutput,mHost,mSourceWindow] mSourceWindow[0] = mImage[0]+mImage2[0]+mOutput[0]+mHost[0];
     [capture] capture();
     [put] put("left");

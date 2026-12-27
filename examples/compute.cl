@@ -47,3 +47,17 @@ fn gridCell implements GridCell {
     let index [address] = address%65536;
     return [row,column] = row*65536+column;
 }
+
+// Green screen on RGBA8. Clear bright green pixels, preserving the
+// complete original word (including alpha) on red or blue ties.
+intent ChromaKey<i64>(pixel:0..4294967295) -> 0..4294967295 {
+    uses [];
+    ensures result==(pixel/256%256>=128 &&
+        pixel/256%256>pixel%256 && pixel/256%256>pixel/65536%256 ? 0 : pixel);
+}
+fn chromaKey implements ChromaKey {
+    let red [pixel] = pixel%256;
+    let green [pixel] = pixel/256%256;
+    let blue [pixel] = pixel/65536%256;
+    return [pixel,red,green,blue] = green>=128 && green>red && green>blue ? 0 : pixel;
+}

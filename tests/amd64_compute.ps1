@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$Compiler,
 $ErrorActionPreference='Stop'
 $run=Join-Path $PSScriptRoot '../tools/Buffers.ps1'
 $file=Join-Path $PSScriptRoot '../examples/compute.cl'
-foreach ($fn in 'luminance','swapRB','invertWord','gridCell') {
+foreach ($fn in 'luminance','swapRB','invertWord','gridCell','chromaKey') {
     & $run -Compiler $Compiler -Backend $Backend -Device $Device -Parallel:$Parallel -MetalCommand $MetalCommand -Source $file -Kernel $fn -Run {
         param($q)
         function Assert-Rejected([scriptblock]$Action,[string]$Reason='GPU contract rejected') {
@@ -23,11 +23,16 @@ foreach ($fn in 'luminance','swapRB','invertWord','gridCell') {
         # Independent known answers keep replay meaningful without a GPU.
         [uint[]]$pixels=0,255,65280,16711680,4294967295,2147483648
         if ($fn -eq 'gridCell') { $pixels=[uint[]](0,65535,589861,16711680,4294967295,2147483648) }
+        if ($fn -eq 'chromaKey') {
+            # Below/at the cutoff, red and blue ties, maximum green, opaque red.
+            $pixels=[uint[]](0x7f00,0x8000,0x8080,0x808000,4278255360,4278190335)
+        }
         $known=switch ($fn) {
             luminance { '0,76,149,28,255,0' }
             swapRB { '0,16711680,65280,255,4294967295,2147483648' }
             invertWord { '4294967295,4294967040,4294902015,4278255615,0,2147483647' }
             gridCell { '0,4294901760,196615,0,65535,0' }
+            chromaKey { '32512,0,32896,8421376,0,4278190335' }
         }
         if (($q.Reference($pixels) -join ',') -cne $known) { throw "$fn wrong CPU result" }
         $random=[Random]::new(341)

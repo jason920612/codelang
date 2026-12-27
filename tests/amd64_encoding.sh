@@ -10,7 +10,7 @@ native() { PATH='' "$@"; }
 {
     sed '/^buffer mImage\[/,$d' compiler/machine/assembler.cl
     cat compiler/machine/spirv.cl
-    sed '/^buffer mBuiltin/,$d' compiler/machine/entry.cl
+    sed '/^buffer mHost/,$d' compiler/machine/entry.cl
     sed '/^unverified proc mOsExit/,$d' compiler/machine/runtime.cl
 } > "$work/ops.cl"
 for entry in mRR mPush mPop mBool mBranch mRipHead mMoveHead mLocal mParamLoad mViewSetup mMandatory mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do

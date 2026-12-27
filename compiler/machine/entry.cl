@@ -295,76 +295,122 @@ fn mShaderHex implements MachineShaderHex {
 
 // Both text targets bind active words, source bytes, destination bytes and
 // a reserved zero. The generated guard precedes the first buffer access.
-intent MachineShaderOpen(platform:3..4,first:0..1) -> string {
+intent MachineShaderOpen(platform:3..4,position:0..8388608,resultType:1..2) -> string {
     uses [];
-    ensures result==(first==1 ? (platform==3 ?
+    ensures result==(position==0 ? (platform==3 ?
         "#include <metal_stdlib>\nusing namespace metal;\nkernel void codelang_compute(\n    device const uint* src [[buffer(0)]],\n    device uint* dst [[buffer(1)]],\n    constant uint4& bounds [[buffer(2)]],\n    uint lane [[thread_position_in_grid]]) {\n" :
         "StructuredBuffer<uint> src : register(t0);\nRWStructuredBuffer<uint> dst : register(u0);\ncbuffer Limits : register(b0) { uint4 bounds; };\n[numthreads(64, 1, 1)]\nvoid codelang_compute(uint3 tid : SV_DispatchThreadID) {\n    uint lane = tid.x;\n")+
-        "    if (lane >= bounds.x || lane >= bounds.y / 4u || lane >= bounds.z / 4u) return;\n    uint v00000000 = src[lane];\n" : "");
+        "    if (lane >= bounds.x || lane >= bounds.y / 4u || lane >= bounds.z / 4u) return;\n    uint v00000000 = src[lane];\n" : "")+
+        (resultType==2 ? "    bool v" : "    uint v");
 }
 fn mShaderOpen implements MachineShaderOpen {
-    return [first,platform] = (first==1 ? (platform==3 ?
+    return [position,platform,resultType] = (position==0 ? (platform==3 ?
         "#include <metal_stdlib>\nusing namespace metal;\nkernel void codelang_compute(\n    device const uint* src [[buffer(0)]],\n    device uint* dst [[buffer(1)]],\n    constant uint4& bounds [[buffer(2)]],\n    uint lane [[thread_position_in_grid]]) {\n" :
         "StructuredBuffer<uint> src : register(t0);\nRWStructuredBuffer<uint> dst : register(u0);\ncbuffer Limits : register(b0) { uint4 bounds; };\n[numthreads(64, 1, 1)]\nvoid codelang_compute(uint3 tid : SV_DispatchThreadID) {\n    uint lane = tid.x;\n")+
-        "    if (lane >= bounds.x || lane >= bounds.y / 4u || lane >= bounds.z / 4u) return;\n    uint v00000000 = src[lane];\n" : "");
+        "    if (lane >= bounds.x || lane >= bounds.y / 4u || lane >= bounds.z / 4u) return;\n    uint v00000000 = src[lane];\n" : "")+
+        (resultType==2 ? "    bool v" : "    uint v");
 }
 
-// The prologue and lane guard are independent of opcode and row position.
-// Keep their proof outside the instruction/last-row combinations.
-intent MachineShaderLine(opening:string,code:43..137,rowHex:string,a:string,b:string,last:0..1) -> string {
+// Spell binary operators from their numeric codes. No source text
+// is copied into a shader operator or identifier.
+intent MachineShaderOp(code:43..178) -> string {
     uses [];
-    requires #opening<=512 && #rowHex==8 && #a==8 && #b==8 &&
-        (code==43 || code==83 || code==128 || code==130 || code==132 || code==134 || code==137);
+    ensures result==(code==128 ? " + v" : code==130 ? " - v" : code==132 ? " * v" :
+        code==134 ? " / v" : code==137 ? " % v" : code==166 ? " || v" :
+        code==167 ? " && v" : code==170 ? " == v" : code==171 ? " != v" :
+        code==172 ? " > v" : code==174 ? " >= v" : code==176 ? " < v" :
+        code==178 ? " <= v" : "");
+}
+fn mShaderOp implements MachineShaderOp {
+    return [code] = code==128 ? " + v" : code==130 ? " - v" : code==132 ? " * v" :
+        code==134 ? " / v" : code==137 ? " % v" : code==166 ? " || v" :
+        code==167 ? " && v" : code==170 ? " == v" : code==171 ? " != v" :
+        code==172 ? " > v" : code==174 ? " >= v" : code==176 ? " < v" :
+        code==178 ? " <= v" : "";
+}
+
+intent MachineShaderLine(opening:string,code:43..178,rowHex:string,a:string,b:string,c:string,
+        symbol:string,last:0..1) -> string {
+    uses [];
+    requires #opening<=512 && #rowHex==8 && #a==8 && #b==8 && #c==8 && #symbol<=5;
     ensures result==opening+
-        ("    uint v"+rowHex+" = "+(code==43 ? "0x"+a+"u" : code==83 ? "v"+a :
-        "v"+a+(code==128 ? " + v" : code==130 ? " - v" : code==132 ? " * v" :
-        code==134 ? " / v" : " % v")+b)+";\n")+
+        (rowHex+" = "+
+        (code==43 ? "0x"+a+"u" : code==83 ? "v"+a : code==168 ? "!v"+a :
+        code==169 ? "v"+a+" ? v"+b+" : v"+c :
+        "v"+a+symbol+b)+";\n")+
         (last==1 ? "    dst[lane] = v"+rowHex+";\n}\n" : "");
 }
 fn mShaderLine implements MachineShaderLine {
-    return [opening,last,rowHex,code,a,b] = opening+
-        ("    uint v"+rowHex+" = "+(code==43 ? "0x"+a+"u" : code==83 ? "v"+a :
-        "v"+a+(code==128 ? " + v" : code==130 ? " - v" : code==132 ? " * v" :
-        code==134 ? " / v" : " % v")+b)+";\n")+
+    return [opening,last,rowHex,code,a,b,c,symbol] = opening+
+        (rowHex+" = "+
+        (code==43 ? "0x"+a+"u" : code==83 ? "v"+a : code==168 ? "!v"+a :
+        code==169 ? "v"+a+" ? v"+b+" : v"+c :
+        "v"+a+symbol+b)+";\n")+
         (last==1 ? "    dst[lane] = v"+rowHex+";\n}\n" : "");
 }
 
-intent MachineShaderError(platform:2..4,reason:0..2) -> string {
+// The string writer emits a trailing zero. The returned file length
+// excludes it and the next declaration replaces it.
+intent MachineShaderEnd(position[1]:0..8388608) -> 0..0 {
+    uses [];
+    requires position[0]>0;
+    updates position[0]=position[0]-1;
+    ensures result==0;
+}
+proc mShaderEnd implements MachineShaderEnd {
+    [position] position[0]=position[0]-1;
+    [] return 0;
+}
+
+intent MachineShaderError(platform:2..4,reason:0..178) -> string {
     uses [];
     ensures result==(platform==2 ? "spirv-" : platform==3 ? "metal-" : "hlsl-")+
-        (reason==0 ? "entry" : reason==1 ? "expression" : "division");
+        (reason==0 ? "entry" : reason==1 ? "expression" : reason<170 ? "division" : "comparison");
 }
 fn mShaderError implements MachineShaderError {
     return [platform,reason] = (platform==2 ? "spirv-" : platform==3 ? "metal-" : "hlsl-")+
-        (reason==0 ? "entry" : reason==1 ? "expression" : "division");
+        (reason==0 ? "entry" : reason==1 ? "expression" : reason<170 ? "division" : "comparison");
 }
 
 // SPIR-V emits constants on pass 0 and the function on pass 1.
 // Text targets use pass 1 only, with inline constants. 1 skips a valid
 // row. Reject invalid arities and text pass 0 before any emission.
 intent MachineSpvPhase<i64>(kind:string,operands:0..8,platform:2..4,pass:0..1,
-        value:-9223372036854775808..9223372036854775807) -> 0..137 {
+        value:-9223372036854775808..9223372036854775807) -> 0..178 {
     uses [];
     ensures result==(platform!=2 && pass==0 ? 0 : kind=="num" ?
         (operands!=0 || value<0 || value>4294967295 ? 0 : platform==2 && pass==1 ? 1 : 43) :
-        kind=="id" ? (operands!=0 ? 0 : pass==0 ? 1 : 83) : operands!=2 ? 0 :
+        kind=="id" ? (operands!=0 ? 0 : pass==0 ? 1 : 83) :
+        kind=="!" ? (operands!=1 ? 0 : pass==0 ? 1 : 168) :
+        kind=="?:" ? (operands!=3 ? 0 : pass==0 ? 1 : 169) : operands!=2 ? 0 :
         kind=="+" ? (pass==0 ? 1 : 128) : kind=="-" ? (pass==0 ? 1 : 130) :
         kind=="*" ? (pass==0 ? 1 : 132) : kind=="/" ? (pass==0 ? 1 : 134) :
-        kind=="%" ? (pass==0 ? 1 : 137) : 0);
+        kind=="%" ? (pass==0 ? 1 : 137) : kind=="||" ? (pass==0 ? 1 : 166) :
+        kind=="&&" ? (pass==0 ? 1 : 167) : kind=="==" ? (pass==0 ? 1 : 170) :
+        kind=="!=" ? (pass==0 ? 1 : 171) : kind==">" ? (pass==0 ? 1 : 172) :
+        kind==">=" ? (pass==0 ? 1 : 174) : kind=="<" ? (pass==0 ? 1 : 176) :
+        kind=="<=" ? (pass==0 ? 1 : 178) : 0);
 }
 fn mSpvPhase implements MachineSpvPhase {
     return [kind,operands,value,platform,pass] = platform!=2 && pass==0 ? 0 : kind=="num" ?
         (operands!=0 || value<0 || value>4294967295 ? 0 : platform==2 && pass==1 ? 1 : 43) :
-        kind=="id" ? (operands!=0 ? 0 : pass==0 ? 1 : 83) : operands!=2 ? 0 :
+        kind=="id" ? (operands!=0 ? 0 : pass==0 ? 1 : 83) :
+        kind=="!" ? (operands!=1 ? 0 : pass==0 ? 1 : 168) :
+        kind=="?:" ? (operands!=3 ? 0 : pass==0 ? 1 : 169) : operands!=2 ? 0 :
         kind=="+" ? (pass==0 ? 1 : 128) : kind=="-" ? (pass==0 ? 1 : 130) :
         kind=="*" ? (pass==0 ? 1 : 132) : kind=="/" ? (pass==0 ? 1 : 134) :
-        kind=="%" ? (pass==0 ? 1 : 137) : 0;
+        kind=="%" ? (pass==0 ? 1 : 137) : kind=="||" ? (pass==0 ? 1 : 166) :
+        kind=="&&" ? (pass==0 ? 1 : 167) : kind=="==" ? (pass==0 ? 1 : 170) :
+        kind=="!=" ? (pass==0 ? 1 : 171) : kind==">" ? (pass==0 ? 1 : 172) :
+        kind==">=" ? (pass==0 ? 1 : 174) : kind=="<" ? (pass==0 ? 1 : 176) :
+        kind=="<=" ? (pass==0 ? 1 : 178) : 0;
+    proof { split platform at 3; }
 }
 
 // Slot zero names the single input. Other names use the function's
 // 32 producer rows, independent of their topological emission order.
 // The value cell is also used for string handles outside literal rows.
-intent MachineSpvLeft<i64>(code:43..137,value:-9223372036854775808..9223372036854775807,
+intent MachineSpvLeft<i64>(code:43..178,value:-9223372036854775808..9223372036854775807,
         source:-9223372036854775808..9223372036854775807,
         producers[32]:0..131071,first:0..131071) -> 0..4294967295 {
     uses [];
@@ -381,71 +427,117 @@ proc mSpvLeft implements MachineSpvLeft {
 }
 
 // Each row holds [lower,upper]. An upper bound of 2^32 means only
-// congruence modulo 2^32 is known. Never divide or take a remainder
-// in that state, or when the divisor might be zero. Discard both
-// outputs if the transfer returns zero. Source 0 of a copy is the input.
+// congruence modulo 2^32 is known. Comparisons and division require
+// exact unsigned operands. The next value (2^32+1) marks booleans.
+// Both arms are emitted, even when the CPU would skip one. Take the
+// union of their bounds. The type checker requires equal arm types.
+// Return 0 to reject, 1 for uint, 2 for bool. Copy source 0 is the input.
 //
 // The low product omits high16(a)*high16(b)*2^32. Each remaining term
 // fits in 48 bits. This is exact whenever the upper product fits a word.
 // Above that limit only the low word matters. Two factors >= 2^16
 // already exceed the word, so test before multiplying the upper bounds.
-intent MachineSpvRange<i64>(spanPair[2]:0..4294967296,code:43..137,source:0..4294967295,
-        a[2]:0..4294967296,b[2]:0..4294967296) -> 0..1 {
+intent MachineSpvRange<i64>(spanPair[2]:0..4294967297,code:43..178,source:0..4294967295,
+        a[2]:0..4294967297,b[2]:0..4294967297,c[2]:0..4294967297) -> 0..2 {
     uses [];
-    updates spanPair[0]=code==43 ? source : code==83 ? (source==0 ? 0 : a[0]) :
+    updates spanPair[0]=code>=166 ? (code==169 ? (b[0]<c[0] ? b[0] : c[0]) : 0) :
+        code==43 ? source : code==83 ? (source==0 ? 0 : a[0]) :
         code==128 ? (a[0]+b[0]<=4294967295 ? a[0]+b[0] : 0) :
         code==130 ? (a[0]>=b[1] ? a[0]-b[1] : 0) :
         code==132 ? (a[0]%65536*b[0]+a[0]/65536*(b[0]%65536)*65536)%4294967296 :
         code==134 && b[1]>0 ? a[0]/b[1] : 0;
-    updates spanPair[1]=code==43 ? source : code==83 ? (source==0 ? 4294967295 : a[1]) :
+    updates spanPair[1]=code>=166 ? (code==169 ? (b[1]>c[1] ? b[1] : c[1]) : 4294967297) :
+        code==43 ? source : code==83 ? (source==0 ? 4294967295 : a[1]) :
         code==128 ? (a[1]+b[1]<=4294967295 ? a[1]+b[1] : 4294967296) :
         code==130 ? (a[1]<=4294967295 && a[0]>=b[1] && a[1]>=b[0] ? a[1]-b[0] : 4294967296) :
         code==134 ? (b[0]>0 ? a[1]/b[0] : 4294967296) :
         code==137 ? (b[1]>0 ? (a[1]<b[1] ? a[1] : b[1]-1) : 4294967296) :
         code==132 && (a[1]<=65535 || b[1]<=65535) && a[1]*b[1]<=4294967295 ? a[1]*b[1] : 4294967296;
-    ensures result==((code==134 || code==137) && (a[1]>4294967295 || b[1]>4294967295 || b[0]==0) ? 0 : 1);
+    ensures result==(code>=170 ? (a[1]>4294967295 || b[1]>4294967295 ? 0 : 2) :
+        code>=166 ? (code==169 && b[1]!=4294967297 ? 1 : 2) :
+        (code==134 || code==137) && (a[1]>4294967295 || b[1]>4294967295 || b[0]==0) ? 0 : 1);
 }
 proc mSpvRange implements MachineSpvRange {
-    [spanPair,code,source,a,b] spanPair[0]=code==43 ? source : code==83 ? (source==0 ? 0 : a[0]) :
-        code==128 ? (a[0]+b[0]<=4294967295 ? a[0]+b[0] : 0) :
-        code==130 ? (a[0]>=b[1] ? a[0]-b[1] : 0) :
-        code==132 ? (a[0]%65536*b[0]+a[0]/65536*(b[0]%65536)*65536)%4294967296 :
-        code==134 && b[1]>0 ? a[0]/b[1] : 0;
-    [spanPair,code,source,a,b] spanPair[1]=code==43 ? source : code==83 ? (source==0 ? 4294967295 : a[1]) :
-        code==128 ? (a[1]+b[1]<=4294967295 ? a[1]+b[1] : 4294967296) :
-        code==130 ? (a[1]<=4294967295 && a[0]>=b[1] && a[1]>=b[0] ? a[1]-b[0] : 4294967296) :
-        code==134 ? (b[0]>0 ? a[1]/b[0] : 4294967296) :
-        code==137 ? (b[1]>0 ? (a[1]<b[1] ? a[1] : b[1]-1) : 4294967296) :
-        code==132 && (a[1]<=65535 || b[1]<=65535) && a[1]*b[1]<=4294967295 ? a[1]*b[1] : 4294967296;
-    [code,a,b] return (code==134 || code==137) && (a[1]>4294967295 || b[1]>4294967295 || b[0]==0) ? 0 : 1;
-    // Keep the division and remainder guards out of the earlier opcodes.
+    [code] if (code>=166) {
+        [code] if (code==169) {
+            [spanPair,b,c] spanPair[0]=b[0]<c[0] ? b[0] : c[0];
+            [spanPair,b,c] spanPair[1]=b[1]>c[1] ? b[1] : c[1];
+            [b] return b[1]!=4294967297 ? 1 : 2;
+        }
+        [spanPair] spanPair[0]=0;
+        [spanPair] spanPair[1]=4294967297;
+        [code,a,b] return code>=170 && (a[1]>4294967295 || b[1]>4294967295) ? 0 : 2;
+    }
+    [code] if (code==43) {
+        [spanPair,source] spanPair[0]=source;
+        [spanPair,source] spanPair[1]=source;
+        [] return 1;
+    }
+    [code] if (code==83) {
+        [spanPair,source,a] spanPair[0]=source==0 ? 0 : a[0];
+        [spanPair,source,a] spanPair[1]=source==0 ? 4294967295 : a[1];
+        [] return 1;
+    }
+    [code] if (code==128) {
+        [spanPair,a,b] spanPair[0]=a[0]+b[0]<=4294967295 ? a[0]+b[0] : 0;
+        [spanPair,a,b] spanPair[1]=a[1]+b[1]<=4294967295 ? a[1]+b[1] : 4294967296;
+        [] return 1;
+    }
+    [code] if (code==130) {
+        [spanPair,a,b] spanPair[0]=a[0]>=b[1] ? a[0]-b[1] : 0;
+        [spanPair,a,b] spanPair[1]=a[1]<=4294967295 && a[0]>=b[1] && a[1]>=b[0] ? a[1]-b[0] : 4294967296;
+        [] return 1;
+    }
+    [code] if (code==132) {
+        [spanPair,a,b] spanPair[0]=(a[0]%65536*b[0]+a[0]/65536*(b[0]%65536)*65536)%4294967296;
+        [spanPair,a,b] spanPair[1]=(a[1]<=65535 || b[1]<=65535) && a[1]*b[1]<=4294967295 ? a[1]*b[1] : 4294967296;
+        [] return 1;
+    }
+    [code] if (code==134) {
+        [spanPair,a,b] spanPair[0]=b[1]>0 ? a[0]/b[1] : 0;
+        [spanPair,a,b] spanPair[1]=b[0]>0 ? a[1]/b[0] : 4294967296;
+        [a,b] return a[1]>4294967295 || b[1]>4294967295 || b[0]==0 ? 0 : 1;
+    }
+    [code] if (code==137) {
+        [spanPair] spanPair[0]=0;
+        [spanPair,a,b] spanPair[1]=b[1]>0 ? (a[1]<b[1] ? a[1] : b[1]-1) : 4294967296;
+        [a,b] return a[1]>4294967295 || b[1]>4294967295 || b[0]==0 ? 0 : 1;
+    }
+    [spanPair] spanPair[0]=0;
+    [spanPair] spanPair[1]=4294967296;
+    [] return 1;
     proof { split code at 134; }
 }
 
-// OpConstant and OpCopyObject have four words. Every binary instruction
-// uses five. Reserve IDs below 32 for the wrapper. Operator IDs are
-// based on expression position, independently of topological order.
-intent MachineSpvWords<i64>(words[5]:0..4294967295,code:43..137,
-        rowId:1..131071,left:0..4294967295,right:0..131071) -> 4..5 {
+// Constants, copies and logical NOT have four words, binary operations
+// five and OpSelect six. Type tags 1 and 2 map to uint %9 and bool %14.
+// IDs below 32 belong to the wrapper. Each result uses its source row.
+intent MachineSpvWords<i64>(words[6]:0..4294967295,code:43..178,
+        rowId:1..131071,left:0..4294967295,right:0..131071,third:0..131071,resultType:1..2) -> 4..6 {
     uses [MachineSpvHeader];
-    requires (code==43 && right==0) || (code==83 && left<=131071 && right==0) ||
-        ((code==128 || code==130 || code==132 || code==134 || code==137) &&
-            left>0 && left<rowId && right>0 && right<rowId);
-    updates words[0]=(code<128 ? 4 : 5)*65536+code;
-    updates words[1]=9;
+    requires (code==43 || code==83 && left<=131071 || left>0 && left<rowId &&
+        (code>=128 && code<=134 && code%2==0 || code==137 || code>=166 && code<=172 ||
+         code>172 && code%2==0)) &&
+        (code<128 || code==168 ? right==0 : right>0 && right<rowId) &&
+        (code==169 ? third>0 && third<rowId : third==0);
+    updates words[0]=(code<128 || code==168 ? 4 : code==169 ? 6 : 5)*65536+code;
+    updates words[1]=4+5*resultType;
     updates words[2]=rowId+32;
     updates words[3]=code==43 ? left : left==0 ? 24 : left+32;
-    updates words[4]=code<128 ? 0 : right+32;
-    ensures result==(code<128 ? 4 : 5);
+    updates words[4]=right==0 ? 0 : right+32;
+    updates words[5]=third==0 ? 0 : third+32;
+    ensures result==(code<128 || code==168 ? 4 : code==169 ? 6 : 5);
 }
 proc mSpvWords implements MachineSpvWords {
-    [code] var length=code<128 ? 4 : 5;
+    [right,third] var length=right==0 ? 4 : third>0 ? 6 : 5;
     [words,mSpvHeader,code,length] words[0]=mSpvHeader(code,length);
-    [words] words[1]=9;
+    [words,resultType] words[1]=4+5*resultType;
     [words,rowId] words[2]=rowId+32;
     [words,left,code] words[3]=code==43 ? left : left==0 ? 24 : left+32;
-    [words,right,code] words[4]=code<128 ? 0 : right+32;
+    [words,right] words[4]=right==0 ? 0 : right+32;
+    [words,third] words[5]=third==0 ? 0 : third+32;
     [length] return length;
+    proof { split code at 166; }
 }
 
 // A four-byte packet carries either the result ID or the module's
@@ -473,9 +565,19 @@ fn mSpvDomain implements MachineSpvDomain {
         inMin==0 && inMax==4294967295 && outMin>=0 && outMax<=4294967295 && outMin<=outMax ? 1 : 0;
 }
 
+// Builtins and the self-only proof store use the same runtime names.
+// Only an interactive self build binds actual proof-store operations.
+intent MachineBuiltin(name:string) -> string {
+    uses [];
+    requires #name>0 && #name<=63;
+    ensures result=="rt_"+name;
+}
+fn mBuiltin implements MachineBuiltin {
+    return [name] = "rt_"+name;
+}
+
 // Arguments are pushed in source order. Negative displacements keep the
 // 64 writable local cells separate from the caller's evaluation stack.
-buffer mBuiltin[65536];
 buffer mHost[1];
 buffer mOutput[1];
 buffer mFlags[22];
@@ -1128,7 +1230,7 @@ unverified proc mProgram(f,self) uses [mSymbols,mBase,fnName,size,bufIndex,mErro
 // bank has two or three pointer groups then 4 MiB of (length, value[16], key).
 // Values are NUL-terminated ASCII. No interned handle crosses a round.
 // Without mHistory, emit the previous two-group ABI byte for byte.
-unverified proc mProofStore() uses [mEmit,mError,size,mNamed,mBss,mBuiltin,mRip,mMark,mRaw,bufIndex,mImm,mRR] {
+unverified proc mProofStore() uses [mEmit,mError,size,mNamed,mBss,mRip,mMark,mRaw,bufIndex,mImm,mRR] {
     [bufIndex] var history = bufIndex["mHistory"];
     [size,history] if (history && size[history]!=1048576) {
         [mError] return mError("invalid code cache");
@@ -1143,20 +1245,17 @@ unverified proc mProofStore() uses [mEmit,mError,size,mNamed,mBss,mBuiltin,mRip,
     [mBss] var building = mBss(8);
     [mBss] var cursorAt = mBss(8);
     [mBss] var newRow = mBss(8);
-    [mBuiltin] mBuiltin["cacheOpen"] = "proof_open";
-    [mBuiltin] mBuiltin["cacheGet"] = "proof_get";
-    [mBuiltin] mBuiltin["cachePut"] = "proof_put";
     [mRip,mBss,capacity] mRip("lea rax",mBss(capacity));
     [mRip,previous] mRip("store rax",previous);
     [mRip,mBss,capacity] mRip("lea rdi",mBss(capacity));
     [mRip] mRip("jmp","proof_begin");
 
-    [mMark] mMark("proof_open");
+    [mMark] mMark("rt_cacheOpen");
     [mRaw,history] mRaw(history ? "b802000000 c3" : "b801000000 c3");
     // RAX = kind. Bind both parts to the same 1-based function row.
     // The interface key includes the function name. The body is only
     // eligible together with its matching interface at this same row.
-    [mMark] mMark("proof_get");
+    [mMark] mMark("rt_cacheGet");
     // For a native fragment, RCX names the function being emitted.
     [history] if (history) { [mRaw] mRaw("4989c8"); }
     [mRip] mRip("call","stream_take");
@@ -1197,7 +1296,7 @@ unverified proc mProofStore() uses [mEmit,mError,size,mNamed,mBss,mBuiltin,mRip,
     [mRip] mRip("jmp","cstr");
 
     // The paired put supplies "1" or a packed proof of at most ten digits.
-    [mMark] mMark("proof_put");
+    [mMark] mMark("rt_cachePut");
     [mRip,newRow] mRip("load rdi",newRow);
     [mRip] mRip("test rdi je","stream_zero");
     [mEmit,mRR] mEmit(mRR(137,0,8));
@@ -1572,7 +1671,7 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
 }
 
 // The validated platform code also determines whether the entry must be strict.
-unverified proc mCompile(f,platform,self) uses [mShaderError,mShaderHex,mShaderOpen,mShaderLine,len,mOctetPacket,byte,arity,body,pre,mEventId,extent,parameterRow,realUse,realOutLow,realVar,paramUnit,outUnit,lower,upper,outLo,outHi,mSpvDomain,issue,fnLine,mRaw,mSpvSection,mEmit,mSpvIdPacket,eTop,nodeCount,nodeExpr,order,count,child,mSpvPhase,op,val,loc,mSpvLeft,slot,flowMemory,mSpvRange,mRecord,mSpvWords,mWords,mPos,capture,put,builtinNames,mBuiltin,finish,summarize,mInit,spec,mApplication,mProgram,nf,reached,mFunction,mNamed,mBss,mLink] {
+unverified proc mCompile(f,platform,self) uses [mShaderError,mShaderHex,mShaderOpen,mShaderOp,mShaderLine,mCString,mShaderEnd,arity,body,pre,mEventId,extent,parameterRow,realUse,realOutLow,realVar,paramUnit,outUnit,lower,upper,outLo,outHi,mSpvDomain,issue,fnLine,mRaw,mSpvSection,mEmit,mSpvIdPacket,eTop,nodeCount,nodeExpr,order,count,child,mSpvPhase,op,val,loc,mSpvLeft,slot,flowMemory,mSpvRange,mRecord,mSpvWords,mWords,mPos,summarize,mInit,spec,mApplication,mProgram,nf,reached,mFunction,mNamed,mBss,mLink] {
     [] var i = 0;
     [platform] if (platform>=2) {
         [spec,f] var s=spec[f];
@@ -1610,23 +1709,21 @@ unverified proc mCompile(f,platform,self) uses [mShaderError,mShaderHex,mShaderO
                     [code] if (code!=1) {
                         [mSpvLeft,code,val,i,slot,nodeExpr,f,child] var a=mSpvLeft(
                             code,val[i],slot[i],nodeExpr[f*32,32],child[i*8]);
-                        [code,child,i] var b=code>=128 ? child[i*8+1] : 0;
-                        [flowMemory,mSpvRange,i,code,a,b] var fits=mSpvRange(flowMemory[i*2,2],code,a,
-                            flowMemory[code==43 ? 0 : a*2,2],flowMemory[b*2,2]);
-                        [fits] if (!fits) {
-                            [issue,loc,i,mShaderError,platform] return issue(loc[i],mShaderError(platform,2),"need unsigned dividend and positive unsigned divisor");
+                        [count,child,i] var b=count[i]>=2 ? child[i*8+1] : 0;
+                        [code,child,i] var c=code==169 ? child[i*8+2] : 0;
+                        [flowMemory,mSpvRange,i,code,a,b,c] var resultType=mSpvRange(flowMemory[i*2,2],code,a,
+                            flowMemory[code==43 ? 0 : a*2,2],flowMemory[b*2,2],flowMemory[c*2,2]);
+                        [resultType] if (!resultType) {
+                            [issue,loc,i,mShaderError,platform,code] return issue(loc[i],mShaderError(platform,code),"need unsigned operands and positive divisors");
                         }
                         [platform] if (platform>2) {
-                            [mShaderLine,mShaderOpen,platform,code,mShaderHex,i,digits,a,b,mPos,j,nodeCount,f,root] var line=mShaderLine(
-                                mShaderOpen(platform,mPos[0]==0),code,mShaderHex(i,digits),mShaderHex(a,digits),
-                                mShaderHex(b,digits),j+1==nodeCount[f] && i==root);
-                            [] var k=0;
-                            [k,len,line] while (k<len(line)) {
-                                [mEmit,mOctetPacket,byte,line,k] mEmit(mOctetPacket(byte(line,k)));
-                                [k] k=k+1;
-                            }
+                            [mShaderLine,mShaderOpen,platform,code,mShaderHex,i,digits,a,b,c,resultType,mShaderOp,mPos,j,nodeCount,f,root] var line=mShaderLine(
+                                mShaderOpen(platform,mPos[0],resultType),code,mShaderHex(i,digits),mShaderHex(a,digits),
+                                mShaderHex(b,digits),mShaderHex(c,digits),mShaderOp(code),j+1==nodeCount[f] && i==root);
+                            [mCString,line] mCString(line);
+                            [mShaderEnd,mPos] mShaderEnd(mPos);
                         } else {
-                            [mSpvWords,mWords,code,i,a,b] var nWords=mSpvWords(mWords[0,5],code,i,a,b);
+                            [mSpvWords,mWords,code,i,a,b,c,resultType] var nWords=mSpvWords(mWords[0,6],code,i,a,b,c,resultType);
                             [mRecord,nWords] mRecord(nWords);
                         }
                     }
@@ -1641,13 +1738,6 @@ unverified proc mCompile(f,platform,self) uses [mShaderError,mShaderHex,mShaderO
         [mEmit,mSpvIdPacket,root] mEmit(mSpvIdPacket(root,0));
         [mRaw,mSpvSection] mRaw(mSpvSection(4));
         [mPos] return mPos[0];
-    }
-    [i] while (i<21) {
-        [capture] capture();
-        [put] put("rt_");
-        [put,builtinNames,i] put(builtinNames[i]);
-        [mBuiltin,builtinNames,i,finish] mBuiltin[builtinNames[i]] = finish();
-        [i] i = i+1;
     }
     [summarize,f] summarize(f);
     [mInit,platform] mInit(platform);

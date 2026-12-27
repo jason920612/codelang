@@ -23,8 +23,14 @@ reject_emitter() {
 }
 reject_emitter '/^fn mSpvHeader /,/^}/s/+code/+65535-code/' 'proof-required MachineSpvHeader'
 reject_emitter '/^proc mSpvMesh /,/^}/s/mode==0 ? 0 : 1/mode==0 ? 0 : 0/' 'update-value prefix'
-reject_emitter '/^fn mShaderOpen /,/^}/s/lane >= bounds.x/lane > bounds.x/' 'proof-required MachineShaderOpen'
-reject_emitter '/^fn mShaderLine /,/^}/s/" - v"/" + v"/' 'proof-required MachineShaderLine'
+reject_emitter '/^fn mShaderOpen /,/^}/s/lane >= bounds.x/lane > bounds.x/' 'postcondition MachineShaderOpen'
+reject_emitter '/^fn mShaderOp /,/^}/s/" - v"/" + v"/' 'proof-required MachineShaderOp'
+reject_emitter '/^fn mShaderLine /,/^}/s/" : v"+c/" : v"+b+c/' 'proof-required MachineShaderLine'
+reject_emitter '/^proc mShaderEnd /,/^}/s/position\[0\]-1/position[0]/' 'update-value position'
+reject_emitter '/^proc mSpvRange /,/^}/s/b\[0\]<c\[0\]/b[0]>c[0]/' 'update-value spanPair'
+reject_emitter '/^proc mSpvRange /,/^}/s/code>=170/code>170/' 'proof-required MachineSpvRange'
+reject_emitter '/^proc mSpvWords /,/^}/s/4+5\*resultType/4+4*resultType/' 'update-value words'
+reject_emitter '/^proc mSpvWords /,/^}/s/third+32/third+33/' 'update-value words'
 reject_emitter '/^fn mSpvPhase /,/^}/s/pass==1/pass==0/' 'proof-required MachineSpvPhase'
 reject_emitter '/^proc mSpvLeft /,/^}/s/return producers\[source-1\]/return producers[32-source]/' 'proof-required MachineSpvLeft'
 reject_emitter '/^fn mSpvDomain /,/^}/s/guard==0/guard==1/' 'proof-required MachineSpvDomain'
@@ -39,7 +45,7 @@ native "$seed" build "$work/emit.cl" mSpvRange --strict -o "$work/interval"
 interval() {
     expected=$1
     shift
-    actual=$(native "$work/interval" 0 0 "$@")
+    actual=$(native "$work/interval" 0 0 "$@" 0 0)
     [ "$expected" = "$actual" ] || { echo "Interval $*, got $actual" >&2; exit 1; }
 }
 interval '1 0 4294967295' 83 0 0 0 0 0
@@ -54,9 +60,20 @@ interval '1 4294967295 4294967295' 132 0 65537 65537 65535 65535
 interval '1 4294967295 4294967295' 132 0 65535 65535 65537 65537
 interval '1 0 4294967296' 132 0 65536 65536 65536 65536
 interval '1 0 4294967296' 132 0 0 4294967295 0 4294967295
+# A comparison needs two exact words. The value just above the
+# unknown upper bound tags a boolean, including nested selections.
+interval '2 0 4294967297' 176 0 0 4294967295 7 7
+interval '2 0 4294967297' 170 0 0 0 0 0
+for op in 170 171 172 174 176 178; do
+    interval '0 0 4294967297' "$op" 0 0 4294967296 4 5
+    interval '0 0 4294967297' "$op" 0 0 1 0 4294967296
+done
+test "$(native "$work/interval" 0 0 169 0 0 4294967297 3 9 1 7)" = '1 1 9'
+test "$(native "$work/interval" 0 0 169 0 0 4294967297 1 7 3 9)" = '1 1 9'
+test "$(native "$work/interval" 0 0 169 0 0 4294967297 0 4294967297 0 4294967297)" = '2 0 4294967297'
 for op in 134 137; do
     for pair in '1 10 0 1' '1 10 1 4294967296' '0 4294967296 1 1'; do
-        case "$(native "$work/interval" 0 0 "$op" 0 $pair)" in
+        case "$(native "$work/interval" 0 0 "$op" 0 $pair 0 0)" in
             '0 '*) ;;
             *) echo "Expected division rejection for $op $pair" >&2; exit 1 ;;
         esac
@@ -130,8 +147,28 @@ example "$word" 0..4294967296 '' 'x+1' 'return [x] = x+1;'
 reject 1 spirv-entry "$casefile" kernel
 example "$word" "$word" 'requires x>0;' x 'return [x] = x;'
 reject 1 spirv-entry "$casefile" kernel
-example "$word" "$word" '' 'x>0 ? x : 0' 'return [x] = x>0 ? x : 0;'
+# Calls still require a separate lowering rule.
+cat > "$casefile" <<'EOF'
+intent CopyWord<i64>(x:0..4294967295) -> 0..4294967295 { uses []; ensures result==x; }
+fn copyWord implements CopyWord { return [x] = x; }
+intent Kernel<i64>(x:0..4294967295) -> 0..4294967295 { uses [CopyWord]; ensures result==x; }
+fn kernel implements Kernel { return [copyWord,x] = copyWord(x); }
+EOF
 reject 1 spirv-expression "$casefile" kernel
+# The GPU evaluates both arms. The CPU may skip a zero divisor.
+example "$word" "$word" '' 'x==0 ? 0 : 100/x' 'return [x] = x==0 ? 0 : 100/x;'
+reject 1 spirv-division "$casefile" kernel
+example "$word" "$word" '' 'x==0 ? 200 : 50%x' 'return [x] = x==0 ? 200 : 50%x;'
+reject 1 spirv-division "$casefile" kernel
+# The low 32 bits cannot determine the original order or equality.
+example "$word" "$word" '' 'x+1>x ? x : 0' 'return [x] = x+1>x ? x : 0;'
+reject 1 spirv-comparison "$casefile" kernel
+example "$word" "$word" '' 'x<x+1 ? x : 0' 'return [x] = x<x+1 ? x : 0;'
+reject 1 spirv-comparison "$casefile" kernel
+example "$word" "$word" '' 'x-1<0 ? 0 : x' 'return [x] = x-1<0 ? 0 : x;'
+reject 1 spirv-comparison "$casefile" kernel
+example "$word" "$word" '' 'x+1==0 ? 0 : x' 'return [x] = x+1==0 ? 0 : x;'
+reject 1 spirv-comparison "$casefile" kernel
 # The same range analysis serves all three emitters. Exercise topological
 # aliases, subtraction, multiplication, quotient and remainder as divisors.
 accept() {
@@ -144,6 +181,21 @@ accept() {
         fi
     done
 }
+# Numeric arms merge their intervals. Boolean arms preserve their type.
+example "$word" "$word" '' 'x>0 ? x : 0' 'return [x] = x>0 ? x : 0;'
+accept
+example "$word" "$word" '' 'x/(x>32 ? 2 : 1)' 'return [x] = x/(x>32 ? 2 : 1);'
+accept
+mixed='(x<=2147483647 ? !(x==0 || x==1) : x!=4294967295) ? x : 0'
+example "$word" "$word" '' "$mixed" "return [x] = $mixed;"
+accept
+native "$seed" build "$casefile" kernel --target spirv-compute -o "$work/mixed.spv"
+for api in metal hlsl; do
+    native "$seed" build "$casefile" kernel --target "$api-compute" -o - > "$work/mixed.$api"
+    for token in '    bool v' ' = !v' ' || v' ' == v' ' != v' ' <= v' ' ? v' ' : v'; do
+        grep -Fq "$token" "$work/mixed.$api"
+    done
+done
 example "$word" "$word" '' 'x/2' 'let divisor [] = 2; return [x,divisor] = x/divisor;'
 accept
 example "$word" "$word" '' '(4294967295-x)/(x%256+1)' 'return [x] = (4294967295-x)/(x%256+1);'
@@ -180,7 +232,7 @@ done
 for api in spirv metal hlsl; do
     ext=$api
     if [ "$api" = spirv ]; then ext=spv; fi
-    for name in luminance swapRB invertWord gridCell; do
+    for name in luminance swapRB invertWord gridCell chromaKey; do
         native "$seed" build "$sample" "$name" --target "$api-compute" -o "$work/$name.$ext"
         native "$seed" build "$sample" "$name" --strict --target "$api-compute" -o - > "$work/stdout"
         cmp "$work/$name.$ext" "$work/stdout"
@@ -204,7 +256,7 @@ for api in spirv metal hlsl; do
         fi
     done
     printf '%s\n' "$work/hot.$ext" | native "$seed" build "$sample" luminance --target "$api-compute" --incremental -o "$work/cold.$ext" 2>"$work/stats"
-    grep -Fq 'incremental verified=0 proof_hits=4' "$work/stats"
+    grep -Fq 'incremental verified=0 proof_hits=5' "$work/stats"
     cmp "$work/luminance.$ext" "$work/cold.$ext"
     cmp "$work/cold.$ext" "$work/hot.$ext"
 done
@@ -215,6 +267,15 @@ if [ -n "${SPIRV_VAL:-}" ]; then
     done
 fi
 if [ -n "${SPIRV_DIS:-}" ]; then
+    "$SPIRV_DIS" --raw-id "$work/mixed.spv" > "$work/assembly"
+    for record in 'OpULessThanEqual %14' 'OpLogicalNot %14' 'OpLogicalOr %14' \
+        'OpIEqual %14' 'OpINotEqual %14' 'OpSelect %14' 'OpSelect %9'; do
+        grep -Fq "$record" "$work/assembly"
+    done
+    "$SPIRV_DIS" --raw-id "$work/chromaKey.spv" > "$work/assembly"
+    for record in 'OpUGreaterThanEqual %14' 'OpUGreaterThan %14' 'OpLogicalAnd %14' 'OpSelect %9'; do
+        grep -Fq "$record" "$work/assembly"
+    done
     "$SPIRV_DIS" --raw-id "$work/luminance.spv" > "$work/assembly"
     for record in 'OpExecutionMode %1 LocalSize 64 1 1' 'OpDecorate %5 Binding 0' \
         'OpDecorate %6 Binding 1' 'OpDecorate %5 NonWritable' 'OpDecorate %6 NonReadable' \
