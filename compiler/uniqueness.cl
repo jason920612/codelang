@@ -558,15 +558,12 @@ intent SquareSide<i64>(loR: -9223372036854775808..9223372036854775807, hiR: -922
         (kind == "id" || kind == "at") && position < total &&
         (loR >= 0 && lowInput[position] >= 0 || hiR <= 0 && highInput[position] <= 0) ? 1 : -1);
 }
-proc squareSide implements SquareSide {
-    [kind,value] if (kind == "num" && value == 0) { [] return 1; }
-    [loR,hiR] if (loR < 0 && hiR > 0) { [] return 0; }
-    [kind] if (kind == "num") {
-        [loR,value,hiR] return loR >= 0 && value >= 0 || hiR <= 0 && value <= 0 ? 1 : -1;
-    }
-    [kind,position,total] if (kind != "id" && kind != "at" || position >= total) { [] return -1; }
-    [loR,lowInput,position,hiR,highInput] return
-        loR >= 0 && lowInput[position] >= 0 || hiR <= 0 && highInput[position] <= 0 ? 1 : -1;
+fn squareSide implements SquareSide {
+    return [kind,value,loR,hiR,position,total,lowInput,highInput] = (kind == "num" && value == 0 ? 1 :
+        loR < 0 && hiR > 0 ? 0 :
+        kind == "num" ? (loR >= 0 && value >= 0 || hiR <= 0 && value <= 0 ? 1 : -1) :
+        (kind == "id" || kind == "at") && position < total &&
+        (loR >= 0 && lowInput[position] >= 0 || hiR <= 0 && highInput[position] <= 0) ? 1 : -1);
 }
 
 // The shortcut is for a solved equality on the entry state. Even when

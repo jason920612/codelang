@@ -91,12 +91,12 @@ unverified proc refine(v,at) uses [affineFact,lo,hi,choiceKind,refineOrder,opaqu
 // only a comparison against that exact value may answer the query.
 // No new order edges are published and no arithmetic gets replayed.
 unverified proc offsetEvidence(a,b,k,wanted) uses [unitStep,adjacentRow,adjacentOrder,abs,opaque,orderCount,termCount,beginSum,sumLimits,knownOrder,boundRow,termValue,orderLeft,orderRight,formRow,formKind,formA,formB,hasBound,byte,sameTermOperand,lo,hi,offsetRow,guardDirection,sign,mergeRange,mergeLower,mergeUpper] {
-    // Affine operands already carry exact coefficients. For opaque
-    // operands use recorded order endpoints and completed terms only.
+    // An earlier order edge can predate recovery of a scalar basis.
+    // Keep its sign for differences even when both rows are now exact.
     [wanted,opaque,a,b,orderCount,termCount] var i =
         (wanted || opaque[a] || opaque[b]) && orderCount[0] ? termCount[0]+2*orderCount[0] : 0;
     [] var best = 3;
-    [wanted] if (!wanted) { [beginSum,sumLimits,k,i,knownOrder,a,b] beginSum(sumLimits,k<0 && i ? knownOrder(a,b,0) : 3); } else {
+    [wanted] if (!wanted) { [beginSum,sumLimits,k,i,orderCount,knownOrder,a,b] beginSum(sumLimits,k<0 && (i || orderCount[3]) ? knownOrder(a,b,0) : 3); } else {
         [adjacentRow,k,a,b,unitStep,lo,hi] var shifted =
             adjacentRow(k,a,b,unitStep(lo[a],hi[a]),unitStep(lo[b],hi[b]));
         [shifted] if (shifted) {
@@ -118,11 +118,12 @@ unverified proc offsetEvidence(a,b,k,wanted) uses [unitStep,adjacentRow,adjacent
             [rule] if (rule) {
                 [offsetRow,rule,a,b,u,w] var n = offsetRow(rule,1,a,b,u,w);
                 [wanted,sameTermOperand,n] if (!wanted || sameTermOperand(n,wanted,-1)) {
-                    [offsetRow,rule,a,b,u,w] var x = offsetRow(rule,0,a,b,u,w);
-                    [guardDirection,sign,rule,knownOrder,x,term] var way = guardDirection(sign(rule),knownOrder(x,term,0));
+                    // The other operand is the subject of the recorded comparison.
+                    [guardDirection,sign,rule,knownOrder,offsetRow,a,b,u,w,term] var way =
+                        guardDirection(sign(rule),knownOrder(offsetRow(rule,0,a,b,u,w),term,0));
                     [wanted] if (wanted) {
                         [mergeRange,best,way] best = mergeRange(best,way,0);
-                        [best] if (best>=-1 && best<=1) { [best] return best; }
+                        [abs,best] if (abs(best)<=1) { [best] return best; }
                     } else {
                         [mergeLower,sumLimits,lo,n,way] mergeLower(sumLimits,lo[n],0,way);
                         [mergeUpper,sumLimits,hi,n,way] mergeUpper(sumLimits,hi[n],0,way);
@@ -159,8 +160,15 @@ unverified proc add(a,b,mode,at) uses [sumShape,arithmeticTerm,residualTerm,resi
 // Products and reconstructed division results share these two cells.
 // Publish both bounds after any nested product and consume them before reuse.
 buffer cornerRange[2];
-unverified proc multiply(a,b,at,partial) uses [productMode,beginProduct,productLimits,termCount,termOp,termA,termB,termValue,knownOrder,productSense,mergeLower,mergeUpper,guardDirection,productRadius,narrow,issue,cornerRange,lo,hi,opaque,sameTerms,zeroMultiple,productPeak,productSpan,interval,hull,productEnd,productFloor,sameTermOperand,origin,scaleLimit,scaleCoordinate,scaleExcess,scaleTerms,delta,refine] {
-    [lo,a,hi] if (lo[a]==hi[a]) { [a] var swap = a; [b] a = b; [swap] b = swap; }
+unverified proc multiply(a,b,at,partial) uses [formKind,formRow,productMode,beginProduct,productLimits,termCount,termOp,termA,termB,termValue,knownOrder,productSense,mergeLower,mergeUpper,guardDirection,productRadius,narrow,issue,cornerRange,lo,hi,opaque,sameTerms,zeroMultiple,productPeak,productSpan,interval,hull,productEnd,productFloor,sameTermOperand,origin,scaleLimit,scaleCoordinate,scaleExcess,scaleTerms,delta,refine] {
+    // A branch can fix a variable without erasing its linear part.
+    // Keep a computed left operand when the multiplier is also fixed.
+    [lo,a,hi,b,formKind,formRow] if (lo[a]==hi[a] &&
+        (lo[b]!=hi[b] || !formKind[formRow[a]])) {
+        [a] var swap = a;
+        [b] a = b;
+        [swap] b = swap;
+    }
     [lo,b] var k = lo[b];
     [hi,b,k] if (k==1 && hi[b]==1) { [a] return a; }
     // Only exact rows share affine coordinates. Compare all sixteen axes
@@ -171,11 +179,9 @@ unverified proc multiply(a,b,at,partial) uses [productMode,beginProduct,productL
     [] var bound = -1;
     [productMode,partial,lo,a,hi,k,b,opaque] var mode = productMode(partial,lo[a],hi[a],k,hi[b],opaque[a],opaque[b]);
     [mode] if (mode<0) {
-        [sameTerms,a,b,delta] if (sameTerms(delta[a*16,16],delta[b*16,16])) {
-            [] covered = -1;
-        } else {
-            [zeroMultiple,delta,a,b] if (zeroMultiple(-1,delta[a*16,16],delta[b*16,16])) { [] covered = 1; }
-        }
+        [sameTerms,zeroMultiple,delta,a,b] covered =
+            sameTerms(delta[a*16,16],delta[b*16,16]) ? -1 :
+            zeroMultiple(-1,delta[a*16,16],delta[b*16,16]);
         [covered] if (covered) {
             [productPeak,productSpan,origin,a,b,covered] bound = productPeak(productSpan(origin[a],origin[b],covered));
         }
@@ -201,10 +207,10 @@ unverified proc multiply(a,b,at,partial) uses [productMode,beginProduct,productL
             }
         }
     }
-    [productEnd,productLimits,lo,a,b] var ll = productEnd(productLimits[2,1],productLimits[3],productLimits[4],lo[a],lo[b]);
-    [productEnd,productLimits,lo,a,hi,b] var lh = productEnd(productLimits[2,1],productLimits[3],productLimits[4],lo[a],hi[b]);
-    [productEnd,productLimits,hi,a,lo,b] var hl = productEnd(productLimits[2,1],productLimits[3],productLimits[4],hi[a],lo[b]);
-    [productEnd,productLimits,hi,a,b] var hh = productEnd(productLimits[2,1],productLimits[3],productLimits[4],hi[a],hi[b]);
+    [productEnd,productLimits,lo,a,b] var ll = productEnd(productLimits[2,3],lo[a],lo[b]);
+    [productEnd,productLimits,lo,a,hi,b] var lh = productEnd(productLimits[2,3],lo[a],hi[b]);
+    [productEnd,productLimits,hi,a,lo,b] var hl = productEnd(productLimits[2,3],hi[a],lo[b]);
+    [productEnd,productLimits,hi,a,b] var hh = productEnd(productLimits[2,3],hi[a],hi[b]);
     [productLimits] if (!productLimits[2]) { [issue,at] issue(at,"overflow","i64 multiplication"); }
     [hull,cornerRange,ll,lh,hl,hh] hull(cornerRange,ll,lh,hl,hh);
     [interval,cornerRange] var v = interval(cornerRange[0],cornerRange[1],0);

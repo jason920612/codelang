@@ -2,6 +2,10 @@
 
 解壓後，在套件根目錄操作。每個平台只需一個已編好的 Codelang 種子。Windows 使用 `clself.exe`，Linux 和 macOS 使用 `clself`。Mac 套件另附單檔應用程式編譯器 `clarm`。建置應用程式只需對應的編譯器與應用程式來源。重建編譯器時還要保留 `compiler/` 內的來源和基準。
 
+## 用編譯器驗證容量計算
+
+在套件根目錄執行 `./clself check tests/guarded_affine.cl --strict`。其中的 `guardedExtent` 先限制容量，再計算位元組數。試著把回傳式的 `8*room+8` 改成 `8*room+7`，編譯器會在建置前拒絕。若有 POSIX shell，可用 `sh tests/guarded_affine.sh ./clself` 在暫存目錄驗收這項改動及其他錯誤範例，保留原檔。
+
 ## Apple Silicon Mac
 
 先在可信任的來源核對 `bootstrap/macos-arm64.sha256` 中的摘要。在套件根目錄可用 `shasum -a 256 -c SHA256SUMS` 核對三個執行檔。套件已把 `clself-macos-arm64` 命名為 `clself`。以下的 `codesign` 指令只用於核對成品。重建編譯器、編譯應用程式和寫入 ad hoc 簽章均由 Codelang 完成。

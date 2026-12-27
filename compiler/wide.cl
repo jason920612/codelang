@@ -12,7 +12,7 @@ buffer productLimits[5];
 // Keep imported non-strict orders separate from the signed affine
 // differences. Zero is equality, +/-1 strict, +/-2 inclusive, 3 unknown.
 buffer identity[32768];
-buffer orderCount[3];
+buffer orderCount[4];
 buffer orderDir[97];
 buffer orderLeft[97];
 buffer orderRight[97];
@@ -141,52 +141,53 @@ unverified proc knownOrder(a,b,equalityOnly) uses [sameTermOperand,sameTerms,mat
     }
     [inclusive] return inclusive;
 }
-unverified proc refineOrder(v) uses [formRow,formKind,formA,textPresence,disjointCount,disjointLeft,disjointRight,chargeSteps,steps,error,samePair,excludePoint,orderCount,orderLeft,orderRight,orderDir,identity,orderRoute,applyOrder,fixedEnd,lo,hi] {
+// A negative request checks a scalar for promotion. Keep it opaque
+// if a comparison relates it to a varying computed term. Such a bound
+// can prove a correlated sum that the numeric endpoints alone cannot.
+unverified proc refineOrder(request) uses [formRow,formKind,formA,abs,applyPresence,disjointCount,disjointLeft,disjointRight,chargeSteps,steps,error,samePair,excludePoint,orderCount,orderLeft,orderRight,orderDir,identity,orderRoute,applyOrder,fixedEnd,lo,hi] {
+    [abs,request] var v = abs(request);
     [] var j = 1;
     [j,orderCount] while (j<=orderCount[0]) {
         [orderLeft,j] var x = orderLeft[j];
-        [orderRight,j] var y = orderRight[j];
-        [orderDir,j] var side = orderDir[j];
-        // Only a matching identity needs a peer lookup. No writes
-        // to the order search queue are needed during refinement.
-        [x,orderRoute,identity,v,y] var route = x ? orderRoute(identity[v],identity[x],identity[y]) : 0;
-        [route] if (route) {
-            [route,x,y] var other = route<0 ? x : y;
-            [applyOrder,lo,v,hi,other,route,side] applyOrder(lo[v,1],hi[v,1],lo[other],hi[other],route*side);
-        }
-        // The position and the byte count of the same string have a
-        // common zero. Keep both operands tied to their original value,
-        // including a length saved before the branch. Never infer a
-        // nonzero length difference from a lexicographic comparison.
-        [x,formKind,formRow,y] if (x && formKind[formRow[x]]=="lex" && formKind[formRow[y]]=="lex") {
-            [formRow,v] var source = formRow[v];
-            [identity,formKind,source,formA,v] var subject = identity[formKind[source]=="#" ? formA[source] : v];
-            [orderRoute,subject,identity,formA,formRow,x,y] var textRoute =
-                orderRoute(subject,identity[formA[formRow[x]]],identity[formA[formRow[y]]]);
-            [textRoute] if (textRoute) {
-                [textRoute,x,y] var opposite = textRoute<0 ? x : y;
-                [textPresence,textRoute,side,lo,hi,opposite] var bound =
-                    textPresence(textRoute*side,lo[opposite]>0,hi[opposite]==0);
-                [bound] if (bound!=2) {
-                    [applyOrder,lo,v,hi,bound] applyOrder(lo[v,1],hi[v,1],0,0,bound);
-                }
+        [x] if (x) {
+            [orderRight,j] var y = orderRight[j];
+            [orderDir,j] var side = orderDir[j];
+            // Only a matching identity needs a peer lookup. No writes
+            // to the order search queue are needed during refinement.
+            [orderRoute,identity,v,x,y] var route = orderRoute(identity[v],identity[x],identity[y]);
+            [route] if (route) {
+                [route,x,y] var other = route<0 ? x : y;
+                [request,formKind,formRow,other,lo,hi] if (request<0 && formKind[formRow[other]] && lo[other]!=hi[other]) { [] return 0; }
+                [applyOrder,lo,v,hi,other,route,side] applyOrder(lo[v,1],hi[v,1],lo[other],hi[other],route*side);
             }
-        }
-        // Do not reenter the symbolic evaluator from interval refinement.
-        // Match only the original identities of a saved unequal pair.
-        [x,side,disjointCount,fixedEnd,y,lo,hi,v] var fixed = x && !side && disjointCount[0] ?
-            fixedEnd(x,y,lo[x],hi[x],lo[y],hi[y],lo[v],hi[v]) : 0;
-        [fixed] if (fixed) {
-            [fixed,x,y] var peer = fixed==x ? y : x;
-            [disjointCount] var pos = disjointCount[0];
-            [chargeSteps,steps,pos] var charged = chargeSteps(steps,pos);
-            [charged] if (!charged) { [error] error("proof-budget"); }
-            [pos] while (pos) {
-                [pos] pos = pos-1;
-                [samePair,identity,v,peer,disjointLeft,pos,disjointRight] if (samePair(
-                    identity[v],identity[peer],identity[disjointLeft[pos]],identity[disjointRight[pos]])) {
-                    [excludePoint,lo,v,hi,fixed] excludePoint(lo[v,1],hi[v,1],lo[fixed]);
-                    [] pos = 0;
+            // The position and the byte count of the same string have a
+            // common zero. Keep both operands tied to their original value,
+            // including a length saved before the branch. Never infer a
+            // nonzero length difference from a lexicographic comparison.
+            [x,formKind,formRow,y] if (formKind[formRow[x]]=="lex" && formKind[formRow[y]]=="lex") {
+                [identity,formKind,formRow,v,formA] var subject =
+                    identity[formKind[formRow[v]]=="#" ? formA[formRow[v]] : v];
+                [orderRoute,subject,identity,formA,formRow,x,y] var textRoute =
+                    orderRoute(subject,identity[formA[formRow[x]]],identity[formA[formRow[y]]]);
+                [textRoute,x,y] var opposite = textRoute<0 ? x : y;
+                [applyPresence,lo,v,hi,textRoute,side,opposite] applyPresence(
+                    lo[v,1],hi[v,1],textRoute ? textRoute*side : 3,lo[opposite],hi[opposite]);
+            }
+            // Do not reenter the symbolic evaluator from interval refinement.
+            // Match only the original identities of a saved unequal pair.
+            [x,side,disjointCount,fixedEnd,y,lo,hi,v] var fixed = !side && disjointCount[0] ?
+                fixedEnd(x,y,lo[x],hi[x],lo[y],hi[y],lo[v],hi[v]) : 0;
+            [fixed] if (fixed) {
+                [disjointCount] var pos = disjointCount[0];
+                [chargeSteps,steps,pos] var charged = chargeSteps(steps,pos);
+                [charged] if (!charged) { [error] error("proof-budget"); }
+                [pos] while (pos) {
+                    [pos] pos = pos-1;
+                    [samePair,identity,v,fixed,x,y,disjointLeft,pos,disjointRight] if (samePair(
+                        identity[v],identity[fixed==x ? y : x],identity[disjointLeft[pos]],identity[disjointRight[pos]])) {
+                        [excludePoint,lo,v,hi,fixed] excludePoint(lo[v,1],hi[v,1],lo[fixed]);
+                        [] pos = 0;
+                    }
                 }
             }
         }

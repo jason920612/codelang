@@ -79,6 +79,52 @@ proc arbitrary implements Arbitrary {
     [] return 0;
 }
 
+// The first scalar input is row 33. Each scalar, even a singleton or
+// one outside the affine box, reserves one column. Views reserve neither.
+// Consult only the original frame after its entry witness has been tried.
+intent ScalarAxis(rowId: 33..32767, position: 0..63, parameters: 0..8,
+                  frameId: -32767..65535, entry: 0..1) -> -1..7 {
+    uses [];
+    ensures result == (frameId == 0 && entry == 0 && position < parameters &&
+                       rowId <= 33+position ? rowId-33 : -1);
+}
+proc scalarAxis implements ScalarAxis {
+    [frameId,entry] if (frameId != 0 || entry != 0) { [] return -1; }
+    [position,parameters] if (position >= parameters) { [] return -1; }
+    [rowId,position] return rowId > 33+position ? -1 : rowId-33;
+}
+
+// A previously opaque scalar has no nonzero coefficient. Reuse its
+// reserved column once, with the bounds proved on this path. Subsequent
+// narrower reads must keep this same basis. Use the i32 box so a full
+// span leaves at least 22 bits for scaling the recovered coordinate.
+intent GuardBasis<i64>(base[1]: -9223372036854775808..9223372036854775807,
+        spanCell[1]: 0..18014398509481984, flags[1]: 0..1, recovered[1]: 0..1,
+        left: -9223372036854775808..9223372036854775807,
+        right: -9223372036854775808..9223372036854775807) -> 0..0 {
+    uses [];
+    requires flags[0] == 1 && spanCell[0] == 0;
+    updates base[0] = left <= right && left >= -2147483648 && right <= 2147483647 ? left : base[0];
+    updates spanCell[0] = left <= right && left >= -2147483648 && right <= 2147483647 ? right-left : 0;
+    updates flags[0] = left <= right && left >= -2147483648 && right <= 2147483647 ? 0 : 1;
+    updates recovered[0] = left <= right && left >= -2147483648 && right <= 2147483647 ? 1 : recovered[0];
+    ensures result == 0;
+}
+proc guardBasis implements GuardBasis {
+    [left,right] if (left > right || left < -2147483648 || right > 2147483647) {
+        [base] base[0] = base[0];
+        [spanCell] spanCell[0] = 0;
+        [flags] flags[0] = 1;
+        [recovered] recovered[0] = recovered[0];
+        [] return 0;
+    }
+    [base,left] base[0] = left;
+    [spanCell,right,left] spanCell[0] = right-left;
+    [flags] flags[0] = 0;
+    [recovered] recovered[0] = 1;
+    [] return 0;
+}
+
 // A negative source encodes a scalar argument and a positive source denotes
 // an expression reading a cell. In the latter case the key is a value row.
 intent EntryAxis(rows[16]: 0..32767, sources[16]: -8..131071, keys[16]: 0..32767,

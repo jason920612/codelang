@@ -394,14 +394,14 @@ proc mergeUpper implements MergeUpper {
 // Check before multiplying, including MIN times -1. A saturated
 // endpoint encloses feasible products only when the corresponding
 // side is certified. Failure on any corner persists across the rest.
-intent ProductEnd<i64>(safe[1]: 0..1, lowerGuard: 0..1, upperGuard: 0..1,
+intent ProductEnd<i64>(safe[3]: 0..1,
                        x: -9223372036854775808..9223372036854775807, y: -9223372036854775808..9223372036854775807) -> -9223372036854775808..9223372036854775807 {
     uses [ProductFits];
     updates safe[0] = x == 0 ? safe[0] : x > 0 ? (y > 0 ?
-        (x <= 9223372036854775807/y || upperGuard == 1 ? safe[0] : 0) :
-        (y >= -9223372036854775808/x || lowerGuard == 1 ? safe[0] : 0)) : y > 0 ?
-        (x >= -9223372036854775808/y || lowerGuard == 1 ? safe[0] : 0) :
-        (y >= 9223372036854775807/x || upperGuard == 1 ? safe[0] : 0);
+        (x <= 9223372036854775807/y || safe[2] == 1 ? safe[0] : 0) :
+        (y >= -9223372036854775808/x || safe[1] == 1 ? safe[0] : 0)) : y > 0 ?
+        (x >= -9223372036854775808/y || safe[1] == 1 ? safe[0] : 0) :
+        (y >= 9223372036854775807/x || safe[2] == 1 ? safe[0] : 0);
     ensures result == (x == 0 ? 0 : x > 0 ? (y > 0 ?
         (x <= 9223372036854775807/y ? x*y : 9223372036854775807) :
         (y >= -9223372036854775808/x ? x*y : -9223372036854775808)) : y > 0 ?
@@ -414,10 +414,10 @@ proc productEnd implements ProductEnd {
         [x,y] return x*y;
     }
     [x,y] if (x < 0 && y < 0 || x > 0 && y > 0) {
-        [upperGuard,safe] safe[0] = upperGuard == 0 ? 0 : safe[0];
+        [safe] safe[0] = safe[2] == 0 ? 0 : safe[0];
         [] return 9223372036854775807;
     }
-    [lowerGuard,safe] safe[0] = lowerGuard == 0 ? 0 : safe[0];
+    [safe] safe[0] = safe[1] == 0 ? 0 : safe[0];
     [] return -9223372036854775808;
 }
 

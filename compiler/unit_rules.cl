@@ -58,15 +58,35 @@ proc textEndpoint implements TextEndpoint {
 // Only zero has the same meaning in a string's rank, byte count
 // and lexicographic position. Return a comparison against zero:
 // 1 means positive, -2 at most zero, 2 at least zero (no new fact).
-intent TextPresence(side: -2..2, peerPositive: 0..1, peerEmpty: 0..1) -> -2..2 {
+intent TextPresence(side: -2..2, peerLo: 0..2147483647, peerHi: 0..2147483647) -> -2..2 {
     uses [];
-    ensures result == (side == 1 || side >= 0 && peerPositive == 1 ? 1 :
-                       side <= 0 && peerEmpty == 1 ? -2 : 2);
+    ensures result == (side == 1 || side >= 0 && peerLo > 0 ? 1 :
+                       side <= 0 && peerHi == 0 ? -2 : 2);
 }
 proc textPresence implements TextPresence {
-    [side,peerPositive,peerEmpty] return
-        side == 1 || side >= 0 && peerPositive == 1 ? 1 :
-        side <= 0 && peerEmpty == 1 ? -2 : 2;
+    [side,peerLo,peerHi] return
+        side == 1 || side >= 0 && peerLo > 0 ? 1 :
+        side <= 0 && peerHi == 0 ? -2 : 2;
+}
+
+// Only the common zero transfers from a text rank to its length.
+// A missing route (3) leaves both bounds unchanged. The two other cases
+// can raise the lower bound to one or lower the upper bound to zero.
+intent ApplyPresence<i64>(lowerCell[1]: -9223372036854775808..9223372036854775807,
+        upperCell[1]: -9223372036854775808..9223372036854775807,
+        side: -2..3, rankLo: 0..2147483647, rankHi: 0..2147483647) -> 0..0 {
+    uses [TextPresence];
+    updates lowerCell[0] = side != 3 && (side == 1 || side >= 0 && rankLo > 0) &&
+        lowerCell[0] < 1 ? 1 : lowerCell[0];
+    updates upperCell[0] = (side < 0 || side == 0 && rankLo == 0) &&
+        rankHi == 0 && upperCell[0] > 0 ? 0 : upperCell[0];
+    ensures result == 0;
+}
+proc applyPresence implements ApplyPresence {
+    [textPresence,side,rankLo,rankHi] var bound = side == 3 ? 2 : textPresence(side,rankLo,rankHi);
+    [lowerCell,bound] lowerCell[0] = bound == 1 && lowerCell[0] < 1 ? 1 : lowerCell[0];
+    [upperCell,bound] upperCell[0] = bound == -2 && upperCell[0] > 0 ? 0 : upperCell[0];
+    [] return 0;
 }
 
 // Strengthen an existing weak comparison only if equality was

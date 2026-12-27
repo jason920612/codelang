@@ -1649,7 +1649,7 @@ def check_symbolic_rows(procedures, specs, buffers):
         ("snapshotCell", "recordRead"): {"formA", "readValue", "readCount", "readHint"},
         ("interval", "clearTerms"): {"delta"}, ("interval", "arbitrary"): {"delta", "axes", "opaque"},
         ("copyVal", "copyTerms"): {"delta"}, ("add", "residualTerms"): {"delta"},
-        ("multiply", "scaleTerms"): {"delta"},
+        ("multiply", "scaleTerms"): {"delta"}, ("symbolic", "guardBasis"): {"origin", "delta", "opaque", "orderCount"},
         ("checkPath", "resetPath"): {"top", "axes", "choiceGroups", "disjointCount", "orderCount",
                                      "readCount", "regionCount", "termCount"},
         ("checkPath", None): {"top"}, ("sameTermOperand", None): {"top"}, ("matchCell", None): {"top"},
@@ -1693,7 +1693,7 @@ def check_order_projection(procedures, specs, buffers):
               if names.intersection(rows)]
     require(sorted(p for p, _ in writes) ==
             ["checkPath", "compareReads", "compareValues", "compareValues", "importBounds",
-             "propagateEntry", "propagateEntry", "symbolic"],
+             "propagateEntry", "propagateEntry", "symbolic", "symbolic"],
             "unexpected writer of order rows")
     reset = [stmt for p, stmt in writes if p == "checkPath"]
     path = [s[1:] for s in bodies["checkPath"]]
@@ -1761,7 +1761,12 @@ def check_order_projection(procedures, specs, buffers):
             and body[publish+1][1:3] == ["if", changed] and not body[publish+1][4]
             and strip(body[publish+1][3]) == [["do", call("addOrder", *rows, "a", "b", "evidence", 0)]],
             "original and derived orders must share one path choice")
-    text = next(stmt for p, stmt in writes if p == "symbolic")
+    promotion, text = [stmt for p, stmt in writes if p == "symbolic"]
+    require(promotion == ["do", call("guardBasis", ["slice", "origin", "sourceRow", 1],
+            ["slice", "delta", ["+", ["*", "sourceRow", 16], "axis"], 1],
+            ["slice", "opaque", "sourceRow", 1], ["slice", "orderCount", 3, 1],
+            ["at", "lo", "sourceRow"], ["at", "hi", "sourceRow"])],
+            "promotion must preserve edge counts and equality evidence")
     require(text == ["do", call("addOrder", *rows, "lx", "ly", "derived", 1)],
             "string order must follow the checked equality consequence")
     imported = next(stmt for p, stmt in writes if p == "importBounds")
@@ -1791,7 +1796,7 @@ def check_projection_mutations(procedures, specs, buffers):
 def check_order_borrows(procedures, specs, buffers):
     """The checked kernels see individual cells. Verify the caller's row selection."""
     queue = {"orderSeen", "orderQueue", "orderSide"}
-    require(buffers.get("orderCount") == 3
+    require(buffers.get("orderCount") == 4
             and all(buffers.get(name) == 97 for name in queue | {"orderLeft", "orderRight", "orderDir"})
             and buffers.get("lo") == buffers.get("hi") == 32768, "wrong order table capacity")
     require(specs["enqueue"]["inputs"][3][1] == [0, 95] and specs["enqueue"]["output"] == [1, 96],
@@ -1799,10 +1804,10 @@ def check_order_borrows(procedures, specs, buffers):
     sites = [("knownOrder", None, {"orderSeen"}), ("knownOrder", "enqueue", queue),
              ("knownOrder", "orderEndpoint", {"orderSide"}),
              ("refineOrder", "applyOrder", {"lo", "hi"}),
-             ("refineOrder", "applyOrder", {"lo", "hi"})] + [
+             ("refineOrder", "applyPresence", {"lo", "hi"})] + [
              ("propagateEntry", "applyOrder", {"lo", "hi"})] * 4
     for caller, stmt, callee, writes in graph_writes(procedures, specs, buffers):
-        if writes & queue or callee in ("enqueue", "applyOrder"):
+        if writes & queue or callee in ("enqueue", "applyOrder", "applyPresence"):
             site = (caller, callee, writes)
             require(site in sites, f"{caller}: unexpected order writer")
             sites.remove(site)
@@ -1819,7 +1824,7 @@ def check_order_borrows(procedures, specs, buffers):
                     result.append([kind, args[0], *branches])
             elif kind in ("var", "set") and (args[0][1] if isinstance(args[0], list) else args[0]) in names:
                 result.append([kind, *args])
-            elif kind == "do" and args[0][1] in ("applyOrder", "narrow"):
+            elif kind == "do" and args[0][1] in ("applyOrder", "applyPresence", "narrow"):
                 result.append([kind, *args])
         return result
 
@@ -1835,17 +1840,17 @@ def check_order_borrows(procedures, specs, buffers):
     def lex(row):
         return ["==", ["at", "formKind", ["at", "formRow", row]], ["text", "lex"]]
 
-    presence = ["if", ["&&", ["&&", "x", lex("x")], lex("y")], [
-        ["if", "textRoute", [["if", ["!=", "bound", 2], [
-            ["do", ["call", "applyOrder", ["slice", "lo", "v", 1], ["slice", "hi", "v", 1], 0, 0, "bound"]]], []]], []]], []]
-    refine = [["var", "x", ["at", "orderLeft", "j"]], ["var", "y", ["at", "orderRight", "j"]],
-              ["var", "side", ["at", "orderDir", "j"]],
-              ["var", "route", ["?:", "x", route, 0]],
-              ["if", "route", [["var", "other", ["?:", ["<", "route", 0], "x", "y"]],
-                               ["do", bounds("applyOrder", "v", "other", ["*", "route", "side"])]], []], presence,
-              ["set", "j", ["+", "j", 1]]]
+    projection = ["call", "applyPresence", ["slice", "lo", "v", 1], ["slice", "hi", "v", 1],
+                  ["?:", "textRoute", ["*", "textRoute", "side"], 3],
+                  ["at", "lo", "opposite"], ["at", "hi", "opposite"]]
+    presence = ["if", ["&&", lex("x"), lex("y")], [["do", projection]], []]
+    live = [["var", "y", ["at", "orderRight", "j"]], ["var", "side", ["at", "orderDir", "j"]],
+            ["var", "route", route],
+            ["if", "route", [["var", "other", ["?:", ["<", "route", 0], "x", "y"]],
+                             ["do", bounds("applyOrder", "v", "other", ["*", "route", "side"])]], []], presence]
+    refine = [["var", "x", ["at", "orderLeft", "j"]], ["if", "x", live, []], ["set", "j", ["+", "j", 1]]]
     require(project(bodies["refineOrder"], {"v", "x", "y", "j", "side", "route", "other"}) ==
-            [["var", "j", 1], ["while", ["<=", "j", count], refine]],
+            [["var", "v", ["call", "abs", "request"]], ["var", "j", 1], ["while", ["<=", "j", count], refine]],
             "refineOrder: wrong target, peer or orientation")
 
     # Check the entire entry sweep, including every inverse projection,
@@ -2531,6 +2536,9 @@ def check(source, graph, effects):
             ("resolveRead", ["call", "copyVal", "source", 0], "source"),
             ("resolveRead", ["slice", "lo", "source", 1], ["slice", "lo", "v", 1]),
             ("resolveRead", ["call", "checked", "source", "at"], "source"),
+            ("symbolic", ["slice", "orderCount", 3, 1], ["slice", "orderCount", 2, 1]),
+            ("symbolic", ["call", "refineOrder", ["-", "sourceRow"]], ["call", "refineOrder", "sourceRow"]),
+            ("symbolic", ["+", ["*", "sourceRow", 16], "axis"], ["*", "sourceRow", 16]),
             ("readCell", ["call", "resolveRead", "v", ["at", "loc", "e"], 1],
              ["call", "resolveRead", "v", ["at", "loc", "e"], 0]),
             ("proveUnique", ["call", "resolveRead", "actual", "at", 0],
@@ -3770,6 +3778,8 @@ def check(source, graph, effects):
                             ("clearTerms", "updates"), ("storeRow", "ensures"), ("smallBox", "ensures"),
                             ("initInterval", "requires"), ("initInterval", "ensures"),
                             ("initInterval", "updates"), ("initInterval", "output"),
+                            ("guardBasis", "updates"), ("guardBasis", "requires"),
+                            ("scalarAxis", "ensures"), ("applyPresence", "updates"),
                             ("arbitrary", "updates"), ("arbitrary", "inputs")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_interval_rules(changed), name + ": missing interval rule")
@@ -3827,15 +3837,15 @@ def check(source, graph, effects):
                          ["call", "arithmeticTerm", 0, ["text", "#"], "x", "x"]),
             ("arithmeticTerm", ["at", "hi", ["at", "identity", "v"]], ["at", "hi", "a"]),
             ("symbolic", ["?:", ["==", "keep", 1], "q", "p"], ["?:", ["==", "keep", 1], "p", "q"]),
-            ("symbolic", ["call", "add", "unit", "peer", 0, "at"], ["call", "add", "unit", "unit", 0, "at"]),
+            ("symbolic", ["?:", ["==", "group", "front"], "rightWidth", "leftWidth"], "leftWidth"),
             ("symbolic", ["at", "hi", "priorSum"], ["at", "hi", "lengths"]),
             ("symbolic", [">", ["at", "hi", "total"], 4096], [">", ["at", "hi", "total"], 4097]),
-            ("symbolic", ["&&", "firstId", "lastId"], "firstId"),
+            ("symbolic", ["||", "concat", "ordered"], "ordered"),
             ("symbolic", ["call", "joinText", "firstId", "lastId"], ["call", "joinText", "firstId", "firstId"]),
             ("symbolic", ["call", "arithmeticTerm", "resultRow", ["text", "join"], "x", "y"],
                          ["call", "arithmeticTerm", "resultRow", ["text", "+"], "x", "y"]),
-            ("symbolic", ["call", "knownOrder", "y", "d", 0], ["call", "knownOrder", "d", "y", 0]),
-            ("symbolic", ["call", "knownOrder", "x", "d", 0], ["call", "knownOrder", "y", "d", 0]),
+            ("symbolic", ["call", "knownOrder", "y", "endsA", 0], ["call", "knownOrder", "endsA", "y", 0]),
+            ("symbolic", ["call", "knownOrder", "x", "endsB", 0], ["call", "knownOrder", "y", "endsB", 0]),
             ("symbolic", ["call", "multiply", "x", "y", "at", "partial"], ["call", "multiply", "x", "y", "at", "x"]),
             ("copyVal", ["at", "formRow", "a"], ["at", "formRow", "b"]),
             ("copyVal", ["call", "reserveCopy", "top", "a", "requested"],
@@ -3896,20 +3906,20 @@ def check(source, graph, effects):
             ("divide", [*end, 2], [*end[:-1], ["at", "lo", "y"], 2]),
             ("divide", ["call", "excludesZero", ["at", "lo", "y"], ["at", "hi", "y"]], 1),
             ("symbolic", ["call", "divide", "e", "x", "y"], ["call", "divide", "e", "y", "x"]),
-            ("symbolic", ["call", "sameTermOperand", ["at", "formB", "leftForm"], "y", 0], 1),
-            ("symbolic", ["call", "sameTermOperand", ["at", "formB", "source"], "y", 0], 1),
+            ("symbolic", ["&&", "leftQuotient", ["call", "sameTermOperand", "endsA", "y", 0]], 1),
+            ("symbolic", ["&&", "whole", ["call", "sameTermOperand", "endsA", "y", 0]], 1),
             ("symbolic", ["call", "copyVal", ["at", "formB", "inner"], 0], ["call", "copyVal", ["at", "formA", "inner"], 0]),
             ("symbolic", ["call", "checked", "joined", "at"], "joined"),
-            ("symbolic", ["call", "sameTermOperand", ["at", "formA", "first"], ["at", "formA", "last"], 0], 1),
-            ("symbolic", ["call", "sameTermOperand", ["at", "formB", ["at", "formB", "first"]],
-                          ["at", "formA", ["at", "formB", "last"]], 0], 1),
-            ("symbolic", ["call", "readCell", "e", "frame", "first", "last"],
-                         ["call", "readCell", "e", "frame", "last", "first"]),
+            ("symbolic", ["call", "sameTermOperand", ["at", "formA", "a"], ["at", "formA", "b"], 0], 1),
+            ("symbolic", ["call", "sameTermOperand", ["at", "formB", "endsA"],
+                          ["at", "formA", "endsB"], 0], 1),
+            ("symbolic", ["call", "readCell", "e", "frame", "a", "b"],
+                         ["call", "readCell", "e", "frame", "b", "a"]),
             ("symbolic", ["call", "sameTermOperand", ["at", "formA", "endsA"], ["at", "formA", "endsB"], 0], 1),
             ("symbolic", ["!", ["at", "hi", ["at", "formA", "endsA"]]], 1),
             ("symbolic", ["?:", "leftPrefix", -2, 2], ["?:", "leftPrefix", -1, 1]),
-            ("symbolic", ["&&", "leftId", "rightId"], "rightId"),
-            ("symbolic", ["call", "precedes", "leftId", "rightId"], ["call", "precedes", "rightId", "leftId"]),
+            ("symbolic", ["?:", "firstId", ["call", "literalId", ["at", "lo", "y"], ["at", "hi", "y"], ["at", "strings", 1]], 0], 0),
+            ("symbolic", ["call", "precedes", "firstId", "lastId"], ["call", "precedes", "lastId", "firstId"]),
             ("symbolic", ["==", "answer", ["==", "k", ["text", "=="]]], "answer"),
             ("symbolic", ["!=", "derived", 3], 1),
             ("symbolic", ["call", "knownOrder", "lx", "ly", 0], ["call", "knownOrder", "x", "y", 0]),
@@ -3945,7 +3955,9 @@ def check(source, graph, effects):
             ("offsetEvidence", ["*", 2, ["at", "orderCount", 0]], ["at", "orderCount", 0]),
             ("offsetEvidence", ["at", "formRow", "term"], "term"),
             ("offsetEvidence", ["call", "knownOrder", "a", "b", 0], ["call", "knownOrder", "b", "a", 0]),
-            ("offsetEvidence", ["call", "knownOrder", "x", "term", 0], ["call", "knownOrder", "term", "x", 0]),
+            ("offsetEvidence", ["||", "i", ["at", "orderCount", 3]], "i"),
+            ("offsetEvidence", ["call", "offsetRow", "rule", 0, "a", "b", "u", "w"],
+                               ["call", "offsetRow", "rule", 1, "a", "b", "u", "w"]),
             ("offsetEvidence", ["call", "offsetRow", "rule", 1, "a", "b", "u", "w"],
              ["call", "offsetRow", "rule", 1, "a", "b", "w", "u"]),
             ("offsetEvidence", ["call", "sign", "rule"], 1),
@@ -3992,11 +4004,11 @@ def check(source, graph, effects):
             ("multiply", ["call", "productSpan", ["at", "origin", "a"], ["at", "origin", "b"], "covered"],
              ["call", "productSpan", ["at", "lo", "a"], ["at", "lo", "b"], "covered"]),
             ("multiply", ["at", "productLimits", 0], ["at", "productLimits", 1]),
-            ("multiply", [[], "set", "covered", -1], [[], "set", "covered", 1]),
-            ("multiply", ["call", "productEnd", ["slice", "productLimits", 2, 1], ["at", "productLimits", 3],
-                          ["at", "productLimits", 4], ["at", "hi", "a"], ["at", "lo", "b"]],
-             ["call", "productEnd", ["slice", "productLimits", 2, 1], ["at", "productLimits", 3],
-              ["at", "productLimits", 4], ["at", "hi", "a"], ["at", "hi", "b"]]),
+            ("multiply", ["!", ["at", "formKind", ["at", "formRow", "a"]]], 1),
+            ("multiply", ["call", "zeroMultiple", -1, ["slice", "delta", ["*", "a", 16], 16],
+                          ["slice", "delta", ["*", "b", 16], 16]], -1),
+            ("multiply", ["call", "productEnd", ["slice", "productLimits", 2, 3], ["at", "hi", "a"], ["at", "lo", "b"]],
+             ["call", "productEnd", ["slice", "productLimits", 2, 3], ["at", "hi", "a"], ["at", "hi", "b"]]),
             ("multiply", ["?:", "partial", 2, 0], ["?:", "partial", 2, 2]),
             ("multiply", ["at", "hi", "source"], ["at", "lo", "source"]),
             ("multiply", ["!", ["at", "productLimits", 2]], ["!", ["at", "productLimits", 1]]),
@@ -4235,9 +4247,9 @@ def check(source, graph, effects):
             ("compareReads", ["<", "alignment", 0], ["==", "alignment", 0]),
             ("compareReads", ["at", "readHead", "y"], ["at", "readHead", "x"]),
             ("refineOrder", ["*", "textRoute", "side"], "side"),
-            ("refineOrder", ["==", ["at", "formKind", "source"], ["text", "#"]], 1),
-            ("refineOrder", ["==", ["at", "hi", "opposite"], 0], ["==", ["at", "lo", "opposite"], 0]),
-            ("refineOrder", ["!=", "bound", 2], 1),
+            ("refineOrder", ["==", ["at", "formKind", ["at", "formRow", "v"]], ["text", "#"]], 1),
+            ("refineOrder", ["at", "hi", "opposite"], ["at", "lo", "opposite"]),
+            ("refineOrder", ["?:", "textRoute", ["*", "textRoute", "side"], 3], 0),
             ("refineOrder", ["!", "side"], "side"),
             ("refineOrder", ["*", "route", "side"], "side"),
             ("refineOrder", ["<", "route", 0], [">", "route", 0]),
@@ -4245,7 +4257,7 @@ def check(source, graph, effects):
                              ["at", "identity", "x"], ["at", "identity", "y"]], 1),
             ("refineOrder", ["call", "fixedEnd", "x", "y", ["at", "lo", "x"], ["at", "hi", "x"],
                              ["at", "lo", "y"], ["at", "hi", "y"], ["at", "lo", "v"], ["at", "hi", "v"]], "x"),
-            ("refineOrder", ["at", "identity", "peer"], ["at", "identity", "fixed"]),
+            ("refineOrder", ["at", "identity", ["?:", ["==", "fixed", "x"], "y", "x"]], ["at", "identity", "fixed"]),
             ("refineOrder", ["at", "disjointRight", "pos"], ["at", "disjointLeft", "pos"]),
             ("refineOrder", ["call", "chargeSteps", "steps", "pos"], ["call", "chargeSteps", "steps", 1]),
             ("refineOrder", ["call", "excludePoint", ["slice", "lo", "v", 1], ["slice", "hi", "v", 1], ["at", "lo", "fixed"]],

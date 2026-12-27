@@ -6,7 +6,7 @@ intent HeapExtent<i64>(wanted:0..9223372036854775807, room:0..922337203685477580
     uses [RefReserve];
     requires previous<=priorRoom;
     ensures result==(previous>wanted || wanted>room || priorRoom>room || room>1048576 ?
-        0 : 8*room+8);
+        0 : (room+1)*8);
 }
 proc heapExtent implements HeapExtent {
     [refReserve,wanted,room,previous,priorRoom] var permitted=refReserve(wanted,room,previous,priorRoom);

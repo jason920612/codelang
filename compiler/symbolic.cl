@@ -1,7 +1,7 @@
 // Only proveLoop requests the entry probe (2). Its result is a bit,
 // never a symbolic row. A positive predicate admits only two leaf
 // operands, both evaluated with no assumption about the outcome.
-unverified proc symbolic(e,frame,demand) uses [loopPredicate,loopOperands,orderSign,decideRelation,widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
+unverified proc symbolic(e,frame,demand) uses [guardBasis,scalarAxis,opaque,delta,origin,collecting,currentFn,arity,refineOrder,loopPredicate,loopOperands,orderSign,decideRelation,widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads] {
     [op,e] var k = op[e];
     [slot,e] var ordered = slot[e]==2;
     [] var probe = 0;
@@ -17,7 +17,18 @@ unverified proc symbolic(e,frame,demand) uses [loopPredicate,loopOperands,orderS
     [k] if (k=="num" || k=="text") {
         [interval,k,textRank,len,val,e] return interval(k=="text" ? textRank(len(val[e]),val[e]) : val[e],0,2);
     }
-    [k] if (k=="id") { [resolveRead,checked,refine,copyVal,env,frame,slot,e,at] return resolveRead(checked(refine(copyVal(env[frame+slot[e]],0),at),at),at,1); }
+    [k] if (k=="id") {
+        [env,frame,slot,e] var sourceRow = env[frame+slot[e]];
+        [opaque,sourceRow,orderCount] if (opaque[sourceRow] && orderCount[0]) {
+            [scalarAxis,sourceRow,slot,e,arity,currentFn,frame,collecting] var axis =
+                scalarAxis(sourceRow,slot[e],arity[currentFn[0]],frame,collecting[0]);
+            [axis,refineOrder,sourceRow] if (axis>=0 && refineOrder(-sourceRow)) {
+                [guardBasis,origin,sourceRow,delta,axis,opaque,orderCount,lo,hi] guardBasis(
+                    origin[sourceRow,1],delta[sourceRow*16+axis,1],opaque[sourceRow,1],orderCount[3,1],lo[sourceRow],hi[sourceRow]);
+            }
+        }
+        [resolveRead,checked,refine,copyVal,sourceRow,at] return resolveRead(checked(refine(copyVal(sourceRow,0),at),at),at,1);
+    }
     [k] if (k=="call") { [symbolicCall,e,frame] return symbolicCall(e,frame); }
     // Prove membership by containment before replaying alternatives.
     // Each row must be covered by a direct equality in this very query.
@@ -76,18 +87,20 @@ unverified proc symbolic(e,frame,demand) uses [loopPredicate,loopOperands,orderS
     [x] var leftWidth = x;
     [y] var rightWidth = y;
     [k,slot,e] var concat = k=="+" && slot[e]==3;
+    [formRow,x] var a = formRow[x];
+    [formRow,y] var b = formRow[y];
+    [formB,a] var endsA = formB[a];
+    [formB,b] var endsB = formB[b];
     [concat] if (concat) {
         [hi,x] if (!hi[x]) { [y] return y; }
         [hi,y] if (!hi[y]) { [x] return x; }
         // Both children have been checked. Equal lengths or a common
         // endpoint alone cannot establish a contiguous sequence of bytes.
-        [formRow,x] var first = formRow[x];
-        [formRow,y] var last = formRow[y];
-        [formKind,first,last,sameTermOperand,formA,formB] if (
-            formKind[first]=="span" && formKind[last]=="span" &&
-            sameTermOperand(formA[first],formA[last],0) &&
-            sameTermOperand(formB[formB[first]],formA[formB[last]],0)) {
-            [readCell,e,frame,first,last] return readCell(e,frame,first,last);
+        [formKind,a,b,sameTermOperand,formA,formB,endsA,endsB] if (
+            formKind[a]=="span" && formKind[b]=="span" &&
+            sameTermOperand(formA[a],formA[b],0) &&
+            sameTermOperand(formB[endsA],formA[endsB],0)) {
+            [readCell,e,frame,a,b] return readCell(e,frame,a,b);
         }
         [checked,arithmeticTerm,x,at] leftWidth = checked(arithmeticTerm(0,"#",x,x),at);
         [checked,arithmeticTerm,y,at] rightWidth = checked(arithmeticTerm(0,"#",y,y),at);
@@ -107,21 +120,24 @@ unverified proc symbolic(e,frame,demand) uses [loopPredicate,loopOperands,orderS
             [widthBase,formKind,formRow,p,q,lo,hi] var keep = widthBase(
                 formKind[formRow[p]]=="#",formKind[formRow[q]]=="#",lo[p],hi[p],lo[q],hi[q]);
             [keep] if (keep) {
-                [keep,p,q] var unit = keep==1 ? p : q;
-                [group,front,rightWidth,leftWidth] var peer = group==front ? rightWidth : leftWidth;
                 [checked,add,leftWidth,rightWidth,at] var priorSum =
                     checked(add(leftWidth,rightWidth,0,at),at);
-                [checked,add,unit,peer,at] var lengths =
-                    checked(add(unit,peer,0,at),at);
-                [keep,p,q] var extra = keep==1 ? q : p;
-                [checked,add,lengths,extra,at] grouped =
-                    checked(add(lengths,extra,0,at),at);
+                [checked,add,keep,p,q,group,front,rightWidth,leftWidth,at] var lengths =
+                    checked(add(keep==1 ? p : q,group==front ? rightWidth : leftWidth,0,at),at);
+                [checked,add,lengths,keep,p,q,at] grouped =
+                    checked(add(lengths,keep==1 ? q : p,0,at),at);
                 // A remaining-capacity guard can mention the original pair.
                 [narrow,lo,hi,grouped,priorSum] narrow(lo[grouped,1],hi[grouped,1],lo[priorSum],hi[priorSum]);
                 [checked,grouped,at] checked(grouped,at);
             }
         }
     }
+    // Joins and ordered comparisons share the same literal test.
+    // An interned ID is usable only if its byte count also matches.
+    [concat,ordered,literalId,lo,x,hi,strings] var firstId = concat || ordered ? literalId(lo[x],hi[x],strings[1]) : 0;
+    [firstId,literalId,lo,y,hi,strings] var lastId = firstId ? literalId(lo[y],hi[y],strings[1]) : 0;
+    [lastId,len,firstId,textBytes,lo,x,y] var literals = lastId &&
+        len(firstId)==textBytes(lo[x]) && len(lastId)==textBytes(lo[y]);
     [concat] if (concat) {
         [grouped,checked,add,leftWidth,rightWidth,at] var total = grouped ? grouped :
             checked(add(leftWidth,rightWidth,0,at),at);
@@ -130,11 +146,7 @@ unverified proc symbolic(e,frame,demand) uses [loopPredicate,loopOperands,orderS
         }
         [narrow,lo,total,hi] narrow(lo[total,1],hi[total,1],0,4096);
         [checked,total,at] checked(total,at);
-        // Evaluate constants by their bytes, never by adding handles.
-        [literalId,lo,x,hi,strings] var firstId = literalId(lo[x],hi[x],strings[1]);
-        [literalId,lo,y,hi,strings] var lastId = literalId(lo[y],hi[y],strings[1]);
-        [firstId,lastId,len,textBytes,lo,x,y] if (firstId && lastId &&
-            len(firstId)==textBytes(lo[x]) && len(lastId)==textBytes(lo[y])) {
+        [literals] if (literals) {
             [joinText,firstId,lastId] var literal = joinText(firstId,lastId);
             [strings,max,literal] strings[1] = max(strings[1],literal);
             [interval,textRank,len,literal] return interval(textRank(len(literal),literal),0,2);
@@ -155,45 +167,36 @@ unverified proc symbolic(e,frame,demand) uses [loopPredicate,loopOperands,orderS
         [checked,arithmeticTerm,add,x,y,k,at] return checked(arithmeticTerm(add(x,y,k=="+" ? 1 : -1,at),k,x,y),at);
     }
     [k] if (k=="*") {
-        [formRow,x] var leftForm = formRow[x];
-        [formRow,y] var rightForm = formRow[y];
-        [formKind,leftForm] var leftQuotient = formKind[leftForm]=="/";
-        [formKind,rightForm] var rightQuotient = formKind[rightForm]=="/";
-        [leftQuotient,sameTermOperand,formB,leftForm,y] var matchedLeft = leftQuotient && sameTermOperand(formB[leftForm],y,0);
-        [quotientPair,leftForm,rightForm,leftQuotient,rightQuotient,matchedLeft,sameTermOperand,formB,x] var pair =
-            quotientPair(leftForm,rightForm,leftQuotient,rightQuotient,matchedLeft,
-                !matchedLeft && rightQuotient && sameTermOperand(formB[rightForm],x,0));
+        [formKind,a] var leftQuotient = formKind[a]=="/";
+        [formKind,b] var rightQuotient = formKind[b]=="/";
+        [leftQuotient,sameTermOperand,endsA,y] var matchedLeft = leftQuotient && sameTermOperand(endsA,y,0);
+        [quotientPair,a,b,leftQuotient,rightQuotient,matchedLeft,sameTermOperand,endsB,x] var pair =
+            quotientPair(a,b,leftQuotient,rightQuotient,matchedLeft,
+                !matchedLeft && rightQuotient && sameTermOperand(endsB,x,0));
         [pair] if (pair) { [checked,rejoinParts,k,x,y,at,pair] return checked(rejoinParts(k,x,y,at,pair),at); }
         [] var partial = 0;
         [leftQuotient] if (leftQuotient) {
-            [formB,leftForm] var d = formB[leftForm];
-            [partialProduct,formA,leftForm,lo,d,hi,y,knownOrder] partial =
-                partialProduct(formA[leftForm],lo[d],hi[d],lo[y],hi[y],knownOrder(y,d,0));
+            [partialProduct,formA,a,lo,endsA,hi,y,knownOrder] partial =
+                partialProduct(formA[a],lo[endsA],hi[endsA],lo[y],hi[y],knownOrder(y,endsA,0));
         }
         [partial,rightQuotient] if (!partial && rightQuotient) {
-            [formB,rightForm] var d = formB[rightForm];
-            [partialProduct,formA,rightForm,lo,d,hi,x,knownOrder] partial =
-                partialProduct(formA[rightForm],lo[d],hi[d],lo[x],hi[x],knownOrder(x,d,0));
+            [partialProduct,formA,b,lo,endsB,hi,x,knownOrder] partial =
+                partialProduct(formA[b],lo[endsB],hi[endsB],lo[x],hi[x],knownOrder(x,endsB,0));
         }
         [checked,arithmeticTerm,multiply,x,y,at,partial,k] return checked(arithmeticTerm(multiply(x,y,at,partial),k,x,y),at);
     }
     [k] if (k=="/" || k=="%") {
         // Check the operation as written before using any whole-part law.
         [divide,e,x,y] var value = divide(e,x,y);
-        [formRow,x] var source = formRow[x];
-        [formKind,source] var whole = formKind[source]=="whole";
-        [divisionSource,x,formA,source,whole,sameTermOperand,formB,y,k] var original =
-            divisionSource(x,formA[source],whole,whole && sameTermOperand(formB[source],y,0),k=="%");
+        [formKind,a] var whole = formKind[a]=="whole";
+        [divisionSource,x,formA,a,whole,sameTermOperand,endsA,y,k] var original =
+            divisionSource(x,formA[a],whole,whole && sameTermOperand(endsA,y,0),k=="%");
         [original] if (!original) { [interval] return interval(0,0,2); }
         [value,x,y] if (value<=x || value<=y) { [checked,value,at] return checked(value,at); }
         [checked,arithmeticTerm,value,k,original,y,at] return checked(arithmeticTerm(value,k,original,y),at);
     }
     [slot,e,ordered] if (slot[e]==1 || ordered) {
         [comparisonCode,byte,k] var predicate = comparisonCode(byte(k,0),byte(k,1));
-        [formRow,x] var a = formRow[x];
-        [formRow,y] var b = formRow[y];
-        [formB,a] var endsA = formB[a];
-        [formB,b] var endsB = formB[b];
         // Appending bytes cannot move a prefix backwards.
         [formKind,a,b,sameTermOperand,formA,y,x,endsA,endsB] var extension =
             formKind[a]=="join" && sameTermOperand(formA[a],y,-1) ? endsA :
@@ -238,11 +241,8 @@ unverified proc symbolic(e,frame,demand) uses [loopPredicate,loopOperands,orderS
                 [knownOrder,x,y] if (knownOrder(x,y,1)==0) {
                     [interval,relation,predicate] return interval(relation(predicate,0),0,2);
                 }
-                [literalId,lo,x,hi,strings] var leftId = literalId(lo[x],hi[x],strings[1]);
-                [literalId,lo,y,hi,strings] var rightId = literalId(lo[y],hi[y],strings[1]);
-                [leftId,rightId,len,textBytes,lo,x,y] if (leftId && rightId &&
-                    len(leftId)==textBytes(lo[x]) && len(rightId)==textBytes(lo[y])) {
-                    [interval,relation,predicate,precedes,leftId,rightId] return interval(relation(predicate,precedes(leftId,rightId) ? -1 : 1),0,2);
+                [literals] if (literals) {
+                    [interval,relation,predicate,precedes,firstId,lastId] return interval(relation(predicate,precedes(firstId,lastId) ? -1 : 1),0,2);
                 }
             }
             [checked,arithmeticTerm,interval,lo,x,hi,at] var lx =

@@ -732,7 +732,8 @@ proc entryOrder implements EntryOrder {
 // callee guarantees and text comparisons imported without a new choice.
 // total[0] counts all entries, total[1] counts only imported entries.
 // total[2] is zero until the first equality on this path.
-intent AddOrder(total[3]: 0..96, leftRows[97]: 0..32767,
+// total[3] records a recovered scalar basis and survives edge insertion.
+intent AddOrder(total[4]: 0..96, leftRows[97]: 0..32767,
                 rightRows[97]: 0..32767, signs[97]: -2..2,
                 a: 33..32767, b: 33..32767, side: -2..2, imported: 0..1) -> 1..96 {
     uses [];

@@ -574,6 +574,12 @@ def check_expression_storage(procedures, buffers):
             return
         if expr[0] == "call":
             require(expr[1] not in internal, owner + ": unexpected expression constructor")
+            if expr[1] == "extendMatch":
+                edges = [["slice", "child", ["*", cursor, 8], 3] for cursor in ("a", "b")]
+                shape = [at(field, row) for field in ("count", "slot") for row in ("a", "b")]
+                require(owner == "identical" and expr == call("extendMatch", "a", "b", *shape, *edges),
+                        owner + ": incorrect operand match windows")
+                return
             if expr[1] in ("traceOperand", "guardChild"):
                 require(expr in views.get(owner, ()), owner + ": incorrect operand view")
                 return
@@ -1619,7 +1625,7 @@ def check_lookup_rules(functions):
          [["owners", 0, "owner"], ["indices", 0, "index"], ["versions", 0, "version"],
           ["active", 2, ["?:", [">", "version", at("active", 2)], "version", at("active", 2)]],
           ["active", 0, "nextCount"]])
-    reset = [["rows", [0, 32767], [1]], ["terms", [0, 84192], [2]], ["orders", [0, 96], [3]],
+    reset = [["rows", [0, 32767], [1]], ["terms", [0, 84192], [2]], ["orders", [0, 96], [4]],
              ["groups", [0, 32], [1]], ["reads", state, [3]], ["regions", [0, 32767], [3]],
              ["separations", [0, 32], [1]], ["coordinates", [0, 16], [1]]]
     rule("resetPath", reset, [0, 0], 0,
@@ -1685,11 +1691,18 @@ def check_snapshot_lookup(procedures):
     # Only value reads preserve the original bounds. The comparison sites
     # are also checked by check_contract_import.
     binding = at("env", ["+", "frame", at("slot", "e")])
-    value = call("checked", call("refine", call("copyVal", binding, 0), "at"), "at")
+    value = call("checked", call("refine", call("copyVal", "sourceRow", 0), "at"), "at")
+    axis = call("scalarAxis", "sourceRow", at("slot", "e"), at("arity", at("currentFn")), "frame", at("collecting"))
+    span = ["slice", "delta", ["+", ["*", "sourceRow", 16], "axis"], 1]
+    promote = call("guardBasis", cell("origin", "sourceRow"), span, cell("opaque", "sourceRow"),
+                   cell("orderCount", 3), at("lo", "sourceRow"), at("hi", "sourceRow"))
+    select = ["&&", [">=", "axis", 0], call("refineOrder", ["-", "sourceRow"])]
+    visit = ["if", ["&&", at("opaque", "sourceRow"), at("orderCount")],
+             [["var", "axis", axis], ["if", select, [["do", promote]], []]], []]
     unique = operations(reads["proveUnique"]["body"])[6][2]
     require(operations(reads["readCell"]["body"])[-1] == ["return", call("resolveRead", "v", at("loc", "e"), 1)]
             and operations(reads["symbolic"]["body"])[6] == ["if", ["==", "k", ["text", "id"]],
-                    [["return", call("resolveRead", value, "at", 1)]], []]
+                    [["var", "sourceRow", binding], visit, ["return", call("resolveRead", value, "at", 1)]], []]
             and unique[1] == ["set", "actual", call("resolveRead", "actual", "at", 0)],
             "incorrect read replay mode")
 
@@ -3123,10 +3136,10 @@ def check_unit_contracts(functions):
     # Positions have just three relevant classes: zero, the smaller
     # positive value and the greater one. Relative order and membership
     # in zero are unchanged by compressing any two nonnegative values.
-    positive = ["||", ["==", "side", 1], ["&&", [">=", "side", 0], ["==", "peerPositive", 1]]]
-    empty = ["&&", ["<=", "side", 0], ["==", "peerEmpty", 1]]
-    presence = contract("textPresence", [["side", [-2, 2]], ["peerPositive", [0, 1]],
-                        ["peerEmpty", [0, 1]]], [-2, 2])
+    positive = ["||", ["==", "side", 1], ["&&", [">=", "side", 0], [">", "peerLo", 0]]]
+    empty = ["&&", ["<=", "side", 0], ["==", "peerHi", 0]]
+    presence = contract("textPresence", [["side", [-2, 2]], ["peerLo", [0, 2147483647]],
+                        ["peerHi", [0, 2147483647]]], [-2, 2])
     require(presence == ["==", "result", ["?:", positive, 1, ["?:", empty, -2, 2]]],
             "incorrect string zero projection")
     consequence = contract("textConsequence", [["prior", [-2, 3]], ["equal", [0, 1]]], [-1, 3],
@@ -6473,6 +6486,66 @@ def begin_expression():
                                 cell("orderedUse", "f"), cell("strings"), cell("strings", 1))]
 
 
+def check_refinement(bodies):
+    """Verify live order endpoints and the guard for recovering coefficients."""
+    from prove_runtime import require
+
+    def conjunction(first, *rest):
+        for term in rest:
+            first = ["&&", first, term]
+        return first
+
+    def guard(test, *items):
+        return ["if", test, list(items), []]
+
+    def root(row):
+        return at("identity", row)
+
+    count = at("disjointCount")
+    # A singleton is usable only on an equality edge. Match the *other*
+    # endpoint with the excluded peer, in either orientation, on live rows.
+    peer = ["?:", ["==", "fixed", "x"], "y", "x"]
+    value = at("lo", "fixed")
+    low, high = at("lo", "v"), at("hi", "v")
+    match = call("samePair", root("v"), root(peer), root(at("disjointLeft", "pos")),
+                 root(at("disjointRight", "pos")))
+    narrow = ["do", call("excludePoint", cell("lo", "v"), cell("hi", "v"), value)]
+    scan = ["while", "pos", [["set", "pos", ["-", "pos", 1]], guard(match, narrow, ["set", "pos", 0])]]
+    fixed = call("fixedEnd", "x", "y", at("lo", "x"), at("hi", "x"), at("lo", "y"), at("hi", "y"), low, high)
+    pin = ["var", "fixed", ["?:", conjunction(["!", "side"], count), fixed, 0]]
+    route = call("orderRoute", root("v"), root("x"), root("y"))
+    other = at("orderRight", "j")
+    def position(row):
+        return ["==", at("formKind", at("formRow", row)), ["text", "lex"]]
+
+    def subject(row):
+        return root(at("formA", at("formRow", row)))
+
+    source = at("formRow", "v")
+    from_length = ["?:", ["==", at("formKind", source), ["text", "#"]], at("formA", source), "v"]
+    presence = call("applyPresence", cell("lo", "v"), cell("hi", "v"),
+                    ["?:", "textRoute", ["*", "textRoute", "side"], 3],
+                    at("lo", "opposite"), at("hi", "opposite"))
+    project = guard(conjunction(position("x"), position("y")),
+        ["var", "subject", root(from_length)],
+        ["var", "textRoute", call("orderRoute", "subject", subject("x"), subject("y"))],
+        ["var", "opposite", ["?:", ["<", "textRoute", 0], "x", "y"]], ["do", presence])
+    correlated = conjunction(["<", "request", 0], at("formKind", at("formRow", "other")),
+                             ["!=", at("lo", "other"), at("hi", "other")])
+    live = guard("x", ["var", "y", other], ["var", "side", at("orderDir", "j")],
+        ["var", "route", route],
+        guard("route", ["var", "other", ["?:", ["<", "route", 0], "x", "y"]],
+              guard(correlated, ["return", 0]),
+              ["do", call("applyOrder", cell("lo", "v"), cell("hi", "v"),
+                          at("lo", "other"), at("hi", "other"), ["*", "route", "side"])]),
+        project, pin, guard("fixed", ["var", "pos", count], *debit("pos"), scan))
+    require(operations(bodies["refineOrder"]) == [
+        ["var", "v", call("abs", "request")], ["var", "j", 1],
+        ["while", ["<=", "j", at("orderCount")], [
+            ["var", "x", at("orderLeft", "j")], live, ["set", "j", ["+", "j", 1]]]], ["return", "v"]],
+        "refineOrder: invalid endpoint exclusion")
+
+
 def check_exclusions(bodies):
     """Check the lifetime and orientation of exclusions used in equality proofs."""
     from prove_runtime import require
@@ -6522,45 +6595,7 @@ def check_exclusions(bodies):
               ["do", call("recordDistinct", *pairs, left, right)]),
         ["return", "answer"]], "compareReads: invalid exclusion evidence")
 
-    # A singleton is usable only on an equality edge. Match the *other*
-    # endpoint with the excluded peer, in either orientation, on live rows.
-    peer = ["var", "peer", ["?:", ["==", "fixed", "x"], "y", "x"]]
-    value = at("lo", "fixed")
-    low, high = at("lo", "v"), at("hi", "v")
-    match = call("samePair", root("v"), root("peer"), root(at("disjointLeft", "pos")),
-                 root(at("disjointRight", "pos")))
-    narrow = ["do", call("excludePoint", cell("lo", "v"), cell("hi", "v"), value)]
-    scan = ["while", "pos", [["set", "pos", ["-", "pos", 1]], guard(match, narrow, ["set", "pos", 0])]]
-    fixed = call("fixedEnd", "x", "y", at("lo", "x"), at("hi", "x"), at("lo", "y"), at("hi", "y"), low, high)
-    pin = ["var", "fixed", ["?:", conjunction("x", ["!", "side"], count), fixed, 0]]
-    route = call("orderRoute", root("v"), root("x"), root("y"))
-    other = at("orderRight", "j")
-    def position(row):
-        return ["==", at("formKind", at("formRow", row)), ["text", "lex"]]
-
-    def subject(row):
-        return root(at("formA", at("formRow", row)))
-
-    from_length = ["?:", ["==", at("formKind", "source"), ["text", "#"]], at("formA", "source"), "v"]
-    presence = call("textPresence", ["*", "textRoute", "side"],
-                    [">", at("lo", "opposite"), 0], ["==", at("hi", "opposite"), 0])
-    project = guard(conjunction("x", position("x"), position("y")),
-        ["var", "source", at("formRow", "v")], ["var", "subject", root(from_length)],
-        ["var", "textRoute", call("orderRoute", "subject", subject("x"), subject("y"))],
-        guard("textRoute", ["var", "opposite", ["?:", ["<", "textRoute", 0], "x", "y"]],
-              ["var", "bound", presence], guard(["!=", "bound", 2],
-              ["do", call("applyOrder", cell("lo", "v"), cell("hi", "v"), 0, 0, "bound")])))
-    require(operations(bodies["refineOrder"]) == [
-        ["var", "j", 1], ["while", ["<=", "j", at("orderCount")], [
-            ["var", "x", at("orderLeft", "j")], ["var", "y", other], ["var", "side", at("orderDir", "j")],
-            ["var", "route", ["?:", "x", route, 0]],
-            guard("route", ["var", "other", ["?:", ["<", "route", 0], "x", "y"]],
-                  ["do", call("applyOrder", cell("lo", "v"), cell("hi", "v"),
-                              at("lo", "other"), at("hi", "other"), ["*", "route", "side"])]),
-            project, pin, guard("fixed", peer, ["var", "pos", count], *debit("pos"), scan),
-            ["set", "j", ["+", "j", 1]]]], ["return", "v"]],
-        "refineOrder: invalid endpoint exclusion")
-
+    check_refinement(bodies)
     for name, body in bodies.items():
         writes = [s[2] for s in graph_statements(body) if s[1] == "set" and isinstance(s[2], list)
                   and s[2][1] in (*pairs, "orderedUse")]
@@ -8389,14 +8424,13 @@ def check_product_evidence(procedures, functions):
             fits = [comparison, name, ["/", end, divisor]]
             if not status:
                 return ["?:", fits, ["*", "x", "y"], end]
-            valid = ["==", "upperGuard" if positive else "lowerGuard", 1]
+            valid = ["==", at("safe", 2 if positive else 1), 1]
             return ["?:", ["||", fits, valid], at("safe"), 0]
         return ["?:", ["==", "x", 0], at("safe") if status else 0, ["?:", [">", "x", 0],
                 ["?:", [">", "y", 0], branch("x", "y", True, "<="), branch("y", "x", False, ">=")],
                 ["?:", [">", "y", 0], branch("x", "y", False, ">="), branch("y", "x", True, ">=")]]]
 
-    contract("productEnd", [["safe", [0, 1], [1]], ["lowerGuard", [0, 1]],
-                            ["upperGuard", [0, 1]], ["x", full], ["y", full]], full,
+    contract("productEnd", [["safe", [0, 1], [3]], ["x", full], ["y", full]], full,
              corner(False), updates=["safe", 0, corner(True)])
 
     def absolute(value):
@@ -8475,10 +8509,10 @@ def check_product_evidence(procedures, functions):
         ["do", call("mergeLower", "sumLimits", at("lo", "n"), 0, "way")],
         ["do", call("mergeUpper", "sumLimits", at("hi", "n"), 0, "way")]]
     query = [
-        ["var", "x", call("offsetRow", "rule", 0, *rows)],
-        ["var", "way", call("guardDirection", call("sign", "rule"), call("knownOrder", "x", "term", 0))],
+        ["var", "way", call("guardDirection", call("sign", "rule"),
+                            call("knownOrder", call("offsetRow", "rule", 0, *rows), "term", 0))],
         ["if", "wanted", [["set", "best", call("mergeRange", "best", "way", 0)],
-                          stop(["&&", [">=", "best", -1], ["<=", "best", 1]], "best")], combine]]
+                          stop(["<=", call("abs", "best"), 1], "best")], combine]]
     pairs = [
         ["var", "n", call("offsetRow", "rule", 1, *rows)],
         ["if", ["||", ["!", "wanted"], value_comparison("n", "wanted")], query, []]]
@@ -8488,7 +8522,7 @@ def check_product_evidence(procedures, functions):
             ["if", ["||", ["==", head, ["text", "+"]], ["==", head, ["text", "-"]]], [
                 ["var", "u", at("formA", "root")], ["var", "w", at("formB", "root")],
                 ["var", "rule", key], ["if", "rule", pairs, []]], []]]
-    initial = ["?:", ["&&", sub, "i"], call("knownOrder", "a", "b", 0), 3]
+    initial = ["?:", ["&&", sub, ["||", "i", at("orderCount", 3)]], call("knownOrder", "a", "b", 0), 3]
     unit = lambda key: call("unitStep", at("lo", key), at("hi", key))
     other = call("knownOrder", call("abs", "shifted"), "wanted", 0)
     adjacent = [["var", "shifted", call("adjacentRow", "k", "a", "b", unit("a"), unit("b"))],
@@ -8531,8 +8565,7 @@ def check_product_evidence(procedures, functions):
     scan = [["set", "i", ["-", "i", 1]],
             ["if", ["==", at("termOp", "i"), ["text", "/"]], [
                 ["var", "d", at("termB", "i")], ["var", "x", match], ["if", "x", apply, []]], []]]
-    corners = [["var", name, call("productEnd", cell("productLimits", 2), at("productLimits", 3),
-                                  at("productLimits", 4), at(x, "a"), at(y, "b"))]
+    corners = [["var", name, call("productEnd", ["slice", "productLimits", 2, 3], at(x, "a"), at(y, "b"))]
                for name, x, y in (("ll", "lo", "lo"), ("lh", "lo", "hi"), ("hl", "hi", "lo"), ("hh", "hi", "hi"))]
     terms = [["slice", "delta", ["*", row, 16], 16] for row in ("a", "b")]
     left, right = at("opaque", "a"), at("opaque", "b")
@@ -8544,13 +8577,13 @@ def check_product_evidence(procedures, functions):
     second = call("scaleExcess", block("a", 8, 8), "cap")
     scale_block = call("scaleTerms", block("v", "j", 4), block("a", "j", 4), "k", ["-", "cap"], "cap")
     require(bodies["multiply"] == [
-        ["if", ["==", at("lo", "a"), at("hi", "a")],
+        ["if", ["&&", ["==", at("lo", "a"), at("hi", "a")],
+                ["||", ["!=", at("lo", "b"), at("hi", "b")], ["!", at("formKind", at("formRow", "a"))]]],
          [["var", "swap", "a"], ["set", "a", "b"], ["set", "b", "swap"]], []],
         ["var", "k", at("lo", "b")], stop(["&&", ["==", "k", 1], ["==", at("hi", "b"), 1]], "a"),
         ["var", "covered", ["?:", "partial", 2, 0]], ["var", "bound", -1],
         ["var", "mode", mode], ["if", ["<", "mode", 0], [
-            ["if", call("sameTerms", *terms), [["set", "covered", -1]],
-             [["if", call("zeroMultiple", -1, *terms), [["set", "covered", 1]], []]]],
+            ["set", "covered", ["?:", call("sameTerms", *terms), -1, call("zeroMultiple", -1, *terms)]],
             ["if", "covered", [
                 ["set", "bound", call("productPeak", call("productSpan", at("origin", "a"), at("origin", "b"), "covered"))]],
              []]], []],
@@ -8582,9 +8615,9 @@ COPY_SOURCES = {
     "compareValues": [("diff", "j")], "importBounds": [("v", "j")],
     "unpackDigit": [("partId", 0), ("otherFactor", 0), ("digitRow", 0)],
     "rejoinParts": [("recovered", 0), (at("formA", "whole"), 0), ("v", 0)],
-    "symbolic": [(at("env", ["+", "frame", at("slot", "e")]), 0), (at("formB", "inner"), 0)],
+    "symbolic": [("sourceRow", 0), (at("formB", "inner"), 0)],
     "readCell": [("owner", 0), ("partRow", 0), ("piece", 0)],
-    "entryWitness": [("original", 0)], "storedCell": [("x", 0), ("second", 0)],
+    "entryWitness": [("original", 0)], "storedCell": [("x", 0), (call("historySecond", "entry"), 0)],
     "resolveRead": [("source", 0)], "proveWindow": [(at("env", ["+", "frame", at("lengthSlot", "d")]), 0)],
     "matchCell": [("a", 0), ("b", 0)], "snapshotCell": [(at("readValue", "j"), 0)],
 }
@@ -8607,7 +8640,8 @@ def check_copy_sources(procedures):
                 owner + ": incorrect copy source or destination")
 
 
-INTERVAL_FUNCTIONS = ("storeRow", "startForm", "resetForm", "clearTerms", "initInterval", "smallBox", "arbitrary")
+INTERVAL_FUNCTIONS = ("storeRow", "startForm", "resetForm", "clearTerms", "initInterval", "smallBox", "arbitrary",
+                      "scalarAxis", "guardBasis", "applyPresence")
 
 
 def check_interval_rules(functions):
@@ -8620,6 +8654,27 @@ def check_interval_rules(functions):
 
     def inside(condition, left, right):
         return ["&&", ["&&", condition, [">=", left, str(-limit)]], ["<=", right, str(limit)]]
+
+    local = ["&&", ["==", "frameId", 0], ["==", "entry", 0]]
+    allowed = ["&&", ["&&", local, ["<", "position", "parameters"]], ["<=", "rowId", ["+", 33, "position"]]]
+    rule("scalarAxis", [["rowId", live], ["position", [0, 63]], ["parameters", [0, 8]],
+                        ["frameId", [-32767, 65535]], ["entry", bit]], [-1, 7], ["?:", allowed, ["-", "rowId", 33], -1])
+    valid = ["&&", ["&&", ["<=", "left", "right"], [">=", "left", -(1 << 31)]], ["<=", "right", (1 << 31)-1]]
+    rule("guardBasis", [["base", full, [1]], ["spanCell", [0, str(2*limit)], [1]], ["flags", bit, [1]],
+                        ["recovered", bit, [1]], ["left", full], ["right", full]], zero, 0, width="i64",
+         pre=["&&", ["==", at("flags"), 1], ["==", at("spanCell"), 0]],
+         writes=[["base", 0, ["?:", valid, "left", at("base")]],
+                 ["spanCell", 0, ["?:", valid, ["-", "right", "left"], 0]], ["flags", 0, ["?:", valid, 0, 1]],
+                 ["recovered", 0, ["?:", valid, 1, at("recovered")]]])
+
+    positive = ["||", ["==", "side", 1], ["&&", [">=", "side", 0], [">", "rankLo", 0]]]
+    nonpositive = ["||", ["<", "side", 0], ["&&", ["==", "side", 0], ["==", "rankLo", 0]]]
+    lower = ["&&", ["&&", ["!=", "side", 3], positive], ["<", at("lowerCell"), 1]]
+    upper = ["&&", ["&&", nonpositive, ["==", "rankHi", 0]], [">", at("upperCell"), 0]]
+    rule("applyPresence", [["lowerCell", full, [1]], ["upperCell", full, [1]], ["side", [-2, 3]],
+                           ["rankLo", [0, 2147483647]], ["rankHi", [0, 2147483647]]], zero, 0,
+         writes=[["lowerCell", 0, ["?:", lower, 1, at("lowerCell")]],
+                 ["upperCell", 0, ["?:", upper, 0, at("upperCell")]]], uses=["TextPresence"], width="i64")
 
     cursor = at("cursorCell")
     successor = ["+", cursor, 1]
@@ -8670,7 +8725,7 @@ def literal_length(name, row):
 
 
 def literal_pair(left, right):
-    return ["&&", ["&&", ["&&", left, right], literal_length(left, "x")], literal_length(right, "y")]
+    return ["&&", ["&&", right, literal_length(left, "x")], literal_length(right, "y")]
 
 
 def length_term(row, token=None):
@@ -8692,9 +8747,9 @@ def join_expression():
     def term(v, op, a, b):
         return call("checked", call("arithmeticTerm", v, ["text", op], a, b), "at")
 
-    spans = ["&&", *[["==", at("formKind", row), ["text", "span"]] for row in ("first", "last")]]
-    common = call("sameTermOperand", at("formA", "first"), at("formA", "last"), 0)
-    meeting = call("sameTermOperand", at("formB", at("formB", "first")), at("formA", at("formB", "last")), 0)
+    spans = ["&&", *[["==", at("formKind", row), ["text", "span"]] for row in ("a", "b")]]
+    common = call("sameTermOperand", at("formA", "a"), at("formA", "b"), 0)
+    meeting = call("sameTermOperand", at("formB", "endsA"), at("formA", "endsB"), 0)
     lengths = ("leftWidth", "rightWidth")
     rank = at("strings", 1)
     known = literal_pair("firstId", "lastId")
@@ -8716,12 +8771,10 @@ def join_expression():
     plus = ["==", "k", ["text", "+"]]
     use_first = ["==", "keep", 1]
     combine = guard("keep",
-        ["var", "unit", ["?:", use_first, "p", "q"]],
-        ["var", "peer", ["?:", ["==", "group", "front"], "rightWidth", "leftWidth"]],
         ["var", "priorSum", checked_sum(*lengths)],
-        ["var", "lengths", checked_sum("unit", "peer")],
-        ["var", "extra", ["?:", use_first, "q", "p"]],
-        ["set", "grouped", checked_sum("lengths", "extra")],
+        ["var", "lengths", checked_sum(["?:", use_first, "p", "q"],
+            ["?:", ["==", "group", "front"], "rightWidth", "leftWidth"])],
+        ["set", "grouped", checked_sum("lengths", ["?:", use_first, "q", "p"])],
         do("narrow", cell("lo", "grouped"), cell("hi", "grouped"), at("lo", "priorSum"), at("hi", "priorSum")),
         do("checked", "grouped", "at"))
     keep = call("widthBase", *(kind(at("formRow", t), "#") for t in ("p", "q")),
@@ -8734,19 +8787,22 @@ def join_expression():
     return [
         ["var", "leftWidth", "x"], ["var", "rightWidth", "y"],
         ["var", "concat", ["&&", plus, ["==", at("slot", "e"), 3]]],
+        ["var", "a", at("formRow", "x")], ["var", "b", at("formRow", "y")],
+        ["var", "endsA", at("formB", "a")], ["var", "endsB", at("formB", "b")],
         guard("concat",
             guard(["!", at("hi", "x")], ["return", "y"]), guard(["!", at("hi", "y")], ["return", "x"]),
-            ["var", "first", at("formRow", "x")], ["var", "last", at("formRow", "y")],
-            guard(["&&", ["&&", spans, common], meeting], ["return", call("readCell", "e", "frame", "first", "last")]),
+            guard(["&&", ["&&", spans, common], meeting], ["return", call("readCell", "e", "frame", "a", "b")]),
             *(["set", n, length_term(v)] for n, v in zip(lengths, ("x", "y")))),
         ["var", "grouped", 0], regroup,
+        ["var", "firstId", ["?:", ["||", "concat", "ordered"], literal_id("x"), 0]],
+        ["var", "lastId", ["?:", "firstId", literal_id("y"), 0]],
+        ["var", "literals", known],
         guard("concat",
             ["var", "total", ["?:", "grouped", "grouped", checked_sum(*lengths)]],
             guard(["&&", [">", at("hi", "total"), 4096], ["!", fits]],
                   do("issue", "at", ["text", "string-length"], ["text", "cannot prove concatenation fits"])),
             do("narrow", cell("lo", "total"), cell("hi", "total"), 0, 4096), do("checked", "total", "at"),
-            ["var", "firstId", literal_id("x")], ["var", "lastId", literal_id("y")],
-            guard(known, ["var", "literal", call("joinText", "firstId", "lastId")],
+            guard("literals", ["var", "literal", call("joinText", "firstId", "lastId")],
                   ["set", rank, call("max", rank, "literal")],
                   ["return", constant_row(call("textRank", call("len", "literal"), "literal"))]),
             ["var", "resultRow", call("interval", *limits, 0)],
@@ -8774,8 +8830,6 @@ def text_comparison():
     predicate = call("comparisonCode", call("byte", "k", 0), call("byte", "k", 1))
     return guard(text,
         ["var", "predicate", predicate],
-        ["var", "a", at("formRow", "x")], ["var", "b", at("formRow", "y")],
-        ["var", "endsA", at("formB", "a")], ["var", "endsB", at("formB", "b")],
         ["var", "extension", ["?:", match("a", "y"), "endsA", ["?:", match("b", "x"), ["-", "endsB"], 0]]],
         guard("extension", ["var", "suffix", call("abs", "extension")],
             ["var", "suffixSize", length_term("suffix")], ["var", "prefixSide", order],
@@ -8831,12 +8885,10 @@ def lex_comparison():
     def answer(side):
         return ["return", constant_row(call("relation", "predicate", side))]
 
-    valid = literal_pair("leftId", "rightId")
     ordered = "ordered"
     return condition(["||", ordered, "prior"],
         condition(ordered, condition(["==", call("knownOrder", "x", "y", 1), 0], answer(0)),
-                  ["var", "leftId", literal_id("x")], ["var", "rightId", literal_id("y")],
-                  condition(valid, answer(lex_sign("leftId", "rightId")))),
+                  condition("literals", answer(lex_sign("firstId", "lastId")))),
         ["var", "lx", lex_position("x")], ["var", "ly", lex_position("y")],
         ["if", ordered, [["set", "x", "lx"], ["set", "y", "ly"]], [
             ["var", "side", call("knownOrder", "lx", "ly", 0)],
@@ -8905,7 +8957,7 @@ def interval_sources():
                                       call("textEndpoint", at("hi", "total"), 1), 0), zero,
                                  point("verdict"), point("sliceAnswer"),
                                  point(call("relation", "predicate", 0)),
-                                 point(call("relation", "predicate", lex_sign("leftId", "rightId"))),
+                                 point(call("relation", "predicate", lex_sign("firstId", "lastId"))),
                                  lex_interval("x"), lex_interval("y"), point(call("relation", "predicate", "side")), point("answer"),
                                  point(call("compareReads", "x", "y", "k", "at", "e", "demand"))]),
         "proveUnique": ("f s actual", [output]),
@@ -9458,30 +9510,30 @@ def check_term_evidence(procedures):
         "divide: incorrect division or remainder range")
 
     def partial(condition, form, other):
-        return ["if", condition, [["var", "d", at("formB", form)], ["set", "partial",
-            call("partialProduct", at("formA", form), *bounds("d"), *bounds(other),
-                 call("knownOrder", other, "d", 0))]], []]
+        divisor = "endsA" if form == "a" else "endsB"
+        return ["if", condition, [["set", "partial",
+            call("partialProduct", at("formA", form), *bounds(divisor), *bounds(other),
+                 call("knownOrder", other, divisor, 0))]], []]
 
     # Validate both original operands before any inverse law is used.
-    left_match = ["&&", "leftQuotient", same_value(at("formB", "leftForm"), "y")]
+    left_match = ["&&", "leftQuotient", same_value("endsA", "y")]
     right_match = ["&&", ["&&", ["!", "matchedLeft"], "rightQuotient"],
-                   same_value(at("formB", "rightForm"), "x")]
+                   same_value("endsB", "x")]
     mul = [
-        ["var", "leftForm", at("formRow", "x")], ["var", "rightForm", at("formRow", "y")],
-        ["var", "leftQuotient", kind("leftForm", "/")], ["var", "rightQuotient", kind("rightForm", "/")],
+        ["var", "leftQuotient", kind("a", "/")], ["var", "rightQuotient", kind("b", "/")],
         ["var", "matchedLeft", left_match],
-        ["var", "pair", call("quotientPair", "leftForm", "rightForm", "leftQuotient", "rightQuotient",
+        ["var", "pair", call("quotientPair", "a", "b", "leftQuotient", "rightQuotient",
                              "matchedLeft", right_match)],
         stop("pair", checked(call("rejoinParts", "k", "x", "y", "at", "pair"))),
-        ["var", "partial", 0], partial("leftQuotient", "leftForm", "y"),
-        partial(["&&", ["!", "partial"], "rightQuotient"], "rightForm", "x"),
+        ["var", "partial", 0], partial("leftQuotient", "a", "y"),
+        partial(["&&", ["!", "partial"], "rightQuotient"], "b", "x"),
         ["return", checked(call("arithmeticTerm", call("multiply", "x", "y", "at", "partial"), "k", "x", "y"))]]
     mod = ["==", "k", ["text", "%"]]
     division = [
-        ["var", "value", call("divide", "e", "x", "y")], ["var", "source", at("formRow", "x")],
-        ["var", "whole", kind("source", "whole")],
-        ["var", "original", call("divisionSource", "x", at("formA", "source"), "whole",
-                                 ["&&", "whole", same_value(at("formB", "source"), "y")], mod)],
+        ["var", "value", call("divide", "e", "x", "y")],
+        ["var", "whole", kind("a", "whole")],
+        ["var", "original", call("divisionSource", "x", at("formA", "a"), "whole",
+                                 ["&&", "whole", same_value("endsA", "y")], mod)],
         stop(["!", "original"], zero),
         stop(["||", ["<=", "value", "x"], ["<=", "value", "y"]], checked("value")),
         ["return", checked(call("arithmeticTerm", "value", "k", "original", "y"))]]

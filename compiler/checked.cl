@@ -541,7 +541,7 @@ fn classifyOffset implements ClassifyOffset {
 
 // Every path starts with empty scratch tables. Prefix replay lives
 // outside those tables and is consumed only as each choice reappears.
-intent ResetPath(rows[1]: 0..32767, terms[2]: 0..84192, orders[3]: 0..96,
+intent ResetPath(rows[1]: 0..32767, terms[2]: 0..84192, orders[4]: 0..96,
                  groups[1]: 0..32, reads[3]: 0..131056, regions[3]: 0..32767,
                  separations[1]: 0..32, coordinates[1]: 0..16) -> 0..0 {
     uses [];
@@ -551,6 +551,7 @@ intent ResetPath(rows[1]: 0..32767, terms[2]: 0..84192, orders[3]: 0..96,
     updates orders[0] = 0;
     updates orders[1] = 0;
     updates orders[2] = 0;
+    updates orders[3] = 0;
     updates groups[0] = 0;
     updates reads[0] = 0;
     updates reads[1] = 0;
@@ -569,6 +570,7 @@ proc resetPath implements ResetPath {
     [orders] orders[0] = 0;
     [orders] orders[1] = 0;
     [orders] orders[2] = 0;
+    [orders] orders[3] = 0;
     [groups] groups[0] = 0;
     [reads] reads[0] = 0;
     [reads] reads[1] = 0;
