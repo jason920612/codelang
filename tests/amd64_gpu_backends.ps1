@@ -1,11 +1,13 @@
-# One verified kernel and one command sequence on two actual graphics APIs.
-param([Parameter(Mandatory)][string]$Compiler,[int]$VulkanDevice=0)
+# Compare the same work on Vulkan, OpenGL and optionally DirectX 12.
+param([Parameter(Mandatory)][string]$Compiler,[int]$VulkanDevice=0,[int]$DirectXDevice)
 $ErrorActionPreference='Stop'
 $bridge=Join-Path $PSScriptRoot '../tools/Buffers.ps1'
 $source=Join-Path $PSScriptRoot '../examples/compute.cl'
 $results=@{}
-foreach ($api in 'Vulkan','OpenGL') {
-    $index=if ($api -eq 'Vulkan') { $VulkanDevice } else { 0 }
+$devices=[ordered]@{ Vulkan=$VulkanDevice; OpenGL=0 }
+if ($PSBoundParameters.ContainsKey('DirectXDevice')) { $devices.DirectX12=$DirectXDevice }
+foreach ($api in $devices.Keys) {
+    $index=$devices[$api]
     & $bridge -Compiler $Compiler -Source $source -Kernel swapRB -Backend $api -Device $index -Run {
         param($q)
         if (!$q.Name.Contains($api)) { throw "Expected $api, got $($q.Name)" }
@@ -37,8 +39,10 @@ foreach ($api in 'Vulkan','OpenGL') {
         $null=$q.Wait($next)
         if (($q.Read($b,0,4) -join ',') -cne '11,10,9,12') { throw "$api reuse mismatch" }
         $results[$api]=$actual
-        "$api $($q.Name) mixed readback passed"
+        "$($q.Name) mixed readback passed"
     }
 }
-if (![Linq.Enumerable]::SequenceEqual[byte]($results.Vulkan,$results.OpenGL)) { throw 'Backend disagreement' }
-'Vulkan and OpenGL returned identical bytes'
+foreach ($key in $devices.Keys) {
+    if (![Linq.Enumerable]::SequenceEqual[byte]($results.Vulkan,$results[$key])) { throw "Backend disagreement $key" }
+}
+"$($devices.Keys -join ', ') returned identical bytes"

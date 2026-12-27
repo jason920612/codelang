@@ -3,6 +3,7 @@ project modules [
     Projection "gpu_camera.cl" uses [] exports [gpuCamera],
     Transfers "gpu_access.cl" uses [] exports [gpuAllocate,gpuHost,gpuTransfer,gpuDispatch],
     OpenGL "gpu_gl.cl" uses [] exports [gpuGlPlan],
+    DirectX "gpu_dx.cl" uses [] exports [gpuDxPlan],
     Mesh "gpu_mesh.cl" uses [] exports [gpuMeshRange,gpuSurface,gpuQuad,gpuCurve,gpuRevolve],
     Sequence "gpu_sequence.cl" uses [Transfers] exports [gpuSequence,gpuPair]
 ];

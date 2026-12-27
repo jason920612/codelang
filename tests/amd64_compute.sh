@@ -10,7 +10,7 @@ sample=examples/compute.cl
 reject() {
     expected=$1 marker=$2
     shift 2
-    for api in spirv metal; do
+    for api in spirv metal hlsl; do
         tag=$marker
         case "$marker" in spirv-*) tag="$api-${marker#spirv-}";; esac
         status=0
@@ -61,15 +61,19 @@ example "$word" "$word" '' '(x+1)%3' 'return [x] = (x+1)%3;'
 reject 1 spirv-division "$casefile" kernel
 example "$word" "$word" '' 'x' 'return [x] = x+1-1;'
 native "$seed" build "$casefile" kernel --target spirv-compute -o "$work/low.spv"
-native "$seed" build "$casefile" kernel --target metal-compute -o "$work/low.metal"
-grep -Fq ' + v' "$work/low.metal"
-grep -Fq ' - v' "$work/low.metal"
+for api in metal hlsl; do
+    native "$seed" build "$casefile" kernel --target "$api-compute" -o "$work/low.$api"
+    grep -Fq ' + v' "$work/low.$api"
+    grep -Fq ' - v' "$work/low.$api"
+done
 example "$word" "$word" '' '4294967295' 'return [] = 4294967295;'
-native "$seed" build "$casefile" kernel --target metal-compute -o "$work/constant.metal"
-grep -Fq ' = 0xffffffffu;' "$work/constant.metal"
-grep -Fq 'dst[lane] = v' "$work/constant.metal"
-for api in spirv metal; do
-    ext=metal
+for api in metal hlsl; do
+    native "$seed" build "$casefile" kernel --target "$api-compute" -o "$work/constant.$api"
+    grep -Fq ' = 0xffffffffu;' "$work/constant.$api"
+    grep -Fq 'dst[lane] = v' "$work/constant.$api"
+done
+for api in spirv metal hlsl; do
+    ext=$api
     if [ "$api" = spirv ]; then ext=spv; fi
     for name in luminance swapRB invertWord; do
         native "$seed" build "$sample" "$name" --target "$api-compute" -o "$work/$name.$ext"
@@ -78,8 +82,18 @@ for api in spirv metal; do
         if [ "$api" = spirv ]; then
             test "$(od -An -tx1 -N8 "$work/stdout" | tr -d ' ')" = 0302230700000100
         else
-            grep -Fxq 'kernel void codelang_compute(' "$work/stdout"
-            grep -Fq 'constant uint4& bounds [[buffer(2)]]' "$work/stdout"
+            if [ "$api" = hlsl ]; then
+                grep -Fxq 'StructuredBuffer<uint> src : register(t0);' "$work/stdout"
+                grep -Fxq 'RWStructuredBuffer<uint> dst : register(u0);' "$work/stdout"
+                grep -Fxq 'cbuffer Limits : register(b0) { uint4 bounds; };' "$work/stdout"
+                grep -Fxq '[numthreads(64, 1, 1)]' "$work/stdout"
+                grep -Fxq 'void codelang_compute(uint3 tid : SV_DispatchThreadID) {' "$work/stdout"
+                sed -n '/^    if (lane/,$p' "$work/$name.metal" > "$work/msl"
+                sed -n '/^    if (lane/,$p' "$work/stdout" | cmp "$work/msl" -
+            else
+                grep -Fxq 'kernel void codelang_compute(' "$work/stdout"
+                grep -Fq 'constant uint4& bounds [[buffer(2)]]' "$work/stdout"
+            fi
             grep -Fxq '    if (lane >= bounds.x || lane >= bounds.y / 4u || lane >= bounds.z / 4u) return;' "$work/stdout"
             test "$(tail -1 "$work/stdout")" = '}'
         fi

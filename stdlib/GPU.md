@@ -1,6 +1,6 @@
 # 受檢的索引繪圖與 GPU 生命週期
 
-[Vulkan、OpenGL 緩衝區與無裝置重播](TRANSFERS.md)支援 Windows、Linux AMD64 上的非同步複製與顯式讀寫依賴。同一條佇列可以執行以 Codelang 編寫的 [SPIR-V 運算著色器](COMPUTE.md)。
+[Vulkan、OpenGL 緩衝區與無裝置重播](TRANSFERS.md)支援 Windows、Linux AMD64 上的非同步複製與顯式讀寫依賴。同一條佇列可以執行以 Codelang 編寫的 [SPIR-V 運算著色器](COMPUTE.md)。 Windows 上另可使用 [DirectX 12](COMPUTE.md#directx-12)，沿用相同的傳輸、派送和延遲釋放 API。
 
 [動態網格與多畫格繪圖](SCENE.md)支援兩個 AMD64 平台的 OpenGL 4.3。可以建立和局部修改網格，使用貼圖、材質、相機與光照，在三個離屏目標之間輪替。以下的立方體範例另提供 Windows 互動視窗。
 
@@ -19,9 +19,11 @@
 | macOS 27.2，ARM64 | Apple A18 Pro | Metal | 通過 1.344 | 尚未實作 |
 | Windows 或 Linux AMD64 | AMD、Intel 實體 GPU | Vulkan、OpenGL | 未測 | 未測 OpenGL |
 | Linux AMD64 | NVIDIA 實體 GPU | Vulkan、OpenGL | 未測 | 未測 OpenGL |
-| Windows AMD64 | 各廠商 | DirectX 12 | 尚未實作 | 尚未實作 |
+| Windows AMD64 | NVIDIA RTX 4060 | DirectX 12 | 通過 1.345 | 尚未實作 |
+| Windows AMD64 | Microsoft Basic Render Driver，軟體 | DirectX 12 | 通過 1.345 | 尚未實作 |
+| Windows AMD64 | AMD、Intel 實體 GPU | DirectX 12 | 未測 | 尚未實作 |
 
-[Windows 與 Linux 運算](COMPUTE.md)使用同一份 SPIR-V。[Metal 運算](METAL.md)由 AMD64 編譯器產生原始碼，再由 Mac 載入。兩個 AMD64 平台的三份 Metal 產物逐位元組一致。Linux 本次核對三份 SPIR-V 和前版一致，表中軟體驅動數據沿用實際執行版本。CPU 重播另見[資源與傳輸](TRANSFERS.md)。[場景量測](SCENE.md#百萬頂點量測)列出每秒畫格、容量及傳輸時間。其餘平台與硬體組合均未驗收。
+[Vulkan 與 OpenGL 運算](COMPUTE.md)使用同一份 SPIR-V。Windows 已在兩個 DirectX 12 裝置分別與 Vulkan 及 OpenGL 交叉核對局部編輯結果。[Metal 運算](METAL.md)由 AMD64 編譯器產生原始碼，再由 Mac 載入。兩個 AMD64 平台的三份 Metal 和三份 HLSL 產物逐位元組一致。Linux 本次核對三份 SPIR-V 和三份 Metal 產物與前版一致，表中軟體驅動數據沿用實際執行版本。CPU 重播另見[資源與傳輸](TRANSFERS.md)。[場景量測](SCENE.md#百萬頂點量測)列出每秒畫格、容量及傳輸時間。其餘平台與硬體組合均未驗收。
 
 ## Windows 立方體範例
 

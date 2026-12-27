@@ -1,4 +1,4 @@
-# Vulkan、OpenGL 緩衝區與無裝置重播
+# Vulkan、OpenGL、DirectX 12 緩衝區與無裝置重播
 
 [GPU 專案](gpu.clproj)以同一組嚴格契約檢查 AMD64 上的 CPU 存取與非同步緩衝區複製。只查依賴圖、驗證或重播序號時，用套件內的編譯器即可。以下指令以 Linux 為例，Windows 的執行檔加上 `.exe`。
 
@@ -15,7 +15,7 @@ sh tests/amd64_gpu.sh ./clself
 
 ## 送出複製
 
-[選用的宿主](../tools/Buffers.ps1)使用 PowerShell 7.4 或以上。Windows 和 Linux 都能使用。Vulkan 路徑需要系統 Vulkan 載入器與支援傳輸、可映射一致性記憶體的驅動。OpenGL 路徑和[運算著色器](COMPUTE.md)共用宿主，傳輸需要桌面 OpenGL 4.3。無裝置時可明確指定 `-Backend Replay`，該路徑不呼叫 Vulkan。編譯器和契約沒有 PowerShell 或圖形驅動依賴。
+[選用的宿主](../tools/Buffers.ps1)使用 PowerShell 7.4 或以上。Windows 和 Linux 都能使用。Vulkan 路徑需要系統 Vulkan 載入器與支援傳輸、可映射一致性記憶體的驅動。OpenGL 路徑和[運算著色器](COMPUTE.md)共用宿主，傳輸需要桌面 OpenGL 4.3。Windows 的 `-Backend DirectX12` 使用 Direct3D 12，`-List` 可查 DXGI 裝置編號、軟體標記、功能層級 11.0 支援、專用顯示記憶體及共用記憶體容量。無裝置時可明確指定 `-Backend Replay`，該路徑不呼叫 Vulkan。編譯器和契約沒有 PowerShell 或圖形驅動依賴。
 
 ```powershell
 ./tools/Buffers.ps1 -List
@@ -34,7 +34,7 @@ sh tests/amd64_gpu.sh ./clself
 }
 ```
 
-輸出 `10,20,30,40`。Vulkan 裝置清單列出本次列舉的索引、名稱、供應商與裝置編號、裝置類型、API 與驅動版本、傳輸和運算佇列及記憶體能力。重新列舉時順序可能變動。預設選第 0 個裝置。選不到指定裝置、找不到可用記憶體類型或配置失敗時回報錯誤。每個區塊在建立它的執行緒上使用一條佇列。離開時等待尚在執行的工作並清理所有資源。只使用傳輸時，Vulkan 和 CPU 重播建置三個臨時函式庫，OpenGL 額外建置一個同步契約。離開區塊後清理。
+輸出 `10,20,30,40`。Vulkan 裝置清單列出本次列舉的索引、名稱、供應商與裝置編號、裝置類型、API 與驅動版本、傳輸和運算佇列及記憶體能力。重新列舉時順序可能變動。預設選第 0 個裝置。選不到指定裝置、找不到可用記憶體類型或配置失敗時回報錯誤。每個區塊在建立它的執行緒上使用一條佇列。離開時等待尚在執行的工作並清理所有資源。只使用傳輸時，Vulkan 和 CPU 重播建置三個臨時函式庫，OpenGL 和 DirectX 12 各額外建置一個後端契約。離開區塊後清理。
 
 | 呼叫 | 規則 |
 | --- | --- |
@@ -66,6 +66,10 @@ sh tests/amd64_gpu.sh ./clself
 
 [OpenGL 介面](../tools/OpenGL.cs)由 [gpuGlPlan](gpu_gl.cl)選擇後續存取使用的屏障。無衝突時遮罩為 0。衝突後的儲存緩衝區運算使用 `GL_SHADER_STORAGE_BARRIER_BIT`，複製和主機讀寫使用 `GL_BUFFER_UPDATE_BARRIER_BIT`。有著色器存取紀錄時，主機存取前也會保守地加入屏障。每筆命令排入圍欄並送出，輪詢採零逾時，關閉才呼叫 `glFinish`。裝置可自行決定實際排程。參照 Khronos 的 [glMemoryBarrier](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glMemoryBarrier.xml) 和 [glClientWaitSync](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glClientWaitSync.xml)。
 
+[DirectX 12 介面](../tools/DirectX12.cs)每筆複製或運算都在同一條 DIRECT 佇列單獨呼叫一次 [ExecuteCommandLists](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandqueue-executecommandlists)。因此上一筆完成後才執行下一筆。預設堆積的緩衝區依賴[狀態自動提升與回復](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12#implicit-state-transitions)。若改成一次送出多份命令清單，必須重新判定屏障。此策略允許 CPU 連續提交，但相互獨立的 GPU 工作仍依序執行。
+
+每次提交以同一個圍欄的遞增值記錄進度。上傳及讀回透過臨時 UPLOAD 或 READBACK 緩衝區完成，會[同步等待](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-seteventoncompletion)，可能連帶等到同佇列較早的操作。這些內部複製不增加公開序號。`Poll` 與 `Wait` 依提交順序對應實際完成值，只有[確認完成](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandallocator-reset)才重用命令配置器，突發工作結束後保留至多兩對已回收的命令清單及配置器。驅動回傳[裝置已移除](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-getcompletedvalue)時會報錯。
+
 ## 驗收與限制
 
 ```powershell
@@ -74,20 +78,23 @@ sh tests/amd64_gpu.sh ./clself
 ./tests/amd64_transfers.ps1 -Compiler ./clself -Backend OpenGL -Device 0
 ./tools/TransferGrid.ps1 -Compiler ./clself -Backend Vulkan -Device 0
 ./tools/TransferGrid.ps1 -Compiler ./clself -Backend OpenGL -Device 0
+./tools/TransferGrid.ps1 -Compiler ./clself.exe -Backend DirectX12 -Device 0
 ```
 
 [傳輸驗收](../tests/amd64_transfers.ps1)在第一次等待前連續送出六次複製，檢查依賴、拒絕後的狀態、延遲釋放、讀回、改變容量和帶著未完成命令關閉佇列。重播立即複製資料，但要等查詢或等待才推進可見的完成序號。
 
-[網格量測](../tools/TransferGrid.ps1)使用 1,048,576 個頂點，每個有六個 binary32 值。每次先把 24 MiB 資料寫入暫存區，送出兩筆各 24 MiB 的複製，等待後讀回並核對每個位元組。測量含宿主呼叫、上傳、兩次複製、等待與讀回，排除準備資料、建立資源和逐位元組比對。預熱一次後取五次中位數。另修改中心頂點四個位元組，核對其他資料未變。以下是本機量測，Vulkan 使用 Khronos 同步驗證。各自使用三個緩衝區，緩衝區容量總計 75,497,472 位元組，未計驅動內部及宿主陣列。
+[網格量測](../tools/TransferGrid.ps1)使用 1,048,576 個頂點，每個有六個 binary32 值。每次先把 24 MiB 資料寫入暫存區，送出兩筆各 24 MiB 的複製，等待後讀回並核對每個位元組。測量含宿主呼叫、上傳、兩次複製、等待與讀回，排除準備資料、建立三個長期配置和逐位元組比對。DirectX 12 的臨時傳輸緩衝區配置及釋放計入時間。預熱一次後取五次中位數。另修改中心頂點四個位元組，核對其他資料未變。以下是本機量測，Vulkan 使用 Khronos 同步驗證。各自使用三個緩衝區，緩衝區容量總計 75,497,472 位元組，未計驅動內部及宿主陣列。
 
 | 環境 | 執行方式 | 傳輸往返中位數 |
 | --- | --- | --- |
 | Windows AMD64，NVIDIA GeForce RTX 4060 | Vulkan 1.4.341，實體顯示卡 | 11.05 ms |
 | Windows AMD64，NVIDIA GeForce RTX 4060 | OpenGL 4.6，實體顯示卡 | 11.69 ms |
+| Windows AMD64，NVIDIA GeForce RTX 4060 | DirectX 12，實體顯示卡 | 16.85 ms |
+| Windows AMD64，Microsoft Basic Render Driver | DirectX 12，軟體驅動 | 36.79 ms |
 | Linux AMD64，WSL，Mesa llvmpipe LLVM 21.1.8 | Vulkan 1.4.335，軟體驅動 | 34.57 ms |
 | Linux AMD64，WSL，Mesa llvmpipe LLVM 21.1.8 | OpenGL 4.5，軟體驅動 | 32.63 ms |
 | Windows 與 Linux AMD64 | CPU 重播，通過依賴與資料驗收 | 未計時 |
 
 編譯期驗證涵蓋三份契約的前提、狀態更新、衝突遮罩及[範例](gpu_sequence.cl)的呼叫順序。動態輸入在受檢入口檢查。宿主仍負責對應真實物件、佇列序號和完成訊號，並正確執行屏障、指標存取及釋放。缺少完成證據且驅動未回報裝置失效時，拒絕繼續使用並保留可能在用的資源。實體裝置失效尚未注入驗收。
 
-緩衝區傳輸可和[運算著色器](COMPUTE.md)共用單一佇列。Vulkan 的 Staging 優先使用主機快取，其他角色優先使用裝置本地記憶體，兩者皆須可映射且一致。Vulkan 每個緩衝區使用一份獨立配置。OpenGL 使用緩衝區物件，`AllocatedBytes` 回報要求的容量，驅動的實際佔用量可能不同。此處量測僅涵蓋傳輸。[動態網格](SCENE.md#百萬頂點量測)另列 OpenGL 的離屏繪圖 FPS。既有的 [OpenGL 繪圖宿主](GPU.md)使用獨立介面。其他實體 GPU 廠牌及圖形後端尚待驗收。
+緩衝區傳輸可和[運算著色器](COMPUTE.md)共用單一佇列。Vulkan 的 Staging 優先使用主機快取，其他角色優先使用裝置本地記憶體，兩者皆須可映射且一致。Vulkan 每個緩衝區使用一份獨立配置。OpenGL 使用緩衝區物件，DirectX 12 使用獨立的預設堆積緩衝區。兩者的 `AllocatedBytes` 回報要求的容量，不含 DirectX 12 的臨時上傳與讀回空間，驅動的實際佔用量可能不同。此處量測僅涵蓋傳輸。[動態網格](SCENE.md#百萬頂點量測)另列 OpenGL 的離屏繪圖 FPS。既有的 [OpenGL 繪圖宿主](GPU.md)使用獨立介面。其他實體 GPU 廠牌及圖形後端尚待驗收。

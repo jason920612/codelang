@@ -48,4 +48,8 @@ done
 reject 1 unique-intent-required "$work/core.clproj" gap --module Core
 reject 2 'clself build FILE' "$work/core.clproj" gap --module Core --module Core
 reject 2 'clself build FILE' "$work/core.clproj" gap --strict --strict
+reject 2 'clself build FILE' "$work/core.clproj" gap --target hlsl
+reject 2 'clself build FILE' "$work/core.clproj" gap --target hlsl-compute --target linux-amd64
+long=$(printf '%04100d' 0)
+reject 2 'clself build FILE' "$work/core.clproj" gap --target "$long"
 echo 'AMD64 verification modes passed'

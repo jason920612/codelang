@@ -190,7 +190,7 @@
 "mProgram":{"statements":38,"expressions":151,"dependencySlots":124},
 "mProofStore":{"statements":78,"expressions":238,"dependencySlots":203},
 "mSession":{"statements":304,"expressions":834,"dependencySlots":712},
-"mCompile":{"statements":72,"expressions":365,"dependencySlots":319},
+"mCompile":{"statements":70,"expressions":361,"dependencySlots":317},
 "mExemptions":{"statements":21,"expressions":95,"dependencySlots":80},
-"machine":{"statements":474,"expressions":1743,"dependencySlots":1398}
+"machine":{"statements":472,"expressions":1727,"dependencySlots":1397}
 }}

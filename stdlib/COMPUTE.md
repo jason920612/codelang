@@ -1,4 +1,4 @@
-# 用 Codelang 編寫 Vulkan 與 OpenGL 運算著色器
+# 用 Codelang 編寫 GPU 運算著色器
 
 Windows 和 Linux AMD64 的 `clself` 可直接把[像素函數](../examples/compute.cl)編譯成 SPIR-V 1.0。Vulkan 和 OpenGL 可載入相同的二進位檔。以下指令只需原生編譯器。Windows 改用 `./clself.exe`，輸出路徑須為新檔案。
 
@@ -11,7 +11,7 @@ Windows 和 Linux AMD64 的 `clself` 可直接把[像素函數](../examples/comp
 
 CPU 回傳 `76`。輸入以最低位元組放紅色，其次是綠、藍和透明度。亮度取 `(77R + 150G + 29B) / 256` 的整數商。另可選 `swapRB` 交換紅藍並保留透明度，或 `invertWord` 反轉全部 32 位元。
 
-[Metal 目標](METAL.md)也接受相同的整數子集。可參考[相容性實測](GPU.md#相容性實測)選擇後端。
+[DirectX 12](#directx-12) 和[Metal 目標](METAL.md)也接受相同的整數子集。可參考[相容性實測](GPU.md#相容性實測)選擇後端。
 
 ## 同一份來源在 CPU 與 GPU 執行
 
@@ -37,9 +37,27 @@ CPU 回傳 `76`。輸入以最低位元組放紅色，其次是綠、藍和透�
 
 兩次都輸出 `76,149`。`Dispatch(src, readAfter, dst, writeAfter, lanes)` 與[複製](TRANSFERS.md)共用完成序號及顯式讀寫依賴。讀取前序必須等於來源最近一次寫入，寫入前序必須等於目的地最近一次使用。初始序號為零。兩個緩衝區必須相異且具有 Storage 角色。各自從開頭使用 `4 * lanes` 位元組，來源必須已初始化。取得序號後可立即排入下一筆相依工作。等確認寫入完成後才能讀回。
 
+## DirectX 12
+
+Windows 和 Linux AMD64 均可直接輸出 HLSL。入口為 `codelang_compute`。編譯器只依賴自己的嚴格前端與產碼器。Windows 的[選用宿主](../tools/DirectX12.cs)在記憶體中用系統 [D3DCompile](https://learn.microsoft.com/en-us/windows/win32/api/d3dcompiler/nf-d3dcompiler-d3dcompile) 產生 `cs_5_1` 位元碼，每個區塊共用一次建立的管線。它需要 Direct3D 12、DXGI、`d3dcompiler_47.dll` 及支援功能層級 11.0 的裝置。這個目標的輸出檔為文字。編譯與自舉皆不需安裝 Windows SDK。
+
+```powershell
+./clself.exe build examples/compute.cl luminance --target hlsl-compute -o luminance.hlsl
+./tools/Buffers.ps1 -List -Backend DirectX12
+./tests/amd64_compute.ps1 -Compiler ./clself.exe -Backend DirectX12 -Device 0
+./tests/amd64_transfers.ps1 -Compiler ./clself.exe -Backend DirectX12 -Device 0
+./tests/amd64_gpu_backends.ps1 -Compiler ./clself.exe -DirectXDevice 0
+```
+
+上面的亮度範例可直接改用 `-Backend DirectX12`。裝置編號依 DXGI 本次列舉為準，`software=True` 表示軟體驅動。指定不存在的裝置會拒絕執行。最後一條指令需要 Vulkan、OpenGL 和 DirectX 12 同時可用，`-VulkanDevice` 可獨立選擇 Vulkan 裝置。
+
+- 核心使用 `64 × 1 × 1` 的工作群組。`t0` 和 `u0` 是相異的 `StructuredBuffer<uint>` 和 `RWStructuredBuffer<uint>`。[根描述元](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-descriptors-directly-in-the-root-signature)只綁定位址。[gpuDxPlan](gpu_dx.cl)檢查從零開始的工作範圍、完整元素、兩邊容量及群組數，在 `b0` 傳遞有效元素數、來源和目的容量（位元組）及保留值零。每一執行緒在讀取和寫入前檢查三個上限。位元組複製另允許不對齊的範圍。
+- 每筆工作分開提交。前序、序號、完成與延遲釋放沿用[傳輸規則](TRANSFERS.md#顯式依賴與同步)。目前一個區塊採單一循序佇列，支援緩衝區與運算。動態網格繪圖仍使用 OpenGL。
+- 在 RTX 4060 和 Microsoft Basic Render Driver 上分別通過下表的完整比對，以及連續 65 次交換來源與目的、檢查兩個不等長尾端的驗收。另將 `swapRB`、局部複製和再次派送的結果與 Vulkan、OpenGL 逐位元組比對。宿主所提供的配置大小、位址、同步和裝置狀態以及 HLSL 到 GPU 的轉譯仍須信任。
+
 ## 語言及介面限制
 
-- `spirv-compute` 自動要求嚴格驗證。可用 `--module` 選擇模組，或用 `--incremental` 重用證明。拒絕 `--allow-procedures`、`--self`、`--separate`、`--library`、`--symbols`、`--events`。
+- `spirv-compute`、`metal-compute` 與 `hlsl-compute` 都自動要求嚴格驗證。可用 `--module` 選擇模組，或用 `--incremental` 重用證明。拒絕 `--allow-procedures`、`--self`、`--separate`、`--library`、`--symbols`、`--events`。
 - 入口為無前提的整數 `fn`，輸入是單一無單位的 `0..4294967295` 純量，輸出範圍須完全在此區間。函數本體支援明列依賴的 `let`、正向參照、輸入、32 位元非負常數和整數 `+ - * / %`。呼叫、條件式及迴圈不在此子集內。
 - 加減乘保留低 32 位元。已驗證的輸出範圍使最後結果可精確表示。除法和餘數需要正的字面常數，且[產碼範圍檢查](../compiler/machine/entry.cl)必須能確認被除數完整落在無號 32 位元。即使來源合法，無法確認時仍拒絕。例如 `(pixel+1)/2` 的加法可能需要第 33 位元。
 - SPIR-V 入口 `main`，工作群組為 `64 × 1 × 1`。集合 0 的綁定 0 唯讀、綁定 1 唯寫，兩者有獨立的區塊型別，都是以 4 位元組為步幅的無號整數陣列。每次派送 1 至 4,194,240 個元素，群組數為 `(lanes+63)/64` 的整數商。兩個描述範圍均限制在作用中的前綴。每個執行個體先檢查兩邊的陣列長度，再按相同索引存取。
@@ -63,6 +81,8 @@ pwsh -File tests/amd64_gpu_backends.ps1 -Compiler ./clself
 | --- | ---: | ---: |
 | Windows AMD64，NVIDIA GeForce RTX 4060，Vulkan 1.4.341 | 2,097,544 | 0 |
 | Windows AMD64，NVIDIA GeForce RTX 4060，OpenGL 4.6，NVIDIA 610.47 | 2,097,544 | 0 |
+| Windows AMD64，NVIDIA GeForce RTX 4060，DirectX 12 | 2,097,544 | 0 |
+| Windows AMD64，Microsoft Basic Render Driver，軟體 DirectX 12 | 2,097,544 | 0 |
 | Linux AMD64，WSL，Mesa llvmpipe LLVM 21.1.8，軟體 Vulkan 1.4.335 | 2,097,544 | 0 |
 | Linux AMD64，WSL，Mesa llvmpipe LLVM 21.1.8，軟體 OpenGL 4.5，Mesa 26.0.8 | 2,097,544 | 0 |
 

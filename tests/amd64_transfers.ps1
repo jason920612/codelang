@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$Compiler,
-    [ValidateSet('Replay','Vulkan','OpenGL')][string]$Backend='Replay',[int]$Device=0)
+    [ValidateSet('Replay','Vulkan','OpenGL','DirectX12')][string]$Backend='Replay',[int]$Device=0)
 $ErrorActionPreference='Stop'
 & (Join-Path $PSScriptRoot '../tools/Buffers.ps1') -Compiler $Compiler -Backend $Backend -Device $Device -Run {
     param($gpu)
@@ -34,7 +34,8 @@ $ErrorActionPreference='Stop'
     Assert-Rejected { $gpu.Copy($a,0,0,$b,0,1,16) }
     if ($a.LastUse -or $gpu.Submitted -or $b.Initialized) { throw 'Failed copy published state' }
 
-    # Two independent readers. No fence wait, even on the CPU replay path.
+    # Two independent readers. A synchronous host read can also use the
+    # source, without advancing the public completion serial.
     if ($gpu.Copy($a,0,0,$b,0,0,16) -ne 1 -or $gpu.LastHazards) { throw 'First submission' }
     if ($gpu.Copy($a,4,0,$d,0,0,8) -ne 2 -or $gpu.LastHazards) { throw 'Concurrent reads' }
     Assert-Bytes $a 0 $data

@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$Compiler,
-    [ValidateSet('Replay','Vulkan','OpenGL')][string]$Backend='Replay',[int]$Device=0)
+    [ValidateSet('Replay','Vulkan','OpenGL','DirectX12')][string]$Backend='Replay',[int]$Device=0)
 $ErrorActionPreference='Stop'
 $run=Join-Path $PSScriptRoot '../tools/Buffers.ps1'
 $file=Join-Path $PSScriptRoot '../examples/compute.cl'
@@ -80,5 +80,32 @@ foreach ($fn in 'luminance','swapRB','invertWord') {
             $total+=2*$n
         }
         "$($q.Name) $fn checked=$total maxUnsignedError=0"
+        if ($Backend -eq 'DirectX12' -and $fn -eq 'invertWord') {
+            # Swap root descriptors on a long run with no host access between
+            # dispatches. Non-word tails differ, so byte and word counts matter.
+            $a=$q.Create(261,'Storage')
+            $b=$q.Create(263,'Storage')
+            [byte[]]$original=[byte[]]::new(261)
+            $random.NextBytes($original)
+            $q.Upload($a,0,$original)
+            $inverse=[byte[]]::new(263)
+            $random.NextBytes($inverse)
+            $q.Upload($b,0,$inverse)
+            for ($i=0;$i -lt 260;$i++) { $inverse[$i]=255-$original[$i] }
+            $before=$q.Completed
+            $from=$a
+            $to=$b
+            for ($i=0;$i -lt 65;$i++) {
+                $last=$q.Dispatch($from,$from.LastWrite,$to,$to.LastUse,65)
+                $from,$to=$to,$from
+            }
+            if ($q.Completed -ne $before -or $last -ne $before+65) { throw 'Fence sequence' }
+            $null=$q.Wait($last)
+            if (![Linq.Enumerable]::SequenceEqual[byte]($original,$q.Read($a,0,261)) -or
+                ![Linq.Enumerable]::SequenceEqual[byte]($inverse,$q.Read($b,0,263))) { throw 'Odd tail mismatch' }
+            $q.Release($a)
+            $q.Release($b)
+            'DirectX12 passed 65 queued dispatches with unequal byte tails'
+        }
     }
 }

@@ -97,7 +97,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.344/codelang-1.344-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.344/codelang-1.344-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.345/codelang-1.345-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.345/codelang-1.345-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
 
 Windows PowerShell
 
@@ -156,9 +156,9 @@ Windows AMD64 可用 PowerShell 7 執行 `pwsh -File tools/Window.ps1 -Compiler 
 
 [GPU 標準庫](stdlib/GPU.md)提供資源階段、緩衝區界限及相機矩陣檢查。Windows AMD64 可用 `pwsh -File tools/Gpu.ps1 -Compiler .\clself.exe` 啟動旋轉立方體，加入 `-Png cube.png` 可離屏輸出。用 `./clself context stdlib/gpu.clproj gpuStep --links` 查詢受檢參數的讀寫。
 
-[Vulkan 和 OpenGL 緩衝區](stdlib/TRANSFERS.md)支援 Windows 和 Linux AMD64。用 `./clself context stdlib/gpu.clproj gpuSequence ready --links` 追蹤寫入與讀取的依賴。用 `pwsh -File tools/Buffers.ps1 -List` 列出 Vulkan 裝置，或加上 `-Backend OpenGL` 查詢預設 OpenGL 裝置。沒有 GPU 時可執行 `pwsh -File tests/amd64_transfers.ps1 -Compiler ./clself -Backend Replay`。
+[Vulkan 和 OpenGL 緩衝區](stdlib/TRANSFERS.md)支援 Windows 和 Linux AMD64。Windows 也能以 `-Backend DirectX12` 使用[同一套佇列](stdlib/COMPUTE.md#directx-12)。用 `./clself context stdlib/gpu.clproj gpuSequence ready --links` 追蹤寫入與讀取的依賴。用 `pwsh -File tools/Buffers.ps1 -List` 列出 Vulkan 裝置，或加上 `-Backend OpenGL` 查詢預設 OpenGL 裝置。沒有 GPU 時可執行 `pwsh -File tests/amd64_transfers.ps1 -Compiler ./clself -Backend Replay`。
 
-用 `./clself build examples/compute.cl luminance --target spirv-compute -o luminance.spv` 直接產生 [Vulkan 和 OpenGL 共用的 SPIR-V 運算著色器](stdlib/COMPUTE.md)。改用 `--target metal-compute -o luminance.metal` 可在 AMD64 主機產生 [Apple GPU 用的 Metal 原始碼](stdlib/METAL.md)。兩個運算目標都強制嚴格驗證。同一個函數也能編譯為 CPU 程式。各平台支援程度見[相容性實測](stdlib/GPU.md#相容性實測)。
+用 `./clself build examples/compute.cl luminance --target spirv-compute -o luminance.spv` 直接產生 [Vulkan 和 OpenGL 共用的 SPIR-V 運算著色器](stdlib/COMPUTE.md)。改用 `--target hlsl-compute -o luminance.hlsl` 可產生 DirectX 12 使用的 HLSL。用 `--target metal-compute -o luminance.metal` 可在 AMD64 主機產生 [Apple GPU 用的 Metal 原始碼](stdlib/METAL.md)。三個運算目標都強制嚴格驗證。同一個函數也能編譯為 CPU 程式。各平台支援程度見[相容性實測](stdlib/GPU.md#相容性實測)。
 
 用 `pwsh -File tools/Scene.ps1 -Compiler ./clself -Million -Png ceramics.png` 繪製[百萬頂點的陶器場景](stdlib/SCENE.md)。Windows 和 Linux AMD64 的 OpenGL 介面支援動態網格、紋理、多物件和多畫格。修改頂點或索引前必須明列最近的使用序號。
 

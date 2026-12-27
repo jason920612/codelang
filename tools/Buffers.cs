@@ -68,11 +68,12 @@ public sealed partial class CodelangBuffers : IDisposable {
     public int LastHazards { get; private set; }
     public long AllocatedBytes { get; private set; }
     public int PendingReleases => deferred.Count;
-    public enum Backend { Vulkan, OpenGL, Replay }
+    public enum Backend { Vulkan, OpenGL, Replay, DirectX12 }
     public static string[] ListDevices() => ListDevices(Backend.Vulkan);
     public static string[] ListDevices(Backend backend) => backend switch {
         Backend.Vulkan => CodelangVulkan.ListDevices(),
         Backend.OpenGL => CodelangOpenGL.ListDevices(),
+        Backend.DirectX12 => CodelangDirectX12.ListDevices(),
         Backend.Replay => new[]{"CPU replay"},
         _ => throw new ArgumentOutOfRangeException(nameof(backend))
     };
@@ -84,7 +85,10 @@ public sealed partial class CodelangBuffers : IDisposable {
             IntPtr geometry, IntPtr reference, byte[] shader)
         : this(allocation,cpu,gpu,replay ? Backend.Replay : Backend.Vulkan,device,geometry,reference,shader,0) {}
     public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, Backend backend, int device,
-            IntPtr geometry, IntPtr reference, byte[] shader, IntPtr glPlan) {
+            IntPtr geometry, IntPtr reference, byte[] shader, IntPtr glPlan)
+        : this(allocation,cpu,gpu,backend,device,geometry,reference,shader,glPlan,0) {}
+    public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, Backend backend, int device,
+            IntPtr geometry, IntPtr reference, byte[] shader, IntPtr glPlan, IntPtr dxPlan) {
         allocate=Marshal.GetDelegateForFunctionPointer<Entry>(allocation);
         host=Marshal.GetDelegateForFunctionPointer<Entry>(cpu);
         transfer=Marshal.GetDelegateForFunctionPointer<Entry>(gpu);
@@ -96,6 +100,7 @@ public sealed partial class CodelangBuffers : IDisposable {
         driver=backend switch {
             Backend.Vulkan => new CodelangVulkan(device,shader),
             Backend.OpenGL => new CodelangOpenGL(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(glPlan)),
+            Backend.DirectX12 => new CodelangDirectX12(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(dxPlan)),
             Backend.Replay => new Replay(kernel),
             _ => throw new ArgumentOutOfRangeException(nameof(backend))
         };

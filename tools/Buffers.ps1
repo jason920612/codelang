@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory,ParameterSetName='List')][switch]$List,
     [Parameter(Mandatory,ParameterSetName='Run')][string]$Compiler,
-    [ValidateSet('Replay','Vulkan','OpenGL')][string]$Backend='Vulkan',
+    [ValidateSet('Replay','Vulkan','OpenGL','DirectX12')][string]$Backend='Vulkan',
     [Parameter(ParameterSetName='Run')][int]$Device=0,
     [Parameter(ParameterSetName='Run')][switch]$Graphics,
     [Parameter(ParameterSetName='Run')][ValidateNotNullOrEmpty()][string]$Source,
@@ -12,7 +12,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 if (-not ('CodelangBuffers' -as [type])) {
-    $files='Buffers.cs','Vulkan.cs','VulkanCompute.cs','GlContext.cs','OpenGL.cs','Mesh.cs','OpenGLDraw.cs'
+    $files='Buffers.cs','Vulkan.cs','VulkanCompute.cs','DirectX12.cs','GlContext.cs','OpenGL.cs','Mesh.cs','OpenGLDraw.cs'
     Add-Type -Path ($files | ForEach-Object { Join-Path $PSScriptRoot $_ })
 }
 if ($List) {
@@ -24,22 +24,24 @@ if ([bool]$Source -ne [bool]$Kernel) { throw 'Specify both -Source and -Kernel' 
 if ($Graphics -and ($Backend -ne 'OpenGL' -or $Source)) { throw 'Use -Graphics with -Backend OpenGL and no compute kernel' }
 $work=Join-Path ([IO.Path]::GetTempPath()) ('codelang-buffers-'+[guid]::NewGuid().ToString('N'))
 $snapshot=Join-Path $work 'kernel.cl'
-$shader=Join-Path $work 'kernel.spv'
+$target=if ($Backend -eq 'DirectX12') { 'hlsl-compute' } else { 'spirv-compute' }
+$shader=Join-Path $work 'kernel.shader'
 $project=Join-Path (Split-Path -Parent $PSScriptRoot) 'stdlib/gpu.clproj'
 $names='gpuAllocate','gpuHost','gpuTransfer'
 if ($Source) { $names+='gpuDispatch','reference' }
 if ($Backend -eq 'OpenGL') { $names+='gpuGlPlan' }
+if ($Backend -eq 'DirectX12') { $names+='gpuDxPlan' }
 if ($Graphics) { $names+='gpuMeshRange','gpuSurface','gpuCamera','gpuQuad','gpuCurve','gpuRevolve' }
 $ext=if ($IsWindows) { '.dll' } else { '.so' }
 $libs=@{}
-$entry=@{gpuDispatch=[IntPtr]::Zero;reference=[IntPtr]::Zero;gpuGlPlan=[IntPtr]::Zero}
+$entry=@{gpuDispatch=[IntPtr]::Zero;reference=[IntPtr]::Zero;gpuGlPlan=[IntPtr]::Zero;gpuDxPlan=[IntPtr]::Zero}
 $queue=$null
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
     if ($Source) {
         # Compile both targets from one immutable copy of a standalone file.
         [IO.File]::WriteAllBytes($snapshot,[IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Source).ProviderPath))
-        & $Compiler build $snapshot $Kernel --target spirv-compute --strict -o $shader
+        & $Compiler build $snapshot $Kernel --target $target --strict -o $shader
         if ($LASTEXITCODE) { throw "Could not build compute kernel $Kernel" }
     }
     foreach ($name in $names) {
@@ -58,7 +60,7 @@ try {
     $binary=$null
     if ($Source) { $binary=[IO.File]::ReadAllBytes($shader) }
     $queue=[CodelangBuffers]::new($entry.gpuAllocate,$entry.gpuHost,$entry.gpuTransfer,$Backend,$Device,
-        $entry.gpuDispatch,$entry.reference,$binary,$entry.gpuGlPlan)
+        $entry.gpuDispatch,$entry.reference,$binary,$entry.gpuGlPlan,$entry.gpuDxPlan)
     if ($Graphics) {
         $queue.EnableGraphics($entry.gpuMeshRange,$entry.gpuSurface,$entry.gpuCamera,$entry.gpuQuad,$entry.gpuCurve,$entry.gpuRevolve,
             (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mesh.vert') -Raw),
