@@ -14,14 +14,14 @@ native() { PATH='' "$@"; }
     sed '/^unverified proc mMark/,$d' compiler/machine/amd64_symbols.cl
     sed '/^unverified proc mTransfer/,$d' compiler/machine/runtime.cl
     awk '
-        /^intent (SourceFile|SourceLine|SourceOwner|SourceNumber|SourceMarker|PageExtent|DataPage|MachineSeal|MachineMapEntry)[(<]/ {emit=1}
+        /^intent (SourceFile|SourceLine|SourceOwner|SourceNumber|SourceMarker|PageExtent|DataPage|MachineSeal|MachineMapEntry|MachineApiCall)[(<]/ {emit=1}
         emit {print}
         emit && /^(fn|proc) / {body=1}
         body && /^}/ {body=0; emit=0}
     ' compiler/machine/bookkeeping.cl compiler/machine/syntax.cl compiler/machine/lowering.cl \
       compiler/image_layout.cl compiler/machine/images.cl
 } > "$work/ops.cl"
-for entry in mIncoming mTracksDepth mReturn mOsExit mRR mPush mPop mBool mBranch mRipHead mMoveHead mMoveStart mMoveTail mPacketSize mPacketRoom mImageIndex mImageStep mLocal mSlotLoad mViewSetup mIndexGuard mPushParam mTextExit mViewEnd mMandatory mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mRel8 mParseNumber mEscapeProbe mEscapeText; do
+for entry in mIncoming mTracksDepth mReturn mOsExit mRR mPush mPop mBool mBranch mRipHead mMoveHead mMoveStart mMoveTail mPacketSize mPacketRoom mImageIndex mImageStep mLocal mSlotLoad mViewSetup mIndexGuard mPushParam mTextExit mViewEnd mMandatory mConsoleStart mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mRel8 mParseNumber mEscapeProbe mEscapeText; do
     native "$seed" build "$work/ops.cl" "$entry" --strict -o "$work/$entry"
 done
 
@@ -85,6 +85,10 @@ reject_encoding mIoReturn '4889d0' '4889f8' MachineIoReturn
 reject_encoding mWideArgs 'c744242801100000' 'c744242800100000' MachineWideArgs
 reject_encoding mDecimalCode '0f85eaffffff' '0f85ebffffff' MachineDecimalCode
 reject_encoding mRealText 'bb01000000' 'bb02000000' MachineRealText
+reject_encoding mConsoleStart 'mRR(129,15,5)' 'mRR(129,15,0)' MachineConsoleStart
+reject_encoding mConsoleStart '10+events' '10+0*events' MachineConsoleStart
+reject_encoding mConsoleStart '256+4+4' '256+4+3' MachineConsoleStart
+reject_encoding mMandatory 'prior+events' 'prior+1-events' MachineMandatory
 
 # Both entry bindings must be made together, only after the entire
 # routine fits. Check the actual return string, including the last byte.
@@ -330,10 +334,63 @@ check 100000008908d48 mViewEnd 0 1
 check 100002000918d48 mViewEnd 1 1024
 check 1c68949f86d8b4c mViewSetup 0
 check 1c68949c06d8b4c mViewSetup 7
-test "$(native "$work/mMandatory" 0 1 1)" = 0
-test "$(native "$work/mMandatory" 1 1 1)" = 1
-test "$(native "$work/mMandatory" 0 0 1024)" = 1024
-test "$(native "$work/mMandatory" 0 0 0)" = 1
+mandatory() {
+    native "$work/mMandatory" "$@" 1 0 1 0 0 0 0 1024 8 0 -1 0 0 0 0 0
+}
+test "$(mandatory 1 0 0 1)" = 1
+test "$(mandatory 4 1 0 1)" = 5
+test "$(mandatory 2 0 1 2)" = 3
+test "$(mandatory 2 0 2 3)" = 2
+test "$(mandatory 7172 0 7 8)" = 8196
+test "$(mandatory 7 1 7 7)" = 7
+test "$(mandatory 8196 0 10 8)" = 8196
+check 1 mConsoleStart 7 0 0 4096 1
+check 1243c8b4cfc mConsoleStart 8 0 0 4096 1
+check 11024648d4c mConsoleStart 9 0 0 4101 1
+check 100000001ef8149 mConsoleStart 10 0 0 4106 1
+check 100002004ef8149 mConsoleStart 10 1 1 8388595 8196
+check 0 mConsoleStart 10 1 0 8388596 1
+check 0 mConsoleStart 0 1 0 1023 1
+check 0 mConsoleStart 0 0 0 4095 1
+
+# Decode the linked entry. Both imported calls must reach the IAT even
+# when the entry follows previously compiled functions. JB must precede
+# the frame setup, and on Windows the null path must skip the argc load.
+console() {
+    count=$1 extra=$2 separate=$3
+    shift 3
+    for target in linux-amd64 windows-amd64; do
+        native "$seed" build "$@" --target "$target" -o - > "$work/image"
+        od -An -tu1 -v "$work/image" | awk -v words="$count" -v extra="$extra" \
+                -v separate="$separate" -v target="$target" '
+            function hex(p,n,    s,i) { for (i=0;i<n;i++) s=s sprintf("%02x",b[p+i]); return s }
+            function u32(p) { return b[p]+256*b[p+1]+65536*b[p+2]+16777216*b[p+3] }
+            function rel(p,    x) { x=u32(p); return p+4+x-(x>=2147483648 ? 4294967296 : 0) }
+            { for (i=1;i<=NF;i++) b[size++]=$i }
+            END {
+                pe=target=="windows-amd64"
+                p=pe ? 1024 : 4096
+                if (separate) {
+                    if (b[p]!=233 || rel(p+1)<=p+5) exit 1
+                    p=rel(p+1)
+                }
+                if (pe) {
+                    if (hex(p,11)!="fc4883e4f04883ec30ff15" || rel(p+11)+7168!=4096+8*3) exit 1
+                    if (hex(p+15,10)!="4889c1488d542420ff15" || rel(p+25)+7168!=4096+8*(10+extra)) exit 1
+                    if (hex(p+29,20)!="4885c074084c8d60088b4424204883c4304989c7") exit 1
+                    p+=49
+                } else {
+                    if (hex(p,10)!="fc4c8b3c244c8d642410") exit 1
+                    p+=10
+                }
+                if (hex(p,3)!="4981ef" || u32(p+3)!=words || hex(p+7,2)!="0f82") exit 1
+                if (rel(p+9)<=p+13 || rel(p+9)>=size || hex(p+13,4)!="554889e5") exit 1
+            }'
+    done
+}
+console 3 0 0 tests/amd64_command_views.cl tagged --strict
+console 3 1 0 examples/delivery.cl delivery --events
+console 4 0 1 examples/shop/shop.clproj payable --strict --separate
 i=1
 for label in abi_version abi_size abi_frame abi_range abi_pre bad abi_missing abi_inactive abi_reply abi_external; do
     test "$(native "$work/mAbiTarget" "$i")" = "$label"
@@ -670,6 +727,8 @@ packet 'cmp rax' 3 1053b48
 packet inc 3 105ff48
 packet dec 3 10dff48
 packet 'test r15 je' 5 1840fff854d
+packet 'test r15 jne' 5 1850fff854d
+packet 'sub r15 rcx jb' 5 1820fcf2949
 packet 'test eax je' 4 1840fc085
 packet 'test rax jne' 5 1850fc08548
 packet 'cmp rax rcx jl' 5 18c0fc83948

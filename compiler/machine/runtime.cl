@@ -643,6 +643,48 @@ proc mHeap implements MachineHeap {
     [prefixCode,suffixCode] return prefixCode+suffixCode;
 }
 
+// Linux emits empty packets until step 8. PE locates both imports
+// relative to each CALL, including when a module precedes the entry.
+// A null argv skips LEA and the count load, leaving zero in RAX.
+// Restore RSP before subtracting the nonzero prefix and testing JB.
+intent MachineConsoleStart<i64>(step:0..10, windows:0..1, events:0..1,
+        position:0..8388608, expectedArgs:1..8196) -> 0..144115188075855871 {
+    uses [MachineApiCall,MachineRegisters];
+    ensures result==(position<4096-3072*windows || position+13>8388608 ? 0 :
+        step>=10 ? 32473417+(4294967295+expectedArgs)*16777216 :
+        windows==0 ? (step<8 ? 1 : step<9 ? 1255146212604 : 1168841674060) :
+        step==0 ? 2134137587964 : step==1 ? 5115773768 :
+        step==2 ? (8589934592+4096+8*3-(position+7168+6))*65536+5631 :
+        step==3 ? 29460808 : step==4 ? 1237560102216 :
+        step==5 ? (8589934592+4096+8*(10+events)-(position+7168+6))*65536+5631 :
+        step==6 ? 1135830140232 : step==7 ? 4435512652 : step==8 ? 4834215051 : 128222061847151432);
+}
+proc mConsoleStart implements MachineConsoleStart {
+    // Keep space for at least SUB R15,imm32 and the near JB.
+    [position,windows] if (position<4096-3072*windows || position+13>8388608) { [] return 0; }
+    [step] if (step>=10) {
+        [mRR,expectedArgs] return mRR(129,15,5)+(4294967295+expectedArgs)*16777216;
+    }
+    [windows] if (windows==0) {
+        [step] if (step<8) { [] return 1; }
+        [step] return step<9 ? 1255146212604 : 1168841674060; // CLD, argc, argv+8
+    }
+    [step] if (step==0) { [] return 2134137587964; } // CLD, align RSP
+    [step] if (step==1) { [] return 5115773768; } // Reserve 48 bytes
+    [step] if (step==2) { [mApiCall,position] return mApiCall(3,position); }
+    [step] if (step==3) { [mRR] return mRR(137,1,0); } // MOV RCX,RAX
+    [step] if (step==4) { [] return 1237560102216; } // LEA RDX,[RSP+32]
+    [step] if (step==5) { [mApiCall,events,position] return mApiCall(10+events,position); }
+    [step] if (step==6) {
+        // TEST RAX,RAX then JZ over the two four-byte packets.
+        [mRR] return mRR(133,0,0)+((256+4+4)*256+116-1)*16777216;
+    }
+    [step] if (step==7) { [] return 4435512652; } // LEA R12,[RAX+8]
+    [step] if (step==8) { [] return 4834215051; } // MOV EAX,[RSP+32]
+    [] return 128222061847151432; // ADD RSP,48 then MOV R15,RAX
+    proof { split step at 5; }
+}
+
 // One synchronous transfer. RBX = file, RSI = address, RDI = remaining.
 // Linux may interrupt a syscall before transferring a single byte.
 unverified proc mTransfer(mode) uses [mWindows,mRaw,mApi,mRip,mFresh,mMark,mImm,mNext] {
@@ -1012,23 +1054,6 @@ unverified proc mRuntime() uses [mBss,mRaw,mRip,mMark,mFault,mSystem,mPool,mStre
     [mStream,borrowed] return mStream(borrowed);
 }
 
-// Standalone checked command. R12 walks argv. R13/R14 are reserved for
-// the caller's array loops, RDI/R15 are the output cursor and limit.
-unverified proc mConsoleStart(expectedArgs) uses [mRaw,mWindows,mApi,mRip,mImm] {
-    [mRaw] mRaw("fc");
-    [mWindows] if (mWindows[0]) {
-        [mRaw] mRaw("4883e4f0 4883ec30");
-        [mApi] mApi("GetCommandLineW"); [mRaw] mRaw("4889c1 488d542420");
-        [mApi] mApi("CommandLineToArgvW");
-        [mRip] mRip("test rax je","bad");
-        [mRaw] mRaw("4c8d6008 8b442420 4883c430");
-    } else {
-        [mRaw] mRaw("488b0424 4c8d642410");
-    }
-    // R15 counts argv cells in excess of the fixed mandatory prefix.
-    // The caller checks the subtraction carry before loading any cell.
-    [mImm,expectedArgs] mImm(1,expectedArgs); [mRaw] return mRaw("4989c7 4929cf");
-}
 // A line already has a byte pointer. A command-line argument comes
 // from the next slot and uses two-byte characters only on Windows.
 buffer mReal[1];

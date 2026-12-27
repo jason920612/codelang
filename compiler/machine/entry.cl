@@ -53,13 +53,21 @@ proc mStartup implements MachineStartup {
 // Reserve every scalar and fixed array before consuming variable input.
 // A named event view still consumes one fill. A command view charges
 // its actual length later, except for a zero-filled named output.
-intent MachineMandatory(events:0..1, named:0..1, width:0..1024) -> 0..1024 {
+// At most four header words and 1024 words per argument. Steps
+// eight through ten emit the tail without touching either array.
+intent MachineMandatory<i64>(prior:1..8196, events:0..1, step:0..10, startup:0..8, widths[8]:0..1024,
+        names[8]:-9223372036854775808..9223372036854775807) -> 1..8196 {
     uses [];
-    ensures result==(named==1 ? events : width==0 ? 1 : width);
+    requires prior<=4+1024*step;
+    ensures result==prior+(step>=startup ? 0 : names[step]!=0 ? events : widths[step]==0 ? 1 : widths[step]) &&
+        result>=prior && result<=4+1024*(step+1);
 }
 proc mMandatory implements MachineMandatory {
-    [named] if (named==1) { [events] return events; }
-    [width] return width>0 ? width : 1;
+    [step,startup] if (step>=startup) { [prior] return prior; }
+    [step,prior] assert step<8 && prior<=7172;
+    [names,step] if (names[step]!=0) { [prior,events] return prior+events; }
+    [prior,widths,step] return prior+(widths[step]>0 ? widths[step] : 1);
+    proof { split step at 8; }
 }
 
 // Both event and command mappings borrow an earlier checked length.
@@ -1059,7 +1067,7 @@ unverified proc mCheckedCall(f,fault,mode) uses [mLinkId,mLinkSlot,mEmit,mCallGu
     [mEmit,mCallFrame,j] return mEmit(mCallFrame(j,0));
 }
 
-unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrameProbe,mFrameTail,mFrameBranch,mFrameResult,mSaveStatus,mAbiArgs,mProviderTest,mProviderFault,mCallbackPart,mGrowTransfer,mSlotLoad,mAbiTarget,mMandatory,heapResult,writeCount,mCString,len,mWindows,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputWindow,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords,fnIndex,arg,mSpvDomain,body,pre,outLo,outHi,realUse,mShaderParameter,flowMemory,mShaderBase,eTop,lower,issue,fnLine,mShaderError,mExpr,mSpvSection,mShaderOpen,mPos] {
+unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrameProbe,mFrameTail,mFrameBranch,mFrameResult,mSaveStatus,mAbiArgs,mProviderTest,mProviderFault,mCallbackPart,mGrowTransfer,mSlotLoad,mAbiTarget,mMandatory,heapResult,writeCount,mCString,len,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputWindow,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords,fnIndex,arg,mSpvDomain,body,pre,outLo,outHi,realUse,mShaderParameter,flowMemory,mShaderBase,eTop,lower,issue,fnLine,mShaderError,mExpr,mSpvSection,mShaderOpen,mPos] {
     [spec,f] var s = spec[f];
     [s] var base=s*8;
     [outUnit,s,byte] if (outUnit[s] && byte(outUnit[s],0)==64) {
@@ -1099,7 +1107,7 @@ unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrame
         }
         [n,provider] var provided=n-(provider!=0);
         [entryOffset,provided,extent,parameterRow,base] var slots=entryOffset(1,provided,extent[parameterRow(base),8]);
-        [mRaw,mAbiArgs,mWindows,provider] mRaw(mAbiArgs(mWindows[0],provider!=0));
+        [mRaw,mAbiArgs,api,provider] mRaw(mAbiArgs(api,provider!=0));
         [] var gate=0;
         [gate] while (gate<5) {
             [mEmit,mFrameProbe,gate,slots,provider] mEmit(mFrameProbe(gate,slots,provider!=0));
@@ -1136,8 +1144,8 @@ unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrame
                 [width] var capacity=width ? width : 1;
                 [] phase=0;
                 [phase] while (phase<14) {
-                    [mEmit,mCallbackPart,phase,mWindows,slots,capacity] mEmit(
-                        mCallbackPart(phase,mWindows[0],slots,capacity));
+                    [mEmit,mCallbackPart,phase,api,slots,capacity] mEmit(
+                        mCallbackPart(phase,api,slots,capacity));
                     [phase] phase=phase+1;
                 }
                 [mRip] mRip("test rax js","abi_external");
@@ -1215,12 +1223,12 @@ unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrame
     // a short array cannot consume a following scalar or fixed array.
     [mEventPolicy,writer] var required=1+2*mEventPolicy[10]+writer;
     [] var j=0;
-    [j,startup] while (j<startup) {
-        [required,mMandatory,events,lengthName,parameterRow,base,j,extent] required=required+
-            mMandatory(events,lengthName[parameterRow(base+j)]!=0,extent[parameterRow(base+j)]);
+    [j] while (j<=10) {
+        [required,mMandatory,events,lengthName,parameterRow,base,j,extent,startup] required=
+            mMandatory(required,events,j,startup,extent[parameterRow(base),8],lengthName[parameterRow(base),8]);
+        [mEmit,mConsoleStart,j,api,events,mPos,required] mEmit(mConsoleStart(j,api,events,mPos[0],required));
         [j] j=j+1;
     }
-    [mConsoleStart,required] mConsoleStart(required);
     [mRip] mRip("jb","bad");
     [mRaw] mRaw("55 4889e5 4881ec00020000 6a00 6a00");
     [heapResult,s] var owned=heapResult[s];
@@ -1240,12 +1248,10 @@ unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrame
             [storage] if (storage>=0) { [mRaw] mRaw("50"); }
         }
         [storage] if (storage>=0) {
-            [mEmit,mLocal,storage] mEmit(mLocal(storage,0));
+            [mEmit,mSlotLoad,storage] mEmit(mSlotLoad(storage,1));
             [events,owned,p] if (!events && owned!=p) {
-                [mRaw] mRaw("4929c7");
-                [mRip] mRip("jb","bad");
+                [mRip] mRip("sub r15 rcx jb","bad");
             }
-            [mRaw] mRaw("4889c1");
             [mRip] mRip("call","alloc");
         } else {
             [w] if (w) { [mRip,mBss,w] mRip("lea rax",mBss(8*w)); }
@@ -1263,8 +1269,7 @@ unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrame
         }
         [j] j=j+1;
     }
-    [mRaw] mRaw("4d85ff");
-    [mRip] mRip("jne","bad");
+    [mRip] mRip("test r15 jne","bad");
     // Keep the frame and its array storage across calls. The line is
     // valid only until the handler's result has been written.
     [events] if (events) {
