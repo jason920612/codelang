@@ -98,8 +98,8 @@ buffer refCBlocks[98];
 buffer refCOuter[64];
 
 // The native reference host has no persistent C fragment cache. Leave
-// ordinary units on the common printer. Only checked hosted procedures
-// with heap storage or dynamic parameters use the ownership walk below.
+// ordinary units on the common printer. This walk emits pointers for
+// borrowed parameters and, for hosted code alone, manages heap storage.
 unverified proc emitUnit(f) uses [refCBody,showC,put,spec,outUnit,functionHead,fnName,arity,parameterRow,lengthName,refCLoan,updateCount,moduleArgument,extent,paramUnit,body,refCBlocks,refCDrop,varSlot,refCOuter,refCFinish,no,after,refCDepth,action,rhs,yes,heapCells,memOffset,op,target,refCGuard,lengthSlot,showExpr,refCEnter,heapResult,num,refCOpen,slot,callHead,count,child,varUnit,lhs,bindingText] {
     [refCBody,f] if (refCBody[f]<=0) {
         [refCBody,f,showC] return refCBody[f]<0 ? 0 : showC(f,0);

@@ -157,6 +157,8 @@ reference_heap() {
     compare_case examples/dynamic_views.cl window 0 0 2
     compare_case examples/dynamic_views.cl window 73 3 5
     compare_case examples/dynamic_views.cl adjacent 42 100000 200000
+    compare_case examples/dynamic_views.cl reflectLocal 27 0 27
+    compare_case examples/dynamic_views.cl reflectLocal 73 4 27
     reserve_case examples/heap_reserve.cl keep 91 1 2 1048576 91
     reserve_case examples/heap_reserve.cl append 44 4 1048576 42
     reserve_case examples/heap_reserve.cl append 43 4 3 42
@@ -538,10 +540,34 @@ SOURCE
                 test ! -s "$work/out"
             fi
         done
+        # Public arguments stay fixed. The internal call borrows a
+        # subrange of a local array without pulling in an allocator.
+        views=examples/dynamic_views.cl
+        native "$ref" graph "$views" --strict > "$work/views.json"
+        for op in emit-header emit-module emit-parallel; do
+            native "$ref" "$op" "$views" reflectLocal --strict > "$work/loan-$op.c"
+            native "$ref" "$op" "$work/views.json" reflectLocal --strict | cmp - "$work/loan-$op.c"
+            if grep -Eq 'calloc|free\(|f_window|f_adjacent|cl_take|stdlib.h' "$work/loan-$op.c"; then
+                echo 'Hosted dependency in freestanding slice output' >&2
+                exit 1
+            fi
+            if [ "$op" != emit-header ]; then
+                grep -Fq 'static long long f_reflect(long long v0, long long *v1)' "$work/loan-$op.c"
+            fi
+            reject 'reference-heap window' "$ref" "$op" "$views" window --strict
+            test ! -s "$work/out"
+        done
         if [ -n "$cc" ]; then
             cat > "$work/caller.c" <<'SOURCE'
 #include "emit-header.c"
+#include "loan-emit-header.c"
 int main(void) {
+    for (int n=0; n<=4; n++) {
+        struct cl_result_reflectLocal loan = cl_api_reflectLocal(n,27);
+        if (loan.status || loan.value!=(n ? 73 : 27)) return 2;
+    }
+    struct cl_result_reflectLocal excess = cl_api_reflectLocal(5,27);
+    if (excess.status!=1 || excess.value) return 3;
     struct cl_arg_halve_0 input = {{9, -7, 1000, -1000}};
     struct cl_result_halve r = cl_api_halve(input);
     if (r.status || r.value || r.updated.data[0]!=4 || r.updated.data[1]!=-3 ||
@@ -553,7 +579,7 @@ int main(void) {
 }
 SOURCE
             for op in emit-module emit-parallel; do
-                "$cc" -std=c11 -pedantic-errors "$work/$op.c" "$work/caller.c" -o "$work/api"
+                "$cc" -std=c11 -pedantic-errors "$work/$op.c" "$work/loan-$op.c" "$work/caller.c" -o "$work/api"
                 native "$work/api"
             done
         fi

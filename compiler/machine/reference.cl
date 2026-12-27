@@ -15,14 +15,15 @@ proc backendScope implements BackendScope {
 // The checked graph is complete before selection. summarize marks the
 // reachable functions and fills a zero-based queue. Consume one mark and
 // one queue cell per definition so the shared freestanding printer can
-// start its own traversal with empty scratch. Only hosted emission needs
-// a per-function printer tag: -1 skip, 0 common, 1 heap/view, 2 reserve.
+// start its own traversal with empty scratch. A module may use the
+// pointer printer for internal loans. Only hosted emission can reserve
+// storage or require a floating-point runtime.
 intent BackendRoute(scope:1..3, mark[1]:0..1, queued[1]:0..1024,
         storage:0..1, guarded:0..1, floating:0..1, realUnit[1]:0..1, printer[1]:-1..2) -> 0..3 {
     uses [];
     updates mark[0]=0;
     updates queued[0]=0;
-    updates printer[0]=scope!=3 ? 0 : mark[0]==0 ? -1 : storage==0 ? 0 : 1+guarded;
+    updates printer[0]=scope==1 ? 0 : mark[0]==0 ? -1 : storage==0 ? 0 : scope==2 ? 1 : 1+guarded;
     updates realUnit[0]=scope==3 && mark[0]==1 && floating==1 ? 1 : realUnit[0];
     ensures result==(scope==1 || mark[0]==1 ? scope : 0);
 }
@@ -30,28 +31,26 @@ proc backendRoute implements BackendRoute {
     [mark] var selected = mark[0];
     [mark] mark[0]=0;
     [queued] queued[0]=0;
-    [printer,scope,selected,storage,guarded] printer[0]=scope==3 ?
-        (selected==0 ? -1 : storage==1 ? 1+guarded : 0) : 0;
+    [printer,scope,selected,storage,guarded] printer[0]=scope==1 ? 0 :
+        selected==0 ? -1 : storage==1 ? 1+(scope==3 ? guarded : 0) : 0;
     [realUnit,scope,selected,floating] realUnit[0]=
         scope==3 && selected==1 && floating==1 ? 1 : realUnit[0];
     [scope,selected] return scope!=1 && selected==0 ? 0 : scope;
 }
 
-// Only the CLI requires fixed-width arguments. Checked calls can lend
-// a dynamic view or supply a private output to a heap constructor.
+// Both entry ABIs require fixed-width arguments. Internal calls can
+// borrow a verified slice without needing an allocator or changing the
+// public layout. Freestanding code cannot allocate or return a heap.
 intent BackendUse(scope:0..3, atEntry:0..1, heap:0..1, dynamic:0..1, floating:0..1) -> string {
     uses [];
-    ensures result==(scope==0 ? "" : scope!=2 ? (atEntry==1 && dynamic==1 ? "reference-view" : "") :
-        heap==1 ? "reference-heap" : dynamic==1 ? "reference-view" : floating==1 ? "reference-float" : "");
+    ensures result==(scope==0 ? "" : scope==2 && heap==1 ? "reference-heap" :
+        atEntry==1 && dynamic==1 ? "reference-view" : scope==2 && floating==1 ? "reference-float" : "");
 }
 proc backendUse implements BackendUse {
     [scope] if (scope==0) { [] return ""; }
-    [scope] if (scope!=2) {
-        [atEntry,dynamic] return atEntry==1 && dynamic==1 ? "reference-view" : "";
-    }
-    [heap] if (heap==1) { [] return "reference-heap"; }
-    [dynamic] if (dynamic==1) { [] return "reference-view"; }
-    [floating] return floating==1 ? "reference-float" : "";
+    [scope,heap] if (scope==2 && heap==1) { [] return "reference-heap"; }
+    [atEntry,dynamic] if (dynamic==1 && atEntry==1) { [] return "reference-view"; }
+    [scope,floating] return scope==2 && floating==1 ? "reference-float" : "";
 }
 
 buffer refCReal[1];

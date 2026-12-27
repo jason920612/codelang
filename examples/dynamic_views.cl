@@ -58,3 +58,18 @@ proc adjacent implements Adjacent {
     [mark,n,data] var done = mark(n, data[0,n], data[n,n]);
     [data,n] return data[n-1];
 }
+
+// A fixed C entry can lend a variable-length slice without a heap.
+// With an empty loan the first cell retains its original value.
+intent ReflectLocal(n: 0..4, value: 0..100) -> 0..100 {
+    uses [Reflect];
+    ensures result == (n == 0 ? value : 100 - value);
+}
+proc reflectLocal implements ReflectLocal {
+    [] var cells[6]: 0..100 = 0;
+    [cells,value] cells[1] = value;
+    [reflect,n,cells] var written = reflect(n,cells[1,n]);
+    [written,n] assert written == n;
+    [cells] assert cells[0] == 0 && cells[5] == 0;
+    [cells] return cells[1];
+}

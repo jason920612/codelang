@@ -80,7 +80,18 @@ clang -std=c11 -O2 -fuse-ld=lld dot.c -o dot.exe
 
 C 呼叫端可用 `struct cl_arg_halve_0 input = {{9, -7, 1000, -1000}};` 建立參數。呼叫 `cl_api_halve(input)` 後，結果的 `status` 和 `value` 都為 0，`updated.data` 依序是 4、−3、500、−500。原參數保持不變。
 
-`emit-c` 和 `run` 的入口都需要固定參數，直接傳入變長檢視會報 `reference-view`。`emit-module`、`emit-header` 和 `emit-parallel` 保留原有的獨立模組介面。入口或其依賴若使用堆積陣列、變長參數或浮點數，分別會報 `reference-heap`、`reference-view` 或 `reference-float`。上述拒絕均在輸出前完成。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
+## 在獨立 C 模組借用變長切片
+
+[reflectLocal](../examples/dynamic_views.cl) 的入口接收長度和一個整數，將六格區域陣列中的一段借給 `reflect`。兩端保留的格子不在借用範圍內。編譯器在產碼前檢查切片長度、寫入權限和整段更新。提供給 C 呼叫端的參數與回傳結構仍是固定大小。
+
+```sh
+./clref emit-header examples/dynamic_views.cl reflectLocal --strict > reflect.h
+./clref emit-module examples/dynamic_views.cl reflectLocal --strict > reflect.c
+```
+
+在 C 端引入 `reflect.h` 後呼叫 `cl_api_reflectLocal(0,27)`，結果的 `status` 為 0，`value` 為 27。把長度改成 4，`value` 為 73。長度 5 超出契約範圍，`status` 為 1，`value` 為 0。相同的標頭也能搭配 `emit-parallel`。這個範例不需要堆積配置器。
+
+`run`、`emit-c` 和三個模組輸出命令都要求固定長度的公開參數。把 `reflect` 直接用作入口會報 `reference-view`。獨立模組可在內部借用變長整數切片，入口或其依賴若需要堆積配置或浮點支援，仍分別回報 `reference-heap` 或 `reference-float`。拒絕均發生於輸出前。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
 
 ## 用原版前端讀取已展開的程式圖
 
@@ -124,4 +135,4 @@ sh tests/backend_parity.sh reference ./clself.exe '/c/Program Files/LLVM/bin/cla
 
 兩端均核對浮點切片重疊寫入，要求每一格讀到前一格更新後的數值，並拒絕不等寬切片。Windows 和 Linux 原生自舉與直譯均不需要 C 編譯器。
 
-如要另外執行輸出的 C，可在 `reference`、`portable` 或 `cross` 指令末尾加上本機 C 編譯器路徑。未指定時不呼叫外部編譯器。`reference` 指定 C 編譯器時另會核對十進位讀寫、平方根、單精度轉換與向量運算，計算配置次數、同時存活份數和回收餘額，並讓指定配置失敗以驗收回復行為。原生記憶體回收另見 [AMD64 堆積驗收](amd64_heap.sh)。
+如要另外執行輸出的 C，可在 `reference`、`portable` 或 `cross` 指令末尾加上本機 C 編譯器路徑。未指定時不呼叫外部編譯器。`reference` 指定 C 編譯器時另會核對十進位讀寫、平方根、單精度轉換與向量運算，計算配置次數、同時存活份數和回收餘額，並讓指定配置失敗以驗收回復行為。也會從獨立的 C 呼叫端核對固定入口的範圍檢查，以及模組內部借用空切片和非空切片的結果。原生記憶體回收另見 [AMD64 堆積驗收](amd64_heap.sh)。
