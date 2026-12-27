@@ -1,3 +1,24 @@
+// Direct labels form a disjoint bank below the ordinary and streaming
+// entry points. Only raw-to-checked calls cross either boundary.
+intent ArmCallee(caller:0..1024,callee:0..1024,streaming:0..1,id:1..1024) -> 65537..70024 {
+    uses [];
+    ensures result==id+(caller!=0 || callee==0 ? 65536 : streaming==0 ? 67000 : 69000);
+}
+fn armCallee implements ArmCallee {
+    return [caller,callee,streaming,id] = id+(caller==0 && callee>0 ? (streaming==1 ? 69000 : 67000) : 65536);
+}
+
+// MOVZ X0/X1,#count or LDR X0/X1,[FP,#8*slot]. The index is
+// already saved. A named width is evaluated in the caller's frame.
+intent ArmCount<i64>(amount:-1048577..1048576, named:0..65535, index:0..63, dest:0..1) -> 3531603968..4181786529 {
+    uses [];
+    requires named>0 || amount>=0 && amount<=1024;
+    ensures result==(named==0 ? 3531603968+amount*32 : 4181722016+1024*index)+dest;
+}
+fn armCount implements ArmCount {
+    return [named,index,amount,dest] = (named>0 ? 4181722016+1024*index : 3531603968+32*amount)+dest;
+}
+
 // The dynamic span width must fit before subtracting. B.LO signals
 // unsigned borrow. Restore the saved index only on success.
 intent ArmSliceGuard() -> string {
@@ -24,17 +45,19 @@ fn armNodeStore implements ArmNodeStore {
 
 // Test X1 for zero and then for -1. Only -1 requires comparing X0
 // against the signed minimum. MOVN and MOVK form INT64_MIN (1)
-// or the sign extension of INT32_MIN (2) in X2 before CMP.
-intent ArmDivisionGuard(fault:string,minimum:0..2) -> string {
+// or the sign extension of INT32_MIN (2) in X2 before CCMP.
+// CMN sets Z exactly for -1. MOVN and MOVK preserve it. CCMP
+// compares X0 with the minimum only when Z was set, clearing Z otherwise.
+intent ArmDivisionGuard(fault:string,minimum:1..2) -> string {
     uses [];
     requires fault=="bad" || fault=="fault:invalid division" || fault=="fault:invalid remainder";
-    ensures result == (minimum==0 ? "hex 3f0001ea;b.eq "+fault+";hex 3f0400b1;" :
-        (minimum==1 ? "hex e2ff9f92 0200a0f2 0200c0f2 0200f0f2" : "hex e2ff9f92 0200b0f2")+" 1f0002eb;b.eq "+fault+";");
+    ensures result == "hex 3f0001ea;b.eq "+fault+";hex 3f0400b1;"+
+        (minimum==1 ? "hex e2ff9f92 0200a0f2 0200c0f2 0200f0f2" : "hex e2ff9f92 0200b0f2")+" 000042fa;b.eq "+fault+";";
 }
 fn armDivisionGuard implements ArmDivisionGuard {
     let materialize [minimum] = minimum==1 ? "hex e2ff9f92 0200a0f2 0200c0f2 0200f0f2" : "hex e2ff9f92 0200b0f2";
-    return [minimum,fault,materialize] = minimum==0 ? "hex 3f0001ea;b.eq "+fault+";hex 3f0400b1;" :
-        materialize+" 1f0002eb;b.eq "+fault+";";
+    return [fault,materialize] = "hex 3f0001ea;b.eq "+fault+";hex 3f0400b1;"+
+        materialize+" 000042fa;b.eq "+fault+";";
 }
 
 // TST followed by CSET normalizes a raw logical result. Checked
@@ -155,7 +178,7 @@ proc armFinish implements ArmFinish {
 // stack: a later argument may call the same function as the outer call.
 // A negative exprId validates and saves an indexed store destination
 // before evaluation of the right hand side.
-unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeStore,arity,armEpilogue,armRef,mPos,armReady,armDivisionGuard,pre,armArguments,spec,op,val,target,slot,child,count,wide,outUnit,extent,macBuiltin,mPatch,mFresh,mNext,armCallExit,armLoad,mExpr,armArithmetic,armSliceGuard,lengthName,lengthSlot,size] {
+unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeStore,arity,armEpilogue,armRef,mPos,armReady,armDivisionGuard,pre,armArguments,spec,op,val,target,slot,child,count,wide,outUnit,extent,macBuiltin,mPatch,mFresh,mNext,armCallExit,armLoad,mExpr,armArithmetic,armSliceGuard,lengthName,lengthSlot,size,armCount,armReturn,armCommandRuntime,armCallee] {
     [spec,f] var s = spec[f];
     // Expression rows end at 131071. The next two requests issue
     // a checked call from a command entry or a raw boundary.
@@ -166,8 +189,11 @@ unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeSt
             mStream(armArguments(arity[f],test,exprId,
                 "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;hex a01340f9 e00f1ff8;hex a01740f9 e00f1ff8;hex a01b40f9 e00f1ff8;hex a01f40f9 e00f1ff8;"));
         [mPatch,f] mPatch(65536+f,15);
-        [mStream,armCallExit,arity,f] return mStream(armCallExit(arity[f],0,
+        [mStream,armCallExit,arity,f] mStream(armCallExit(arity[f],0,
             "hex ff430091;hex ff830091;hex ffc30091;hex ff030191;hex ff430191;hex ff830191;hex ffc30191;hex ff030291;"));
+        [outUnit,s] var text=outUnit[s]=="$string";
+        [mStream,armReturn,text,exprId,armCommandRuntime]
+            return mStream(exprId==131073 ? armReturn(text) : armCommandRuntime(text));
     }
     [exprId] var e = exprId<0 ? -exprId : exprId;
     [op,e] var k = op[e];
@@ -213,7 +239,7 @@ unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeSt
         }
         // Only raw-to-checked boundaries translate text handles. A direct
         // stream producer bypasses interning and writes its text once.
-        [mPatch,s,spec,g,idx] mPatch((s || !spec[g] ? 65536 : idx ? 69000 : 67000)+g,15);
+        [mPatch,armCallee,s,spec,g,idx] mPatch(armCallee(s,spec[g],idx,g),15);
         [mStream,armCallExit,n,s,outUnit,spec,g]
             return mStream(armCallExit(n,s && outUnit[spec[g]]=="$string",
                 "hex ff430091;hex ff830091;hex ffc30091;hex ff030191;hex ff430191;hex ff830191;hex ffc30191;hex ff030291;"));
@@ -221,7 +247,8 @@ unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeSt
     [mExpr,f,child,e] mExpr(f,child[e*8]);
     [child,e] var y = child[e*8+1];
     [k] if (k=="at" || k=="slice") {
-        [s,extent,g,k] if (s && !extent[g] && k=="at") {
+        // Only byte indexing can have a checked base with no cell extent.
+        [s,extent,g] if (s && !extent[g]) {
             [mStream,armRef,idx] return mStream(armRef(0,idx,"03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff"));
         }
         // For both loads and stores the last legal start is length-width.
@@ -232,12 +259,12 @@ unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeSt
             [mPatch,g] mPatch(71000+g,33); // adrp/add x1
             [mStream] mStream("hex 200c008b;"); // add x0,x1,x0,lsl #3
         } else {
-            [lengthName,g] if (lengthName[g]) {
-                [mStream] mStream("hex e00f1ff8;"); // str x0,[sp,#-16]!
-                [mPatch,armLoad,lengthSlot,g] mPatch(armLoad(lengthSlot[g]),127);
-                [mPatch,w] mPatch(w,129);
-                [mStream,armSliceGuard] mStream(armSliceGuard());
-            } else { [mPatch,extent,g,w] mPatch(extent[g]-w,129); }
+            [mStream] mStream("hex e00f1ff8;"); // str x0,[sp,#-16]!
+            [mPatch,armCount,extent,lengthName,lengthSlot,g]
+                mPatch(armCount(extent[g],lengthName[g],lengthSlot[g],0),127);
+            [mPatch,armCount,w,k,op,y,slot]
+                mPatch(armCount(w,k=="slice" && op[y]=="id",slot[y],1),127);
+            [mStream,armSliceGuard] mStream(armSliceGuard());
             [mStream,armRef,idx] mStream(armRef(1,idx,"03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff"));
         }
         [exprId,k,mStream] return k=="at" && mStream(exprId>0 ? "hex 000040f9;" : "hex e00f1ff8;");
@@ -271,11 +298,7 @@ unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeSt
             }
             [k] if (k=="/" || k=="%") {
                 [s,k] var fault = s ? "bad" : k=="/" ? "fault:invalid division" : "fault:invalid remainder";
-                [mFresh,mNext] var safe = mFresh(mNext);
-                [mStream,armDivisionGuard,fault] mStream(armDivisionGuard(fault,0));
-                [mPatch,safe] mPatch(safe,1);
                 [mStream,armDivisionGuard,fault,narrowInt] mStream(armDivisionGuard(fault,narrowInt+1));
-                [mPatch,safe] mPatch(safe,-1);
             }
         }
     }

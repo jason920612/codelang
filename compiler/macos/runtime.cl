@@ -122,51 +122,54 @@ fn armJoin implements ArmJoin {
 intent ArmConsole() -> string {
     uses [];
     ensures result ==
-        "hex 41018052 c1160038;addr1 io_buffer;hex c20201cb 200080d2;bl sys_write;hex 000080d2;b sys_exit;label invalid_number;label bad;hex 400080d2;b sys_exit;label io_string;hex fe0f1ff8;hex e20300aa;bl length;hex fe0741f8;hex e10300aa e00302aa;b io_append;label io_decimal;hex fe0f1ff8;bl stream_decimal;hex fe0741f8;label io_append;hex e20216cb 3f0002eb;b.hi bad;hex 3f0000f1;b.eq io_done_copy;label io_copy;hex 02144038 c2160038 210400f1;b.ne io_copy;label io_done_copy;hex c0035fd6;";
+        "hex 41018052 c1160038 e1031baa c20201cb 200080d2;bl sys_write;hex 000080d2;b sys_exit;label invalid_number;label bad;hex 400080d2;b sys_exit;label io_string;hex fe0f1ff8;hex e20300aa;bl length;hex fe0741f8;hex e10300aa e00302aa;b io_append;label io_decimal;hex fe0f1ff8;bl stream_decimal;hex fe0741f8;label io_append;hex e20216cb 3f0002eb;b.hi bad;hex 3f0000f1;b.eq io_done_copy;label io_copy;hex 02144038 c2160038 210400f1;b.ne io_copy;label io_done_copy;hex c0035fd6;";
 }
 fn armConsole implements ArmConsole {
     return [] =
-        // mov w1,#10; strb w1,[x22],#1; sub x2,x22,x1; mov x0,#1
+        // mov w1,#10; strb w1,[x22],#1; mov x1,x27; sub x2,x22,x1; mov x0,#1
         // mov x0,#0
         // mov x0,#2; str x30,[sp,#-16]!; mov x2,x0; ldr x30,[sp],#16; mov x1,x0; mov x0,x2
         // str x30,[sp,#-16]!; ldr x30,[sp],#16
         // sub x2,x23,x22; cmp x1,x2; cmp x1,#0
         // ldrb w2,[x0],#1; strb w2,[x22],#1; subs x1,x1,#1; ret
-        "hex 41018052 c1160038;addr1 io_buffer;hex c20201cb 200080d2;bl sys_write;hex 000080d2;b sys_exit;label invalid_number;label bad;hex 400080d2;b sys_exit;label io_string;hex fe0f1ff8;hex e20300aa;bl length;hex fe0741f8;hex e10300aa e00302aa;b io_append;label io_decimal;hex fe0f1ff8;bl stream_decimal;hex fe0741f8;label io_append;hex e20216cb 3f0002eb;b.hi bad;hex 3f0000f1;b.eq io_done_copy;label io_copy;hex 02144038 c2160038 210400f1;b.ne io_copy;label io_done_copy;hex c0035fd6;";
+        "hex 41018052 c1160038 e1031baa c20201cb 200080d2;bl sys_write;hex 000080d2;b sys_exit;label invalid_number;label bad;hex 400080d2;b sys_exit;label io_string;hex fe0f1ff8;hex e20300aa;bl length;hex fe0741f8;hex e10300aa e00302aa;b io_append;label io_decimal;hex fe0f1ff8;bl stream_decimal;hex fe0741f8;label io_append;hex e20216cb 3f0002eb;b.hi bad;hex 3f0000f1;b.eq io_done_copy;label io_copy;hex 02144038 c2160038 210400f1;b.ne io_copy;label io_done_copy;hex c0035fd6;";
 }
 
-// Walk the descriptors at SP in source order, leaving them in place
-// for output. A command accepts up to 1024 view cells, seven scalars
-// and argv[0]. X19 skips argv[0]. X20 counts remaining arguments
-// including the program name. Never load an argument at count one.
-// X24 and X25 walk descriptors and frame cells. X26 advances by each
-// view's width after subtracting it from the 1024-cell budget in X10.
-// io_integer and length use only X0 through X6, preserving X9 (link).
+// Walk descriptors in source order. X20 counts remaining arguments
+// including the program name. X19 skips that name. Never load at one.
+// The common case uses zero-fill storage. Above 1024 inputs, one
+// command-lifetime mapping provides 8 bytes per argument for view cells
+// and 24 for output, plus 4096 result bytes and room for a newline.
+// The unsigned 32-bit argc fits before either shift. X27 and X26 hold
+// the output base and limit across the call, outside checked scratch.
 intent ArmRead() -> string {
     uses [];
-    ensures result == "label input;hex 9f2210f1;b.hi bad;bss io_views;addr1 io_views;hex fa0301aa 0a8080d2 e9031eaa f8030091 f9031daa;label read_arg;hex 1f031deb;b.hs read_done;hex 150340f9 bf0600f1;b.eq read_text;hex 165f41a9 b5fe42d3 fc0319aa bf0200f1;b.eq read_number;hex 4a0115eb;b.lo bad;hex 3a0300f9 fc031aaa 5a0f158b;label read_number;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8;bl io_integer;hex 1f0016eb;b.lt bad;hex 1f0017eb;b.gt bad;hex 808700f8 b50600f1;b.gt read_number;b read_next;label read_text;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8 200300f9;bl length;label read_next;hex 18830091 39230091;b read_arg;label read_done;hex 9f0600f1;b.ne bad;hex 20015fd6;";
+    ensures result == "label input;hex 9f0610f1;b.hi large_args;bss io_views;addr1 io_views;hex fa0301aa;bss io_buffer;addr1 io_buffer;hex fb0301aa 0a808cd2 2a000a8b;b arg_start;label large_args;hex e117148b 21084091 000080d2 620080d2 430082d2 04008092 050080d2 b01880d2 011000d4;b.hs bad;hex 1f0000f1;b.eq bad;hex fa0300aa 1b0c148b 0a14148b 4a054091;label arg_start;hex e9031eaa f8030091 f9031daa;label read_arg;hex 1f031deb;b.hs read_done;hex 150340f9 bf0600f1;b.eq read_text;hex 165f41a9 b5fe42d3 fc0319aa bf0200f1;b.eq read_number;hex bf0210f1;b.ls view_size;hex b50610d1 b57b75f8;label view_size;hex bf0214eb;b.hs bad;hex 150700f9 3a0300f9 fc031aaa 5a0f158b bf0200f1;b.eq read_next;label read_number;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8;bl io_integer;hex 1f0016eb;b.lt bad;hex 1f0017eb;b.gt bad;hex 808700f8 b50600f1;b.gt read_number;b read_next;label read_text;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8 200300f9;bl length;label read_next;hex 18830091 39230091;b read_arg;label read_done;hex 9f0600f1;b.ne bad;hex fa030aaa 20015fd6;";
 }
 fn armRead implements ArmRead {
     return [] =
-        // cmp x20, #0x408 mov x26, x1 mov x10, #0x400 mov x9, x30 mov x24, sp mov x25, x29
-        "label input;hex 9f2210f1;b.hi bad;bss io_views;addr1 io_views;hex fa0301aa 0a8080d2 e9031eaa f8030091 f9031daa;" +
-        // cmp x24, x29 ldr x21, [x24] cmp x21, #1
+        // cmp x20,#1025. A small request fits both static regions.
+        "label input;hex 9f0610f1;b.hi large_args;bss io_views;addr1 io_views;hex fa0301aa;" +
+        "bss io_buffer;addr1 io_buffer;hex fb0301aa 0a808cd2 2a000a8b;b arg_start;" +
+        // mmap(0,32*argc+8192,3,MAP_ANON|MAP_PRIVATE,-1,0)
+        "label large_args;hex e117148b 21084091 000080d2 620080d2 430082d2 04008092 050080d2 b01880d2 011000d4;b.hs bad;" +
+        // x26=base, x27=base+8*argc, x10=base+32*argc+4096
+        "hex 1f0000f1;b.eq bad;hex fa0300aa 1b0c148b 0a14148b 4a054091;" +
+        // io_integer and length preserve X9 (link) and X10 (output limit).
+        "label arg_start;hex e9031eaa f8030091 f9031daa;" +
         "label read_arg;hex 1f031deb;b.hs read_done;hex 150340f9 bf0600f1;b.eq read_text;" +
-        // Zero width directs one numeric store to the frame slot.
-        // ldp x22, x23, [x24, #0x10] lsr x21, x21, #2 mov x28, x25 cmp x21, #0
+        // A zero tag width indicates a scalar. A dynamic view can be empty.
         "hex 165f41a9 b5fe42d3 fc0319aa bf0200f1;b.eq read_number;" +
-        // subs x10, x10, x21 str x26, [x25] mov x28, x26 add x26, x26, x21, lsl #3
-        "hex 4a0115eb;b.lo bad;hex 3a0300f9 fc031aaa 5a0f158b;" +
-        // cmp x20, #1 subs x20, x20, #1 ldr x0, [x19], #8
+        // cmp x21,#1024. For a loan, load its earlier length from FP.
+        "hex bf0210f1;b.ls view_size;hex b50610d1 b57b75f8;" +
+        // Reject a negative or truncated length before advancing X26.
+        // Save the resolved count in descriptor word one for writeback.
+        "label view_size;hex bf0214eb;b.hs bad;hex 150700f9 3a0300f9 fc031aaa 5a0f158b bf0200f1;b.eq read_next;" +
         "label read_number;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8;bl io_integer;" +
-        // cmp x0, x22 cmp x0, x23 str x0, [x28], #8 subs x21, x21, #1
         "hex 1f0016eb;b.lt bad;hex 1f0017eb;b.gt bad;hex 808700f8 b50600f1;b.gt read_number;b read_next;" +
-        // cmp x20, #1 subs x20, x20, #1 ldr x0, [x19], #8 str x0, [x25]
         "label read_text;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8 200300f9;bl length;" +
-        // add x24, x24, #0x20 add x25, x25, #8
         "label read_next;hex 18830091 39230091;b read_arg;" +
-        // cmp x20, #1 ret x9
-        "label read_done;hex 9f0600f1;b.ne bad;hex 20015fd6;";
+        "label read_done;hex 9f0600f1;b.ne bad;hex fa030aaa 20015fd6;";
 }
 
 // Reserve 4096 result bytes and 21 bytes per changed cell, plus a
@@ -174,21 +177,21 @@ fn armRead implements ArmRead {
 // Reload their addresses from the original frame after the call.
 intent ArmDisplay(text:0..1) -> string {
     uses [];
-    ensures result == "bss io_buffer;addr1 io_buffer;hex f60301aa 17808cd2 f702168b;" +
+    ensures result == "hex f6031baa f7031aaa;" +
         (text==1 ? "bl io_string;" : "bl io_decimal;") +
-        "hex f8030091 f9031daa;label write_arg;hex 1f031deb;b.hs write_done;hex 150340f9 bf027ff2;b.eq write_next;hex b5fe42d3 340340f9;label write_cell;hex df0217eb;b.hs bad;hex 01048052 c1160038 808640f8;bl io_decimal;hex b50600f1;b.ne write_cell;label write_next;hex 18830091 39230091;b write_arg;label write_done;";
+        "hex f8030091 f9031daa;label write_arg;hex 1f031deb;b.hs write_done;hex 150340f9 bf027ff2;b.eq write_next;hex 150740f9 bf0200f1;b.eq write_next;hex 340340f9;label write_cell;hex df0217eb;b.hs bad;hex 01048052 c1160038 808640f8;bl io_decimal;hex b50600f1;b.ne write_cell;label write_next;hex 18830091 39230091;b write_arg;label write_done;";
 }
 fn armDisplay implements ArmDisplay {
     return [text] =
-        // mov x22, x1 mov x23, #0x6400 add x23, x23, x22
-        "bss io_buffer;addr1 io_buffer;hex f60301aa 17808cd2 f702168b;" +
+        // mov x22, x27 mov x23, x26
+        "hex f6031baa f7031aaa;" +
         (text==1 ? "bl io_string;" : "bl io_decimal;") +
         // mov x24, sp mov x25, x29
         "hex f8030091 f9031daa;" +
         // cmp x24, x29 ldr x21, [x24] tst x21, #2
         "label write_arg;hex 1f031deb;b.hs write_done;hex 150340f9 bf027ff2;b.eq write_next;" +
-        // lsr x21, x21, #2 ldr x20, [x25]
-        "hex b5fe42d3 340340f9;" +
+        // ldr x21, [x24,#8] cmp x21,#0 ldr x20, [x25]
+        "hex 150740f9 bf0200f1;b.eq write_next;hex 340340f9;" +
         // cmp x22, x23 mov w1, #0x20 strb w1, [x22], #1 ldr x0, [x20], #8
         "label write_cell;hex df0217eb;b.hs bad;hex 01048052 c1160038 808640f8;bl io_decimal;" +
         // subs x21, x21, #1
@@ -202,15 +205,15 @@ fn armDisplay implements ArmDisplay {
 intent ArmCommandRuntime(text:0..1) -> string {
     uses [ArmDisplay,ArmConsole,ArmRead,ArmInteger,ArmOutput,ArmText,ArmJoin];
     ensures result ==
-        "bss io_buffer;addr1 io_buffer;hex f60301aa 17808cd2 f702168b;" +
+        "hex f6031baa f7031aaa;" +
         (text==1 ? "bl io_string;" : "bl io_decimal;") +
-        "hex f8030091 f9031daa;label write_arg;hex 1f031deb;b.hs write_done;hex 150340f9 bf027ff2;b.eq write_next;hex b5fe42d3 340340f9;label write_cell;hex df0217eb;b.hs bad;hex 01048052 c1160038 808640f8;bl io_decimal;hex b50600f1;b.ne write_cell;label write_next;hex 18830091 39230091;b write_arg;label write_done;" +
-        "hex 41018052 c1160038;addr1 io_buffer;hex c20201cb 200080d2;bl sys_write;hex 000080d2;b sys_exit;label invalid_number;label bad;hex 400080d2;b sys_exit;label io_string;hex fe0f1ff8;hex e20300aa;bl length;hex fe0741f8;hex e10300aa e00302aa;b io_append;label io_decimal;hex fe0f1ff8;bl stream_decimal;hex fe0741f8;label io_append;hex e20216cb 3f0002eb;b.hi bad;hex 3f0000f1;b.eq io_done_copy;label io_copy;hex 02144038 c2160038 210400f1;b.ne io_copy;label io_done_copy;" +
+        "hex f8030091 f9031daa;label write_arg;hex 1f031deb;b.hs write_done;hex 150340f9 bf027ff2;b.eq write_next;hex 150740f9 bf0200f1;b.eq write_next;hex 340340f9;label write_cell;hex df0217eb;b.hs bad;hex 01048052 c1160038 808640f8;bl io_decimal;hex b50600f1;b.ne write_cell;label write_next;hex 18830091 39230091;b write_arg;label write_done;" +
+        "hex 41018052 c1160038 e1031baa c20201cb 200080d2;bl sys_write;hex 000080d2;b sys_exit;label invalid_number;label bad;hex 400080d2;b sys_exit;label io_string;hex fe0f1ff8;hex e20300aa;bl length;hex fe0741f8;hex e10300aa e00302aa;b io_append;label io_decimal;hex fe0f1ff8;bl stream_decimal;hex fe0741f8;label io_append;hex e20216cb 3f0002eb;b.hi bad;hex 3f0000f1;b.eq io_done_copy;label io_copy;hex 02144038 c2160038 210400f1;b.ne io_copy;label io_done_copy;" +
         "hex c0035fd6;label io_integer;hex e60300aa;label io_space;hex c1144038 3f800071;b.eq io_space;hex 22240051 5f100071;b.ls io_space;hex e303012a 3fac0071;b.eq io_sign;hex 3fb40071;b.ne io_first;label io_sign;hex c1144038;label io_first;hex 000080d2 420180d2;label io_digit;hex 21c00051 3f240071;b.hi invalid_number;hex 047c429b 007c029b 9ffc80eb;b.ne invalid_number;hex 000001eb;b.vs invalid_number;hex c1144038 3f000071;b.ne io_digit;hex 7fb40071;b.eq io_done;hex e00300eb;" +
         "b.vs invalid_number;label io_done;hex c0035fd6;label sys_write;hex e30300aa e40301aa e50302aa;hex bf0000f1;b.eq io_zero;label sys_more;hex e00303aa e10304aa e20305aa;hex 900080d2 011000d4;b.lo sys_progress;hex 1f1000f1;b.eq sys_more;b bad;label sys_progress;hex 1f0000f1;b.eq bad;hex 8400008b a50000eb;b.ne sys_more;label io_zero;hex 000080d2 c0035fd6;label sys_exit;hex 300080d2 011000d4 000020d4;bss digits;label stream_decimal;addr1 digits;" +
         "hex 21600091 e20301aa 430180d2;hex 1f0000f1 045480da;label decimal_more;hex 8508c39a a690039b c6c00091;hex 46fc1f38 e40305aa 9f0000f1;b.ne decimal_more;hex 1f0000f1;b.pl decimal_done;hex a6058052 46fc1f38;label decimal_done;hex 210002cb e00302aa c0035fd6;label length;hex e40300aa 000080d2;label length_more;hex 85686038 bf000071;b.eq length_done;hex 00040091 1f0440f1;b.ls length_more;b bad;label length_done;hex c0035fd6;label compare;hex e40300aa;label compare_more;" +
         "hex 82144038 23144038 400003eb;b.ne compare_done;hex 7f000071;b.ne compare_more;label compare_done;hex c0035fd6;label copy;lit1 ;label join;hex fe0f1ff8;hex e60300aa;bl length;hex e70300aa e00301aa;bl length;hex fe0741f8;hex e400008b 9f0440f1;b.hi bad;hex e40303aa ff0000f1;b.eq join_right;label join_left;hex c5144038 85140038 e70400f1;b.ne join_left;label join_right;hex 25144038 85140038 bf000071;b.ne join_right;hex e00303aa c0035fd6;label span;hex fe0f1ff8;hex e60300aa;bl length;hex fe0741f8;hex 5f0000eb;b.hi bad;hex 420001eb;b.lo bad;hex c600018b e00303aa 5f0000f1;b.eq span_done;label span_more;hex c5144038 65140038 420400f1;b.ne span_more;label span_done;hex 7f000039 c0035fd6;" +
-        "label input;hex 9f2210f1;b.hi bad;bss io_views;addr1 io_views;hex fa0301aa 0a8080d2 e9031eaa f8030091 f9031daa;label read_arg;hex 1f031deb;b.hs read_done;hex 150340f9 bf0600f1;b.eq read_text;hex 165f41a9 b5fe42d3 fc0319aa bf0200f1;b.eq read_number;hex 4a0115eb;b.lo bad;hex 3a0300f9 fc031aaa 5a0f158b;label read_number;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8;bl io_integer;hex 1f0016eb;b.lt bad;hex 1f0017eb;b.gt bad;hex 808700f8 b50600f1;b.gt read_number;b read_next;label read_text;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8 200300f9;bl length;label read_next;hex 18830091 39230091;b read_arg;label read_done;hex 9f0600f1;b.ne bad;hex 20015fd6;";
+        "label input;hex 9f0610f1;b.hi large_args;bss io_views;addr1 io_views;hex fa0301aa;bss io_buffer;addr1 io_buffer;hex fb0301aa 0a808cd2 2a000a8b;b arg_start;label large_args;hex e117148b 21084091 000080d2 620080d2 430082d2 04008092 050080d2 b01880d2 011000d4;b.hs bad;hex 1f0000f1;b.eq bad;hex fa0300aa 1b0c148b 0a14148b 4a054091;label arg_start;hex e9031eaa f8030091 f9031daa;label read_arg;hex 1f031deb;b.hs read_done;hex 150340f9 bf0600f1;b.eq read_text;hex 165f41a9 b5fe42d3 fc0319aa bf0200f1;b.eq read_number;hex bf0210f1;b.ls view_size;hex b50610d1 b57b75f8;label view_size;hex bf0214eb;b.hs bad;hex 150700f9 3a0300f9 fc031aaa 5a0f158b bf0200f1;b.eq read_next;label read_number;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8;bl io_integer;hex 1f0016eb;b.lt bad;hex 1f0017eb;b.gt bad;hex 808700f8 b50600f1;b.gt read_number;b read_next;label read_text;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8 200300f9;bl length;label read_next;hex 18830091 39230091;b read_arg;label read_done;hex 9f0600f1;b.ne bad;hex fa030aaa 20015fd6;";
 }
 fn armCommandRuntime implements ArmCommandRuntime {
     return [armDisplay,text,armConsole,armInteger,armOutput,armText,armJoin,armRead] =

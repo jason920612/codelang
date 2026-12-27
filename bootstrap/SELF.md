@@ -1,10 +1,10 @@
 # Codelang 原生自舉套件
 
-解壓後，在套件根目錄操作。每個平台只需一個已編好的 Codelang 種子。Windows 使用 `clself.exe`，Linux 和 macOS 使用 `clself`。建置應用程式只需這個檔案與應用程式來源。重建編譯器時還要保留 `compiler/` 內的來源和基準。
+解壓後，在套件根目錄操作。每個平台只需一個已編好的 Codelang 種子。Windows 使用 `clself.exe`，Linux 和 macOS 使用 `clself`。Mac 套件另附單檔應用程式編譯器 `clarm`。建置應用程式只需對應的編譯器與應用程式來源。重建編譯器時還要保留 `compiler/` 內的來源和基準。
 
 ## Apple Silicon Mac
 
-先在可信任的來源核對 `bootstrap/macos-arm64.sha256` 中的摘要。在套件根目錄可用 `shasum -a 256 -c SHA256SUMS` 核對兩個執行檔。套件已把 `clself-macos-arm64` 命名為 `clself`。以下的 `codesign` 指令只用於核對成品。重建編譯器、編譯應用程式和寫入 ad hoc 簽章均由 Codelang 完成。
+先在可信任的來源核對 `bootstrap/macos-arm64.sha256` 中的摘要。在套件根目錄可用 `shasum -a 256 -c SHA256SUMS` 核對三個執行檔。套件已把 `clself-macos-arm64` 命名為 `clself`。以下的 `codesign` 指令只用於核對成品。重建編譯器、編譯應用程式和寫入 ad hoc 簽章均由 Codelang 完成。
 
 ```sh
 shasum -a 256 clself
@@ -20,6 +20,25 @@ cmp clself next && cmp next third
 `checkout` 應印出 `50`。三代 SHA-256 應一致。執行 `sh tests/macos_arm64.sh ./clself` 可另行驗證簽章、重建、基準拒絕、增量會話和執行期。
 
 若使用舊版 Mac 種子搭配新版來源，請先用舊套件的摘要驗證種子。照上方指令建置 `next` 和 `third` 後，改用 `shasum -a 256 third` 比對新版的 `bootstrap/macos-arm64.sha256`。新舊產碼方式不同，從 `third` 起再自舉才會得到逐位元組相同的結果。
+
+### Mac 變長整數切片
+
+`clarm` 與 `clref` 共用單檔驗證器，與 `clself` 共用 ARM64 產碼器。輸入可以是受檢單檔或第一版程式圖。用 `--strict` 禁止豁免與多解。以下程式印出 `73`，相鄰的兩個元素保留原值。
+
+```sh
+./clarm build examples/dynamic_views.cl window --strict -o window
+./window 100000 100002
+```
+
+套件已附上單檔重建來源與三份基準。從 Git 工作目錄重建時，先執行 `sh bootstrap/pack-arm64.sh compiler/arm64-packed`。這一步只整理來源，平日開發應用程式不需要執行。以下重建流程只使用套件內的編譯器，最後兩行核對結果。
+
+```sh
+./clself build compiler/arm64-packed/arm64.clproj machine --allow-procedures --self -o clarm-macos-arm64
+shasum -a 256 -c bootstrap/application-arm64.sha256
+cmp clarm clarm-macos-arm64
+```
+
+執行 `sh tests/macos_views.sh ./clself ./clarm` 可比對原始碼、程式圖和增量建置的機器碼，並檢查空切片、邊界、別名、寫回與受拒絕的輸入。Mac 原生產碼尚未涵蓋浮點、堆積建構與回傳、可失敗的預留及擴容。這些程式可用 `clref run`。
 
 ### Mac 參考直譯器
 

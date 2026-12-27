@@ -26,7 +26,10 @@ jobs:
       - name: Verify strict contracts and compare every exemption with the PR base
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: sh tests/macos_exemptions.sh ./clself "${BASE_SHA:-HEAD}"
+        run: |
+          sh tests/macos_exemptions.sh ./clself "${BASE_SHA:-HEAD}"
+          ./clself build compiler/self.clproj machine --allow-procedures --self -o current
+          sh tests/reference_pack.sh ./current
       - uses: actions/upload-artifact@v4
         with:
           name: macos-seed
@@ -49,6 +52,7 @@ jobs:
           shasum -a 256 -c bootstrap/macos-arm64.sha256
           chmod +x clself-macos-arm64
           sh tests/macos_arm64.sh ./clself-macos-arm64
+          sh tests/macos_views.sh ./clself-macos-arm64
       - name: Locate a failed compiler startup
         if: failure() && hashFiles('clself-macos-arm64') != ''
         run: |
@@ -60,7 +64,11 @@ jobs:
           mkdir -p package/bootstrap
           sed 's/  clself-macos-arm64$/  clself/' bootstrap/macos-arm64.sha256 > package/bootstrap/macos-arm64.sha256
           shasum -a 256 -c package/bootstrap/macos-arm64.sha256
-          tar -czf codelang-macos-arm64.tar.gz clself compiler examples tests/macos_arm64.sh tests/arm_commit.cl tests/heap_transfer.sh tests/window_equivalence.cl bootstrap/SELF.md -C package bootstrap/macos-arm64.sha256
+          sh bootstrap/pack-arm64.sh compiler/arm64-packed
+          ./clself build compiler/arm64-packed/arm64.clproj machine --allow-procedures --self -o clarm-macos-arm64
+          shasum -a 256 -c bootstrap/application-arm64.sha256
+          mv clarm-macos-arm64 clarm
+          tar -czf codelang-macos-arm64.tar.gz clself clarm compiler examples tests/macos_views.sh tests/amd64_command_views.cl bootstrap/pack-arm64.sh bootstrap/pack-reference.awk bootstrap/application-arm64.sha256 tests/macos_arm64.sh tests/arm_commit.cl tests/heap_transfer.sh tests/window_equivalence.cl bootstrap/SELF.md -C package bootstrap/macos-arm64.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: codelang-macos-arm64

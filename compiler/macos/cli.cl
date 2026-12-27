@@ -86,10 +86,10 @@ unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,a
         [mOption,len,flag] var choice = mOption(len(flag)>4096 ? "" : flag);
         [armTakeOption,mFlags,choice,armOptionWidth,building,cmd,i,argc,arg]
             i = armTakeOption(mFlags[choice,1],armOptionWidth(choice,building,cmd=="check"),
-                choice>=4 && choice<=7 && i+1<argc ? arg(i+1) : 0,i,argc);
+                i+1<argc ? arg(i+1) : 0,i,argc);
     }
     [armRequest,mFlags,mOutput,mNextOutput,building,mTarget,mHost,len] var request =
-        armRequest(mFlags,mOutput,mNextOutput[0],"-",building,
+        armRequest(mFlags[0,9],mOutput,mNextOutput[0],"-",building,
             mTarget(mHost[0],len(mFlags[4])>4096 ? "invalid" : mFlags[4]));
     [request,i,argc] if (request<0 || i>argc) {
         [warn,armUsage] warn(armUsage());

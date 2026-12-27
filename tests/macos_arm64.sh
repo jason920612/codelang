@@ -129,7 +129,11 @@ break_body armOctet '16+' '15+' 'proof-required ArmOctet'
 
 check_section macos/entry macos/lowering
 break_body armDivisionGuard 3f0001ea 1f0000ea 'proof-required ArmDivisionGuard'
-break_body armDivisionGuard 1f0002eb 1f0001eb 'proof-required ArmDivisionGuard'
+break_body armDivisionGuard 000042fa 000041fa 'proof-required ArmDivisionGuard'
+break_body armCount 3531603968 3531603969 'proof-required ArmCount'
+break_body armCount '1024\*index' '512*index' 'proof-required ArmCount'
+break_body armCallee 69000 69001 'output-range armCallee'
+break_body armDescriptor '1025+position' '1024+position' 'proof-required ArmDescriptor'
 break_body armDivisionGuard 0200b0f2 0200a0f2 'proof-required ArmDivisionGuard'
 break_body armDivisionGuard 0200f0f2 0200e0f2 'proof-required ArmDivisionGuard'
 break_body armArithmetic 000001ab 000001eb 'proof-required ArmArithmetic'
@@ -189,17 +193,20 @@ break_body macBuiltin rt_ rr_ 'proof-required MacBuiltin'
 check_section macos/entry macos/runtime
 break_body armStorage 8192 8191 'proof-required ArmStorage'
 break_body armStorage 25601 25600 'proof-required ArmStorage'
-break_body armRead 9f2210f1 9f2610f1 'postcondition ArmRead'
+break_body armRead 9f0610f1 9f0a10f1 'postcondition ArmRead'
 break_body armRead 'b.ls bad' 'b.lo bad' 'postcondition ArmRead'
-break_body armRead 0a8080d2 0a0080d2 'postcondition ArmRead'
-break_body armRead 'b.lo bad' 'b.ls bad' 'postcondition ArmRead'
+break_body armRead 0a808cd2 0a008cd2 'postcondition ArmRead'
+break_body armRead 'b.hs bad' 'b.hi bad' 'postcondition ArmRead'
+break_body armRead b57b75f8 b57b74f8 'postcondition ArmRead'
+break_body armRead 150700f9 150300f9 'postcondition ArmRead'
+break_body armRead 1b0c148b 1b08148b 'postcondition ArmRead'
 break_body armRead io_integer io_string 'postcondition ArmRead'
 break_body armRead 'b.lt bad' 'b.gt bad' 'postcondition ArmRead'
 break_body armRead 'b.gt bad' 'b.lt bad' 'postcondition ArmRead'
 break_body armRead 808700f8 808300f8 'postcondition ArmRead'
 break_body armRead 'bl length' 'bl copy' 'postcondition ArmRead'
 break_body armRead 'b.ne bad' 'b.eq bad' 'postcondition ArmRead'
-break_body armDisplay f702168b f702168a 'postcondition ArmDisplay'
+break_body armDisplay f7031aaa f7031baa 'postcondition ArmDisplay'
 break_body armDisplay io_string io_decimal 'proof-required ArmDisplay'
 break_body armDisplay bf027ff2 bf027ef2 'postcondition ArmDisplay'
 break_body armDisplay 'b.hs bad' 'b.hi bad' 'postcondition ArmDisplay'
@@ -840,7 +847,7 @@ expect_line 204 "$work/caller"
 
 # All 1024 cells may change. With seven scalars the final argument is
 # argv[1031]. The longest result and 1024 INT64_MIN cells fill the
-# output buffer through the last byte reserved for the newline.
+# large argument mapping, including the trailing newline.
 cat > "$work/full.cl" <<'EOF'
 intent Full<i64>(a:0..0,b:1..1,c:2..2,data[1024]:-9223372036854775808..0,
                  text:string,d:3..3,e:4..4,f:5..5) -> string {
@@ -961,6 +968,21 @@ EOF
 build destination "$work/destination.cl" main --allow-procedures
 reject 1 'runtime: buffer bounds' "$work/destination" outside
 reject 1 'runtime: invalid division' "$work/destination" inside
+
+# CCMP may reject the minimum only when the divisor is exactly -1.
+cat > "$work/divisor.cl" <<'EOF'
+unverified proc main() uses [num,number,arg,put] {
+    [number,arg] var x=number(arg(1));
+    [number,arg] var y=number(arg(2));
+    [num,x,y] num(x/y);
+    [put] return put("\n");
+}
+EOF
+build divisor "$work/divisor.cl" main --allow-procedures
+expect_line -4611686018427387904 "$work/divisor" -9223372036854775808 2
+expect_line 9223372036854775807 "$work/divisor" -9223372036854775807 -1
+reject 1 'runtime: invalid division' "$work/divisor" -9223372036854775808 -1
+reject 1 'runtime: invalid division' "$work/divisor" 7 0
 
 # Empty and repeated literals are data, even with assembly delimiters.
 cat > "$work/literals.cl" <<'EOF'

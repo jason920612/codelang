@@ -1,98 +1,42 @@
-// Native reference build. One checked input shares the AMD64 parser,
-// proof schedule and lane expansion. The interpreter visits the entry
-// and its callees. Only reachable definitions must be representable in C.
-
-intent BackendScope(mode:0..11) -> 0..3 {
+// Lower a verified local only after all proofs have finished. Heap slots
+// use negative capacities, with one disjoint sentinel for an ownership move.
+// Leave other statements and every unsupported combination untouched.
+intent StandaloneRow<i64>(cells[1]:-1048577..1024,maxCells:0..1048576,
+        layout:-9223372036854775808..9223372036854775807, form:string, unsupported:0..1) -> 0..1 {
     uses [];
-    ensures result==(mode==7 ? 1 : mode==8 ? 3 : mode>=9 ? 2 : 0);
+    updates cells[0]=maxCells==0 || unsupported==1 || layout%2!=0 || form=="call" ?
+        cells[0] : form=="id" ? -1048577 : -maxCells;
+    ensures result==(unsupported==1 || maxCells>0 && (layout%2!=0 || form=="call") ? 0 : 1);
 }
-fn backendScope implements BackendScope {
-    return [mode] = mode<7 ? 0 : mode==7 ? 1 : mode==8 ? 3 : 2;
-}
-
-// summarize marks the entry closure and fills a zero-based queue.
-// Consume the mark and queue cell before the common printer walks again.
-// The pointer printer handles owned storage and borrowed windows.
-intent BackendRoute(scope:2..3, mark[1]:0..1, queued[1]:0..1024,
-        storage:0..1, guarded:0..2, floating:0..1, realUnit[1]:0..1, printer[1]:-1..2) -> 0..3 {
-    uses [];
-    updates mark[0]=0;
-    updates queued[0]=0;
-    updates printer[0]=mark[0]==0 ? -1 : storage==0 ? 0 : guarded==2 ? 2 : 1;
-    updates realUnit[0]=mark[0]==1 && floating==1 ? 1 : realUnit[0];
-    ensures result==(mark[0]==1 ? scope : 0);
-}
-proc backendRoute implements BackendRoute {
-    [mark] var selected = mark[0];
-    [mark] mark[0]=0;
-    [queued] queued[0]=0;
-    [printer,selected,storage,guarded] printer[0]=selected==0 ? -1 : storage>0 ? (guarded==2 ? 2 : 1) : 0;
-    [realUnit,selected,floating] realUnit[0]=
-        selected==1 && floating==1 ? 1 : realUnit[0];
-    [scope,selected] return selected==0 ? 0 : scope;
+proc standaloneRow implements StandaloneRow {
+    [unsupported,maxCells,layout,form] var ok =
+        unsupported==1 || maxCells>0 && (layout%2!=0 || form=="call") ? 0 : 1;
+    [cells,maxCells,ok,form] cells[0] = ok==0 || maxCells==0 ? cells[0] : form=="id" ? -1048577 : -maxCells;
+    [ok] return ok;
 }
 
-// After HeapExtent, the cell holds the proved capacity. Preserve a
-// guarded reservation across the whole body. 0 none, 1 heap, 2 guarded.
-intent RefStorage<i64>(prior:0..2,maxCells:0..1048576,layout:-9223372036854775808..9223372036854775807) -> 0..2 {
-    uses [];
-    ensures result==(maxCells==0 ? prior : prior==2 || layout%2!=0 ? 2 : 1)
-        && result>=prior;
-}
-fn refStorage implements RefStorage {
-    return [prior,maxCells,layout] = maxCells==0 ? prior : prior==2 || layout%2!=0 ? 2 : 1;
-}
-
-// 0 fixed, 1 direct integer loans, 2 conversion or owned storage.
-// Only the selected entry can request storage for a public boundary.
-intent RefViewKind(prior:0..2, loan:0..65535, real:0..2, owned:0..8199) -> 0..2 {
-    uses [];
-    ensures result==(owned!=0 || prior==2 || loan!=0 && real!=0 ? 2 :
-        loan!=0 || prior==1 ? 1 : 0);
-}
-fn refViewKind implements RefViewKind {
-    return [owned,loan,real,prior] = owned!=0 || loan!=0 && real>0 ? 2 :
-        prior>0 ? prior : loan==0 ? 0 : 1;
-}
-
-// Library calls borrow host storage. A hosted command instead
-// creates private views from argv, using the numeric entry printer.
-// Only libraries require a checked closure without file-wide --strict.
-intent BackendUse(scope:0..3, atEntry:0..1, dynamic:0..2, skipped:0..1,
-        heap:0..2, flags[3]:0..3) -> string {
-    uses [];
-    updates flags[0]=scope>=2 && (heap>0 || scope==2 && atEntry==1 && dynamic==2) ? scope : flags[0];
-    updates flags[1]=scope>=2 && heap==2 ? 1 : flags[1];
-    updates flags[2]=scope==2 && atEntry==1 ? dynamic :
-        scope==3 && atEntry==1 && dynamic!=0 ? 3 : flags[2];
-    ensures result==(scope==2 && skipped==1 ? "unverified-forbidden" : "");
-}
-proc backendUse implements BackendUse {
-    [scope,atEntry] var exporting=scope==2 && atEntry==1 ? 1 : 0;
-    [flags,scope,heap,exporting,dynamic] flags[0]=scope>1 && heap>0 || exporting==1 && dynamic==2 ? scope : flags[0];
-    [flags,scope,heap] flags[1]=scope>1 && heap==2 ? 1 : flags[1];
-    [flags,exporting,dynamic,scope,atEntry] flags[2]=exporting==1 ? dynamic :
-        scope==3 && atEntry==1 && dynamic>0 ? 3 : flags[2];
-    [scope,skipped] return skipped==1 && scope==2 ? "unverified-forbidden" : "";
-}
-
-// The shared parallel printer schedules dataflow nodes only. An entry
-// that owns storage must use the lifetime walk, as must its callees.
-intent RefCExport(mode:8..11, printer:0..2) -> -1..2 {
-    uses [];
-    ensures result==(mode==11 && printer!=0 ? 0 : mode-9);
-}
-fn refCExport implements RefCExport {
-    return [mode,printer] = printer>0 && mode==11 ? 0 : mode-9;
-}
-
+// Both standalone consumers admit only a checked source or version-one graph.
 // A single input has no manifest. The shared command checks only read
 // this zero-initialized policy and the explicit command-line baselines.
 buffer projectPolicy[3];
-// Real arithmetic, allocation provider, fallible reservation and public loans.
-buffer refFeatures[4];
-buffer mFlags[22];
-unverified proc loadProgram(end,scope) uses [cursor,sourceSection,currentToken,tokens,nextToken,error,readWord,readDeclaration,need,contract,nodeCount,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,mMatchOpening,mModuleBrace,setToken,graphFn,issue,ns,pureCount,nf,link,resolve,mProofRange,scheduled,mProofProgress,arg,fnIndex,summarize,stTop,spec,body,heapCells,memOffset,refStorage,arity,lengthName,parameterRow,refViewKind,realVar,heapResult,realUse,realOutLow,backendRoute,reached,pending,refFeatures,refCBody,backendUse,exempt,fnLine,fnName] {
+unverified proc loadProgram(root) uses [cursor,sourceSection,currentToken,tokens,nextToken,error,readWord,readDeclaration,need,contract,nodeCount,mModuleHeader,mBodyForm,mBodyStart,mBodyEnd,mMatchOpening,mModuleBrace,setToken,graphFn,issue,ns,pureCount,nf,link,resolve,mProofRange,scheduled,mProofProgress,len,files,read,mSourceAdvance,mSourceWindow,byte,lex,field,wire,integer,readPure,arg,max,stTop,standaloneRow,extent,heapCells,memOffset,op,rhs,realUse,realOutLow,spec,heapResult] {
+    [files,root] files[0] = root;
+    [read,files] var src = read(files[0]);
+    [mSourceAdvance,mSourceWindow,len,src] var scan = mSourceAdvance(mSourceWindow,len(src),-1);
+    [scan] while (scan>0) {
+        [mSourceAdvance,mSourceWindow,len,byte,src,scan] scan = mSourceAdvance(mSourceWindow,len(src),byte(src,scan-1));
+    }
+    [scan] if (scan<0) { [issue] issue(1,"limit","source lines"); }
+    [lex,src] var end=lex(src,0,0,0);
+    [setToken,cursor,currentToken,tokens] setToken(cursor,currentToken,0,tokens[0]);
+    [readWord] if (readWord("project")) { [error] error("reference-single-file"); }
+    [readWord] if (readWord("{")) {
+        [field] field("version",0);
+        [wire,integer] wire[0] = integer(3);
+        [wire] if (wire[0]!=1) { [error] error("graph-version"); }
+        [need] need(",");
+        [readPure] readPure();
+    }
     // Only match needs the linked selector domain. Defer subsequent
     // procedures too, so all statement rows stay in declaration order.
     [] var deferred=0;
@@ -131,35 +75,17 @@ unverified proc loadProgram(end,scope) uses [cursor,sourceSection,currentToken,t
     [mProofRange,f,scheduled,mProofProgress] if (!mProofRange(f,f,f,scheduled[0],mProofProgress[0])) {
         [error] error("module-order");
     }
-    [scope,fnIndex,arg] var entryId = scope ? fnIndex[arg(3)] : 0;
-    [scope,entryId] if (scope && !entryId) { [issue,arg] issue(1,"unknown-entry",arg(3)); }
-    [scope] if (scope<2) { [entryId] return entryId; }
-    [summarize,entryId] summarize(entryId);
-    // The parser allocates each body and its nested blocks contiguously,
-    // in definition order. Walk every statement once, including branches.
-    [stTop] var point = stTop[0];
-    [f] while (f) {
-        [spec,f] var s = spec[f];
-        [] var heap = 0;
-        [point,body,f] while (body[f] && point>=body[f]) {
-            [heap,refStorage,heapCells,point,memOffset] heap=refStorage(heap,heapCells[point],memOffset[point]);
-            [point] point = point-1;
+    // Only the standalone ARM64 build consumes this layout. Other
+    // commands retain the original graph for reporting and interpretation.
+    [arg,max,f,stTop] var i=arg(1)=="build" ? max(f,stTop[0]) : 0;
+    [i] while (i) {
+        [standaloneRow,extent,i,heapCells,memOffset,op,rhs,f,realUse,realOutLow,spec,heapResult] var supported = standaloneRow(
+                extent[i,1],heapCells[i],memOffset[i],op[rhs[i]],
+                i<=f && (realUse[i] || realOutLow[spec[i]] || heapResult[spec[i]]));
+        [supported] if (!supported) {
+            [issue] issue(1,"macos-arm64","unsupported real, heap result or reservation");
         }
-        [] var dynamic = 0;
-        [arity,f] var j = arity[f];
-        [j] while (j) {
-            [j] j = j-1;
-            [parameterRow,s,j] var formal=parameterRow(s*8+j);
-            [refViewKind,dynamic,lengthName,formal,realVar,heapResult,s] dynamic =
-                refViewKind(dynamic,lengthName[formal],realVar[formal],heapResult[s]);
-        }
-        [backendRoute,scope,reached,f,pending,body,heap,dynamic,realUse,realOutLow,s,refFeatures,refCBody] var route =
-            backendRoute(scope,reached[f,1],pending[f-1,1],body[f] && (heap || dynamic),
-                heap,realUse[f] || realOutLow[s],refFeatures[0,1],refCBody[f,1]);
-        [backendUse,route,entryId,f,dynamic,exempt,heap,refFeatures] var fault =
-            backendUse(route,entryId==f,dynamic,exempt[f],heap,refFeatures[1,3]);
-        [fault] if (fault) { [issue,fnLine,f,fnName,fault] issue(fnLine[f],fault,fnName[f]); }
-        [f] f = f-1;
+        [i] i=i-1;
     }
-    [entryId] return entryId;
+    [] return 0;
 }

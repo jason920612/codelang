@@ -1,3 +1,91 @@
+// Native reference build. One checked input shares the AMD64 parser,
+// proof schedule and lane expansion. The interpreter visits the entry
+// and its callees. Only reachable definitions must be representable in C.
+
+intent BackendScope(mode:0..11) -> 0..3 {
+    uses [];
+    ensures result==(mode==7 ? 1 : mode==8 ? 3 : mode>=9 ? 2 : 0);
+}
+fn backendScope implements BackendScope {
+    return [mode] = mode<7 ? 0 : mode==7 ? 1 : mode==8 ? 3 : 2;
+}
+
+// summarize marks the entry closure and fills a zero-based queue.
+// Consume the mark and queue cell before the common printer walks again.
+// The pointer printer handles owned storage and borrowed windows.
+intent BackendRoute(scope:2..3, mark[1]:0..1, queued[1]:0..1024,
+        storage:0..1, guarded:0..2, floating:0..1, realUnit[1]:0..1, printer[1]:-1..2) -> 0..3 {
+    uses [];
+    updates mark[0]=0;
+    updates queued[0]=0;
+    updates printer[0]=mark[0]==0 ? -1 : storage==0 ? 0 : guarded==2 ? 2 : 1;
+    updates realUnit[0]=mark[0]==1 && floating==1 ? 1 : realUnit[0];
+    ensures result==(mark[0]==1 ? scope : 0);
+}
+proc backendRoute implements BackendRoute {
+    [mark] var selected = mark[0];
+    [mark] mark[0]=0;
+    [queued] queued[0]=0;
+    [printer,selected,storage,guarded] printer[0]=selected==0 ? -1 : storage>0 ? (guarded==2 ? 2 : 1) : 0;
+    [realUnit,selected,floating] realUnit[0]=
+        selected==1 && floating==1 ? 1 : realUnit[0];
+    [scope,selected] return selected==0 ? 0 : scope;
+}
+
+// After HeapExtent, the cell holds the proved capacity. Preserve a
+// guarded reservation across the whole body. 0 none, 1 heap, 2 guarded.
+intent RefStorage<i64>(prior:0..2,maxCells:0..1048576,layout:-9223372036854775808..9223372036854775807) -> 0..2 {
+    uses [];
+    ensures result==(maxCells==0 ? prior : prior==2 || layout%2!=0 ? 2 : 1)
+        && result>=prior;
+}
+fn refStorage implements RefStorage {
+    return [prior,maxCells,layout] = maxCells==0 ? prior : prior==2 || layout%2!=0 ? 2 : 1;
+}
+
+// 0 fixed, 1 direct integer loans, 2 conversion or owned storage.
+// Only the selected entry can request storage for a public boundary.
+intent RefViewKind(prior:0..2, loan:0..65535, real:0..2, owned:0..8199) -> 0..2 {
+    uses [];
+    ensures result==(owned!=0 || prior==2 || loan!=0 && real!=0 ? 2 :
+        loan!=0 || prior==1 ? 1 : 0);
+}
+fn refViewKind implements RefViewKind {
+    return [owned,loan,real,prior] = owned!=0 || loan!=0 && real>0 ? 2 :
+        prior>0 ? prior : loan==0 ? 0 : 1;
+}
+
+// Library calls borrow host storage. A hosted command instead
+// creates private views from argv, using the numeric entry printer.
+// Only libraries require a checked closure without file-wide --strict.
+intent BackendUse(scope:0..3, atEntry:0..1, dynamic:0..2, skipped:0..1,
+        heap:0..2, flags[3]:0..3) -> string {
+    uses [];
+    updates flags[0]=scope>=2 && (heap>0 || scope==2 && atEntry==1 && dynamic==2) ? scope : flags[0];
+    updates flags[1]=scope>=2 && heap==2 ? 1 : flags[1];
+    updates flags[2]=scope==2 && atEntry==1 ? dynamic :
+        scope==3 && atEntry==1 && dynamic!=0 ? 3 : flags[2];
+    ensures result==(scope==2 && skipped==1 ? "unverified-forbidden" : "");
+}
+proc backendUse implements BackendUse {
+    [scope,atEntry] var exporting=scope==2 && atEntry==1 ? 1 : 0;
+    [flags,scope,heap,exporting,dynamic] flags[0]=scope>1 && heap>0 || exporting==1 && dynamic==2 ? scope : flags[0];
+    [flags,scope,heap] flags[1]=scope>1 && heap==2 ? 1 : flags[1];
+    [flags,exporting,dynamic,scope,atEntry] flags[2]=exporting==1 ? dynamic :
+        scope==3 && atEntry==1 && dynamic>0 ? 3 : flags[2];
+    [scope,skipped] return skipped==1 && scope==2 ? "unverified-forbidden" : "";
+}
+
+// The shared parallel printer schedules dataflow nodes only. An entry
+// that owns storage must use the lifetime walk, as must its callees.
+intent RefCExport(mode:8..11, printer:0..2) -> -1..2 {
+    uses [];
+    ensures result==(mode==11 && printer!=0 ? 0 : mode-9);
+}
+fn refCExport implements RefCExport {
+    return [mode,printer] = printer>0 && mode==11 ? 0 : mode-9;
+}
+
 // Real values cross all internal calls as signed, ordered binary64
 // keys. A generated helper starts with a digit after the shared f_
 // prefix, which no checked Codelang function name can start with.
@@ -13,7 +101,7 @@ proc refCOperation implements RefCOperation {
 
 // A command consumes flattened parameters from left to right. The same
 // cursor handles scalars, strings, fixed arrays and empty loans.
-intent RefCRead(digits:string, pos:0..7, width:0..1024, precision:0..2) -> string {
+intent RefCRead(digits:string, pos:0..7, width:0..1024, precision:0..2, module:0..1) -> string {
     uses [WidthText];
     requires digits=="0123456789";
     ensures result=="    cl_key v"+digits[pos:pos+1]+(width==0 ? ";\n    " :
@@ -21,14 +109,21 @@ intent RefCRead(digits:string, pos:0..7, width:0..1024, precision:0..2) -> strin
         digits[width/10%10:width/10%10+(width+1014)/1024]+digits[width%10:width%10+1])+
         "];\n    for (int j=0; j<"+(digits[1:1+width/1000]+digits[width/100%10:width/100%10+(width+924)/1024]+
         digits[width/10%10:width/10%10+(width+1014)/1024]+digits[width%10:width%10+1])+"; ++j)\n        ")+
-        "if (at>=argc || !cl_number(argv[at++],&v"+digits[pos:pos+1]+(width==0 ? "," : "[j],")+digits[precision:precision+1]+",";
+        (module==0 ? "if (at>=argc || !cl_number(argv[at++],&v"+digits[pos:pos+1]+(width==0 ? "," : "[j],")+digits[precision:precision+1]+"," :
+        "if (!cl_accept(&v"+digits[pos:pos+1]+(width==0 ? "," : "[j],")+
+        (precision==0 ? "" : "cl_encode(")+"input"+digits[pos:pos+1]+(width==0 ? "" : ".data[j]")+
+        (precision==0 ? "," : "),"));
 }
 proc refCRead implements RefCRead {
     [digits,pos] var index:string=digits[pos:pos+1];
     [widthText,digits,width] var amount:string=widthText(digits,width);
-    [index,width,amount,digits,precision] return "    cl_key v"+index+(width==0 ? ";\n    " :
-        "["+amount+"];\n    for (int j=0; j<"+amount+"; ++j)\n        ")+
-        "if (at>=argc || !cl_number(argv[at++],&v"+index+(width==0 ? "," : "[j],")+digits[precision:precision+1]+",";
+    [width] var suffix:string=width==0 ? "," : "[j],";
+    [module,index,suffix,digits,precision,width] var inputCode:string=module==0 ?
+        "if (at>=argc || !cl_number(argv[at++],&v"+index+suffix+digits[precision:precision+1]+"," :
+        "if (!cl_accept(&v"+index+suffix+(precision==0 ? "" : "cl_encode(")+
+        "input"+index+(width==0 ? "" : ".data[j]")+(precision==0 ? "," : "),");
+    [index,width,amount,inputCode] return "    cl_key v"+index+(width==0 ? ";\n    " :
+        "["+amount+"];\n    for (int j=0; j<"+amount+"; ++j)\n        ")+inputCode;
 }
 
 intent RefCText(digits:string, pos:0..7) -> string {
@@ -85,20 +180,28 @@ proc refCCommand implements RefCCommand {
     [head] return head+" {\n#ifdef _WIN32\n    if (_setmode(_fileno(stdout),_O_BINARY)<0) return 2;\n#endif\n    if (FLT_ROUNDS!=1) return 2;\n    int at=1;\n    (void)argv;\n";
 }
 
-intent RefCCall(name:string, fields:string, args:0..8, asText:0..1, floating:0..1) -> string {
+// A library stores its result in r.value. A command prints it immediately.
+intent RefCCall(name:string, fields:string, args:0..8, kind:0..3, module:0..1) -> string {
     uses [];
-    requires #name>0 && #name<=63 && fields=="v0,v1,v2,v3,v4,v5,v6,v7" && asText+floating<=1;
-    ensures result==(asText==1 ? "    struct cl_string" : "    cl_key")+" result=f_"+name+
+    requires #name>0 && #name<=63 && fields=="v0,v1,v2,v3,v4,v5,v6,v7";
+    ensures result==(module==1 ? "    r.value = "+(kind==1 || kind==2 ? "cl_value(" : "")+"f_"+name+
+        "("+fields[0:args==0 ? 0 : args*3-1]+(kind==1 || kind==2 ? "));\n" : ");\n") :
+        (kind==3 ? "    struct cl_string" : "    cl_key")+" result=f_"+name+
         "("+fields[0:args==0 ? 0 : args*3-1]+");\n    if ("+
-        (asText==1 ? "fputs(result.data,stdout)==EOF" : floating==1 ? "cl_write_real(result)" :
-        "printf(\"%lld\",result)<0")+") return 2;\n";
+        (kind==3 ? "fputs(result.data,stdout)==EOF" : kind==0 ? "printf(\"%lld\",result)<0" :
+        "cl_write_real(result)")+") return 2;\n");
 }
 proc refCCall implements RefCCall {
     [args] var end=args==0 ? 0 : args*3-1;
-    [asText,name,fields,end,floating] return (asText==1 ? "    struct cl_string" : "    cl_key")+
+    [module] if (module==1) {
+        [kind] var floating=kind==1 || kind==2 ? 1 : 0;
+        [floating,name,fields,end] return "    r.value = "+(floating==1 ? "cl_value(" : "")+
+            "f_"+name+"("+fields[0:end]+(floating==1 ? "));\n" : ");\n");
+    }
+    [kind,name,fields,end] return (kind==3 ? "    struct cl_string" : "    cl_key")+
         " result=f_"+name+"("+fields[0:end]+");\n    if ("+
-        (asText==1 ? "fputs(result.data,stdout)==EOF" : floating==1 ? "cl_write_real(result)" :
-        "printf(\"%lld\",result)<0")+") return 2;\n";
+        (kind==3 ? "fputs(result.data,stdout)==EOF" : kind==0 ? "printf(\"%lld\",result)<0" :
+        "cl_write_real(result)")+") return 2;\n";
 }
 
 intent RefCWrite(digits:string, pos:0..7, width:1..1024, floating:0..1, lengthArg:0..7) -> string {
@@ -119,10 +222,10 @@ proc refCWrite implements RefCWrite {
 // Requested flags in OptionMode order. Strict uses the nonzero spelling
 // of --strict. The three paired options keep the original path handles.
 buffer cliFlags[4];
-unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode,len,cliFlags,commandMode,diagnostics,files,read,mSourceAdvance,mSourceWindow,byte,lex,setToken,cursor,currentToken,tokens,readWord,error,field,wire,integer,need,readPure,loadProgram,backendScope,enforce,showEffects,contracts,reportProcs,put,contextMode,context,nf,localGraph,fnIndex,issue,emitModule,refFeatures,refCImports,refCExport,refCBody,runPure,eTop,op,realOperator,realCast,target,val,refCOperation,realText,strings,emitJoin,ownedText,emitSpan,pureCount,emitUnit,schedule,spec,arity,parameterRow,extent,paramUnit,textInput,refCText,refCCommand,refCView,refCRead,realVar,showNumber,lower,upper,pre,showExpr,refCCall,fnName,outUnit,realOutLow,updateCount,refCWrite,writeCount,realResultKind,capture,finish,refCArithmetic,refABIStart,refABIField,lengthName,lengthSlot,refViewField,refViewRead,heapResult,refViewOpen,refViewWrite,refViewScope,refABIHeader,showC,resultDeclaration,refABIRead,refABICall,refABIWrite] {
-    [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
-    [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
-    [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
+// Real arithmetic, allocation provider, fallible reservation and public loans.
+buffer refFeatures[4];
+buffer mFlags[22];
+unverified proc main() uses [nargs,warn,arg,optionMode,len,cliFlags,commandMode,diagnostics,loadProgram,backendScope,enforce,showEffects,contracts,reportProcs,put,contextMode,context,nf,localGraph,fnIndex,issue,emitModule,refFeatures,refCImports,refCExport,refCBody,runPure,eTop,op,realOperator,realCast,target,val,refCOperation,realText,strings,emitJoin,ownedText,emitSpan,pureCount,emitUnit,schedule,spec,arity,parameterRow,extent,paramUnit,textInput,refCText,refCCommand,refCView,refCRead,realVar,showNumber,lower,upper,pre,showExpr,refCCall,fnName,outUnit,realOutLow,updateCount,refCWrite,writeCount,realResultKind,capture,finish,refCArithmetic,refABIStart,refABIField,lengthName,lengthSlot,refViewField,refViewRead,heapResult,refViewOpen,refViewWrite,refViewScope,refABIHeader,showC,resultDeclaration,refABIWrite,summarize,stTop,body,heapCells,memOffset,refStorage,refViewKind,realUse,backendRoute,reached,pending,backendUse,exempt,fnLine] {
     [nargs] var argc = nargs();
     [argc] if (argc<3) {
         [warn] warn("clref check|diagnose|contracts|effects|graph|source FILE\nclref preview-contracts|preview-effects FILE\nclref context FILE SYMBOL|--locals\nclref context FILE FUNCTION VARIABLE|--locals\nclref context FILE [FUNCTION [VARIABLE]] --links\nclref run FILE FUNCTION [ARGS]\nclref emit-c|emit-module|emit-header|emit-parallel FILE ENTRY\nOptional suffix: [--strict] [--require-contracts FILE] [--require-effects FILE] [--incremental PATH.clcache]\n");
@@ -152,25 +255,40 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
     [commandMode,argc,len,command,links] var mode = commandMode(argc!=3 && len(command)>4096 ? "" : command,argc,links);
     [mode] if (mode<0) { [] return 2; }
     [diagnostics,mode] diagnostics[0] = mode==5;
-    [files,arg] files[0] = arg(2);
-    [read,files] var src = read(files[0]);
-    [len,src] var bytes = len(src);
-    [mSourceAdvance,mSourceWindow,bytes] var scan = mSourceAdvance(mSourceWindow,bytes,-1);
-    [scan] while (scan>0) {
-        [mSourceAdvance,mSourceWindow,bytes,byte,src,scan] scan = mSourceAdvance(mSourceWindow,bytes,byte(src,scan-1));
+    [loadProgram,arg] loadProgram(arg(2));
+    [backendScope,mode] var scope=backendScope(mode);
+    [scope,fnIndex,arg] var entryId = scope ? fnIndex[arg(3)] : 0;
+    [scope,entryId] if (scope && !entryId) { [issue,arg] issue(1,"unknown-entry",arg(3)); }
+    [scope] if (scope>=2) {
+        [nf] var f=nf[0];
+        [summarize,entryId] summarize(entryId);
+        // The parser allocates each body and its nested blocks contiguously,
+        // in definition order. Walk every statement once, including branches.
+        [stTop] var point = stTop[0];
+        [f] while (f) {
+            [spec,f] var s = spec[f];
+            [] var heap = 0;
+            [point,body,f] while (body[f] && point>=body[f]) {
+                [heap,refStorage,heapCells,point,memOffset] heap=refStorage(heap,heapCells[point],memOffset[point]);
+                [point] point = point-1;
+            }
+            [] var dynamic = 0;
+            [arity,f] var j = arity[f];
+            [j] while (j) {
+                [j] j = j-1;
+                [parameterRow,s,j] var formal=parameterRow(s*8+j);
+                [refViewKind,dynamic,lengthName,formal,realVar,heapResult,s] dynamic =
+                    refViewKind(dynamic,lengthName[formal],realVar[formal],heapResult[s]);
+            }
+            [backendRoute,scope,reached,f,pending,body,heap,dynamic,realUse,realOutLow,s,refFeatures,refCBody] var route =
+                backendRoute(scope,reached[f,1],pending[f-1,1],body[f] && (heap || dynamic),
+                    heap,realUse[f] || realOutLow[s],refFeatures[0,1],refCBody[f,1]);
+            [backendUse,route,entryId,f,dynamic,exempt,heap,refFeatures] var fault =
+                backendUse(route,entryId==f,dynamic,exempt[f],heap,refFeatures[1,3]);
+            [fault] if (fault) { [issue,fnLine,f,fnName,fault] issue(fnLine[f],fault,fnName[f]); }
+            [f] f = f-1;
+        }
     }
-    [scan] if (scan<0) { [issue] issue(1,"limit","source lines"); }
-    [lex,src] var end=lex(src,0,0,0);
-    [setToken,cursor,currentToken,tokens] setToken(cursor,currentToken,0,tokens[0]);
-    [readWord] if (readWord("project")) { [error] error("reference-single-file"); }
-    [readWord] if (readWord("{")) {
-        [field] field("version",0);
-        [wire,integer] wire[0] = integer(3);
-        [wire] if (wire[0]!=1) { [error] error("graph-version"); }
-        [need] need(",");
-        [readPure] readPure();
-    }
-    [loadProgram,end,backendScope,mode] var entryId=loadProgram(end,backendScope(mode));
     [enforce,cliFlags,preview] enforce(cliFlags[0]!=0,cliFlags[2],cliFlags[3],preview);
     [preview] if (preview) { [warn] warn("candidate only: project baselines not compared\n"); }
     [mode] if (mode<5) {
@@ -214,8 +332,8 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
     [refFeatures] var staged=refFeatures[3]==2;
     [outUnit,realResultKind,realOutLow,s] var resultKind=outUnit[s]=="$string" ? 3 : realResultKind(realOutLow[s]);
     [] var signature=0;
+    [fnName,entryId] var ident=fnName[entryId];
     [module] if (module) {
-        [fnName,entryId] var ident=fnName[entryId];
         [strings] if (strings[0]) {
             [put] put("#ifndef CL_STRING_DEFINED\n#define CL_STRING_DEFINED\nstruct cl_string { char data[4097]; };\n#endif\n");
         }
@@ -319,10 +437,10 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
     [module] if (module) {
         [put,signature] put(signature);
         [refFeatures] if (refFeatures[3]) {
-            [put,refViewScope,fnName,entryId,staged] stream put(refViewScope(fnName[entryId],0,staged));
+            [put,refViewScope,ident,staged] stream put(refViewScope(ident,0,staged));
         } else {
-            [put,resultDeclaration,fnName,entryId,resultKind,writes] stream put(
-                resultDeclaration(fnName[entryId],resultKind==3,writes,", {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}"));
+            [put,resultDeclaration,ident,resultKind,writes] stream put(
+                resultDeclaration(ident,resultKind==3,writes,", {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}"));
         }
         [refFeatures] if (refFeatures[0]) { [put] put("    if (!cl_rounding()) return r;\n"); }
     } else {
@@ -336,20 +454,16 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
             [module] if (module) { [put,textInput,j] stream put(textInput("0123456789",j,0)); }
             else { [put,refCText,j] stream put(refCText("0123456789",j)); }
         } else {
-            [module] if (module) {
-                [lengthName,cell] if (lengthName[cell]) {
+            [lengthName,cell] if (lengthName[cell]) {
+                [module] if (module) {
                     [put,refViewRead,j,lengthSlot,cell,updateCount,p,realVar] stream put(
                         refViewRead("0123456789",j,lengthSlot[cell],updateCount[p]!=0,realVar[cell]!=0));
                 } else {
-                    [put,refABIRead,j,extent,cell,realVar] stream put(refABIRead("0123456789",j,extent[cell],realVar[cell]));
-                }
-            } else {
-                [lengthName,cell] if (lengthName[cell]) {
                     [put,refCView,j,lengthSlot,cell,realVar] stream put(
                         refCView("0123456789",j,lengthSlot[cell],realVar[cell],0));
-                } else {
-                    [put,refCRead,j,extent,cell,realVar] stream put(refCRead("0123456789",j,extent[cell],realVar[cell]));
                 }
+            } else {
+                [put,refCRead,j,extent,cell,realVar,module] stream put(refCRead("0123456789",j,extent[cell],realVar[cell],module));
             }
             [put,showNumber,lower,p] stream put(showNumber(lower[p],2,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
             [put] put(",");
@@ -366,7 +480,7 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
         }
     }
     [module,refFeatures] if (module && refFeatures[3]) {
-        [put,refViewScope,fnName,entryId,staged] stream put(refViewScope(fnName[entryId],1,staged));
+        [put,refViewScope,ident,staged] stream put(refViewScope(ident,1,staged));
         [] j=0;
         [j,args] while (j<args) {
             [s,j] var p=s*8+j;
@@ -381,16 +495,11 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
     [pre,s] if (pre[s]) {
         [put,module] put(module ? "    r.status = 2;\n    if (!(" : "    if (!(");
         [showExpr,pre,s] showExpr(pre[s],2);
-        [module] if (module) { [put,refViewScope,fnName,entryId,staged] stream put(refViewScope(fnName[entryId],2,staged)); }
+        [module] if (module) { [put,refViewScope,ident,staged] stream put(refViewScope(ident,2,staged)); }
         else { [put] put(")) return 2;\n"); }
     }
-    [module] if (module) {
-        [put,refABICall,fnName,entryId,args,resultKind] stream put(
-            refABICall(fnName[entryId],"v0,v1,v2,v3,v4,v5,v6,v7",args,resultKind));
-    } else {
-        [put,refCCall,fnName,entryId,args,outUnit,s,realOutLow] stream put(
-            refCCall(fnName[entryId],"v0,v1,v2,v3,v4,v5,v6,v7",args,outUnit[s]=="$string",realOutLow[s]!=0));
-    }
+    [put,refCCall,ident,args,resultKind,module] stream put(
+        refCCall(ident,"v0,v1,v2,v3,v4,v5,v6,v7",args,resultKind,module));
     [] j=0;
     [j,args] while (j<args) {
         [s,j] var p=s*8+j;
@@ -411,6 +520,6 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
         }
         [j] j=j+1;
     }
-    [module] if (module) { [put,refViewScope,fnName,entryId,staged] stream put(refViewScope(fnName[entryId],3,staged)); [] return 0; }
+    [module] if (module) { [put,refViewScope,ident,staged] stream put(refViewScope(ident,3,staged)); [] return 0; }
     [put] return put("    return putchar('\\n')==EOF || fflush(stdout) ? 2 : 0;\n}\n");
 }

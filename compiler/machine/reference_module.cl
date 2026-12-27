@@ -223,41 +223,7 @@ proc refViewScope implements RefViewScope {
         "    return r;\n}\n";
 }
 
-// No operand crosses into a checked function until all public arguments
-// pass their exact key bounds. Both signs of zero encode as key zero.
-intent RefABIRead(digits:string, pos:0..7, width:0..1024, precision:0..2) -> string {
-    uses [WidthText];
-    requires digits=="0123456789";
-    ensures result=="    cl_key v"+digits[pos:pos+1]+(width==0 ? ";\n    " :
-        "["+(digits[1:1+width/1000]+digits[width/100%10:width/100%10+(width+924)/1024]+
-        digits[width/10%10:width/10%10+(width+1014)/1024]+digits[width%10:width%10+1])+"];\n    for (int j=0; j<"+(digits[1:1+width/1000]+digits[width/100%10:width/100%10+(width+924)/1024]+
-        digits[width/10%10:width/10%10+(width+1014)/1024]+digits[width%10:width%10+1])+"; ++j)\n        ")+
-        "if (!cl_accept(&v"+digits[pos:pos+1]+(width==0 ? "," : "[j],")+
-        (precision==0 ? "" : "cl_encode(")+"input"+digits[pos:pos+1]+(width==0 ? "" : ".data[j]")+
-        (precision==0 ? "," : "),");
-}
-proc refABIRead implements RefABIRead {
-    [digits,pos] var index:string=digits[pos:pos+1];
-    [widthText,digits,width] var amount:string=widthText(digits,width);
-    [width,index,amount,precision] return "    cl_key v"+index+(width==0 ? ";\n    " :
-        "["+amount+"];\n    for (int j=0; j<"+amount+"; ++j)\n        ")+
-        "if (!cl_accept(&v"+index+(width==0 ? "," : "[j],")+(precision==0 ? "" : "cl_encode(")+
-        "input"+index+(width==0 ? "" : ".data[j]")+(precision==0 ? "," : "),");
-}
-
-intent RefABICall(name:string, fields:string, args:0..8, kind:0..3) -> string {
-    uses [];
-    requires #name>0 && #name<=63 && fields=="v0,v1,v2,v3,v4,v5,v6,v7";
-    ensures result=="    r.value = "+(kind==1 || kind==2 ? "cl_value(" : "")+"f_"+name+
-        "("+fields[0:args==0 ? 0 : args*3-1]+(kind==1 || kind==2 ? "));\n" : ");\n");
-}
-proc refABICall implements RefABICall {
-    [args] var end=args==0 ? 0 : args*3-1;
-    [kind] var floating=kind==1 || kind==2 ? 1 : 0;
-    [floating,name,fields,end] return "    r.value = "+(floating==1 ? "cl_value(" : "")+
-        "f_"+name+"("+fields[0:end]+(floating==1 ? "));\n" : ");\n");
-}
-
+// Publish a fixed array in the result after the checked call succeeds.
 intent RefABIWrite(digits:string, pos:0..7, width:1..1024, floating:0..1, writes:1..8) -> string {
     uses [WidthText];
     requires digits=="0123456789";

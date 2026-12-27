@@ -76,7 +76,7 @@ ensures result * boxes == boxes * (base + bonus);
 
 ## 在 Apple Silicon Mac 上編譯
 
-下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.387/codelang-1.387-macos-arm64.tar.gz)。以下三代比對請使用套件隨附的原始碼。執行前比對[該套件的種子摘要](https://github.com/jason920612/codelang/blob/v1.387/bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
+下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.388/codelang-1.388-macos-arm64.tar.gz)。以下三代比對請使用套件隨附的原始碼。執行前比對[該套件的種子摘要](https://github.com/jason920612/codelang/blob/v1.388/bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
 
 ```sh
 shasum -a 256 clself
@@ -88,6 +88,16 @@ cmp clself next && cmp next third
 ```
 
 折抵範例應印出 `50`。相同版本的來源和種子會產生逐位元組一致的三代編譯器。`-o` 只建立新檔。Mac 版預設目標為 `macos-arm64`。`--self` 會逐一核對契約、副作用及豁免程序的基準。一般程式請使用 `--strict`，需要重複驗證時可加上 `--incremental`。
+
+在 Mac 編譯[變長整數切片](examples/dynamic_views.cl)時，使用套件中的 `clarm`。下例的第一個數字是陣列長度，後面是寫回的四個元素。輸入長度為零時，程式只輸出 `0`。
+
+```sh
+./clarm build examples/dynamic_views.cl reflect --strict -o reflect
+./reflect 4 1 2 3 4
+# 4 99 98 97 96
+```
+
+`clarm` 接受單檔受檢程式或第一版程式圖，直接產出有簽章的 ARM64 執行檔。專案、自舉與含豁免程序的程式請使用 `clself`。[使用範圍與重建方式](bootstrap/SELF.md#mac-變長整數切片)
 
 套件內的 `clref` 可在 Mac [直接驗證和直譯堆積陣列、浮點與向量](tests/BACKENDS.md#在-apple-silicon-執行)。用 `./clref run examples/f64.cl tenths --strict` 可取得 `0.30000000000000004`。用 `./clself build examples/heap.cl heapBack --strict -o back` 直接編譯區域整數堆積陣列，執行 `./back 1000000 999999 42` 可取得 `42`。固定長度的整數向量可直接用 `./clself build examples/integer_lanes.cl prefixSum --strict -o lanes` 編成獨立的 ARM64 程式。執行 `./lanes 5` 可取得 `26`。每一道都會讀到前一道已寫入的值。
 
@@ -101,7 +111,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.387/codelang-1.387-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.387/codelang-1.387-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.388/codelang-1.388-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.388/codelang-1.388-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
 
 Windows PowerShell
 
@@ -1849,7 +1859,7 @@ proc countTo implements Count {
 
 - `[] var cells[4]: 0..100 = 0;` 宣告 4 個初值為零的整數。陣列由所在作用域擁有，可以在呼叫時依契約借出，不能取址或傳回給呼叫者。範圍省略時使用意圖指定的完整整數範圍。每次讀寫須能證明索引在界內，寫入值須符合宣告範圍。
 - [length.cl](examples/length.cl) 示範 `[n] var data[n]: -100..100 = 0;`。長度來自唯讀參數，依賴必須包含 `n`。參數下限可為零，上限為 1 到 1024。索引必須小於實際長度。C 以參數上限預留空間，修改上限時會使相應的 C 本體失效。
-- [heap.cl](examples/heap.cl) 示範 `[n] var data[heap n]: -100..100 = 0;`。Windows、Linux AMD64 和 macOS ARM64 的 `clself` 都能直接建置這個整數範例，`clref` 可直譯或輸出 C11。長度同樣來自唯讀純量參數，下限可為零，上限為 1 到 1,048,576 個元素。原生程式在執行到宣告時向作業系統取得儲存空間，內容為零。`release`、區塊結束及每個 `return` 都會歸還，迴圈每輪重新取得。索引、生命週期、`seal` 與 `release` 的證明規則和固定陣列相同，釋放後使用、越界及重複釋放均在編譯時拒絕。原生程式與 `emit-c` 產物未加 `reserve` 且作業系統無法提供空間時，程式在標準錯誤輸出 `runtime: out of memory` 並以檢查失敗的狀態結束，不會繼續執行。呼叫固定寬度的函數時傳入視窗，例如 `mark(first[0,64], 1)`。長度不能來自區域變數。AMD64 原生程式還能[傳回具名的堆積陣列](#傳回堆積陣列)。Mac 的原生支援限於區域整數陣列。跨函數移交、擴容和變長參數可先用 `clref` 直譯。原版 `clc` 不接受 `heap`。`clref run` 只為寫入的資料保留儲存格，不模擬系統配置失敗。
+- [heap.cl](examples/heap.cl) 示範 `[n] var data[heap n]: -100..100 = 0;`。Windows、Linux AMD64 和 macOS ARM64 的 `clself` 都能直接建置這個整數範例，`clref` 可直譯或輸出 C11。長度同樣來自唯讀純量參數，下限可為零，上限為 1 到 1,048,576 個元素。原生程式在執行到宣告時向作業系統取得儲存空間，內容為零。`release`、區塊結束及每個 `return` 都會歸還，迴圈每輪重新取得。索引、生命週期、`seal` 與 `release` 的證明規則和固定陣列相同，釋放後使用、越界及重複釋放均在編譯時拒絕。原生程式與 `emit-c` 產物未加 `reserve` 且作業系統無法提供空間時，程式在標準錯誤輸出 `runtime: out of memory` 並以檢查失敗的狀態結束，不會繼續執行。呼叫固定寬度的函數時傳入視窗，例如 `mark(first[0,64], 1)`。長度不能來自區域變數。AMD64 原生程式還能[傳回具名的堆積陣列](#傳回堆積陣列)。Mac 的 `clarm` 也能把區域整數陣列的變長切片借給其他函數。跨函數移交與擴容可先用 `clref` 直譯。原版 `clc` 不接受 `heap`。`clref run` 只為寫入的資料保留儲存格，不模擬系統配置失敗。
 - [heap_regions.cl](examples/heap_regions.cl) 示範迴圈透過切片改寫陣列最後一格，驗證器能證明前一格仍是 `7`。Windows、Linux AMD64 和 macOS ARM64 都能以 `across` 為入口直接編譯。
 - [heap_move.cl](examples/heap_move.cl) 示範 Windows、Linux AMD64 和 macOS ARM64 都支援的區域整數陣列等長所有權移交。寫成 `[data,n] var next[move n]: -100..100 = data;` 時，`next` 取得原配置與資料，`data` 立刻失效。來源必須是仍有效的區域堆積陣列，兩邊的長度參數、索引與元素單位、數值型別及範圍都要相同。若原本已經 `seal`，移交後仍為唯讀。整個操作只轉交指標，不配置第二個陣列。JSON 程式圖用 `[["move","n"],-100,100]` 表示這項宣告。
 - [heap_reserve.cl](examples/heap_reserve.cl) 示範可復原的配置與擴容。初次配置寫成 `[reserve,n] if (reserve(n)) { [n] var data[heap n]: 0..9 = 0; ... }`。擴容寫成 `[reserve,data,m] if (reserve(data,m)) { [data,m] var next[move m]: 0..9 = data; ... }`。成功分支的第一句必須使用相同的來源和長度。兩個位置都要列出直接依賴。
