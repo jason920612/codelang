@@ -751,6 +751,7 @@ def check_step_meter(procedures):
 
 
 VALUE_PAIRS = {
+    "unpackDigit": [("digitRow", "y")],
     "knownOrder": [("stepLeft", "base"), ("stepRight", "base"), ("b", "x"), ("b", "y"),
                    ("from", "x"), ("from", "y"), ("dest", "goal")],
     "compareValues": [("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")],
@@ -8739,7 +8740,8 @@ def check_product_evidence(procedures, functions):
 COPY_SOURCES = {
     "arithmeticTerm": [(at("joinSize", "ownerId"), 0)],
     "compareValues": [("diff", "j")], "importBounds": [("v", "j")],
-    "unpackDigit": [("partId", 0), ("otherFactor", 0), ("digitRow", 0)],
+    "unpackDigit": [("partId", 0), (["?:", "modulo", "digitRow", "otherFactor"], 0),
+                    (call("add", "r", call("interval", "shift", 0, 2), 0, "at"), 0)],
     "rejoinParts": [("recovered", 0), (at("formA", "whole"), 0), ("v", 0)],
     "symbolic": [("sourceRow", 0), (at("formB", "inner"), 0)],
     "readCell": [("owner", 0), ("partRow", 0), ("piece", 0)],
@@ -9045,7 +9047,7 @@ def symbolic_literal():
 
 
 def division_end(mode):
-    return call("divisionEnd", at("lo", "x"), at("hi", "x"), at("lo", "y"), at("hi", "y"), mode)
+    return call("divisionEnd", "xl", "xh", "yl", "yh", mode)
 
 
 def interval_sources():
@@ -9055,8 +9057,8 @@ def interval_sources():
     computed = call("interval", "left", "right", 0)
     output = call("interval", at("outLo", "s"), at("outHi", "s"), 1)
     var = at("varLo", "d"), at("varHi", "d")
-    x, y = at("lo", "x"), at("lo", "y")
-    rem = [call("remainderRange", at(t, "x"), y, at("hi", "y"), i) for i, t in enumerate(("lo", "hi"))]
+    x = at("lo", "x")
+    rem = [call("remainderRange", t, "yl", "yh", i) for i, t in enumerate(("xl", "xh"))]
     return {
         "interval": ("a b mode", []),
         "compareValues": ("a b k at e demand", [zero]),
@@ -9064,9 +9066,9 @@ def interval_sources():
         "multiply": ("a b at partial", [corners]),
         "importBounds": ("e frame resultSlot", [lex_interval("a"), lex_interval("b"), point("side")]),
         "symbolicCall": ("e frame", [output]),
-        "unpackDigit": ("x y modulo at", [zero] * 3),
+        "unpackDigit": ("x y modulo at", [zero, zero, point("shift"), zero]),
         "rejoinParts": ("k a b at pair", [corners]),
-        "divide": ("e x y", [point(["!", "modulo"]), point(division_end("modulo")),
+        "divide": ("e x y", [point(["?:", ["==", "safety", 1], ["!", "modulo"], division_end("modulo")]),
                              zero, call("interval", *rem, 0), call("interval", division_end(0), division_end(2), 0)]),
         "arithmeticTerm": ("v k a b", [length_row("a")]),
         "readCell": ("e frame first last", [zero,
@@ -9194,6 +9196,7 @@ def check_shift_contract(functions):
 
 
 RECONSTRUCTION_FUNCTIONS = ("residualFits", "multipleRange", "wholeEdge", "remainderEdge", "remainderBound", "divisionEnd",
+                            "digitForm", "digitShift", "signedShift", "remainingFactor", "doubleDivision",
                             "reversePlan", "reverseSum", "quotientPair")
 
 
@@ -9235,6 +9238,34 @@ def check_reconstruction_rules(functions):
     rule = contract_rule(functions, RECONSTRUCTION_FUNCTIONS, "operand recovery")
     bit, row, live = [0, 1], [0, 32767], [33, 32767]
     full, radius = [str(MIN), str(MAX)], [0, str(MAX)]
+
+    # Only look through a division when the older row owns exactly this value.
+    divided = ["||", ["==", "kind", ["text", "/"]], ["==", "kind", ["text", "%"]]]
+    older = ["&&", ["&&", ["&&", divided, ["<", "owner", "direct"]],
+                    ["==", "directId", "owner"]], ["==", "ownerId", "owner"]]
+    rule("digitForm", [[k, live] for k in ("direct", "owner", "directId", "ownerId")] + [["kind", ["string"]]],
+         live, ["&&", ["==", "result", ["?:", older, "owner", "direct"]], ["<=", "result", "direct"]], full_post=True)
+    rule("remainingFactor", [["leftId", live], ["rightId", live], ["rightMatches", bit], ["leftMatches", bit]],
+         row, ["?:", ["==", "rightMatches", 1], "leftId", ["?:", ["==", "leftMatches", 1], "rightId", 0]])
+    twice = ["&&", ["&&", ["==", "equal", 1], ["==", "lowD", 2]], ["==", "highD", 2]]
+    rule("doubleDivision", [["lowD", full], ["highD", full], ["equal", bit], ["modulo", bit], ["firstRow", live]],
+         [-1, 32767], ["?:", twice, ["?:", ["==", "modulo", 1], -1, "firstRow"], 0], width="i64")
+
+    # The adjustment is a whole number of divisors. The MIN/-1 trap
+    # must be excluded for the offset independently of the dividend.
+    zero = ["||", ["==", "dLow", 0], ["&&", ["<", "dLow", 0], [">=", "dHigh", 0]]]
+    variable = ["||", ["!=", "dLow", "dHigh"], ["!=", "lowDigit", "highDigit"]]
+    trap = ["&&", ["==", "lowDigit", str(MIN)], ["==", "dLow", -1]]
+    exact = ["?:", ["==", ["%", "lowDigit", "dLow"], 0], ["/", "lowDigit", "dLow"], 0]
+    rule("digitShift", [[k, full] for k in ("dLow", "dHigh", "lowDigit", "highDigit")] + [["matched", bit]],
+         full, ["?:", zero, 0, ["?:", ["==", "matched", 1], 1, ["?:", ["||", variable, trap], 0, exact]]], width="i64")
+    subtract = ["==", "subtracting", 1]
+    delta = ["?:", subtract, ["-", "amount"], "amount"]
+    too_high = ["&&", [">", delta, 0], [">", "highFactor", ["-", str(MAX), delta]]]
+    too_low = ["&&", ["<", delta, 0], ["<", "lowFactor", ["-", str(MIN), delta]]]
+    rule("signedShift", [["amount", full], ["subtracting", bit], ["lowFactor", full], ["highFactor", full]],
+         full, ["?:", ["&&", subtract, ["==", "amount", str(MIN)]], 0, ["?:", ["||", too_high, too_low], 0, delta]],
+         uses=["AdditionFits"], width="i64")
 
     # A possible negative product excludes a positive signed residual,
     # and vice versa. Subtraction swaps those signs without negating MIN.
@@ -9304,7 +9335,8 @@ def check_term_evidence(procedures):
                           ("pairTarget", {"sameTermOperand"}), ("nextPairProbe", {"sameTermOperand"}),
                           ("operandRow", {"sameTermOperand", "compareValues"}),
                           ("initialOrder", {"sameTermOperand", "knownOrder"}),
-                          ("residualFits", {"unpackDigit"}),
+                          *((name, {"unpackDigit"}) for name in ("digitForm", "remainingFactor", "doubleDivision",
+                                                                "digitShift", "signedShift", "residualFits")),
                           ("multipleRange", {"rejoinParts"}), ("divisionEnd", {"divide"}), ("reversePlan", {"rejoinParts"}),
                           ("reverseSum", {"rejoinParts"}), ("quotientPair", {"symbolic"}),
                           ("rejoinParts", {"readCell", "symbolic"}),
@@ -9501,15 +9533,8 @@ def check_term_evidence(procedures):
                                ["set", at("termCount"), call("nextIndex", "total", 97)]], []],
         ["return", "v"]], "arithmeticTerm: incorrect term pairing")
 
-    # Both lookups must establish ownership independently. The second
-    # lookup follows the current product, including after a commuted sum.
-    def digit_source(row, direct, owner, result):
-        kind = at("formKind", direct)
-        divided = ["||", ["==", kind, ["text", "/"]], ["==", kind, ["text", "%"]]]
-        return [["var", direct, at("formRow", row)], ["var", owner, at("identity", row)],
-                ["var", result, call("digitForm", direct, owner, at("identity", direct),
-                                     at("identity", owner), divided)]]
-
+    # Each pass checks ownership afresh. A second product can only
+    # come from the other operand of a sum, never a difference.
     def refined(row):
         return call("refine", call("copyVal", row, 0), "at")
 
@@ -9517,36 +9542,42 @@ def check_term_evidence(procedures):
     unpack = bodies["unpackDigit"]
     zero = constant_row(0)
     minus = ["==", "k", ["text", "-"]]
-    require(args == ["x", "y", "modulo", "at"] and
-            unpack[:8] == digit_source("x", "direct", "owner", "root") + [
-                ["var", "k", at("formKind", "root")],
-                stop(["&&", ["&&", ["!=", "k", ["text", "*"]], ["!=", "k", ["text", "+"]]],
-                      ["!=", "k", ["text", "-"]]]),
-                ["var", "product", ["?:", product, "x", at("formA", "root")]],
-                ["var", "digitRow", ["?:", product, 0, at("formB", "root")]],
-                ["if", ["&&", ["&&", plus, ["==", at("lo", "y"), 2]], ["==", at("hi", "y"), 2]], [
-                    ["var", "partId", call("doubleDivision", *bounds("y"), call("sameTermOperand", "product", "digitRow", 0),
-                                           "modulo", "product")],
-                    stop(["<", "partId", 0], zero), stop("partId", refined("partId"))], []]],
-            "unpackDigit: incorrect dividend or doubling evidence")
+    lookup = [["var", "direct", at("formRow", "product")], ["var", "owner", at("identity", "product")],
+              ["var", "root", call("digitForm", "direct", "owner", at("identity", "direct"),
+                                   at("identity", "owner"), at("formKind", "direct"))],
+              ["var", "k", at("formKind", "root")], ["var", "a", at("formA", "root")],
+              ["var", "b", at("formB", "root")]]
+    double = [["var", "partId", call("doubleDivision", *bounds("y"), call("sameTermOperand", "a", "b", 0),
+                                     "modulo", "a")], stop(["<", "partId", 0], zero), stop("partId", refined("partId"))]
+    split = [["set", "minus", minus],
+             ["if", ["&&", ["&&", ["!", "minus"], ["==", at("lo", "y"), 2]], ["==", at("hi", "y"), 2]], double, []],
+             ["set", "retry", ["?:", "minus", 0, "a"]], ["set", "product", "a"], ["set", "digitRow", "b"]]
+    require(args == ["x", "y", "modulo", "at"] and unpack[:4] == [
+        ["var", "product", "x"], ["var", "digitRow", 0], ["var", "retry", 0], ["var", "minus", 0]] and
+        unpack[4][:2] == ["while", "product"] and unpack[4][2][:6] == lookup and
+        unpack[4][2][6][:3] == ["if", ["&&", ["!", "digitRow"], ["||", plus, minus]], split],
+        "unpackDigit: incorrect dividend or doubling evidence")
 
-    # The divisor must match one factor and bound the signed residual.
-    # Only addition permits swapping the product and residual for a retry.
+    # Only a matched factor permits cancellation. A nonzero adjustment
+    # gives an exact multiple. Otherwise the signed residual must fit.
     left = ["&&", ["!", "rightMatches"], call("sameTermOperand", "a", "y", 0)]
     limit = call("min", *(call("remainderBound", v) for v in bounds("y")))
-    fits = call("residualFits", *bounds("product"), *bounds("digitRow"), "limit", minus)
-    recover = [stop(["!", "modulo"], refined("otherFactor")), stop(["!", "digitRow"], zero),
-               ["var", "r", refined("digitRow")], ["return", ["?:", minus, call("add", zero, "r", -1, "at"), "r"]]]
-    factors = [["var", "a", at("formA", "pair")], ["var", "b", at("formB", "pair")],
-               ["var", "rightMatches", call("sameTermOperand", "b", "y", 0)],
+    fits = call("residualFits", *bounds("product"), *bounds("digitRow"), limit, "minus")
+    amount = call("digitShift", *bounds("y"), *bounds("digitRow"), call("sameTermOperand", "digitRow", "y", -1))
+    shift = ["?:", "digitRow", call("signedShift", amount, "minus", *bounds("otherFactor")), 0]
+    exact = ["||", ["!", "digitRow"], "shift"]
+    shifted = call("copyVal", call("add", "r", constant_row("shift"), 0, "at"), 0)
+    recover = [stop(["&&", "modulo", exact], zero),
+               ["var", "r", refined(["?:", "modulo", "digitRow", "otherFactor"])],
+               ["return", ["?:", "shift", shifted, ["?:", ["&&", "modulo", "minus"], call("add", zero, "r", -1, "at"), "r"]]]]
+    factors = [["var", "rightMatches", call("sameTermOperand", "b", "y", 0)],
                ["var", "otherFactor", call("remainingFactor", "a", "b", "rightMatches", left)],
-               ["if", "otherFactor", [["var", "limit", limit], ["if", ["||", ["!", "digitRow"], fits], recover, []]], []]]
-    attempt = digit_source("product", "savedForm", "valueId", "pair") + [
-        ["if", ["==", at("formKind", "pair"), ["text", "*"]], factors, []],
-        ["set", "attempts", ["-", "attempts", 1]], ["set", "product", "digitRow"],
-        ["set", "digitRow", at("formA", "root")]]
-    require(unpack[8:] == [["var", "attempts", ["?:", plus, 2, 1]], ["while", "attempts", attempt],
-                           ["return", 0]], "unpackDigit: incorrect factor or residual evidence")
+               ["if", "otherFactor", [["var", "shift", shift], ["if", ["||", exact, fits], recover, []]], []]]
+    attempt = [["if", product, factors, []], ["set", "product", ["?:", "retry", "digitRow", 0]],
+               ["set", "digitRow", "retry"], ["set", "retry", 0]]
+    branch = ["if", ["&&", ["!", "digitRow"], ["||", plus, minus]], split, attempt]
+    require(unpack[4:] == [["while", "product", lookup + [branch]], ["return", 0]],
+            "unpackDigit: incorrect factor or residual evidence")
 
     def kind(row, text):
         return ["==", at("formKind", row), ["text", text]]
@@ -9602,37 +9633,37 @@ def check_term_evidence(procedures):
         ["return", call("arithmeticTerm", "v", ["?:", residue, ["text", "%"], ["text", "whole"]], "n", "d")]],
         "rejoinParts: incorrect operand recovery")
 
-    # Guard both signed exceptions before extracting a digit. A valid
-    # equality witness cannot make a zero divisor legal.
-    def reject(code, label, detail):
-        return ["if", ["==", "safety", code], [["do", call("issue", at("loc", "e"),
-                ["text", label], ["text", detail])]], []]
-
-    x0, y0 = at("lo", "x"), at("lo", "y")
-    require(bodies["divide"][:9] == [
-        ["var", "same", ["&&", call("excludesZero", *bounds("y")), ["==", call("knownOrder", "x", "y", 0), 0]]],
-        ["var", "safety", call("divisionSafety", *bounds("x"), *bounds("y"), "same", at("activeWidth"))],
-        reject(-1, "division-by-zero", "divisor may be zero"), reject(-2, "overflow", "division"),
+    # Check the original box and both signed exceptions before any
+    # recovery. Only intersect a fresh quotient, never the source row.
+    bad_zero = ["==", "safety", -1]
+    issue = call("issue", at("loc", "e"), ["?:", bad_zero, ["text", "division-by-zero"], ["text", "overflow"]],
+                 ["?:", bad_zero, ["text", "divisor may be zero"], ["text", "division"]])
+    limits = ("xl", "xh", "yl", "yh")
+    same = ["&&", call("excludesZero", "yl", "yh"), ["!", call("knownOrder", "x", "y", 0)]]
+    narrow = call("narrow", ["slice", "lo", "exactRow", 1], ["slice", "hi", "exactRow", 1], division_end(0), division_end(2))
+    require(bodies["divide"][:10] == [
+        *[["var", name, source] for name, source in zip(limits, (*bounds("x"), *bounds("y")))],
+        ["var", "safety", call("divisionSafety", *limits, same, at("activeWidth"))],
+        ["if", ["<", "safety", 0], [["do", issue]], []],
         ["var", "modulo", ["==", at("op", "e"), ["text", "%"]]],
-        stop(["==", "safety", 1], constant_row(["!", "modulo"])),
-        stop(["==", "safety", 2], constant_row(division_end("modulo"))),
+        stop("safety", constant_row(["?:", ["==", "safety", 1], ["!", "modulo"], division_end("modulo")])),
         ["var", "exactRow", call("unpackDigit", "x", "y", "modulo", at("loc", "e"))],
-        stop("exactRow", "exactRow")], "divide: missing or incorrect division guard")
+        ["if", "exactRow", [["if", ["!", "modulo"], [["do", narrow]], []], ["return", "exactRow"]], []]],
+        "divide: missing or incorrect division guard")
 
     base = ["*", "e", 8]
     square = ["&&", ["&&", ["&&", ["==", at("op", "a"), ["text", "*"]],
                ["==", at("op", "b"), ["text", "id"]]],
                call("identical", at("child", ["*", "a", 8]), "b")],
               call("identical", at("child", ["+", ["*", "a", 8], 1]), "b")]
-    require(bodies["divide"][9:] == [
+    rem = call("interval", call("remainderRange", "xl", "yl", "yh", 0), call("remainderRange", "xh", "yl", "yh", 1), 0)
+    quotient = call("interval", division_end(0), division_end(2), 0)
+    require(bodies["divide"][10:] == [
         ["var", "a", at("child", base)], ["var", "b", at("child", ["+", base, 1])],
         ["var", "square", square],
-        ["var", "mode", call("divisionMode", *bounds("x"), *bounds("y"), "modulo", "square")],
+        ["var", "mode", call("divisionMode", *limits, "modulo", "square")],
         stop(["==", "mode", 3], ["?:", "modulo", "x", constant_row(0)]),
-        stop(["==", "mode", 4], call("interval", call("remainderRange", x0, *bounds("y"), 0),
-                                     call("remainderRange", at("hi", "x"), *bounds("y"), 1), 0)),
-        stop(["==", "mode", 5], "x"), stop(["==", "mode", 1], "y"),
-        ["return", call("interval", division_end(0), division_end(2), 0)]],
+        ["return", ["?:", ["==", "mode", 4], rem, ["?:", ["==", "mode", 5], "x", ["?:", ["==", "mode", 1], "y", quotient]]]]],
         "divide: incorrect division or remainder range")
 
     def partial(condition, form, other):
@@ -9663,7 +9694,7 @@ def check_term_evidence(procedures):
         stop(["!", "original"], zero),
         stop(["||", ["<=", "value", "x"], ["<=", "value", "y"]], checked("value")),
         ["return", checked(call("arithmeticTerm", "value", "k", "original", "y"))]]
-    nonzero = ["||", ["!=", y0, 0], ["!=", at("hi", "y"), 0]]
+    nonzero = ["||", ["!=", at("lo", "y"), 0], ["!=", at("hi", "y"), 0]]
     combine = ["||", plus, ["&&", ["!", call("sameTermOperand", "x", "y", -1)], nonzero]]
     addition = [["if", combine, [["var", "joined", call("rejoinParts", "k", "x", "y", "at", 0)],
                                 stop("joined", checked("joined"))], []], stop("grouped", "grouped"),

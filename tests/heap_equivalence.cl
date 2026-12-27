@@ -16,6 +16,8 @@ proc heapExtent implements HeapExtent {
     }
     [permitted] assert permitted==1;
     [room] var mapping=8*room+8;
+    [mapping,room] assert mapping/8==room+1;
+    [mapping] assert mapping%8==0;
     [mapping,room] assert mapping>=8 && (mapping-8)/8==room;
     [mapping,wanted,previous] assert previous<=wanted && wanted<=(mapping-8)/8;
     [mapping,priorRoom,room] assert priorRoom==room && mapping==8*priorRoom+8 ||

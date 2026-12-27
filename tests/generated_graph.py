@@ -3795,13 +3795,18 @@ def check(source, graph, effects):
         for name, field in (("divisionEnd", "requires"), ("divisionEnd", "ensures"),
                             ("multipleRange", "updates"), ("multipleRange", "uses"),
                             ("residualFits", "inputs"), ("residualFits", "ensures"),
+                            ("digitForm", "ensures"), ("digitShift", "inputs"), ("digitShift", "ensures"),
+                            ("signedShift", "uses"), ("signedShift", "ensures"),
+                            ("remainingFactor", "ensures"), ("doubleDivision", "ensures"),
                             ("remainderBound", "ensures"), ("wholeEdge", "ensures"), ("remainderEdge", "ensures"),
                             ("quotientPair", "ensures"), ("reversePlan", "ensures"), ("reverseSum", "ensures")):
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_reconstruction_rules(changed), name + ": missing recovery rule")
-        end = ["call", "divisionEnd", ["at", "lo", "x"], ["at", "hi", "x"], ["at", "lo", "y"], ["at", "hi", "y"]]
+        end = ["call", "divisionEnd", "xl", "xh", "yl", "yh"]
+        quotient = ["call", "interval", [*end, 0], [*end, 2], 0]
+        limits = ["call", "narrow", ["slice", "lo", "exactRow", 1], ["slice", "hi", "exactRow", 1]]
         for name, needle, replacement in [
-            ("divide", [*end, 2], [*end, 0]),
+            ("divide", quotient, ["call", "interval", [*end, 0], [*end, 0], 0]),
             ("symbolic", ["call", "textRank", ["call", "len", ["at", "val", "e"]], ["at", "val", "e"]],
                          ["at", "val", "e"]),
             ("proveLoans", ["call", "interval", "w", 0, 2], ["call", "interval", "n", 0, 2]),
@@ -3837,7 +3842,7 @@ def check(source, graph, effects):
             ("arithmeticTerm", ["call", "sameTermOperand", ["at", "termB", "i"], "a", "direct"],
                                ["call", "sameTermOperand", ["at", "termB", "i"], "a", ["-", "direct"]]),
             ("arithmeticTerm", ["&&", ["!", "i"], "direct"], ["&&", ["!", "i"], ["!", "direct"]]),
-            ("divide", ["call", "remainderRange", ["at", "lo", "x"], ["at", "lo", "y"], ["at", "hi", "y"], 0], 0),
+            ("divide", ["call", "remainderRange", "xl", "yl", "yh", 0], 0),
             ("arithmeticTerm", ["at", "joinSize", "ownerId"], ["at", "joinSize", "a"]),
             ("arithmeticTerm", ["call", "textBytes", ["at", "hi", "a"]], ["call", "textBytes", ["at", "lo", "a"]]),
             ("arithmeticTerm", [["formRow", "a"], "var", "ownerId", ["at", "formRow", "a"]],
@@ -3909,11 +3914,12 @@ def check(source, graph, effects):
             ("rejoinParts", ["slice", "lo", "v", 1], ["slice", "lo", "a", 1]),
             ("symbolic", ["call", "rejoinParts", "k", "x", "y", "at", "pair"], 0),
             ("symbolic", ["call", "rejoinParts", "k", "x", "y", "at", 0], "x"),
-            ("divide", ["==", "safety", -2], ["==", "safety", -1]),
+            ("divide", ["<", "safety", 0], ["==", "safety", -1]),
             ("divide", [*end, "modulo"], [*end, 0]),
-            ("divide", [*end, 0], [*end, 2]),
-            ("divide", [*end, 2], [*end[:-1], ["at", "lo", "y"], 2]),
-            ("divide", ["call", "excludesZero", ["at", "lo", "y"], ["at", "hi", "y"]], 1),
+            ("divide", quotient, ["call", "interval", [*end, 2], [*end, 2], 0]),
+            ("divide", [*limits, [*end, 0], [*end, 2]], [*limits, [*end, 0], [*end[:-1], "yl", 2]]),
+            ("divide", ["slice", "hi", "exactRow", 1], ["slice", "hi", "x", 1]),
+            ("divide", ["call", "excludesZero", "yl", "yh"], 1),
             ("symbolic", ["call", "divide", "e", "x", "y"], ["call", "divide", "e", "y", "x"]),
             ("symbolic", ["&&", "leftQuotient", ["call", "sameTermOperand", "endsA", "y", 0]], 1),
             ("symbolic", ["&&", "whole", ["call", "sameTermOperand", "endsA", "y", 0]], 1),
@@ -3934,22 +3940,21 @@ def check(source, graph, effects):
             ("symbolic", ["==", "answer", ["==", "k", ["text", "=="]]], "answer"),
             ("symbolic", ["!=", "derived", 3], 1),
             ("symbolic", ["call", "knownOrder", "lx", "ly", 0], ["call", "knownOrder", "x", "y", 0]),
-            ("unpackDigit", ["call", "sameTermOperand", "product", "digitRow", 0],
-             ["call", "sameTermOperand", "product", "product", 0]),
+            ("unpackDigit", ["call", "sameTermOperand", "a", "b", 0], ["call", "sameTermOperand", "a", "a", 0]),
             ("unpackDigit", ["at", "identity", "direct"], ["at", "identity", "owner"]),
-            ("unpackDigit", ["at", "identity", "valueId"], ["at", "identity", "savedForm"]),
-            ("unpackDigit", ["==", ["at", "formKind", "savedForm"], ["text", "%"]],
-             ["==", ["at", "formKind", "direct"], ["text", "%"]]),
+            ("unpackDigit", ["at", "identity", "owner"], ["at", "identity", "direct"]),
+            ("unpackDigit", ["at", "formKind", "direct"], ["at", "formKind", "owner"]),
+            ("unpackDigit", ["call", "sameTermOperand", "digitRow", "y", -1], 1),
+            ("unpackDigit", ["at", "hi", "otherFactor"], ["at", "lo", "otherFactor"]),
             ("unpackDigit", ["call", "sameTermOperand", "a", "y", 0], ["call", "sameTermOperand", "a", "x", 0]),
-            ("unpackDigit", ["at", "hi", "digitRow"], ["at", "lo", "digitRow"]),
+            ("unpackDigit", ["call", "interval", "shift", 0, 2], ["call", "interval", 0, 0, 2]),
             ("unpackDigit", ["call", "remainderBound", ["at", "hi", "y"]],
              ["call", "remainderBound", ["at", "lo", "y"]]),
-            ("unpackDigit", ["call", "copyVal", "otherFactor", 0], ["call", "copyVal", "digitRow", 0]),
+            ("unpackDigit", ["?:", "modulo", "digitRow", "otherFactor"], ["?:", "modulo", "otherFactor", "digitRow"]),
             ("unpackDigit", ["call", "add", ["call", "interval", 0, 0, 2], "r", -1, "at"],
              ["call", "add", ["call", "interval", 0, 0, 2], "r", 1, "at"]),
-            ("unpackDigit", ["?:", ["==", "k", ["text", "+"]], 2, 1],
-             ["?:", ["==", "k", ["text", "-"]], 2, 1]),
-            ("unpackDigit", ["-", "attempts", 1], ["-", "attempts", 0]),
+            ("unpackDigit", ["?:", "minus", 0, "a"], ["?:", "minus", "a", 0]),
+            ("unpackDigit", ["?:", "retry", "digitRow", 0], ["?:", "retry", "digitRow", "product"]),
         ]:
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_term_evidence(changed), name + ": incorrect operand evidence")

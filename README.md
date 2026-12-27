@@ -64,6 +64,8 @@ ensures result * boxes == boxes * (base + bonus);
 
 [容量計算範例](tests/guarded_affine.cl)的 `room` 可以是任意非負 `i64`。先排除大於 1,048,576 的輸入後，編譯器能證明 `8*room+8` 與契約中的 `(room+1)*8` 相等，也會檢查中間運算是否溢位。可用 `./clself check tests/guarded_affine.cl --strict` 一次驗證五個範例。
 
+要從位元組數算回格數，可參考[有號整除範例](tests/quotient_shift.cl)。對 `mapping=8*room+8`，編譯器可證明 `mapping/8==room+1` 與 `mapping%8==0`。若乘積與餘數符號相反，則須按向零截斷的規則另算。
+
 [net_change.cl](examples/net_change.cl) 處理箱數增加和減少兩個方向。契約寫明 `after != before`，所以可消去兩側相同的 `after - before`。每箱 15 件，從 9 箱減到 5 箱，以下指令會得到 `-60`。
 
 ```powershell
@@ -78,7 +80,7 @@ ensures result * boxes == boxes * (base + bonus);
 
 ## 在 Apple Silicon Mac 上編譯
 
-下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.398/codelang-1.398-macos-arm64.tar.gz)。以下三代比對請使用套件隨附的原始碼。執行前比對[該套件的種子摘要](https://github.com/jason920612/codelang/blob/v1.398/bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
+下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.399/codelang-1.399-macos-arm64.tar.gz)。以下三代比對請使用套件隨附的原始碼。執行前比對[該套件的種子摘要](https://github.com/jason920612/codelang/blob/v1.399/bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
 
 ```sh
 shasum -a 256 clself
@@ -127,7 +129,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.398/codelang-1.398-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.398/codelang-1.398-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.399/codelang-1.399-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.399/codelang-1.399-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
 
 Windows PowerShell
 
@@ -994,9 +996,9 @@ python -B tools/audit_native.py --compiler .\build\clc.exe
 python -B tools/audit_native.py --cc gcc
 ```
 
-第一條命令要求 131 個純函數和 412 個有契約的程序全部通過證明。第二條會另外列出全專案的豁免數量。第三條可以定位快取重用判斷的宣告與直接呼叫者。第四條檢查指定的呼叫與資料傳遞，並列出嚴格實作、允許多解的實作、豁免實作和豁免本體中的敘述數。最後一條檢查手寫 C 的依賴和數學防護，需要 Python 3.9 以上、`pycparser` 和 GCC 或 Clang。
+第一條命令要求 132 個純函數和 413 個有契約的程序全部通過證明。第二條會另外列出全專案的豁免數量。第三條可以定位快取重用判斷的宣告與直接呼叫者。第四條檢查指定的呼叫與資料傳遞，並列出嚴格實作、允許多解的實作、豁免實作和豁免本體中的敘述數。最後一條檢查手寫 C 的依賴和數學防護，需要 Python 3.9 以上、`pycparser` 和 GCC 或 Clang。
 
-自舉稽核依[豁免清單](bootstrap/exemptions.json)逐一核對 141 個程序，合計 5,001 條敘述、24,849 個運算式節點與 21,166 個依賴位置。每個程序的三項上限都不得增加。刪減時須同步縮小清單。新增豁免、在程序間轉移額度或把嚴格契約改成 `allows` 都會遭拒。這項檢查適用於啟用稽核的 CMake 建置與 `tools/build.py` 編譯本專案的自舉來源，C 後端按應用程式宣告和 `--strict` 設定檢查。原生後端預設要求全圖無豁免，程序入口另須明列 `--allow-procedures`。
+自舉稽核依[豁免清單](bootstrap/exemptions.json)逐一核對 141 個程序，合計 4,995 條敘述、24,848 個運算式節點與 21,163 個依賴位置。每個程序的三項上限都不得增加。刪減時須同步縮小清單。新增豁免、在程序間轉移額度或把嚴格契約改成 `allows` 都會遭拒。這項檢查適用於啟用稽核的 CMake 建置與 `tools/build.py` 編譯本專案的自舉來源，C 後端按應用程式宣告和 `--strict` 設定檢查。原生後端預設要求全圖無豁免，程序入口另須明列 `--allow-procedures`。
 
 直接讀取清單的工具請改讀 `procedures` 內每個名稱下的 `statements`、`expressions` 和 `dependencySlots`，將各欄加總即可取得全體數量。兩種舊格式只供[歷史比對](AUDIT.md#跨版本豁免比對)。
 

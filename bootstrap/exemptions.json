@@ -32,7 +32,7 @@
     "describe": {"statements": 19, "expressions": 60, "dependencySlots": 67},
     "diagnosticError": {"statements": 28, "expressions": 74, "dependencySlots": 86},
     "dimension": {"statements": 20, "expressions": 69, "dependencySlots": 59},
-    "divide": {"statements": 27, "expressions": 183, "dependencySlots": 123},
+    "divide": {"statements": 22, "expressions": 183, "dependencySlots": 122},
     "edges": {"statements": 18, "expressions": 57, "dependencySlots": 64},
     "effectRecord": {"statements": 41, "expressions": 161, "dependencySlots": 155},
     "emitBlock": {"statements": 37, "expressions": 129, "dependencySlots": 127},
@@ -137,7 +137,7 @@
     "traceExpr": {"statements": 71, "expressions": 285, "dependencySlots": 237},
     "traceNodes": {"statements": 13, "expressions": 108, "dependencySlots": 80},
     "unitPair": {"statements": 12, "expressions": 41, "dependencySlots": 45},
-    "unpackDigit": {"statements": 37, "expressions": 200, "dependencySlots": 153},
+    "unpackDigit": {"statements": 36, "expressions": 199, "dependencySlots": 151},
     "verify": {"statements": 21, "expressions": 69, "dependencySlots": 91},
     "verifyOne": {"statements": 15, "expressions": 93, "dependencySlots": 97},
     "visit": {"statements": 19, "expressions": 94, "dependencySlots": 94}

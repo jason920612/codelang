@@ -1,3 +1,46 @@
+// When d divides the signed offset exactly, (n*d +/- offset)/d
+// equals n +/- offset/d for either sign of d. A zero result offers
+// no adjustment. The caller still tests for a true truncated remainder.
+// Never evaluate MIN % -1, even when only the original sum is divided.
+intent DigitShift<i64>(dLow: -9223372036854775808..9223372036854775807,
+        dHigh: -9223372036854775808..9223372036854775807,
+        lowDigit: -9223372036854775808..9223372036854775807,
+        highDigit: -9223372036854775808..9223372036854775807,
+        matched: 0..1) -> -9223372036854775808..9223372036854775807 {
+    uses [];
+    ensures result == (dLow == 0 || dLow < 0 && dHigh >= 0 ? 0 :
+        matched == 1 ? 1 : dLow != dHigh || lowDigit != highDigit ||
+        lowDigit == -9223372036854775808 && dLow == -1 ? 0 :
+        lowDigit % dLow == 0 ? lowDigit / dLow : 0);
+}
+fn digitShift implements DigitShift {
+    return [dLow,dHigh,matched,lowDigit,highDigit] = dLow == 0 || dLow < 0 && dHigh >= 0 ? 0 :
+        matched == 1 ? 1 : dLow != dHigh || lowDigit != highDigit ||
+        lowDigit == -9223372036854775808 && dLow == -1 ? 0 :
+        lowDigit % dLow == 0 ? lowDigit / dLow : 0;
+}
+
+// A guard can constrain the product without narrowing the saved
+// factor. An optional shift may only use safe signed endpoints.
+// Otherwise keep the ordinary quotient hull for the checked dividend.
+intent SignedShift<i64>(amount: -9223372036854775808..9223372036854775807,
+        subtracting: 0..1, lowFactor: -9223372036854775808..9223372036854775807,
+        highFactor: -9223372036854775808..9223372036854775807) -> -9223372036854775808..9223372036854775807 {
+    uses [AdditionFits];
+    ensures result == (subtracting == 1 && amount == -9223372036854775808 ? 0 :
+        (subtracting == 1 ? -amount : amount) > 0 &&
+            highFactor > 9223372036854775807 - (subtracting == 1 ? -amount : amount) ||
+        (subtracting == 1 ? -amount : amount) < 0 &&
+            lowFactor < -9223372036854775808 - (subtracting == 1 ? -amount : amount) ? 0 :
+        (subtracting == 1 ? -amount : amount));
+}
+proc signedShift implements SignedShift {
+    [amount,subtracting] if (subtracting == 1 && amount == -9223372036854775808) { [] return 0; }
+    [amount,subtracting] var deltaValue = subtracting == 1 ? -amount : amount;
+    [additionFits,deltaValue,lowFactor,highFactor] return
+        additionFits(deltaValue > 0 ? highFactor : lowFactor,deltaValue)==1 ? deltaValue : 0;
+}
+
 // With truncation toward zero, a residual r belongs to p + r only
 // when |r| < |d| and the nonzero product p and residual do not have
 // opposite signs. A zero product permits either sign. The limit is the
@@ -231,13 +274,13 @@ proc recordRead implements RecordRead {
 // look through it to a strictly older owner of exactly the same value.
 // No search, chain of rewrites or additional table is needed.
 intent DigitForm(direct: 33..32767, owner: 33..32767, directId: 33..32767,
-                 ownerId: 33..32767, divided: 0..1) -> 33..32767 {
+                 ownerId: 33..32767, kind: string) -> 33..32767 {
     uses [];
-    ensures result == (divided == 1 && owner < direct && directId == owner &&
+    ensures result == ((kind == "/" || kind == "%") && owner < direct && directId == owner &&
                        ownerId == owner ? owner : direct) && result <= direct;
 }
 proc digitForm implements DigitForm {
-    [divided,owner,direct,directId,ownerId] if (divided == 0 || owner >= direct ||
+    [kind,owner,direct,directId,ownerId] if (kind != "/" && kind != "%" || owner >= direct ||
         directId != owner || ownerId != owner) { [direct] return direct; }
     [owner] return owner;
 }

@@ -656,49 +656,56 @@ buffer formB[32768];
 // division can return a copy of an earlier operand. Its original form
 // remains available by identity for the next digit, independently of the
 // direct quotient or remainder relation needed for recomposition.
-unverified proc unpackDigit(x,y,modulo,at) uses [digitForm,formRow,formKind,formA,formB,identity,lo,hi,min,remainderBound,residualFits,interval,refine,copyVal,add,sameTermOperand,doubleDivision,remainingFactor] {
-    [formRow,x] var direct = formRow[x];
-    [identity,x] var owner = identity[x];
-    [digitForm,direct,owner,identity,formKind] var root = digitForm(direct,owner,identity[direct],identity[owner],
-        formKind[direct]=="/" || formKind[direct]=="%");
-    [formKind,root] var k = formKind[root];
-    [k] if (k!="*" && k!="+" && k!="-") { [] return 0; }
-    [k,x,formA,root] var product = k=="*" ? x : formA[root];
-    [k,formB,root] var digitRow = k=="*" ? 0 : formB[root];
-    // The original sum has already been checked in its declared width.
-    // Equal signed addends give an even sum, including the minimum i64.
-    [k,lo,y,hi] if (k=="+" && lo[y]==2 && hi[y]==2) {
-        [doubleDivision,lo,y,hi,sameTermOperand,product,digitRow,modulo] var partId =
-            doubleDivision(lo[y],hi[y],sameTermOperand(product,digitRow,0),modulo,product);
-        [partId] if (partId<0) { [interval] return interval(0,0,2); }
-        [partId] if (partId) { [refine,copyVal,partId,at] return refine(copyVal(partId,0),at); }
-    }
-    [k] var attempts = k=="+" ? 2 : 1;
-    [attempts] while (attempts) {
-        [formRow,product] var savedForm = formRow[product];
-        [identity,product] var valueId = identity[product];
-        [digitForm,savedForm,valueId,identity,formKind] var pair = digitForm(savedForm,valueId,identity[savedForm],identity[valueId],
-            formKind[savedForm]=="/" || formKind[savedForm]=="%");
-        [formKind,pair] if (formKind[pair]=="*") {
-            [formA,pair] var a = formA[pair];
-            [formB,pair] var b = formB[pair];
-            [sameTermOperand,b,y] var rightMatches = sameTermOperand(b,y,0);
-            [remainingFactor,a,b,rightMatches,sameTermOperand,y] var otherFactor =
-                remainingFactor(a,b,rightMatches,!rightMatches && sameTermOperand(a,y,0));
-            [otherFactor] if (otherFactor) {
-                [min,remainderBound,lo,y,hi] var limit = min(remainderBound(lo[y]),remainderBound(hi[y]));
-                [digitRow,residualFits,lo,product,hi,limit,k] if (!digitRow ||
-                        residualFits(lo[product],hi[product],lo[digitRow],hi[digitRow],limit,k=="-")) {
-                    [modulo] if (!modulo) { [refine,copyVal,otherFactor,at] return refine(copyVal(otherFactor,0),at); }
-                    [digitRow] if (!digitRow) { [interval] return interval(0,0,2); }
-                    [refine,copyVal,digitRow,at] var r = refine(copyVal(digitRow,0),at);
-                    [k,add,interval,r,at] return k=="-" ? add(interval(0,0,2),r,-1,at) : r;
+unverified proc unpackDigit(x,y,modulo,at) uses [digitForm,formRow,formKind,formA,formB,identity,lo,hi,min,remainderBound,residualFits,interval,refine,copyVal,add,sameTermOperand,doubleDivision,remainingFactor,digitShift,signedShift] {
+    [x] var product = x;
+    [] var digitRow = 0;
+    [] var retry = 0;
+    [] var minus = 0;
+    // Inspect the dividend, then at most two immediate product candidates.
+    // A second candidate is legal only for a sum. Never descend further.
+    [product] while (product) {
+        [formRow,product] var direct = formRow[product];
+        [identity,product] var owner = identity[product];
+        [digitForm,direct,owner,identity,formKind] var root =
+            digitForm(direct,owner,identity[direct],identity[owner],formKind[direct]);
+        [formKind,root] var k = formKind[root];
+        [formA,root] var a = formA[root];
+        [formB,root] var b = formB[root];
+        [digitRow,k] if (!digitRow && (k=="+" || k=="-")) {
+            [k] minus = k=="-";
+            [minus,lo,y,hi] if (!minus && lo[y]==2 && hi[y]==2) {
+                [doubleDivision,lo,y,hi,sameTermOperand,a,b,modulo] var partId =
+                    doubleDivision(lo[y],hi[y],sameTermOperand(a,b,0),modulo,a);
+                [partId] if (partId<0) { [interval] return interval(0,0,2); }
+                [partId] if (partId) { [refine,copyVal,partId,at] return refine(copyVal(partId,0),at); }
+            }
+            [minus,a] retry = minus ? 0 : a;
+            [a] product = a;
+            [b] digitRow = b;
+        } else {
+            [k] if (k=="*") {
+                [sameTermOperand,b,y] var rightMatches = sameTermOperand(b,y,0);
+                [remainingFactor,a,b,rightMatches,sameTermOperand,y] var otherFactor =
+                    remainingFactor(a,b,rightMatches,!rightMatches && sameTermOperand(a,y,0));
+                [otherFactor] if (otherFactor) {
+                    [digitRow,signedShift,digitShift,lo,y,hi,sameTermOperand,minus,otherFactor] var shift = digitRow ?
+                        signedShift(digitShift(lo[y],hi[y],lo[digitRow],hi[digitRow],sameTermOperand(digitRow,y,-1)),minus,lo[otherFactor],hi[otherFactor]) : 0;
+                    [digitRow,shift,residualFits,lo,product,hi,min,remainderBound,y,minus] if (!digitRow || shift ||
+                            residualFits(lo[product],hi[product],lo[digitRow],hi[digitRow],
+                                min(remainderBound(lo[y]),remainderBound(hi[y])),minus)) {
+                        [modulo,digitRow,shift] if (modulo && (!digitRow || shift)) { [interval] return interval(0,0,2); }
+                        [refine,copyVal,modulo,digitRow,otherFactor,at] var r = refine(copyVal(modulo ? digitRow : otherFactor,0),at);
+                        // Retain the sum for comparisons beyond the affine box.
+                        // Its copy may then record the actual division independently.
+                        [shift,copyVal,add,r,interval,at,modulo,minus] return shift ? copyVal(add(r,interval(shift,0,2),0,at),0) :
+                            modulo && minus ? add(interval(0,0,2),r,-1,at) : r;
+                    }
                 }
             }
+            [retry,digitRow] product = retry ? digitRow : 0;
+            [retry] digitRow = retry;
+            [] retry = 0;
         }
-        [attempts] attempts = attempts-1;
-        [digitRow] product = digitRow;
-        [formA,root] digitRow = formA[root];
     }
     [] return 0;
 }
@@ -747,25 +754,39 @@ unverified proc rejoinParts(k,a,b,at,pair) uses [formRow,formKind,formA,formB,sa
     [arithmeticTerm,v,formKind,pair,n,d] return arithmeticTerm(v,formKind[pair]=="whole" ? "%" : "whole",n,d);
 }
 
-unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,remainderRange,interval,activeWidth,lo,hi,excludesZero,issue,loc,knownOrder,op,child,identical,divisionEnd] {
-    [excludesZero,lo,y,hi,knownOrder,x] var same = excludesZero(lo[y],hi[y]) && knownOrder(x,y,0)==0;
-    [divisionSafety,lo,x,hi,y,same,activeWidth] var safety = divisionSafety(lo[x],hi[x],lo[y],hi[y],same,activeWidth[0]);
-    [safety] if (safety== -1) { [issue,loc,e] issue(loc[e],"division-by-zero","divisor may be zero"); }
-    [safety] if (safety== -2) { [issue,loc,e] issue(loc[e],"overflow","division"); }
+unverified proc divide(e,x,y) uses [divisionSafety,divisionMode,unpackDigit,remainderRange,interval,activeWidth,lo,hi,excludesZero,issue,loc,knownOrder,op,child,identical,divisionEnd,narrow] {
+    [lo,x] var xl = lo[x];
+    [hi,x] var xh = hi[x];
+    [lo,y] var yl = lo[y];
+    [hi,y] var yh = hi[y];
+    [divisionSafety,xl,xh,yl,yh,excludesZero,knownOrder,x,y,activeWidth] var safety =
+        divisionSafety(xl,xh,yl,yh,excludesZero(yl,yh) && !knownOrder(x,y,0),activeWidth[0]);
+    [safety] if (safety<0) {
+        [issue,loc,e,safety] issue(loc[e],safety== -1 ? "division-by-zero" : "overflow",
+            safety== -1 ? "divisor may be zero" : "division");
+    }
     [op,e] var modulo = op[e]=="%";
-    [safety] if (safety==1) { [interval,modulo] return interval(!modulo,0,2); }
-    [safety] if (safety==2) { [interval,divisionEnd,lo,x,hi,y,modulo] return interval(divisionEnd(lo[x],hi[x],lo[y],hi[y],modulo),0,2); }
+    [safety] if (safety) {
+        [interval,safety,modulo,divisionEnd,xl,xh,yl,yh] return interval(
+            safety==1 ? !modulo : divisionEnd(xl,xh,yl,yh,modulo),0,2);
+    }
     [unpackDigit,x,y,modulo,loc,e] var exactRow = unpackDigit(x,y,modulo,loc[e]);
-    [exactRow] if (exactRow) { [exactRow] return exactRow; }
+    // The saved factor can be wider than the guarded dividend. Keep
+    // the ordinary quotient bounds on the fresh result as well.
+    [exactRow] if (exactRow) {
+        [modulo] if (!modulo) {
+            [narrow,lo,exactRow,hi,divisionEnd,xl,xh,yl,yh] narrow(lo[exactRow,1],hi[exactRow,1],
+                divisionEnd(xl,xh,yl,yh,0),divisionEnd(xl,xh,yl,yh,2));
+        }
+        [exactRow] return exactRow;
+    }
     [child,e] var a = child[e*8];
     [child,e] var b = child[e*8+1];
     [op,a,b,identical,child] var square = op[a]=="*" && op[b]=="id" && identical(child[a*8],b) && identical(child[a*8+1],b);
-    [divisionMode,lo,x,hi,y,modulo,square] var mode = divisionMode(lo[x],hi[x],lo[y],hi[y],modulo,square);
+    [divisionMode,xl,xh,yl,yh,modulo,square] var mode = divisionMode(xl,xh,yl,yh,modulo,square);
     [mode] if (mode==3) { [modulo,x,interval] return modulo ? x : interval(0,0,2); }
-    [mode] if (mode==4) { [interval,remainderRange,lo,x,y,hi] return interval(
-        remainderRange(lo[x],lo[y],hi[y],0),remainderRange(hi[x],lo[y],hi[y],1),0); }
-    [mode] if (mode==5) { [x] return x; }
-    [mode] if (mode==1) { [y] return y; }
-    [interval,divisionEnd,lo,x,hi,y] return interval(
-        divisionEnd(lo[x],hi[x],lo[y],hi[y],0),divisionEnd(lo[x],hi[x],lo[y],hi[y],2),0);
+    [mode,interval,remainderRange,xl,yl,yh,xh,x,y,divisionEnd] return
+        mode==4 ? interval(remainderRange(xl,yl,yh,0),remainderRange(xh,yl,yh,1),0) :
+        mode==5 ? x : mode==1 ? y :
+        interval(divisionEnd(xl,xh,yl,yh,0),divisionEnd(xl,xh,yl,yh,2),0);
 }
