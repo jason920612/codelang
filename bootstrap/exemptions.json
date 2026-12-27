@@ -123,7 +123,7 @@
     "showLocation": {"statements": 5, "expressions": 13, "dependencySlots": 22},
     "showRange": {"statements": 14, "expressions": 71, "dependencySlots": 71},
     "showSource": {"statements": 44, "expressions": 187, "dependencySlots": 208},
-    "snapshotCell": {"statements": 18, "expressions": 125, "dependencySlots": 119},
+    "snapshotCell": {"statements": 17, "expressions": 125, "dependencySlots": 119},
     "sortFn": {"statements": 16, "expressions": 101, "dependencySlots": 89},
     "stepFlow": {"statements": 26, "expressions": 138, "dependencySlots": 132},
     "storedCell": {"statements": 19, "expressions": 92, "dependencySlots": 96},

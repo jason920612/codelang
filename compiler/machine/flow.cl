@@ -181,6 +181,40 @@ proc moveHistory implements MoveHistory {
     [full] return 1-full;
 }
 
+// Before a growth boundary the old history covers only the original
+// length. An unknown order, or a non-strict upper bound, cannot by
+// itself establish that an element was created by growth.
+intent GrowthZero<i64>(least:-9223372036854775808..9223372036854775807,
+        priorEnd:-9223372036854775808..9223372036854775807, side:-2..3) -> 0..1 {
+    uses [];
+    ensures result==(least>=priorEnd || side==0 || side==1 || side==2 ? 1 : 0);
+}
+fn growthZero implements GrowthZero {
+    return [least,priorEnd,side] = least>=priorEnd || side>=0 && side<3 ? 1 : 0;
+}
+
+// A nonnegative fallback is a saved value or a fresh read. A negative
+// fallback is the number of pending element transformations, negated.
+// The caller rejects the 33rd transform before descending.
+intent MappingDepth(fallback:-31..32767) -> -32..-1 {
+    uses [];
+    ensures result==(fallback>=0 ? -1 : fallback-1) && result<fallback;
+}
+fn mappingDepth implements MappingDepth {
+    return [fallback] = fallback<0 ? fallback-1 : -1;
+}
+
+// Only an empty history of a new allocation has a known zero value.
+// Borrowed parameters and opaque versions still need a snapshot.
+intent ZeroHistory(head:-1000000..131056, descriptor:1..24583, owned:0..8199) -> 0..1 {
+    uses [FreshOwner];
+    ensures result==(head==0 && (descriptor<16384 || owned>=9 && descriptor==16384+owned) ? 1 : 0);
+}
+proc zeroHistory implements ZeroHistory {
+    [head] if (head!=0) { [] return 0; }
+    [descriptor,freshOwner,owned] return descriptor<16384 ? 1 : freshOwner(descriptor,owned);
+}
+
 intent ViewLength<i64>(p:8..8199, q:0..8199, width:0..1024, real:0..1,
         minimum:-9223372036854775808..9223372036854775807,
         maximum:-9223372036854775808..9223372036854775807,
@@ -665,17 +699,20 @@ buffer regionCount[3];
 buffer regionHistory[8192];
 buffer loopKind[16384];
 
-unverified proc storedCell(d,x,i,at,fallback,window) uses [freshOwner,heapResult,spec,currentFn,orderAnswer,formRow,offsetEvidence,knownOrder,storedCell,eachRegion,add,formKind,formA,formB,activeWidth,wide,symbolic,updateValue,issue,liveHistory,regionHistory,stores,historyFirst,historySecond,maskMatch,historyParent,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,walkStep,regionCount,steps,error] {
+unverified proc storedCell(d,x,i,at,fallback,window) uses [zeroHistory,heapResult,spec,currentFn,allocationOwner,localTag,growthZero,mappingDepth,formRow,offsetEvidence,knownOrder,storedCell,eachRegion,add,formKind,formA,formB,activeWidth,wide,symbolic,updateValue,issue,liveHistory,regionHistory,stores,historyFirst,historySecond,maskMatch,historyParent,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,walkStep,regionCount,steps,error] {
     // Never cross an unresolved write. Recheck an old index against
     // the saved version only, even if the array was later overwritten.
     // Negative fallback values count pending element transforms.
     // A positive value is an unresolved read from exactly this version.
+    // Resolve the allocation once. The caller already selected the
+    // version from the local owner, so changing d cannot change i.
+    [allocationOwner,d,localTag] d = allocationOwner(d,d<16384 ? localTag[d] : 0);
     [fallback] var revisit = fallback>0;
-    [liveHistory,i] while (liveHistory(i)) {
+    [] var match = 0;
+    [match,liveHistory,i] while (!match && liveHistory(i)) {
         [walkStep,steps,window,regionCount,i] window = walkStep(steps,window,regionCount,i);
         [window] if (window<0) { [error] error("proof-budget"); }
         [i,regionHistory,window,stores] var entry = i<0 ? regionHistory[window/32768] : stores[i];
-        [] var match = 0;
         [i] if (i<0) {
             [revisit] if (revisit) {
                 [checked,refine,copyVal,x,at] x = checked(refine(copyVal(x,0),at),at);
@@ -694,7 +731,7 @@ unverified proc storedCell(d,x,i,at,fallback,window) uses [freshOwner,heapResult
                     [offsetEvidence,formA,formB,shape,formKind,key] side =
                         offsetEvidence(formA[shape],formB[shape],formKind[shape]=="+" ? 1 : -1,key);
                 }
-                [lo,x,hi,key,orderAnswer,side] if (lo[x]>=hi[key] || orderAnswer(6,side)==1) {
+                [growthZero,lo,x,hi,key,side] if (growthZero(lo[x],hi[key],side)) {
                     [interval] return interval(0,0,2);
                 }
             } else {
@@ -707,8 +744,8 @@ unverified proc storedCell(d,x,i,at,fallback,window) uses [freshOwner,heapResult
                         [fallback] if (fallback<= -32) { [issue,at] issue(at,"proof-budget","nested element transforms"); }
                         // Always replay the older version before the mapping,
                         // never the current chain or the caller's reused frame.
-                        [storedCell,d,x,historyParent,i,entry,at,fallback,window] var old =
-                            storedCell(d,x,historyParent(i,entry),at,fallback<0 ? fallback-1 : -1,window);
+                        [storedCell,d,x,historyParent,i,entry,at,mappingDepth,fallback,window] var old =
+                            storedCell(d,x,historyParent(i,entry),at,mappingDepth(fallback),window);
                         [formB,item] var u = formB[item];
                         [activeWidth] var priorWidth = activeWidth[0];
                         [activeWidth,wide,u] activeWidth[0] = wide[u/16];
@@ -724,13 +761,13 @@ unverified proc storedCell(d,x,i,at,fallback,window) uses [freshOwner,heapResult
                 }
             }
         }
-        [match] if (match<0) { [fallback,snapshotCell,d,x,i,at] return fallback>0 ? fallback : snapshotCell(d,x,i,at); }
-        [historyParent,i,entry] i = historyParent(i,entry);
+        // An unresolved alias stops at this exact version, even on a
+        // replay. Only a definite miss can move on to the parent.
+        [match,historyParent,i,entry] i = match ? i : historyParent(i,entry);
     }
-    [i,d,freshOwner,heapResult,spec,currentFn] if (!i && (d<16384 || freshOwner(d,heapResult[spec[currentFn[0]]]))) {
-        [interval] return interval(0,0,2);
-    }
-    [snapshotCell,d,x,i,at] return snapshotCell(d,x,i,at);
+    [match,fallback,zeroHistory,i,d,heapResult,spec,currentFn,interval,snapshotCell,x,at] return
+        match && fallback>0 ? fallback : zeroHistory(i,d,heapResult[spec[currentFn[0]]]) ?
+        interval(0,0,2) : snapshotCell(d,x,i,at);
 }
 
 // A local declaration can survive several iterations. Its declared

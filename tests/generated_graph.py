@@ -2097,6 +2097,7 @@ def check_symbol_writes(procedures, specs, buffers):
             require(domain_writers.pop((caller, callee), None) == writes, f"{caller}: unexpected proof domain write")
         if "steps" in writes:
             require(callee == "chargeSteps" or (caller, callee) == ("reuseProof", "restoreProof") or
+                    ((caller, callee) == ("snapshotCell", "probeRead") and writes == {"steps"}) or
                     ((caller, callee) == ("storedCell", "walkStep") and writes == {"steps"}) or
                     ((caller, callee) == ("invoke", "enterNode") and writes == {"parentEdge", "steps"}) or
                     (caller == "runPure" and stmt[1:] == ["set", ["at", "steps", 0], 0]),
@@ -2542,6 +2543,9 @@ def check(source, graph, effects):
             (["&&", "j", ["<", "j", ["at", "readCount", 0]]], "j"),
             (["call", "readCandidate", ["at", "readHint", ["%", "bucket", 64]], "bucket", "head", "readCount"],
              ["call", "readCandidate", 0, "bucket", 131056, "readCount"]),
+            (["call", "probeRead", "steps", "j", "readCount"], ["call", "chargeSteps", "steps", 1]),
+            (["!", "nextRead"], ["<", "nextRead", 0]),
+            (["call", "sameSnapshot", ["at", "readOwner", "j"], ["at", "readHead", "j"], "d", "head"], 1),
             (["at", "hi", ["at", "readIndex", "j"]], ["at", "hi", "x"]),
             (["slice", "readHead", "j", 1], ["slice", "readIndex", "j", 1]),
             (["slice", "readHint", ["%", "bucket", 64], 1], ["slice", "readHint", 0, 1]),
@@ -2698,6 +2702,7 @@ def check(source, graph, effects):
                             ("readBucket", "ensures"),
                             ("readCandidate", "inputs"), ("readCandidate", "ensures"),
                             ("readStart", "ensures"), ("sameSnapshot", "ensures"),
+                            ("probeRead", "requires"), ("probeRead", "ensures"), ("probeRead", "updates"),
                             ("resetPath", "updates"), ("recordRead", "requires"), ("publishRead", "updates")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_lookup_rules(changed), name + ": altered lookup rule")
@@ -3712,6 +3717,9 @@ def check(source, graph, effects):
         rejects(lambda: check_propagation(changed), "propagateEntry: repeat a nested inverse step")
         for name, needle, replacement in [
             ("storedCell", ["<", "window", 0], ["<=", "window", 0]),
+            ("snapshotCell", ["call", "probeRead", "steps", "j", "readCount"],
+             ["call", "probeRead", "steps", 0, "readCount"]),
+            ("snapshotCell", ["!", "nextRead"], ["==", "nextRead", 1]),
             ("knownOrder", ["call", "chargeSteps", "steps", ["at", "orderCount", 0]],
              ["call", "chargeSteps", "steps", 0]),
             ("entryWitness", ["!", "paid"], ["!", "trialCharged"]),

@@ -323,6 +323,11 @@ def history_debit():
             ["if", ["<", "window", 0], [["do", call("error", ["text", "proof-budget"])]], []]]
 
 
+def snapshot_debit():
+    return [["var", "nextRead", call("probeRead", "steps", "j", "readCount")],
+            ["if", ["!", "nextRead"], [["do", call("error", ["text", "proof-budget"])]], []]]
+
+
 # Index every readWord call in graph order, including probes and zero reads.
 # A quoted word (-1) or identifier (-2) must stay at its exact grammar site.
 WORD_INPUTS = {
@@ -739,6 +744,12 @@ def check_step_meter(procedures):
             continue
         costs = STEP_COSTS[name]
         require(len(sites) == len(costs), name + ": missing or repeated step charge")
+        if name == "snapshotCell":
+            loop = operations(proc["body"])[3]
+            require(loop[:2] == ["while", ["<", "j", at("readCount")]] and
+                    loop[2][:2] == snapshot_debit() and loop[2][-1] == ["set", "j", "nextRead"],
+                    name + ": unchecked snapshot charge")
+            continue
         if name == "storedCell":
             # The verified cursor debits one step, then returns the two
             # decreased limits. Both table reads must follow its guard.
@@ -1442,7 +1453,7 @@ def check_windows(procedures):
 LOOKUP_FUNCTIONS = ("sharedOperand", "operandProbe", "followAffine", "matchBases", "sameTerms", "fixedEnd", "stepOrder", "unitStep", "adjacentRow", "adjacentOrder",
                     "orderRoute", "equalValue", "rootMatch", "initialOrder", "operandRow", "orderEndpoint", "nextWalk",
                     "composeOrder", "mergeOrder", "followRange", "mergeRange",
-                    "readBucket", "readCandidate", "readStart", "indexBounds", "indexOrder", "readPair", "readExclusion",
+                    "readBucket", "readCandidate", "readStart", "probeRead", "indexBounds", "indexOrder", "readPair", "readExclusion",
                     "readAxis", "literalByte",
                     "sameSnapshot", "readSlot", "liveHistory", "copyRead", "recordRead", "publishRead", "resetPath")
 
@@ -1638,6 +1649,15 @@ def check_lookup_rules(functions):
     rule("readStart", [["position", [1, 1023]], *pair, ["wanted", index], *limits], index,
          ["?:", exact, "position", 0], uses=["SameSnapshot"], width="i64")
 
+    available = ["&&", ["<", "position", count], ["<", at("meter"), 1000000]]
+    successor = ["==", "result", ["?:", available, ["+", "position", 1], 0]]
+    inside = ["&&", ["<", "position", 1024], ["<=", "result", count]]
+    decreases = ["<", ["-", count, "result"], ["-", count, "position"]]
+    rule("probeRead", [["meter", [0, 1000000], [1]], ["position", size], ["reads", state, [3]]], size,
+         ["&&", successor, ["||", ["==", "result", 0], ["&&", inside, decreases]]], ["<=", count, 1024],
+         writes=["meter", 0, ["?:", available, ["+", at("meter"), 1], at("meter")]],
+         uses=["ChargeSteps"], full_post=True)
+
     backlink = [-1024, 32767]
     valid = ["&&", [">=", "backlink", ["-", "active"]], ["<", "backlink", 0]]
     slot = ["?:", valid, ["-", -1, "backlink"], -1]
@@ -1715,10 +1735,10 @@ def check_snapshot_lookup(procedures):
         ["var", "j", call("readCandidate", at("readHint", hint), "bucket", "head", "readCount")],
         ["if", ["&&", "j", ["<", "j", at("readCount")]], [["set", "j", start]], []],
         ["while", ["<", "j", at("readCount")], [
-            *debit(1),
-            ["if", call("sameSnapshot", *snapshot), [
-                ["if", ["==", call("matchCell", "x", saved, "at"), 1], [["return", value]], []]], []],
-            ["set", "j", ["+", "j", 1]]]],
+            *snapshot_debit(),
+            ["if", ["&&", call("sameSnapshot", *snapshot), ["==", call("matchCell", "x", saved, "at"), 1]],
+             [["return", value]], []],
+            ["set", "j", "nextRead"]]],
         ["if", [">=", "j", 1024], [["return", call("interval", *bounds, 0)]], []],
         ["var", "v", call("interval", *bounds, ["<=", "head", 0])],
         ["var", "active", call("recordRead", cell("readValue", "j"), cell("formA", "v"), "j", "v",

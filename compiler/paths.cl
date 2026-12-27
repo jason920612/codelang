@@ -258,6 +258,34 @@ unverified proc verifyOne(f,s) uses [parameterRow,beginProof,proofStart,steps,ac
     [] return 0;
 }
 
+// A caller supplies the original allocation and the version at the
+// time of the read. A hint must pass the same checks as a full scan.
+// Only a successful probe may consult the next published row.
+unverified proc snapshotCell(d,x,head,at) uses [readBucket,readCandidate,readStart,publishRead,readHint,lo,hi,recordRead,formA,sameSnapshot,readHead,matchCell,readCount,probeRead,steps,error,readOwner,readIndex,checked,refine,copyVal,readValue,varLo,varHi,interval] {
+    [readBucket,d,lo,x,hi] var bucket = readBucket(d,lo[x],hi[x]);
+    [readCandidate,readHint,bucket,head,readCount] var j = readCandidate(readHint[bucket%64],bucket,head,readCount);
+    [j,readCount] if (j && j<readCount[0]) {
+        [readStart,j,readOwner,readHead,d,head,lo,x,readIndex,hi] j = readStart(
+            j,readOwner[j],readHead[j],d,head,lo[x],lo[readIndex[j]],hi[readIndex[j]]);
+    }
+    [j,readCount] while (j<readCount[0]) {
+        [probeRead,steps,j,readCount] var nextRead = probeRead(steps,j,readCount);
+        [nextRead] if (!nextRead) { [error] error("proof-budget"); }
+        [sameSnapshot,readOwner,j,d,readHead,head,matchCell,x,readIndex,at] if (
+            sameSnapshot(readOwner[j],readHead[j],d,head) && matchCell(x,readIndex[j],at)==1) {
+            [checked,refine,copyVal,readValue,j,at] return checked(refine(copyVal(readValue[j],0),at),at);
+        }
+        [nextRead] j = nextRead;
+    }
+    [j] if (j>=1024) { [interval,varLo,d,varHi] return interval(varLo[d],varHi[d],0); }
+    [interval,varLo,d,varHi,head] var v = interval(varLo[d],varHi[d],head<=0);
+    [recordRead,readValue,j,formA,v,readCount,readHint,bucket] var active = recordRead(
+        readValue[j,1],formA[v,1],j,v,readCount[1,1],readHint[bucket%64,1],bucket);
+    [publishRead,readOwner,j,readIndex,readHead,readCount,d,x,head,active] publishRead(
+        readOwner[j,1],readIndex[j,1],readHead[j,1],readCount,d,x,head,active);
+    [v] return v;
+}
+
 // Compare against the original store chain. Each subsequent backlink
 // must predate the read we just replayed. Slot zero has no predecessor.
 // Value reads keep proven bounds. Comparisons and uniqueness use the

@@ -4896,6 +4896,20 @@ if(v3<1LL||v3>24583LL) cl_stop("argument-range");
 if(v4<-1000000LL||v4>131056LL) cl_stop("argument-range");
 if(v5<0LL||v5>1023LL) cl_stop("argument-range");
 return f_readStart(v0,v1,v2,v3,v4,v5,v6,v7);}
+static long long f_probeRead(long long v0[1], long long v1, const long long v2[3]) {
+if((v1 >= v2[(0LL)])){
+v0[(0LL)]=v0[(0LL)];
+return (0LL);
+}
+long long v3=f_chargeSteps(v0, (1LL));
+return ((v3 == (1LL)) ? (v1 + (1LL)) : (0LL));
+}
+static V z_probeRead(V v0[1],V v1,const V v2[3]){
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1000000LL) cl_stop("argument-range");
+if(v1<0LL||v1>1024LL) cl_stop("argument-range");
+for(int j=0;j<3;++j) if(v2[j]<0LL||v2[j]>131056LL) cl_stop("argument-range");
+if(!((v2[(0LL)] <= (1024LL)))) cl_stop("precondition");
+return f_probeRead(v0,v1,v2);}
 static long long f_publishRead(long long v0[1], long long v1[1], long long v2[1], long long v3[3], long long v4, long long v5, long long v6, long long v7) {
 v0[(0LL)]=v4;
 v1[(0LL)]=v5;
@@ -7548,6 +7562,7 @@ static V z_projectEquations(V v_a,V v_b,V v_k,V v_n);
 static V z_checkPath(V v_f,V v_s,V v_byDefinition);
 static V z_checkBox(V v_f);
 static V z_verifyOne(V v_f,V v_s);
+static V z_snapshotCell(V v_d,V v_x,V v_head,V v_at);
 static V z_resolveRead(V v_v,V v_at,V v_retain);
 static V z_matchCell(V v_a,V v_b,V v_at);
 static V z_compareReads(V v_a,V v_b,V v_k,V v_at,V v_e,V v_demand);
@@ -7567,7 +7582,6 @@ static V z_proveBlock(V v_i);
 static V z_bindBranches(V v_f,V v_i,V v_n,V v_depth,V v_used,V v_resume);
 static V z_bindName(V v_e,V v_f,V v_ctx,V v_expected);
 static V z_proveWindow(V v_e,V v_frame);
-static V z_snapshotCell(V v_d,V v_x,V v_head,V v_at);
 static V z_readClause(V v_s);
 static V z_bindUpdate(V v_f,V v_s);
 static V z_bindWriteCall(V v_e,V v_s);
@@ -11162,6 +11176,32 @@ if((t[0]=AT(b_witness,(0LL)),t[1]=(1LL),t[0]!=t[1])){
 return cl_leave((0LL));
 }
 }
+static V z_snapshotCell(V v_d,V v_x,V v_head,V v_at){V t[8];static V l[1];cl_enter();
+{
+V v_bucket=(t[0]=v_d,t[1]=AT(b_lo,v_x),t[2]=AT(b_hi,v_x),z_readBucket(t[0],t[1],t[2]));
+V v_j=(t[0]=AT(b_readHint,(t[0]=v_bucket,t[1]=(64LL),cl_mod(t[0],t[1]))),t[1]=v_bucket,t[2]=v_head,z_readCandidate(t[0],t[1],t[2],b_readCount));
+if((v_j&&(t[0]=v_j,t[1]=AT(b_readCount,(0LL)),t[0]<t[1]))){
+v_j=(t[0]=v_j,t[1]=AT(b_readOwner,v_j),t[2]=AT(b_readHead,v_j),t[3]=v_d,t[4]=v_head,t[5]=AT(b_lo,v_x),t[6]=AT(b_lo,AT(b_readIndex,v_j)),t[7]=AT(b_hi,AT(b_readIndex,v_j)),z_readStart(t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7]));
+}
+while((t[0]=v_j,t[1]=AT(b_readCount,(0LL)),t[0]<t[1])){
+V v_nextRead=(t[0]=v_j,z_probeRead(b_steps,t[0],b_readCount));
+if((!v_nextRead)){
+(t[0]=cl_literal(&l[0],"proof-budget"),z_error(t[0]));
+}
+if(((t[0]=AT(b_readOwner,v_j),t[1]=AT(b_readHead,v_j),t[2]=v_d,t[3]=v_head,z_sameSnapshot(t[0],t[1],t[2],t[3]))&&(t[0]=(t[0]=v_x,t[1]=AT(b_readIndex,v_j),t[2]=v_at,z_matchCell(t[0],t[1],t[2])),t[1]=(1LL),t[0]==t[1]))){
+return cl_leave((t[0]=(t[0]=(t[0]=AT(b_readValue,v_j),t[1]=(0LL),z_copyVal(t[0],t[1])),t[1]=v_at,z_refine(t[0],t[1])),t[1]=v_at,z_checked(t[0],t[1])));
+}
+v_j=v_nextRead;
+}
+if((t[0]=v_j,t[1]=(1024LL),t[0]>=t[1])){
+return cl_leave((t[0]=AT(b_varLo,v_d),t[1]=AT(b_varHi,v_d),t[2]=(0LL),z_interval(t[0],t[1],t[2])));
+}
+V v_v=(t[0]=AT(b_varLo,v_d),t[1]=AT(b_varHi,v_d),t[2]=(t[2]=v_head,t[3]=(0LL),t[2]<=t[3]),z_interval(t[0],t[1],t[2]));
+V v_active=(t[0]=cl_index(v_j,sizeof(b_readValue)/sizeof(b_readValue[0])-1+1),t[1]=cl_index(v_v,sizeof(b_formA)/sizeof(b_formA[0])-1+1),t[2]=v_j,t[3]=v_v,t[4]=cl_index((1LL),sizeof(b_readCount)/sizeof(b_readCount[0])-1+1),t[5]=cl_index((t[5]=v_bucket,t[6]=(64LL),cl_mod(t[5],t[6])),sizeof(b_readHint)/sizeof(b_readHint[0])-1+1),t[6]=v_bucket,z_recordRead(b_readValue+t[0],b_formA+t[1],t[2],t[3],b_readCount+t[4],b_readHint+t[5],t[6]));
+(t[0]=cl_index(v_j,sizeof(b_readOwner)/sizeof(b_readOwner[0])-1+1),t[1]=cl_index(v_j,sizeof(b_readIndex)/sizeof(b_readIndex[0])-1+1),t[2]=cl_index(v_j,sizeof(b_readHead)/sizeof(b_readHead[0])-1+1),t[3]=v_d,t[4]=v_x,t[5]=v_head,t[6]=v_active,z_publishRead(b_readOwner+t[0],b_readIndex+t[1],b_readHead+t[2],b_readCount,t[3],t[4],t[5],t[6]));
+return cl_leave(v_v);
+}
+}
 static V z_resolveRead(V v_v,V v_at,V v_retain){V t[6];cl_enter();
 {
 V v_source=v_v;
@@ -12427,34 +12467,6 @@ v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 (t[0]=AT(b_loc,v_e),t[1]=v_code,t[2]=AT(b_val,v_e),z_issue(t[0],t[1],t[2]));
 return cl_leave((0LL));
-}
-}
-static V z_snapshotCell(V v_d,V v_x,V v_head,V v_at){V t[8];static V l[1];cl_enter();
-{
-V v_bucket=(t[0]=v_d,t[1]=AT(b_lo,v_x),t[2]=AT(b_hi,v_x),z_readBucket(t[0],t[1],t[2]));
-V v_j=(t[0]=AT(b_readHint,(t[0]=v_bucket,t[1]=(64LL),cl_mod(t[0],t[1]))),t[1]=v_bucket,t[2]=v_head,z_readCandidate(t[0],t[1],t[2],b_readCount));
-if((v_j&&(t[0]=v_j,t[1]=AT(b_readCount,(0LL)),t[0]<t[1]))){
-v_j=(t[0]=v_j,t[1]=AT(b_readOwner,v_j),t[2]=AT(b_readHead,v_j),t[3]=v_d,t[4]=v_head,t[5]=AT(b_lo,v_x),t[6]=AT(b_lo,AT(b_readIndex,v_j)),t[7]=AT(b_hi,AT(b_readIndex,v_j)),z_readStart(t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7]));
-}
-while((t[0]=v_j,t[1]=AT(b_readCount,(0LL)),t[0]<t[1])){
-V v_charged=(t[0]=(1LL),z_chargeSteps(b_steps,t[0]));
-if((!v_charged)){
-(t[0]=cl_literal(&l[0],"proof-budget"),z_error(t[0]));
-}
-if((t[0]=AT(b_readOwner,v_j),t[1]=AT(b_readHead,v_j),t[2]=v_d,t[3]=v_head,z_sameSnapshot(t[0],t[1],t[2],t[3]))){
-if((t[0]=(t[0]=v_x,t[1]=AT(b_readIndex,v_j),t[2]=v_at,z_matchCell(t[0],t[1],t[2])),t[1]=(1LL),t[0]==t[1])){
-return cl_leave((t[0]=(t[0]=(t[0]=AT(b_readValue,v_j),t[1]=(0LL),z_copyVal(t[0],t[1])),t[1]=v_at,z_refine(t[0],t[1])),t[1]=v_at,z_checked(t[0],t[1])));
-}
-}
-v_j=(t[0]=v_j,t[1]=(1LL),cl_add(t[0],t[1]));
-}
-if((t[0]=v_j,t[1]=(1024LL),t[0]>=t[1])){
-return cl_leave((t[0]=AT(b_varLo,v_d),t[1]=AT(b_varHi,v_d),t[2]=(0LL),z_interval(t[0],t[1],t[2])));
-}
-V v_v=(t[0]=AT(b_varLo,v_d),t[1]=AT(b_varHi,v_d),t[2]=(t[2]=v_head,t[3]=(0LL),t[2]<=t[3]),z_interval(t[0],t[1],t[2]));
-V v_active=(t[0]=cl_index(v_j,sizeof(b_readValue)/sizeof(b_readValue[0])-1+1),t[1]=cl_index(v_v,sizeof(b_formA)/sizeof(b_formA[0])-1+1),t[2]=v_j,t[3]=v_v,t[4]=cl_index((1LL),sizeof(b_readCount)/sizeof(b_readCount[0])-1+1),t[5]=cl_index((t[5]=v_bucket,t[6]=(64LL),cl_mod(t[5],t[6])),sizeof(b_readHint)/sizeof(b_readHint[0])-1+1),t[6]=v_bucket,z_recordRead(b_readValue+t[0],b_formA+t[1],t[2],t[3],b_readCount+t[4],b_readHint+t[5],t[6]));
-(t[0]=cl_index(v_j,sizeof(b_readOwner)/sizeof(b_readOwner[0])-1+1),t[1]=cl_index(v_j,sizeof(b_readIndex)/sizeof(b_readIndex[0])-1+1),t[2]=cl_index(v_j,sizeof(b_readHead)/sizeof(b_readHead[0])-1+1),t[3]=v_d,t[4]=v_x,t[5]=v_head,t[6]=v_active,z_publishRead(b_readOwner+t[0],b_readIndex+t[1],b_readHead+t[2],b_readCount,t[3],t[4],t[5],t[6]));
-return cl_leave(v_v);
 }
 }
 static V z_readClause(V v_s){V t[4];static V l[10];cl_enter();

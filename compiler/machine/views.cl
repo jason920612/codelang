@@ -295,34 +295,6 @@ buffer disjointCount[1];
 buffer disjointLeft[32];
 buffer disjointRight[32];
 
-unverified proc snapshotCell(d,x,head,at) uses [allocationOwner,localTag,readBucket,readCandidate,readStart,publishRead,readHint,lo,hi,recordRead,formA,sameSnapshot,readHead,matchCell,readCount,chargeSteps,steps,error,readOwner,readIndex,checked,refine,copyVal,readValue,varLo,varHi,interval] {
-    // Keep the version captured by the caller. Only the owner is shared
-    // across moves. A parameter descriptor has no local tag.
-    [allocationOwner,d,localTag] d = allocationOwner(d,d<16384 ? localTag[d] : 0);
-    [readBucket,d,lo,x,hi] var bucket = readBucket(d,lo[x],hi[x]);
-    [readCandidate,readHint,bucket,head,readCount] var j = readCandidate(readHint[bucket%64],bucket,head,readCount);
-    [j,readCount] if (j && j<readCount[0]) {
-        [readStart,j,readOwner,readHead,d,head,lo,x,readIndex,hi] j = readStart(
-            j,readOwner[j],readHead[j],d,head,lo[x],lo[readIndex[j]],hi[readIndex[j]]);
-    }
-    [j,readCount] while (j<readCount[0]) {
-        [chargeSteps,steps] var charged = chargeSteps(steps,1);
-        [charged] if (!charged) { [error] error("proof-budget"); }
-        [sameSnapshot,readOwner,j,d,readHead,head] if (sameSnapshot(readOwner[j],readHead[j],d,head)) {
-            [matchCell,x,readIndex,j,at] if (matchCell(x,readIndex[j],at)==1) {
-                [checked,refine,copyVal,readValue,j,at] return checked(refine(copyVal(readValue[j],0),at),at);
-            }
-        }
-        [j] j = j+1;
-    }
-    [j] if (j>=1024) { [interval,varLo,d,varHi] return interval(varLo[d],varHi[d],0); }
-    [interval,varLo,d,varHi,head] var v = interval(varLo[d],varHi[d],head<=0);
-    [recordRead,readValue,j,formA,v,readCount,readHint,bucket] var active = recordRead(
-        readValue[j,1],formA[v,1],j,v,readCount[1,1],readHint[bucket%64,1],bucket);
-    [publishRead,readOwner,j,readIndex,readHead,readCount,d,x,head,active] publishRead(
-        readOwner[j,1],readIndex[j,1],readHead[j,1],readCount,d,x,head,active);
-    [v] return v;
-}
 // Each contract has at most 16 exact writes. Count both the individual
 // clauses and the distinct borrowed parameters that they may modify.
 buffer updateSize[1025];

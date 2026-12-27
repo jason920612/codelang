@@ -287,6 +287,22 @@ proc readStart implements ReadStart {
         sameSnapshot(ownerA,versionA,ownerB,versionB) == 1 ? position : 0;
 }
 
+// Only a charged slot strictly below the published end may be read.
+// Its successor is positive, at most 1024, and consumes exactly one
+// position. Zero refuses the lookup without spending any steps.
+intent ProbeRead(meter[1]: 0..1000000, position: 0..1024, reads[3]: 0..131056) -> 0..1024 {
+    uses [ChargeSteps];
+    requires reads[0] <= 1024;
+    updates meter[0] = position < reads[0] && meter[0] < 1000000 ? meter[0]+1 : meter[0];
+    ensures result == (position < reads[0] && meter[0] < 1000000 ? position+1 : 0) &&
+        (result == 0 || position < 1024 && result <= reads[0] && reads[0]-result < reads[0]-position);
+}
+proc probeRead implements ProbeRead {
+    [position,reads] if (position >= reads[0]) { [meter] meter[0] = meter[0]; [] return 0; }
+    [chargeSteps,meter] var ok = chargeSteps(meter,1);
+    [ok,position] return ok == 1 ? position+1 : 0;
+}
+
 // Publish the snapshot only after both links and the fixed prefix
 // have been prepared. No other read may run between the two calls.
 // The third cell bounds every published version, including older reads
