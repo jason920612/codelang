@@ -68,7 +68,7 @@ proc refCWrite implements RefCWrite {
 // Requested flags in OptionMode order. Strict uses the nonzero spelling
 // of --strict. The three paired options keep the original path handles.
 buffer cliFlags[4];
-unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode,len,cliFlags,commandMode,diagnostics,loadProgram,enforce,showEffects,contracts,reportProcs,put,contextMode,context,nf,localGraph,fnIndex,issue,emitModule,refFeatures,refCImports,refCExport,refCBody,runPure,eTop,op,realOperator,realCast,target,val,refCOperation,realText,strings,emitJoin,ownedText,emitSpan,pureCount,emitUnit,schedule,spec,arity,parameterRow,num,entryOffset,extent,paramUnit,textInput,refCRead,realVar,showNumber,lower,upper,pre,showExpr,refCCall,fnName,outUnit,realOutLow,updateCount,refCWrite,writeCount,realResultKind,capture,finish,refCArithmetic,refABIStart,refABIField,lengthName,lengthSlot,refViewField,refViewRead,refABIHeader,showC,resultDeclaration,refABIRead,refABICall,refABIWrite] {
+unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode,len,cliFlags,commandMode,diagnostics,loadProgram,enforce,showEffects,contracts,reportProcs,put,contextMode,context,nf,localGraph,fnIndex,issue,emitModule,refFeatures,refCImports,refCExport,refCBody,runPure,eTop,op,realOperator,realCast,target,val,refCOperation,realText,strings,emitJoin,ownedText,emitSpan,pureCount,emitUnit,schedule,spec,arity,parameterRow,num,entryOffset,extent,paramUnit,textInput,refCRead,realVar,showNumber,lower,upper,pre,showExpr,refCCall,fnName,outUnit,realOutLow,updateCount,refCWrite,writeCount,realResultKind,capture,finish,refCArithmetic,refABIStart,refABIField,lengthName,lengthSlot,refViewField,refViewRead,heapResult,refViewOpen,refViewWrite,refViewScope,refABIHeader,showC,resultDeclaration,refABIRead,refABICall,refABIWrite] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -152,6 +152,8 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
     [arity,entryId] var args=arity[entryId];
     [mode] var module=mode>=9;
     [writeCount,s] var writes=writeCount[s];
+    [heapResult,s] var owned=heapResult[s];
+    [refFeatures] var staged=refFeatures[3]==2;
     [outUnit,realResultKind,realOutLow,s] var resultKind=outUnit[s]=="$string" ? 3 : realResultKind(realOutLow[s]);
     [] var signature=0;
     [module] if (module) {
@@ -170,10 +172,10 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
                 [s,col] var key=s*8+col;
                 [parameterRow,key] var rowId=parameterRow(key);
                 [paramUnit,key,realVar,rowId] var precision=paramUnit[key]=="$string" ? 3 : realVar[rowId];
-                [phase,col] if (phase==3 && col) { [put] put(", "); }
+                [phase,col,owned,key] if (phase==3 && col && key!=owned) { [put] put(", "); }
                 [lengthName,rowId] if (lengthName[rowId]) {
-                    [put,refViewField,ident,col,lengthSlot,rowId,updateCount,key,phase] stream put(
-                        refViewField("0123456789",ident,col,lengthSlot[rowId],updateCount[key]!=0,phase));
+                    [put,refViewField,ident,col,lengthSlot,rowId,owned,key,updateCount,phase,precision] stream put(
+                        refViewField("0123456789",ident,col,lengthSlot[rowId],key==owned ? 2 : updateCount[key]!=0,phase,precision));
                 } else {
                     [put,refABIField,ident,col,precision,extent,rowId,updateCount,key,writes,phase] stream put(
                         refABIField("0123456789",ident,col,precision,extent[rowId],updateCount[key]!=0,writes,phase));
@@ -215,12 +217,11 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
     // arithmetic step separate and canonicalize both zeros on encoding.
     [module] if (module) {
         [put] put("#ifndef CL_REF_KEYS\n#define CL_REF_KEYS\n_Static_assert(sizeof(long long)==8 && (unsigned char)-1==255, \"unsupported integer layout\");\ntypedef long long cl_key;\nstatic inline int cl_accept(cl_key *out, cl_key x, cl_key low, cl_key high) {\n    *out=x;\n    return x>=low && x<=high;\n}\n#endif\n");
-        // Contiguous integer arrays overlap iff one contains the first
-        // element of the other. Equality is valid across C arrays,
-        // unlike ordering or subtraction of unrelated pointers.
+        // AMD64 hosts use flat, 64-bit addresses. Compare byte ranges,
+        // including partial overlaps between different element sizes.
         [refFeatures] if (refFeatures[3]) {
-            [put] put("#ifndef CL_REF_LOANS\n#define CL_REF_LOANS\nstruct cl_loan { const cl_key *data; cl_key length; int writes; };\nstatic inline int cl_view_check(struct cl_loan *loans, int *used, const cl_key *data,\n        cl_key n, unsigned long long length, int writes, cl_key low, cl_key high) {\n    if (n<0 || n>1048576 || (unsigned long long)n!=length || !data || *used>=8) return 0;\n    if (!n) return 1;\n    for (cl_key j=0; j<n; ++j) if (data[j]<low || data[j]>high) return 0;\n");
-            [put] put("    for (int i=0; i<*used; ++i) {\n        const struct cl_loan old=loans[i];\n        if (!writes && !old.writes) continue;\n        for (cl_key j=0; j<n; ++j) if (data+j==old.data) return 0;\n        for (cl_key j=0; j<old.length; ++j) if (old.data+j==data) return 0;\n    }\n    loans[(*used)++]=(struct cl_loan){data,n,writes};\n    return 1;\n}\n#endif\n");
+            [put] put("#ifndef CL_REF_LOANS\n#define CL_REF_LOANS\n_Static_assert(sizeof(void*)==8, \"unsupported pointer layout\");\nstruct cl_loan { unsigned long long base,bytes; int writes; };\nstatic inline int cl_in_range(cl_key x, cl_key low, cl_key high) { return low<=x && x<=high; }\nstatic inline int cl_view_check(struct cl_loan *loans, int *used, const void *data,\n        cl_key n, unsigned long long length, unsigned long long width, int writes) {\n    if (n<0 || n>1048576 || (unsigned long long)n!=length || *used>=8) return 0;\n    if (!n) return 1;\n    if (!data || (width!=4 && width!=8)) return 0;\n");
+            [put] put("    const unsigned long long base=(unsigned long long)data, bytes=length*width;\n    if (bytes-1>~base) return 0;\n    for (int i=0; i<*used; ++i) {\n        const struct cl_loan old=loans[i];\n        if (!writes && !old.writes) continue;\n        if (base>=old.base ? base-old.base<old.bytes : old.base-base<bytes) return 0;\n    }\n    loans[(*used)++]=(struct cl_loan){base,bytes,writes};\n    return 1;\n}\n#endif\n");
         }
     }
     [refFeatures,module] if (module && refFeatures[0]) {
@@ -295,7 +296,7 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
     [module] if (module) {
         [put,signature] put(signature);
         [refFeatures] if (refFeatures[3]) {
-            [put] put(" {\n    struct cl_result_"); [put,fnName,entryId] put(fnName[entryId]); [put] put(" r = {.status=1};\n    struct cl_loan loans[8];\n    int used=0;\n");
+            [put,refViewScope,fnName,entryId,staged] stream put(refViewScope(fnName[entryId],0,staged));
         } else {
             [put,resultDeclaration,fnName,entryId,resultKind,writes] stream put(
                 resultDeclaration(fnName[entryId],resultKind==3,writes,", {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}, {{0}}"));
@@ -307,7 +308,7 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
         [put] put(" || FLT_ROUNDS!=1) return 2;\n    (void)argv;\n");
     }
     [] var j=0;
-    [j,args] while (j<args) {
+    [j,args,owned] while (j<args-(owned!=0)) {
         [s,j] var p=s*8+j;
         [parameterRow,p] var cell=parameterRow(p);
         [entryOffset,j,extent,parameterRow,s] var offset=entryOffset(1,j,extent[parameterRow(s*8),8]);
@@ -323,8 +324,8 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
         } else {
             [module] if (module) {
                 [lengthName,cell] if (lengthName[cell]) {
-                    [put,refViewRead,j,lengthSlot,cell,updateCount,p] stream put(
-                        refViewRead("0123456789",j,lengthSlot[cell],updateCount[p]!=0));
+                    [put,refViewRead,j,lengthSlot,cell,updateCount,p,realVar] stream put(
+                        refViewRead("0123456789",j,lengthSlot[cell],updateCount[p]!=0,realVar[cell]!=0));
                 } else {
                     [put,refABIRead,j,extent,cell,realVar] stream put(refABIRead("0123456789",j,extent[cell],realVar[cell]));
                 }
@@ -339,10 +340,24 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
         }
         [j] j=j+1;
     }
+    [refFeatures] if (refFeatures[3]) {
+        [put,refViewScope,fnName,entryId,staged] stream put(refViewScope(fnName[entryId],1,staged));
+        [] j=0;
+        [j,args] while (j<args) {
+            [s,j] var p=s*8+j;
+            [parameterRow,p] var cell=parameterRow(p);
+            [lengthName,cell] if (lengthName[cell]) {
+                [put,refViewOpen,j,lengthSlot,cell,p,owned,updateCount,realVar] stream put(
+                    refViewOpen("0123456789",j,lengthSlot[cell],p==owned ? 2 : updateCount[p]!=0,realVar[cell]!=0));
+            }
+            [j] j=j+1;
+        }
+    }
     [pre,s] if (pre[s]) {
         [put,module] put(module ? "    r.status = 2;\n    if (!(" : "    if (!(");
         [showExpr,pre,s] showExpr(pre[s],2);
-        [put,module] put(module ? ")) return r;\n" : ")) return 2;\n");
+        [module] if (module) { [put,refViewScope,fnName,entryId,staged] stream put(refViewScope(fnName[entryId],2,staged)); }
+        else { [put] put(")) return 2;\n"); }
     }
     [module] if (module) {
         [put,refABICall,fnName,entryId,args,resultKind] stream put(
@@ -354,17 +369,22 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
     [] j=0;
     [j,args] while (j<args) {
         [s,j] var p=s*8+j;
-        [updateCount,p,lengthName,parameterRow] if (updateCount[p] && !lengthName[parameterRow(p)]) {
+        [updateCount,p] if (updateCount[p]) {
             [parameterRow,p] var cell=parameterRow(p);
-            [module] if (module) {
-                [put,refABIWrite,j,extent,cell,realVar,writes] stream put(
-                    refABIWrite("0123456789",j,extent[cell],realVar[cell]!=0,writes));
+            [lengthName,cell] if (lengthName[cell]) {
+                [put,refViewWrite,j,lengthSlot,cell,p,owned,realVar] stream put(
+                    refViewWrite("0123456789",j,lengthSlot[cell],p==owned,realVar[cell]));
             } else {
-                [put,refCWrite,j,extent,cell,realVar] stream put(refCWrite("0123456789",j,extent[cell],realVar[cell]!=0));
+                [module] if (module) {
+                    [put,refABIWrite,j,extent,cell,realVar,writes] stream put(
+                        refABIWrite("0123456789",j,extent[cell],realVar[cell]!=0,writes));
+                } else {
+                    [put,refCWrite,j,extent,cell,realVar] stream put(refCWrite("0123456789",j,extent[cell],realVar[cell]!=0));
+                }
             }
         }
         [j] j=j+1;
     }
-    [put,module] return put(module ? "    r.status = 0;\n    return r;\n}\n" :
-        "    return putchar('\\n')==EOF || fflush(stdout) ? 2 : 0;\n}\n");
+    [module] if (module) { [put,refViewScope,fnName,entryId,staged] stream put(refViewScope(fnName[entryId],3,staged)); [] return 0; }
+    [put] return put("    return putchar('\\n')==EOF || fflush(stdout) ? 2 : 0;\n}\n");
 }

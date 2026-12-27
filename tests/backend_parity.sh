@@ -303,6 +303,41 @@ reference_view_modules() {
     echo 'Freestanding public integer views and checked borrowing passed'
 }
 
+# Public conversion and result storage use explicit, typed host callbacks.
+reference_storage_modules() {
+    for src in examples/simd_slice.cl examples/heap_return.cl tests/amd64_module_storage.cl; do
+        native "$ref" graph "$src" --strict > "$work/$(basename "$src").json"
+    done
+    for op in emit-header emit-module emit-parallel; do
+        output="$work/storage_impl.c"
+        if [ "$op" = emit-header ]; then output="$work/storage_api.h"; fi
+        : > "$output"
+        for symbol in shift create adjust snapshot paint init; do
+            case "$symbol" in
+                shift) src=examples/simd_slice.cl ;;
+                create) src=examples/heap_return.cl ;;
+                *) src=tests/amd64_module_storage.cl ;;
+            esac
+            native "$ref" "$op" "$src" "$symbol" --strict > "$work/storage-unit.c"
+            native "$ref" "$op" "$work/$(basename "$src").json" "$symbol" --strict | cmp - "$work/storage-unit.c"
+            if grep -Eq '#include|calloc|free\(|exit\(|stderr|size_t' "$work/storage-unit.c"; then exit 1; fi
+            cat "$work/storage-unit.c" >> "$output"
+        done
+        grep -Fq 'struct cl_arg_shift_1 { double *data; unsigned long long length; };' "$output"
+        grep -Fq 'struct cl_arg_snapshot_1 { const double *data; unsigned long long length; };' "$output"
+        grep -Fq 'struct cl_result_create cl_api_create(long long input0, long long input1);' "$output"
+        grep -Fq '_F10_D10_' "$output"
+        grep -Fq '_D00_D20_snapshot' "$output"
+        if [ -n "$cc" ] && [ "$op" != emit-header ]; then
+            "$cc" -std=c11 -O2 -ffreestanding -nostdinc -fno-builtin -pedantic-errors \
+                -c "$output" -o "$work/storage.o"
+            "$cc" -std=c11 -O2 -I"$work" tests/amd64_module_storage.c "$work/storage.o" -o "$work/storage-call"
+            native "$work/storage-call"
+        fi
+    done
+    echo 'Public floating views, typed results and failed allocation cleanup passed'
+}
+
 # The C caller supplies and receives typed numbers, never internal keys.
 # Compare headers separately from definitions to cover the link layout.
 reference_modules() {
@@ -727,13 +762,11 @@ SOURCE
         sed 's/\[\] return 0;/[a] return a[0];/' "$work/nested.cl" > "$work/late.cl"
         reject 'released a' "$ref" check "$work/late.cl" --strict
         awk '/^proc reflect / {body=1} {print} body && /^}/ {exit}' examples/dynamic_views.cl > "$work/view.cl"
-        for op in run emit-c emit-header emit-module emit-parallel; do
+        for op in run emit-c; do
             reject 'reference-view create' "$ref" "$op" examples/heap_return.cl create --strict
             test ! -s "$work/out"
             reject 'reference-view shift' "$ref" "$op" examples/simd_slice.cl shift --strict
             test ! -s "$work/out"
-        done
-        for op in run emit-c; do
             reject reference-view "$ref" "$op" "$work/view.cl" reflect --strict
             test ! -s "$work/out"
         done
@@ -771,6 +804,7 @@ SOURCE
         views=examples/dynamic_views.cl
         native "$ref" graph "$views" --strict > "$work/views.json"
         reference_view_modules
+        reference_storage_modules
         # A fixed entry may also lend a subrange without an allocator.
         for op in emit-header emit-module emit-parallel; do
             native "$ref" "$op" "$views" reflectLocal --strict > "$work/loan-$op.c"

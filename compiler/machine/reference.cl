@@ -35,8 +35,8 @@ proc backendRoute implements BackendRoute {
     [scope,selected] return scope!=1 && selected==0 ? 0 : scope;
 }
 
-// 0 fixed, 1 borrowed integer cells, 2 requires a checked caller.
-// A later integer loan cannot erase an earlier incompatible argument.
+// 0 fixed, 1 direct integer loans, 2 conversion or owned storage.
+// Only the selected entry can request storage for a public boundary.
 intent RefViewKind(prior:0..2, loan:0..1, real:0..2, owned:0..1) -> 0..2 {
     uses [];
     ensures result==(owned==1 || prior==2 || loan==1 && real!=0 ? 2 :
@@ -52,19 +52,20 @@ fn refViewKind implements RefViewKind {
 intent BackendUse(scope:0..3, atEntry:0..1, dynamic:0..2, skipped:0..1,
         heap:0..1, guarded:0..1, flags[3]:0..3) -> string {
     uses [];
-    updates flags[0]=scope>=2 && heap==1 ? scope : flags[0];
+    updates flags[0]=scope>=2 && (heap==1 || scope==2 && atEntry==1 && dynamic==2) ? scope : flags[0];
     updates flags[1]=scope>=2 && guarded==1 ? 1 : flags[1];
-    updates flags[2]=scope==2 && atEntry==1 && dynamic==1 ? 1 : flags[2];
+    updates flags[2]=scope==2 && atEntry==1 ? dynamic : flags[2];
     ensures result==(scope==0 ? "" : scope==2 && skipped==1 ? "unverified-forbidden" :
-        atEntry==1 && dynamic!=0 && (scope!=2 || dynamic==2) ? "reference-view" : "");
+        atEntry==1 && dynamic!=0 && scope!=2 ? "reference-view" : "");
 }
 proc backendUse implements BackendUse {
-    [flags,scope,heap] flags[0]=scope>1 && heap==1 ? scope : flags[0];
+    [scope,atEntry] var exporting=scope==2 && atEntry==1 ? 1 : 0;
+    [flags,scope,heap,exporting,dynamic] flags[0]=scope>1 && heap==1 || exporting==1 && dynamic==2 ? scope : flags[0];
     [flags,scope,guarded] flags[1]=scope>1 && guarded==1 ? 1 : flags[1];
-    [flags,scope,atEntry,dynamic] flags[2]=scope==2 && atEntry==1 && dynamic==1 ? 1 : flags[2];
+    [flags,exporting,dynamic] flags[2]=exporting==1 ? dynamic : flags[2];
     [scope] if (scope==0) { [] return ""; }
     [scope,skipped] if (scope==2 && skipped==1) { [] return "unverified-forbidden"; }
-    [atEntry,dynamic,scope] return atEntry==1 && (dynamic==2 || dynamic==1 && scope!=2) ? "reference-view" : "";
+    [atEntry,dynamic,scope] return atEntry==1 && dynamic!=0 && scope!=2 ? "reference-view" : "";
 }
 
 // The shared parallel printer schedules dataflow nodes only. An entry

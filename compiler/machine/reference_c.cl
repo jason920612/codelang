@@ -1,6 +1,6 @@
 // A module publishes its host dependency in both the header and body.
 // The hosted CLI uses the standard allocator. No heap helpers or imports
-// are emitted on behalf of an unused definition or a borrowed view.
+// are emitted for an unused definition or a direct integer loan.
 intent RefCImports(provider:0..3, declarations:string) -> string {
     uses [];
     ensures result==(provider==2 ? declarations : "");

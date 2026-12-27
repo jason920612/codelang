@@ -116,7 +116,47 @@ int main(void) {
 - 唯讀借用使用 `const long long *`。兩段唯讀借用可重疊。若任一段可寫，非空範圍須分離，相鄰範圍可以共用同一個底層陣列。模組不持有借用的記憶體，也不會為借用呼叫配置器。
 - 長度、空指標、元素範圍或重疊檢查失敗時，`status` 為 1。前置條件不成立時為 2。上述拒絕都發生在第一筆寫入之前。`status` 為 0 時，變長陣列直接原地更新，固定長度陣列的更新仍放在結果結構中。可寫參數有多個時，固定陣列欄位按原參數位置編號。參見[混合參數範例](amd64_module_views.cl)和 [C 呼叫端](amd64_module_views.c)。
 
-`run` 和 `emit-c` 的命令列入口仍要求固定長度。三個模組命令尚不接受直接公開的浮點變長參數及具名堆積回傳，會在輸出前報 `reference-view`。可改用 [probe](../examples/simd_slice.cl) 或 [take](../examples/heap_return.cl) 這類固定入口，在受檢程式內建立、使用及釋放陣列。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
+### 借用變長浮點陣列與取得堆積回傳
+
+`emit-header`、`emit-module` 和 `emit-parallel` 都支援 [shift](../examples/simd_slice.cl) 的變長浮點陣列與 [create](../examples/heap_return.cl) 的具名堆積回傳。兩種入口都需要下節的宿主配置介面。[完整 C 呼叫端](amd64_module_storage.c)示範了轉換、失敗及所有權移交。
+
+```sh
+./clref emit-header examples/simd_slice.cl shift --strict > shift.h
+./clref emit-module examples/simd_slice.cl shift --strict > shift.c
+./clref emit-header examples/heap_return.cl create --strict > create.h
+./clref emit-module examples/heap_return.cl create --strict > create.c
+```
+
+```c
+#include "shift.h"
+#include "create.h"
+
+int example(void) {
+    double a[] = {-2.0, 0.25, 2.0};
+    struct cl_arg_shift_1 span = {a, 3};
+    struct cl_result_shift s = cl_api_shift(3, span);
+    if (s.status || s.value != 3 || a[1] != 1.125) return 1;
+
+    struct cl_result_create r = cl_api_create(4, 73);
+    if (r.status) return 2;
+    int invalid = r.value != 4 || r.data[0] != 0 || r.data[3] != 73;
+    cl_heap_release(r.data);
+    return invalid;
+}
+```
+
+- 變長參數的 `data` 指向對應的 `double` 或 `float` 陣列，唯讀借用加上 `const`。`length` 是元素個數。空借用允許空指標且不配置空間。每份非空浮點借用需要一個等長的轉換區塊，成功後才寫回可寫陣列。所有借用均按 AMD64 的平面位址檢查位元組範圍，包含不同元素寬度的部分重疊。
+- 在 `-> heap data` 的入口，最後一個具名陣列由模組配置並清零。C 端呼叫時省略該參數。成功後 `value` 為邏輯長度，`data` 是呼叫端擁有的陣列。長度為零仍持有一格，須按下表釋放一次。複製回傳結構不會複製陣列。
+- `status` 為 1 表示輸入或浮點環境不合規，2 表示前置條件失敗，3 表示公開介面的轉換或回傳空間配置失敗。這些情況都會保留呼叫端輸入，回收已配置的暫存區塊，具名結果的 `data` 為空指標。程序本體內一般堆積配置失敗仍呼叫 `cl_heap_failure`。
+- 宿主須讓借用的輸入在整次呼叫期間保持有效、對齊、可按宣告型別存取，配置回呼也不得修改輸入。所有配置區塊須與借用及其餘存活的區塊分離。陣列實際容量及釋放責任由宿主保證。
+
+| 具名結果元素 | 產生結果的宿主配置函數 | 呼叫端釋放方式 |
+| --- | --- | --- |
+| `long long` | `cl_heap_acquire` | `cl_heap_release(r.data)` |
+| `double` | `double *cl_heap_acquire_f64(unsigned long long cells)` | `cl_heap_release_f64(r.data)` |
+| `float` | `float *cl_heap_acquire_f32(unsigned long long cells)` | `cl_heap_release_f32(r.data)` |
+
+浮點結果需要額外一個符合元素型別的回傳區塊。只需實作標頭中宣告的介面，配置失敗回傳空指標。`run` 和 `emit-c` 的命令列入口仍要求固定長度，直接指定上述入口會報 `reference-view`。可透過 [probe](../examples/simd_slice.cl) 或 [take](../examples/heap_return.cl) 呼叫。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
 
 ## 在獨立 C 模組配置堆積陣列
 
@@ -125,7 +165,7 @@ int main(void) {
 ./clref emit-module examples/heap.cl heapBack --strict > heap.c
 ```
 
-呼叫端引入 `heap.h`，另行編譯 `heap.c`，並在連結時提供下列三個 C11 函數。只有入口或它會呼叫的函數配置堆積陣列時，標頭才宣告這些函數。單純借用不需要配置器。完整的驗收宿主見 [amd64_module_heap.c](amd64_module_heap.c)，其中的 `heap_api.h` 由[驗收腳本](backend_parity.sh)合併多個入口的標頭產生。
+呼叫端引入 `heap.h`，另行編譯 `heap.c`，並在連結時提供下列三個 C11 函數。當入口需要浮點切片轉換、具名堆積回傳，或可達的程序配置堆積陣列時，標頭會宣告這些函數。單純借用整數陣列不需要配置器。完整的驗收宿主見 [amd64_module_heap.c](amd64_module_heap.c)，其中的 `heap_api.h` 由[驗收腳本](backend_parity.sh)合併多個入口的標頭產生。
 
 | 宿主函數 | 宿主須保證的行為 |
 | --- | --- |
@@ -208,4 +248,4 @@ sh tests/backend_parity.sh reference ./clself.exe '/c/Program Files/LLVM/bin/cla
 
 兩端均核對浮點切片重疊寫入，要求每一格讀到前一格更新後的數值，並拒絕不等寬切片。Windows 和 Linux 原生自舉與直譯均不需要 C 編譯器。
 
-如要另外執行輸出的 C，可在 `reference`、`portable` 或 `cross` 指令末尾加上本機 C 編譯器路徑。未指定時不呼叫外部編譯器。`reference` 指定 C 編譯器時另會核對十進位讀寫、平方根、單精度轉換與向量運算，計算配置次數、同時存活份數和回收餘額，並讓指定配置失敗以驗收回復行為。也會從獨立的 C 呼叫端核對固定入口的範圍檢查，以及模組內部借用空切片和非空切片的結果。直接公開的變長整數參數另核對長度、值域、寫入前拒絕、重疊、相鄰與最大長度。浮點模組另核對跨型別寫回、平方根、標頭不相容、快速數學選項與範圍拒絕。原生記憶體回收另見 [AMD64 堆積驗收](amd64_heap.sh)。
+如要另外執行輸出的 C，可在 `reference`、`portable` 或 `cross` 指令末尾加上本機 C 編譯器路徑。未指定時不呼叫外部編譯器。`reference` 指定 C 編譯器時另會核對十進位讀寫、平方根、單精度轉換與向量運算，計算配置次數、同時存活份數和回收餘額，並讓指定配置失敗以驗收回復行為。也會從獨立的 C 呼叫端核對固定入口的範圍檢查，以及模組內部借用空切片和非空切片的結果。直接公開的變長整數參數另核對長度、值域、寫入前拒絕、重疊、相鄰與最大長度。變長浮點參數和具名回傳另核對不同元素寬度的重疊、逐次配置失敗、釋放與所有權移交。浮點模組另核對跨型別寫回、平方根、標頭不相容、快速數學選項與範圍拒絕。原生記憶體回收另見 [AMD64 堆積驗收](amd64_heap.sh)。

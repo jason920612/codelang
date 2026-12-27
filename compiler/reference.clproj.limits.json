@@ -150,5 +150,5 @@
 "emitUnit":{"statements":108,"expressions":454,"dependencySlots":404},
 "loadProgram":{"statements":59,"expressions":252,"dependencySlots":240},
 "refWrite":{"statements":54,"expressions":203,"dependencySlots":169},
-"main":{"statements":231,"expressions":871,"dependencySlots":746}
+"main":{"statements":247,"expressions":956,"dependencySlots":817}
 }}
