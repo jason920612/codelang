@@ -458,6 +458,8 @@ intent MachineSpvRange<i64>(spanPair[2]:0..4294967297,code:43..178,source:0..429
         (code==134 || code==137) && (a[1]>4294967295 || b[1]>4294967295 || b[0]==0) ? 0 : 1);
 }
 proc mSpvRange implements MachineSpvRange {
+    // Compare against the first value outside a word. Both sentinel
+    // values fail this test for exact unsigned operands.
     [code] if (code>=166) {
         [code] if (code==169) {
             [spanPair,b,c] spanPair[0]=b[0]<c[0] ? b[0] : c[0];
@@ -466,7 +468,7 @@ proc mSpvRange implements MachineSpvRange {
         }
         [spanPair] spanPair[0]=0;
         [spanPair] spanPair[1]=4294967297;
-        [code,a,b] return code>=170 && (a[1]>4294967295 || b[1]>4294967295) ? 0 : 2;
+        [code,a,b] return code>=170 && (a[1]>=4294967296 || b[1]>=4294967296) ? 0 : 2;
     }
     [code] if (code==43) {
         [spanPair,source] spanPair[0]=source;
@@ -479,34 +481,34 @@ proc mSpvRange implements MachineSpvRange {
         [] return 1;
     }
     [code] if (code==128) {
-        [spanPair,a,b] spanPair[0]=a[0]+b[0]<=4294967295 ? a[0]+b[0] : 0;
-        [spanPair,a,b] spanPair[1]=a[1]+b[1]<=4294967295 ? a[1]+b[1] : 4294967296;
+        [spanPair,a,b] spanPair[0]=a[0]+b[0]<4294967296 ? a[0]+b[0] : 0;
+        [spanPair,a,b] spanPair[1]=a[1]+b[1]<4294967296 ? a[1]+b[1] : 4294967296;
         [] return 1;
     }
     [code] if (code==130) {
         [spanPair,a,b] spanPair[0]=a[0]>=b[1] ? a[0]-b[1] : 0;
-        [spanPair,a,b] spanPair[1]=a[1]<=4294967295 && a[0]>=b[1] && a[1]>=b[0] ? a[1]-b[0] : 4294967296;
+        [spanPair,a,b] spanPair[1]=a[1]<4294967296 && a[0]>=b[1] && a[1]>=b[0] ? a[1]-b[0] : 4294967296;
         [] return 1;
     }
     [code] if (code==132) {
         [spanPair,a,b] spanPair[0]=(a[0]%65536*b[0]+a[0]/65536*(b[0]%65536)*65536)%4294967296;
-        [spanPair,a,b] spanPair[1]=(a[1]<=65535 || b[1]<=65535) && a[1]*b[1]<=4294967295 ? a[1]*b[1] : 4294967296;
+        [spanPair,a,b] spanPair[1]=(a[1]<65536 || b[1]<65536) && a[1]*b[1]<4294967296 ? a[1]*b[1] : 4294967296;
         [] return 1;
     }
     [code] if (code==134) {
         [spanPair,a,b] spanPair[0]=b[1]>0 ? a[0]/b[1] : 0;
         [spanPair,a,b] spanPair[1]=b[0]>0 ? a[1]/b[0] : 4294967296;
-        [a,b] return a[1]>4294967295 || b[1]>4294967295 || b[0]==0 ? 0 : 1;
+        [a,b] return a[1]>=4294967296 || b[1]>=4294967296 || b[0]==0 ? 0 : 1;
     }
     [code] if (code==137) {
         [spanPair] spanPair[0]=0;
         [spanPair,a,b] spanPair[1]=b[1]>0 ? (a[1]<b[1] ? a[1] : b[1]-1) : 4294967296;
-        [a,b] return a[1]>4294967295 || b[1]>4294967295 || b[0]==0 ? 0 : 1;
+        [a,b] return a[1]>=4294967296 || b[1]>=4294967296 || b[0]==0 ? 0 : 1;
     }
     [spanPair] spanPair[0]=0;
     [spanPair] spanPair[1]=4294967296;
     [] return 1;
-    proof { split code at 134; }
+    proof { split code at 132; }
 }
 
 // Constants, copies and logical NOT have four words, binary operations

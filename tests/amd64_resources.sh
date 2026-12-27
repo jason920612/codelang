@@ -237,6 +237,7 @@ reject_change '/^proc mReuseLabels /,/^}/s/packets>0/packets>=0/' 'update-value 
 reject_change '/^proc mMarker /,/^}/s/label<first/label<=first/' 'proof-required MachineMarker' markers
 # The key value, directory, cursor and header must describe one decision.
 reject_change '/^proc mCacheRoom /,/^}/s/slotCell\[0\]=0/slotCell[0]=slotCell[0]/' 'update-value slotCell' markers
+reject_change '/^proc mCachePublish /,/^}/s/+2+nPackets<524288/+2+nPackets<=524288/' 'assertion proof required' markers
 reject_change '/^proc mCachePublish /,/^}/s/sizeBytes<=7\*nPackets/sizeBytes<=8*nPackets/' 'assertion proof required' markers
 reject_change '/^proc mCachePublish /,/^}/s/524288-bank,1,1/524288-bank,0,1/' 'assertion proof required' markers
 reject_change '/^proc mCachePublish /,/^}/s/slotCell\[0\]=0/slotCell[0]=slotCell[0]/' 'update-value slotCell' markers

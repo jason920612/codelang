@@ -273,6 +273,8 @@ proc heapExtent implements HeapExtent {
         unit != 0 && unit != index ? "index-unit" : "";
     [maxCells,maximum,status] maxCells[0] = status == "" ? maximum : maxCells[0];
     [status] return status;
+    // An unresolved length name (j == -1) skips all descriptor checks.
+    proof { split j at 0; }
 }
 
 // Source and graph spell the marker before the length name. The element

@@ -29,6 +29,7 @@ reject_emitter '/^fn mShaderLine /,/^}/s/" : v"+c/" : v"+b+c/' 'proof-required M
 reject_emitter '/^proc mShaderEnd /,/^}/s/position\[0\]-1/position[0]/' 'update-value position'
 reject_emitter '/^proc mSpvRange /,/^}/s/b\[0\]<c\[0\]/b[0]>c[0]/' 'update-value spanPair'
 reject_emitter '/^proc mSpvRange /,/^}/s/code>=170/code>170/' 'proof-required MachineSpvRange'
+reject_emitter '/^proc mSpvRange /,/^}/s/a\[1\]>=4294967296/a[1]>4294967296/' 'proof-required MachineSpvRange'
 reject_emitter '/^proc mSpvWords /,/^}/s/4+5\*resultType/4+4*resultType/' 'update-value words'
 reject_emitter '/^proc mSpvWords /,/^}/s/third+32/third+33/' 'update-value words'
 reject_emitter '/^fn mSpvPhase /,/^}/s/pass==1/pass==0/' 'proof-required MachineSpvPhase'
@@ -51,6 +52,8 @@ interval() {
 interval '1 0 4294967295' 83 0 0 0 0 0
 interval '1 12 15' 83 17 12 15 0 0
 interval '1 13 24' 128 0 12 15 1 9
+interval '1 4294967295 4294967295' 128 0 4294967294 4294967294 1 1
+interval '1 0 4294967296' 128 0 4294967295 4294967295 1 1
 interval '1 3 14' 130 0 12 15 1 9
 interval '1 0 4294967296' 130 0 0 15 1 9
 interval '1 1 15' 134 0 12 15 1 9

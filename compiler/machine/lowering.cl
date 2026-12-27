@@ -206,7 +206,7 @@ proc mCountCode implements MachineCountCode {
 intent MachineMarker<i64>(record:0..288230376151711743, first:80000..262144,
     binding:0..8589934591, imageBase:0..8395776, place:0..114670, bytes:4..114674, anchor:1..131071) -> -2114674..0 {
     uses [MachineDataMarker];
-    requires record%262144>=65536 && place+4<=bytes;
+    requires record%262144>=65536 && place+3<bytes;
     ensures result == (record>=2199023255552 ?
         (binding%4==3 ? anchor-record/2199023255552-500000 :
         binding%4==2 && record/2199023255552<=8192 ? -100000-record/2199023255552 : 0) :
@@ -293,7 +293,8 @@ intent MachineCachePublish<i64>(writeAt[1]:4098..524288, slotCell[1]:0..1048575,
         (result=="" || bankBit*524288+writeAt[0]+2+nPackets<=1048575);
 }
 proc mCachePublish implements MachineCachePublish {
-    [writeAt,nPackets,sizeBytes,start] if (writeAt[0]+3+nPackets<=524288 && sizeBytes>=nPackets &&
+    // The last occupied cell is two header offsets plus the packet count.
+    [writeAt,nPackets,sizeBytes,start] if (writeAt[0]+2+nPackets<524288 && sizeBytes>=nPackets &&
         sizeBytes<=7*nPackets && start+sizeBytes<=8388608) {
         [bankBit] var bank=bankBit==1 ? 524288 : 0;
         [bank,writeAt] var base=bank+writeAt[0];

@@ -61,6 +61,8 @@ match mOptionUse implements MachineOptionUse {
             0 : flagId==19 ? 2 : 1;
     }
     20..21 { [present,command] return present==0 && command=="build" ? 1 : 0; }
+    // A duplicate option never consumes an argument, for any command.
+    proof { split present at 1; }
 }
 
 // Module selection, separate compilation, events and library exports all

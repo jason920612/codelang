@@ -21,7 +21,9 @@ reject() {
 # Independently check cursor writeback on both sides of a split, at the
 # maximum even and odd widths and the last legal statement row.
 sed -n '/^intent MatchBranch(/,/^\/\/ Every leaf/p' compiler/machine/modules.cl > "$work/branch.cl"
-native "$seed" build "$work/branch.cl" mMatchBranch --strict -o "$work/branch"
+# Include even and odd widths without a separate replay for each inclusive
+# endpoint. The same bound must accommodate the 1.331 bootstrap seed.
+native "$seed" build "$work/branch.cl" mMatchBranch --strict --proof-steps 1500 -o "$work/branch"
 test "$(native "$work/branch" 1 4095 8192 0 0 4096)" = '1 2 4095 4096 2 8193'
 test "$(native "$work/branch" 1 4096 8192 0 0 4096)" = '0 8193 0 4096 2 8193'
 test "$(native "$work/branch" 3 8190 8191 0 0 4095)" = '0 8193 4095 4096 4 8193'

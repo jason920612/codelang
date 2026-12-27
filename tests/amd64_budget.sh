@@ -90,6 +90,43 @@ for change in 's/x == -20/x < -20/' 's/50 == y/50 <= y/' 's/b > a/b < a/'; do
 done
 echo 'Constant comparisons and both order search directions passed'
 
+# Compare the live guards with the inclusive bounds over the full input
+# ranges. In particular, neither guard may be assumed as a precondition.
+same_domain() {
+    name=$1
+    block=$(sed -n "/^intent $name[<(]/,/^}/p" "compiler/machine/$2.cl")
+    signature=$(printf '%s\n' "$block" | sed 's/) ->.*/) -> 0..1 {/; /) ->/q')
+    condition=$(printf '%s\n' "$block" | sed -n '/^    requires /,$p' |
+        sed 's/^    requires //; /;$/ { s/;$//; q; }')
+    test -n "$signature" && test -n "$condition" || exit 1
+    cat >> "$work/domains.cl" <<EOF
+$signature
+    uses [];
+    ensures result==($4 ? 1 : 0);
+}
+fn same$name implements $name {
+    return [$3] = $condition ? 1 : 0;
+}
+EOF
+}
+same_domain CatalogStage modules tag,batch,before,last 'before<=last && tag[0]<=batch'
+same_domain ModuleBrace modules level,opening,closing,position,stop \
+    'opening!=closing && level<=position[0] && position[0]<stop'
+same_domain MatchBranch modules path,half \
+    '2*half<=path[2] && path[2]<=2*half+1 && path[1]<path[2] &&
+     path[0]>=1 && path[0]+2*half<=16383 && path[0]+2*path[2]<=16385'
+same_domain SourceAdvance modules progress,bytes,ch \
+    'ch<0 || progress[1]<=progress[0] && progress[0]<bytes'
+same_domain MachineMarker lowering record,place,bytes 'record%262144>=65536 && place+4<=bytes'
+native "$seed" check "$work/domains.cl" --strict > "$work/out"
+test "$(grep -c '^VERIFIED same' "$work/out")" = 5
+# Excluding even widths must break the equality, even though every
+# remaining width still describes a valid tree.
+sed 's/2\*half<=path\[2\]/2*half<path[2]/' "$work/domains.cl" > "$work/bad.cl"
+fail_with 1 check "$work/bad.cl" --strict
+grep -Fq 'proof-required MatchBranch' "$work/err"
+echo 'All five bootstrap guards preserve their full input domains'
+
 # A three-literal dispatch needs one path per match plus the default.
 # The contract repeats the tests with flipped operands and polarity.
 cat > "$work/dispatch.cl" <<'EOF'

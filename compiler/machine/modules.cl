@@ -203,7 +203,7 @@ proc mCatalogPeak implements CatalogPeak {
 intent CatalogStage(tag[1]:0..1024, batch:1..1024, ordinal:1..4096,
         before:0..4096, last:0..4096, stamp:0..2097154, live:0..1024) -> -2..1024 {
     uses [];
-    requires before<=last && tag[0]<=batch;
+    requires before<last+1 && tag[0]<batch+1;
     updates tag[0] = ordinal<=last && (ordinal>before || stamp>0) &&
         tag[0]!=batch && live<1024 ? batch : tag[0];
     ensures result==(ordinal>last || ordinal<=before && stamp==0 ? -2 :
@@ -304,7 +304,7 @@ fn mModuleEntry implements ModuleEntry {
 intent ModuleBrace<i64>(level:1..1048575, word:524288..67658620665855,
         opening:1..65535, closing:1..65535, position[1]:0..1048575, stop:1..1048575) -> 0..1048575 {
     uses [TokenKind,TokenText];
-    requires opening!=closing && level<=position[0] && position[0]<stop;
+    requires opening!=closing && level<position[0]+1 && position[0]<stop;
     updates position[0] = position[0]+1;
     ensures result==((word/65536)%8!=4 ? level : word%65536==opening ? level+1 :
             word%65536==closing ? level-1 : level)
@@ -419,10 +419,12 @@ proc mMatchBegin implements MatchBegin {
 // A subtree occupies 2*width-1 rows. The right child follows the full
 // left subtree. The last arm on the left supplies the inclusive pivot.
 // Each descent retains a valid ordinal and strictly reduces the width.
+// The width is 2*half or 2*half+1. Strict upper bounds include the
+// last legal row without replaying the descent for each equality.
 intent MatchBranch(path[3]:0..16383, left[1]:0..16383, right[1]:0..16383, half:1..4096) -> 0..1 {
     uses [];
-    requires 2*half<=path[2] && path[2]<=2*half+1 && path[1]<path[2] &&
-        path[0]>=1 && path[0]+2*half<=16383 && path[0]+2*path[2]<=16385;
+    requires 2*half<path[2]+1 && path[2]<2*half+2 && path[1]<path[2] &&
+        path[0]>0 && path[0]+2*half<16384 && path[0]+2*path[2]<16386;
     updates left[0] = path[0]+1;
     updates right[0] = path[0]+2*half;
     updates path[0] = path[1]<half ? path[0]+1 : path[0]+2*half;
@@ -547,7 +549,7 @@ proc mSourceDecision implements SourceDecision {
 // Publish both counters before returning the next byte position.
 intent SourceAdvance(progress[2]:0..2097152, bytes:0..2097152, ch:-1..255) -> -1..2097152 {
     uses [SourceDecision];
-    requires ch<0 || progress[1]<=progress[0] && progress[0]<bytes;
+    requires ch<0 || progress[1]<progress[0]+1 && progress[0]<bytes;
     updates progress[0] = ch<0 ? 0 : progress[0]+1;
     updates progress[1] = ch<0 ? 0 : ch==10 ? progress[1]+1 : progress[1];
     ensures result==(ch<0 ? (bytes<=1048576 ? 0 : 1) :
@@ -1122,6 +1124,8 @@ fn mRecordForm implements RecordForm {
     return [permit,words,dot,colon,left,right] = permit==0 || words[0]/65536%8!=1 || words[1]/65536%8!=4 || words[2]/65536%8!=1 ? 0 :
         words[1]%65536==dot ? 1 : permit!=2 ? 0 : words[1]%65536==colon ? 2 :
         words[1]%65536==left && words[3]/65536%8==4 && (words[3]%65536==right || words[3]%65536==dot) ? 3 : 0;
+    // A disabled record context never inspects the token window.
+    proof { split permit at 1; }
 }
 
 // Prefix and member were separately checked as source identifiers.
