@@ -53,6 +53,7 @@ project [
     "macos/runtime.cl",
     "macos/session.cl",
     "macos/lowering.cl",
+    "macos/numeric.cl",
     "machine/options.cl",
     "macos/entry.cl",
     "machine/build.cl",

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Binary64 and vector statements on Linux AMD64. Expected values are the
+# Binary64 and ordered lanes on AMD64 and standalone ARM64. Expectations are the
 # IEEE 754 results of the same expressions, rounded to nearest, ties to even.
 # Compiler invocations and generated programs have no PATH.
 set -eu
@@ -139,7 +139,9 @@ reject 'range' <<'SOURCE'
 intent Invalid<i64>(v[2.0]:0..1) -> 0..0 { uses []; ensures result==0; }
 fn invalid implements Invalid { return [] = 0; }
 SOURCE
-reject ':2: type f64 in unverified definition' <<'SOURCE'
+raw_error=':2: type f64 in unverified definition'
+if [ "${2-}" = --standalone ]; then raw_error='reference-checked-only unverified'; fi
+reject "$raw_error" <<'SOURCE'
 unverified proc bad() uses [] {
     [] return -
         1.0e999;
@@ -337,7 +339,7 @@ intent A<i64>(x:-1.0e308..1.0, y:-1.0..2.0) -> f64 { uses []; ensures result==x*
 fn a implements A { return [x,y] = x*y; }
 SOURCE
 
-# Vector statements: each lane is a separate checked statement, and pairs
+# Vector statements expand into separate checked lanes. On AMD64 pairs
 # of binary64 lanes use packed instructions with identical results.
 build examples/vectors.cl axpy
 expect '0 10.990000000000002 0.43000000000000005 1.275 2.117582368135751e-22' \
@@ -377,6 +379,11 @@ build "$work/ordered.cl" broadcast
 expect 2.0 1 2
 build "$work/ordered.cl" source
 expect 3.0 1 2 3
+
+if [ "${2-}" = --standalone ]; then
+    echo 'Standalone binary64, decimal rounding and ordered lanes passed'
+    exit 0
+fi
 
 # These bodies reuse the same expression ID in a separate compilation.
 # The floating spelling from A must neither reject nor retype B's integer.

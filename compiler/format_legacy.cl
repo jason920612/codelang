@@ -3,6 +3,19 @@ intent TempSlot<i64>(position: -9223372036854775808..9223372036854775807, alloca
     uses [];
     ensures result == (position >= 0 && position < allocated ? position : -1);
 }
+
+// The raw C boundary receives V, statically checked as exactly signed i64.
+// A declared interval can reject an input iff at least one endpoint
+// excludes a representable V. This says nothing about preconditions.
+intent RangeGuard<i64>(left: -9223372036854775808..9223372036854775807,
+                       right: -9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result == (left == -9223372036854775808 && right == 9223372036854775807 ? 0 : 1);
+}
+proc rangeGuard implements RangeGuard {
+    [left] if (left > -9223372036854775808) { [] return 1; }
+    [right] return right < 9223372036854775807 ? 1 : 0;
+}
 proc tempSlot implements TempSlot {
     [position,allocated] if (position < 0 || allocated <= position) { [] return -1; }
     [position] return position;

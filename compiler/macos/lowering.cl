@@ -72,38 +72,45 @@ fn armDivisionGuard implements ArmDivisionGuard {
 // inverse condition: NE, EQ, GE, LT, GT or LE. StringRule reserves
 // mode three for concatenation and other nonzero modes for compare.
 intent ArmArithmetic(k:string,isChecked:0..1,narrowInt:0..1,mode:0..3) -> string {
-    uses [];
+    uses [ArmDivisionGuard];
     requires (k=="+" || k=="-" || k=="neg" || k=="*" || k=="==" || k=="!=" ||
               k=="<" || k==">=" || k=="<=" || k==">" || k=="!" || k=="#" ||
-              k=="&&" || k=="||" || k=="/" || k=="%") && narrowInt<=isChecked;
+              k=="&&" || k=="||" || k=="/" || k=="%" ||
+              (isChecked==1 && (k=="f+" || k=="f-" || k=="f*" || k=="f/" || k=="fneg" || k=="s+" || k=="s-" || k=="s*" || k=="s/" || k=="sneg" || k=="toF64" || k=="truncI64" || k=="toF32" || k=="i:f32" || k=="s:f64" || k=="sqrt" || k=="s:sqrt" || k=="f32Bits" || k=="fromBitsF32"))) && narrowInt<=isChecked;
     ensures result == (k=="!" ? "hex 1f0000ea e0179f9a;" : k=="#" ? "bl length;" :
         k=="&&" || k=="||" ? (isChecked==1 ? "" : "hex 1f0000ea e0079f9a;") :
-        k=="/" ? "hex 000cc19a;" : k=="%" ? "hex 020cc19a 4080019b;" :
-        mode==3 ? "bss3 4097;bl join;" :
+        k=="/" || k=="%" ? ("hex 3f0001ea;b.eq "+(isChecked==1 ? "bad" : k=="/" ? "fault:invalid division" : "fault:invalid remainder")+";hex 3f0400b1;"+
+            (narrowInt==0 ? "hex e2ff9f92 0200a0f2 0200c0f2 0200f0f2" : "hex e2ff9f92 0200b0f2")+" 000042fa;b.eq "+
+            (isChecked==1 ? "bad" : k=="/" ? "fault:invalid division" : "fault:invalid remainder")+";")+
+            (k=="/" ? "hex 000cc19a;" : "hex 020cc19a 4080019b;") :
+        k=="+" && mode==3 ? "bss3 4097;bl join;" :
         k=="+" || k=="-" || k=="neg" || k=="*" ?
         (k=="*" ? "hex 027c419b 007c019b 5ffc80eb;b.ne " :
         k=="+" ? "hex 000001ab;b.vs " : k=="neg" ? "hex e00300eb;b.vs " : "hex 000001eb;b.vs ") +
         (isChecked==1 ? "bad;" : k=="+" ? "fault:addition overflow;" :
             k=="*" ? "fault:multiplication overflow;" : "fault:subtraction overflow;") +
         (narrowInt==1 ? "hex 1fc020eb;b.ne bad;" : "") :
+        k=="==" || k=="!=" || k=="<" || k==">=" || k=="<=" || k==">" ?
         (mode==0 ? "hex 1f0001eb;" : "bl compare;")+
         (k=="==" ? "hex e0179f9a;" : k=="!=" ? "hex e0079f9a;" : k=="<" ? "hex e0a79f9a;" :
-         k==">=" ? "hex e0b79f9a;" : k=="<=" ? "hex e0c79f9a;" : "hex e0d79f9a;"));
+         k==">=" ? "hex e0b79f9a;" : k=="<=" ? "hex e0c79f9a;" : "hex e0d79f9a;") : "bl math_"+k+";");
 }
 fn armArithmetic implements ArmArithmetic {
-    return [k,isChecked,narrowInt,mode] = (k=="!" ? "hex 1f0000ea e0179f9a;" : k=="#" ? "bl length;" :
+    return [k,isChecked,narrowInt,mode,armDivisionGuard] = (k=="!" ? "hex 1f0000ea e0179f9a;" : k=="#" ? "bl length;" :
         k=="&&" || k=="||" ? (isChecked==1 ? "" : "hex 1f0000ea e0079f9a;") :
-        k=="/" ? "hex 000cc19a;" : k=="%" ? "hex 020cc19a 4080019b;" :
-        mode==3 ? "bss3 4097;bl join;" :
+        k=="/" || k=="%" ? armDivisionGuard(isChecked,k,narrowInt)+
+            (k=="/" ? "hex 000cc19a;" : "hex 020cc19a 4080019b;") :
+        k=="+" && mode==3 ? "bss3 4097;bl join;" :
         k=="+" || k=="-" || k=="neg" || k=="*" ?
         (k=="*" ? "hex 027c419b 007c019b 5ffc80eb;b.ne " :
         k=="+" ? "hex 000001ab;b.vs " : k=="neg" ? "hex e00300eb;b.vs " : "hex 000001eb;b.vs ") +
         (isChecked==1 ? "bad;" : k=="+" ? "fault:addition overflow;" :
             k=="*" ? "fault:multiplication overflow;" : "fault:subtraction overflow;") +
         (narrowInt==1 ? "hex 1fc020eb;b.ne bad;" : "") :
+        k=="==" || k=="!=" || k=="<" || k==">=" || k=="<=" || k==">" ?
         (mode==0 ? "hex 1f0001eb;" : "bl compare;")+
         (k=="==" ? "hex e0179f9a;" : k=="!=" ? "hex e0079f9a;" : k=="<" ? "hex e0a79f9a;" :
-         k==">=" ? "hex e0b79f9a;" : k=="<=" ? "hex e0c79f9a;" : "hex e0d79f9a;"));
+         k==">=" ? "hex e0b79f9a;" : k=="<=" ? "hex e0c79f9a;" : "hex e0d79f9a;") : "bl math_"+k+";");
 }
 
 // The first-use branch skips ADDR, BL and STORE, five instructions.
@@ -195,7 +202,7 @@ proc armFinish implements ArmFinish {
 // stack: a later argument may call the same function as the outer call.
 // A negative exprId validates and saves an indexed store destination
 // before evaluation of the right hand side.
-unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeStore,arity,armEpilogue,armRef,mPos,armReady,armDivisionGuard,pre,armArguments,spec,op,val,target,slot,child,count,wide,outUnit,extent,macBuiltin,mPatch,mFresh,mNext,armCallExit,armLoad,mExpr,armArithmetic,lengthName,lengthSlot,size,armCount,armReturn,armCommandRuntime,armCallee] {
+unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeStore,arity,armEpilogue,armRef,mPos,armReady,pre,armArguments,spec,op,val,target,slot,child,count,wide,outUnit,extent,macBuiltin,mPatch,mFresh,mNext,armCallExit,armLoad,mExpr,armArithmetic,lengthName,lengthSlot,size,armCount,armReturn,armCommandRuntime,armCallee,realOutLow,armRealRuntime] {
     [spec,f] var s = spec[f];
     // Expression rows end at 131071. The next two requests issue
     // a checked call from a command entry or a raw boundary.
@@ -209,9 +216,11 @@ unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeSt
         [mPatch,f] mPatch(65536+f,15);
         [mStream,armCallExit,arity,f] mStream(armCallExit(arity[f],0,
             "hex ff430091;hex ff830091;hex ffc30091;hex ff030191;hex ff430191;hex ff830191;hex ffc30191;hex ff030291;"));
-        [outUnit,s] var text=outUnit[s]=="$string";
-        [mStream,armReturn,text,exprId,armCommandRuntime]
-            return mStream(exprId==131073 ? armReturn(text) : armCommandRuntime(text));
+        [outUnit,realOutLow,s] var text=outUnit[s]=="$string" ? 1 : realOutLow[s] ? 2 : 0;
+        [exprId] if (exprId==131073) { [mStream,armReturn,text] return mStream(armReturn(text)); }
+        [mStream,armCommandRuntime,text] mStream(armCommandRuntime(text));
+        [mStream,armRealRuntime] mStream(armRealRuntime(0));
+        [mStream,armRealRuntime] return mStream(armRealRuntime(1));
     }
     [exprId] var e = exprId<0 ? -exprId : exprId;
     [op,e] var k = op[e];
@@ -225,7 +234,6 @@ unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeSt
     }
     [k] if (k=="text") {
         [s] if (s) { [mStream,v] return mStream(65536+v); }
-        [v] if (!v) { [mPatch] return mPatch(0,128); }
         // Raw literals are intern handles. Intern lazily on the first visit.
         [mPatch,mNext] var cell = mPatch(mNext[0],-8);
         [mPatch,cell] mPatch(cell,64); // adrp/ldr x0
@@ -312,9 +320,6 @@ unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeSt
                 } else {
                     [mStream] mStream("hex e10300aa e00741f8;"); // mov x1,x0; ldr x0,[sp],#16
                 }
-            }
-            [k] if (k=="/" || k=="%") {
-                [mStream,armDivisionGuard,s,k,narrowInt] mStream(armDivisionGuard(s,k,narrowInt));
             }
         }
     }

@@ -18,16 +18,16 @@ Windows、Linux AMD64 和 macOS ARM64 皆可執行同一份 [Codelang 參考前�
 | [heap_regions.cl](../examples/heap_regions.cl) 的高位索引 | 已執行 | 已執行 | 未單獨驗收 | 已執行 `across` |
 | [區域整數陣列移交](../examples/heap_move.cl) | 已執行 | 可直接編譯 `transfer` 和 `preserve` | 已在 Windows 與 Linux 執行 | 已執行 `transfer` |
 | [變長借用](../examples/dynamic_views.cl)與[堆積回傳](../examples/heap_return.cl) | 可直接執行 `reflect`、`create` | `clarm` 可編譯 `reflect` 與 `create` | 已在 Windows 與 Linux 執行，包含容量不足和配置失敗 | 已驗收直接入口與受檢呼叫端 |
-| [f64.cl](../examples/f64.cl) 的 binary64 | 已執行 | 拒絕浮點運算 | 已在 Windows 與 Linux 執行，含次正規數與同值取偶 | 已執行 `tenths`、`mix` 與 `speed` |
-| [f32.cl](../examples/f32.cl) 的 binary32 | 已執行 | 拒絕 `f32` 型別 | 已在 Windows 與 Linux 執行，含轉型、位元與寫回 | 已執行轉換、除法和陣列寫回 |
-| [vectors.cl](../examples/vectors.cl) 的混合型別向量 | 已執行 | 拒絕混合浮點程式 | 四個入口均在 Windows 與 Linux 執行 | 四個入口均已執行 |
-| [浮點堆積切片](../examples/simd_slice.cl) 的 `probe` | 已執行 | 拒絕浮點切片 | 在 Windows 與 Linux 執行，核對空切片與非零偏移量 | 已執行 |
+| [f64.cl](../examples/f64.cl) 的 binary64 | 已執行 | `clarm` 通過捨入、次正規數與十進位讀回 | 已在 Windows 與 Linux 執行，含次正規數與同值取偶 | 已執行 `tenths`、`mix` 與 `speed` |
+| [f32.cl](../examples/f32.cl) 的 binary32 | 已執行 | `clarm` 通過轉型、位元與陣列寫回 | 已在 Windows 與 Linux 執行，含轉型、位元與寫回 | 已執行轉換、除法和陣列寫回 |
+| [vectors.cl](../examples/vectors.cl) 的混合型別向量 | 已執行 | `clarm` 已執行四個入口及重疊寫入 | 四個入口均在 Windows 與 Linux 執行 | 四個入口均已執行 |
+| [浮點堆積切片](../examples/simd_slice.cl) 的 `probe` | 已執行 | `clarm` 通過空切片與非零偏移量 | 在 Windows 與 Linux 執行，核對空切片與非零偏移量 | 已執行 |
 | [integer_lanes.cl](../examples/integer_lanes.cl) 的整數向量原始碼 | 已執行 | 直接編譯並執行 | 已產生 C，在 Windows 與 Linux 執行 | 已執行 |
 | 上列整數向量及單獨的 `halve` 展開為程式圖 | 已執行 | 兩者已在 Mac 原生執行 | 已產生 C | 已執行 |
 
 ## 在 Apple Silicon 執行
 
-在 [Mac 離線套件](https://github.com/jason920612/codelang/releases/download/v1.389/codelang-1.389-macos-arm64.tar.gz)根目錄直接執行下列指令。
+在 [Mac 離線套件](https://github.com/jason920612/codelang/releases/download/v1.390/codelang-1.390-macos-arm64.tar.gz)根目錄直接執行下列指令。
 
 ```sh
 ./clref run examples/heap_return.cl create 4 73 --strict
@@ -76,7 +76,7 @@ Mac 也能直接編譯區域整數堆積陣列。以下兩個程式依序輸出 
 
 [堆積陣列驗收](macos_owned.sh)涵蓋直接建構、具名回傳、移交、預留與擴容。執行 `sh tests/macos_owned.sh ./clarm` 可核對全部 1,048,576 個回傳元素、容量不足時的原值，以及重複釋放與越界的編譯診斷。[建置範例](../bootstrap/SELF.md#mac-變長整數切片)也示範如何選擇 `ensures` 或 `allows` 的驗證模式。
 
-`clarm check` 驗證程式的契約與依賴，`build` 另外檢查整份檔案是否能產生機器碼。Mac 原生產碼仍不支援浮點。即使指定整數入口 `halve`，同一檔案的浮點宣告也會讓整份 `vectors.cl` 無法產生 Mach-O。需要直接使用整份檔案時，請用上方的 `clref run`。若要獨立重建直譯器，參照[Mac 參考直譯器](../bootstrap/SELF.md#mac-參考直譯器)。
+`clarm check` 驗證程式的契約與依賴，`build` 另外檢查整份檔案是否能產生機器碼。在 [Mac 浮點與向量範例](../bootstrap/SELF.md#mac-浮點與向量)中，`clarm` 能直接編譯整份 `vectors.cl` 的任何入口。`clself` 的自舉子集仍會拒絕浮點宣告。若要獨立重建直譯器，參照[Mac 參考直譯器](../bootstrap/SELF.md#mac-參考直譯器)。
 
 ## 直接執行堆積陣列、浮點和向量
 
@@ -330,6 +330,7 @@ int main(void) {
 | `sh tests/backend_parity.sh run ./clref` | 直接直譯原始語法，與 native 共用堆積陣列、浮點及向量的結果和拒絕案例。換成原版 `./clc` 時仍會在整數切片賦值停止。 |
 | `sh tests/reference_pack.sh ./clself` | 在 AMD64 比對完整專案與單檔的程式圖、契約、效果、豁免及產物，並沿 `uses` 檢查每個豁免程序都能從 `main` 到達。 |
 | `sh tests/macos_reference.sh ./clself ./clref` | 在 Mac 重建參考前端、比對摘要、執行共用數值案例、區域整數堆積陣列及兩份已簽章的整數向量程式。 |
+| `sh tests/macos_numbers.sh ./clarm ./clref` | 比對原始碼與程式圖產物，執行共用浮點和逐道案例，逐字核對 1,896 個十進位值、浮點堆積回傳及位元表示。 |
 
 選用本機 C 編譯器時，驗收還會另外編譯獨立模組和呼叫端。Linux 已實際核對寫回、越界拒絕及原參數不變。Windows 上這個額外的 Clang 呼叫端遭安全防護攔截，尚未完成執行驗收。請保留防護設定。省略第三個參數可單獨核對原生編譯器、參考前端及 C 文字。
 

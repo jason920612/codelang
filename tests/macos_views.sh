@@ -109,9 +109,10 @@ change update-alias 's/data\[n,n\]/data[n-1,n]/'
 change update-value 's/updates data\[each\] = 100/updates data[each] = 99/'
 change slice-range 's/data\[1,n\]/data[3,n]/'
 change slice-length 's/reflect,data,n/reflect,data,n,size/; s/data\[1,n\]/data[1,size]/'
-# Reject unsupported combinations even in declarations outside the entry.
-for name in f64 vectors; do
-    cat "$src" "examples/$name.cl" > "$work/mixed.cl"
-    reject 'macos-arm64 unsupported' "$work/mixed.cl" window
-done
+# Every declaration still passes the verifier, including unreachable ones.
+cat "$src" examples/f64.cl examples/vectors.cl > "$work/mixed.cl"
+native "$arm" build "$work/mixed.cl" window --strict -o "$work/mixed"
+cmp "$work/window" "$work/mixed"
+sed 's/0.1 + 0.2;/0.1 + 0.3;/' "$work/mixed.cl" > "$work/wrong.cl"
+reject 'output-range tenths' "$work/wrong.cl" window
 echo 'Apple Silicon dynamic views, writeback, incremental reuse and rejection passed'

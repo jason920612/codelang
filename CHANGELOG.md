@@ -2,6 +2,12 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.390
+
+Apple Silicon 的 `clarm` 能把 [binary64](examples/f64.cl)、[binary32](examples/f32.cl) 和[混合向量](examples/vectors.cl)直接編成 ARM64 執行檔，支援十進位轉換、平方根、浮點位元轉換、陣列寫回與具名回傳。向量按來源順序逐道執行，乘法和加法分別捨入。
+
+[實機驗收](tests/macos_numbers.sh)核對 1,896 個十進位值與跨平台共用的捨入和重疊案例。豁免定義維持 291 個，三個程序縮減額度。[使用方式](bootstrap/SELF.md#mac-浮點與向量)與[驗證範圍](AUDIT.md#1390-mac-浮點與向量)。
+
 ## 1.389
 
 Apple Silicon 的 `clarm` 可直接編譯[整數堆積陣列建構](examples/heap_builder.cl)、[具名回傳](examples/heap_return.cl)和[可失敗的預留與擴容](examples/heap_capacity.cl)。回傳陣列的命令列程式會分批寫出長度與元素。擴容失敗時，原陣列仍可用。

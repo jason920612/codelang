@@ -1,5 +1,5 @@
 #!/bin/sh
-# Binary32 arithmetic, array storage and proof boundaries on AMD64.
+# Binary32 arithmetic, array storage and proof boundaries on AMD64 and standalone ARM64.
 set -eu
 seed=$1
 work=$(mktemp -d)
@@ -327,6 +327,7 @@ refuse gap 1
 refuse gap 2
 sed 's/x:f32/x[1]:f32/;s/x>/x[0]>/;s/x</x[0]</;s/==x;/==x[0];/;s/= x;/= x[0];/' "$work/gap.cl" > "$bad"
 reject 'domain-unproved Gap' "$bad"
+profile=${2-amd64}
 # Changing only the signature switches the operation and invalidates both
 # caches. No source spelling in the body distinguishes the two additions.
 write_input() {
@@ -348,7 +349,10 @@ round() {
         case "$line" in
             native*) counts=$line ;;
             "incremental verified=$changed proof_hits=$((1-changed)) "*)
-                test "$counts" = "native compiled=$changed code_hits=$((1-changed))"
+                # The standalone Apple Silicon driver caches proofs only.
+                if [ "$profile" != --standalone ]; then
+                    test "$counts" = "native compiled=$changed code_hits=$((1-changed))"
+                fi
                 expect "$expected" "$prefix" 16777216 1
                 return ;;
             incremental*) echo "$line" >&2; exit 1 ;;
@@ -371,4 +375,4 @@ round again 1 16777216.0
 exec 3>&-
 wait "$pid"
 exec 4<&-
-echo 'AMD64 binary32 rounding, arrays, conversion boundaries, domain and incremental checks passed'
+echo 'Binary32 rounding, arrays, conversion boundaries, domain and incremental checks passed'

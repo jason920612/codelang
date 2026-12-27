@@ -41,8 +41,8 @@ test "$(native "$work/moved" 1048576 73)" = 73
 test "$(native "$ref" run examples/heap_regions.cl across 1048576 1 --strict)" = 7
 
 # The bridge must not omit unreachable declarations to force a mixed
-# file through the integer-only ARM64 backend. All three sources run in
-# the interpreter. None can become a standalone integer image as-is.
+# file through the integer-only clself backend. All three sources run in
+# the interpreter. The separate clarm compiler handles all three.
 for pair in f64:tenths dynamic_views:reflectLocal vectors:halve; do
     src=examples/${pair%:*}.cl
     entry=${pair#*:}

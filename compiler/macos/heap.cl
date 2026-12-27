@@ -81,8 +81,19 @@ proc armLocalType implements ArmLocalType {
     [tag,array] return array==1 ? (tag==0 ? 2 : -1) : tag==0 ? 1 : 0;
 }
 
+// The bootstrap profile only reads and prints integers and text.
+intent ArmRealRuntime(section:0..1) -> string {
+    uses [];
+    ensures result==(section==0 ? "label io_number;b io_integer;label io_cell;b io_decimal;" : "");
+}
+fn armRealRuntime implements ArmRealRuntime {
+    return [section] = section==0 ? "label io_number;b io_integer;label io_cell;b io_decimal;" : "";
+}
+
 // The bootstrap subset has no named heap results.
 buffer heapResult[1025];
+buffer realVar[24584];
+buffer realOutLow[1025];
 unverified proc bounds(s,p) uses [armTextType,currentToken,readWord,wide,paramUnit,outUnit,dimension,wire,need,integer,error,lower,upper,outLo,outHi,storeBounds] {
     // Quoted integers still take the numeric path. Both spellings
     // publish one checked interval and its unit after the closing token.

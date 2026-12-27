@@ -49,7 +49,19 @@ cmp clarm clarm-macos-arm64
 ./resize 2 4 3 3 80
 ```
 
-執行 `sh tests/macos_owned.sh ./clarm` 可核對零長度、最大長度、容量、移交、失敗分支與違規診斷。Mac 原生產碼尚未涵蓋浮點及混合浮點向量，這些程式可用 `clref run`。
+執行 `sh tests/macos_owned.sh ./clarm` 可核對零長度、最大長度、容量、移交、失敗分支與違規診斷。
+### Mac 浮點與向量
+
+用 `clarm` 把含有 `f64`、`f32` 或向量敘述的受檢單檔編成獨立的 ARM64 執行檔。支援十進位參數、轉型、平方根、浮點切片及具名回傳。以下程式依序印出 `10.438413361169102` 和 `9.375`。
+
+```sh
+./clarm build examples/f64.cl speed --strict -o speed
+./speed 100 9.58
+./clarm build examples/vectors.cl dot --strict -o dot
+./dot 1 2 3 4 0.5 0.25 0.125 2
+```
+
+執行 `sh tests/macos_numbers.sh ./clarm ./clref` 可核對共用運算案例、十進位讀回、重疊寫入及無效輸入。浮點指令採用最接近值與同值取偶。向量依序執行各道，重疊的下一道可讀到先前寫入的值。Mac 的自舉與專案入口仍為 `clself`，只接受其整數和字串子集。
 
 ### Mac 參考直譯器
 

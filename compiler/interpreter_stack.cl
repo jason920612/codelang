@@ -8,6 +8,16 @@ intent EnterNode(edgeSlot[1]: 0..1048575, nodeId: 1..131071, linkId: 0..1048575,
     updates meter[0] = meter[0] < 1000000 ? meter[0]+1 : meter[0];
     ensures result == (meter[0] == 1000000 ? 0 : nodeId);
 }
+
+// Zero is reserved for the root frame. A child has 64 scalar slots.
+intent PushFrame(baseFrame: 0..65472) -> 0..65472 {
+    uses [];
+    requires baseFrame % 64 == 0;
+    ensures result == (baseFrame + 64 + 63 < 65536 ? baseFrame + 64 : 0);
+}
+fn pushFrame implements PushFrame {
+    return [baseFrame] = baseFrame <= 65408 ? baseFrame + 64 : 0;
+}
 proc enterNode implements EnterNode {
     [chargeSteps,meter] var accepted = chargeSteps(meter,1);
     [edgeSlot,linkId,accepted] edgeSlot[0] = accepted == 1 ? linkId : 0;

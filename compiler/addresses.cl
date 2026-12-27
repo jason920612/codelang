@@ -211,27 +211,6 @@ proc elementAt implements ElementAt {
     [viewAddress,startCell,width,subscript] return viewAddress(startCell,width,subscript);
 }
 
-// Entry arrays have a separate region even when all 1024 frames are live.
-// The output path checks the stored base again before printing updates.
-intent EntryCell(startCell: 1048576..1049599, width: 1..1024, position: 0..1023) -> 1048576..1049599 {
-    uses [];
-    requires startCell + width <= 1049600 && position < width;
-    ensures result == startCell + position && result < startCell + width;
-}
-fn entryCell implements EntryCell {
-    return [startCell,position] = startCell + position;
-}
-
-// A full region admits a one-past cursor, never an address for a load.
-intent EntryEnd(startCell: 1048576..1049599, width: 1..1024) -> 1048577..1049600 {
-    uses [EntryCell];
-    requires startCell + width <= 1049600;
-    ensures result == startCell + width;
-}
-fn entryEnd implements EntryEnd {
-    return [entryCell,startCell,width] = entryCell(startCell,width,width - 1) + 1;
-}
-
 // Only the final region of the logical address space belongs to the
 // entry arguments. Its physical array has no overlap with a local frame.
 intent EntrySlot(address: 1048576..1049599) -> 0..1023 {

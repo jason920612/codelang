@@ -76,7 +76,7 @@ ensures result * boxes == boxes * (base + bonus);
 
 ## 在 Apple Silicon Mac 上編譯
 
-下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.389/codelang-1.389-macos-arm64.tar.gz)。以下三代比對請使用套件隨附的原始碼。執行前比對[該套件的種子摘要](https://github.com/jason920612/codelang/blob/v1.389/bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
+下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.390/codelang-1.390-macos-arm64.tar.gz)。以下三代比對請使用套件隨附的原始碼。執行前比對[該套件的種子摘要](https://github.com/jason920612/codelang/blob/v1.390/bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
 
 ```sh
 shasum -a 256 clself
@@ -100,6 +100,17 @@ cmp clself next && cmp next third
 # 4 0 0 0 73
 ```
 
+在 Mac 編譯浮點程式也用 `clarm`。加法與乘法各自捨入，向量各道按來源順序更新。
+
+```sh
+./clarm build examples/f64.cl tenths --strict -o tenths
+./tenths
+# 0.30000000000000004
+./clarm build examples/vectors.cl decay --strict -o decay
+./decay 1 2.5 -3 1024 0.1
+# 0 0.1 0.25 -0.30000000000000004 102.4
+```
+
 `clarm` 接受單檔受檢程式或第一版程式圖，直接產出有簽章的 ARM64 執行檔。整數陣列可以[預留容量與擴容](examples/heap_capacity.cl)。專案、自舉與含豁免程序的程式請使用 `clself`。[使用範圍與重建方式](bootstrap/SELF.md#mac-變長整數切片)
 
 套件內的 `clref` 可在 Mac [直接驗證和直譯堆積陣列、浮點與向量](tests/BACKENDS.md#在-apple-silicon-執行)。用 `./clref run examples/f64.cl tenths --strict` 可取得 `0.30000000000000004`。用 `./clself build examples/heap.cl heapBack --strict -o back` 直接編譯區域整數堆積陣列，執行 `./back 1000000 999999 42` 可取得 `42`。固定長度的整數向量可直接用 `./clself build examples/integer_lanes.cl prefixSum --strict -o lanes` 編成獨立的 ARM64 程式。執行 `./lanes 5` 可取得 `26`。每一道都會讀到前一道已寫入的值。
@@ -114,7 +125,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.389/codelang-1.389-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.389/codelang-1.389-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.390/codelang-1.390-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.390/codelang-1.390-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
 
 Windows PowerShell
 

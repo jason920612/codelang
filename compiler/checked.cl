@@ -406,16 +406,6 @@ proc declareWidth implements DeclareWidth {
     [used] return used < 0 ? 0 : 1;
 }
 
-// Zero is reserved for the root frame. A child has 64 scalar slots.
-intent PushFrame(baseFrame: 0..65472) -> 0..65472 {
-    uses [];
-    requires baseFrame % 64 == 0;
-    ensures result == (baseFrame + 64 + 63 < 65536 ? baseFrame + 64 : 0);
-}
-fn pushFrame implements PushFrame {
-    return [baseFrame] = baseFrame <= 65408 ? baseFrame + 64 : 0;
-}
-
 // The resume slot is one past the last visited operand. For a conditional,
 // visit exactly one arm. A short-circuit operator may end after operand 0.
 intent NextOperand(total: 0..8, resumeAt: 0..8, selection: 0..1, firstTrue: 0..1, andOp: 0..1, orOp: 0..1) -> -1..7 {

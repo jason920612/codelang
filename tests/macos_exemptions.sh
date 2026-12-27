@@ -23,12 +23,15 @@ if grep -Eq '"unverified":true|"allows":' "$work/contracts"; then
     exit 1
 fi
 
-# clarm is a subset of two existing manifests. Verify the source
+# All raw procedures come from two existing manifests. Verify their source
 # membership as well as the complete per-procedure ledger rows.
 if [ "$profile" = arm64 ]; then
     for parent in reference macos; do
         sed -n '/^    "/s/,$//p' "compiler/$parent.clproj"
     done > "$work/members"
+    # The target-specific numeric templates must be independently strict.
+    PATH='' "$seed" check compiler/macos/numeric.cl --strict > "$work/numeric"
+    printf '%s\n' '    "macos/numeric.cl"' >> "$work/members"
     sed -n '/^    "/s/,$//p' "$project" > "$work/chosen"
     if grep -Fxvf "$work/members" "$work/chosen"; then
         echo 'ARM64 application compiler introduced a new source' >&2

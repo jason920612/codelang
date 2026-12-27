@@ -185,16 +185,17 @@ fn armTag implements ArmTag {
     return [width,mode] = 4*width+mode;
 }
 
-// Tags above the fixed range encode a preceding scalar argument.
+// Tag bits 13..14 carry the numeric kind. Bits 2..12 encode a fixed
+// width or a preceding scalar argument.
 // The command reader resolves it once, before consuming any view cells.
-intent ArmDescriptor(width:0..1024, name:0..65535, position:0..7, writes:0..16, unitName:string, outputId:0..8199, key:8..8199) -> 0..4162 {
+intent ArmDescriptor(width:0..1024, name:0..65535, position:0..7, writes:0..16, unitName:string, outputId:0..8199, key:8..8199, kind:0..2) -> 0..20546 {
     uses [ArmTag];
-    requires (writes==0 || width>0) && (unitName!="$string" || width==0) && (name==0 || width==1) && (outputId!=key || name!=0 && writes>0);
-    ensures result == (unitName=="$string" ? 1 : 4*(name==0 ? width : 1025+position+(outputId==key ? 8 : 0))+(writes>0 ? 2 : 0));
+    requires (writes==0 || width>0) && (unitName!="$string" || width==0 && kind==0) && (name==0 || width==1) && (outputId!=key || name!=0 && writes>0);
+    ensures result == kind*8192+(unitName=="$string" ? 1 : 4*(name==0 ? width : 1025+position+(outputId==key ? 8 : 0))+(writes>0 ? 2 : 0));
 }
 proc armDescriptor implements ArmDescriptor {
-    [name] if (name==0) { [armTag,width,writes,unitName] return armTag(width,writes,unitName); }
-    [position,writes,outputId,key] return 4*(1025+position+(outputId==key ? 8 : 0))+(writes==0 ? 0 : 2);
+    [name] if (name==0) { [kind,armTag,width,writes,unitName] return kind*8192+armTag(width,writes,unitName); }
+    [kind,position,writes,outputId,key] return kind*8192+4*(1025+position+(outputId==key ? 8 : 0))+(writes==0 ? 0 : 2);
 }
 
 // STP X1,X2,[SP,#-16]! saves the signed bounds. STR X0,[SP,#-16]!
@@ -245,6 +246,14 @@ fn armNextField implements ArmNextField {
         (step<=5 ? -1 : -2) : step==10 ? 1 : step+1;
 }
 
+intent ArmBoundaryKind(raw:0..1, unitName:string) -> -3..-1 {
+    uses [];
+    ensures result==(raw==0 ? -3 : unitName=="$string" ? -1 : -2);
+}
+fn armBoundaryKind implements ArmBoundaryKind {
+    return [raw,unitName] = raw==0 ? -3 : unitName=="$string" ? -1 : -2;
+}
+
 buffer mHost[1];
 buffer mOutput[1];
 buffer mFlags[22];
@@ -252,7 +261,7 @@ buffer mNextOutput[1];
 
 // Raw entries and checked commands share the same descriptor format.
 // Only raw entries emit the session and the reachable boundary labels.
-unverified proc mBoundary(entry,self,raw,mode,f) uses [size,bufIndex,failAt,armNextField,armFieldName,mStream,armSession,nb,listedMode,mPatch,armPublish,armSystemRuntime,armRuntime,reached,boundaryUse,spec,arity,mExpr,paramUnit,updateCount,parameterRow,extent,armFrame,lower,upper,outUnit,armDescriptor,lengthName,lengthSlot,heapResult] {
+unverified proc mBoundary(entry,self,raw,mode,f) uses [size,bufIndex,failAt,armNextField,armFieldName,mStream,armSession,nb,listedMode,mPatch,armSystemRuntime,armRuntime,reached,boundaryUse,spec,arity,mExpr,paramUnit,updateCount,extent,armFrame,lower,upper,outUnit,armDescriptor,lengthName,lengthSlot,heapResult,realVar,armBoundaryKind,parameterRow] {
     [mode] while (mode>1) {
         [mode,armNextField,size,bufIndex,armFieldName]
             mode = armNextField(mode,size[bufIndex[armFieldName(mode)]]);
@@ -273,8 +282,7 @@ unverified proc mBoundary(entry,self,raw,mode,f) uses [size,bufIndex,failAt,armN
             [b] b = b-1;
         }
         [mPatch,entry] mPatch(65536+entry,15);
-        [self] if (self) { [mStream,armPublish,mode] mStream(armPublish(mode)); }
-        [mStream,armSystemRuntime,mode] mStream(armSystemRuntime(mode));
+        [mStream,armSystemRuntime,mode,self] mStream(armSystemRuntime(mode,self));
         [mStream,armRuntime] mStream(armRuntime(0));
         [mStream,armRuntime] mStream(armRuntime(1));
     }
@@ -282,14 +290,14 @@ unverified proc mBoundary(entry,self,raw,mode,f) uses [size,bufIndex,failAt,armN
     // prefix in reverse order, skipping unused boundaries.
     [f] while (f) {
         [reached,f,boundaryUse,raw] if (!raw || reached[f] && boundaryUse[f]) {
-            [outUnit,spec,f] var text = outUnit[spec[f]]=="$string";
-            [text,raw] if (text && raw) {
+            [armBoundaryKind,raw,outUnit,spec,f] var frame = armBoundaryKind(raw,outUnit[spec[f]]);
+            [frame] if (frame== -1) {
                 [mPatch,f] mPatch(69000+f,-1);
                 [mStream] mStream("hex 2a0080d2 02000014;");
             }
             [mPatch,f] mPatch(67000+f,-1);
             [arity,f] var j = arity[f];
-            [mStream,armFrame,text,j,raw] mStream(armFrame(raw ? text-2 : -3,j));
+            [mStream,armFrame,frame,j] mStream(armFrame(frame,j));
             // Push in reverse order. Each descriptor is 32 bytes:
             // tag, padding, lower bound and upper bound. The optional
             // 16-byte string mode stays just below the frame.
@@ -299,8 +307,8 @@ unverified proc mBoundary(entry,self,raw,mode,f) uses [size,bufIndex,failAt,armN
                 [mPatch,lower,k] mPatch(lower[k],129);
                 [mPatch,upper,k] mPatch(upper[k],130);
                 [parameterRow,k] var d=parameterRow(k);
-                [mPatch,armDescriptor,extent,d,lengthName,lengthSlot,k,updateCount,paramUnit,heapResult]
-                    mPatch(armDescriptor(extent[d],lengthName[d],lengthSlot[d],updateCount[k],paramUnit[k],heapResult[k/8],k),128);
+                [mPatch,armDescriptor,extent,d,lengthName,lengthSlot,k,updateCount,paramUnit,heapResult,realVar]
+                    mPatch(armDescriptor(extent[d],lengthName[d],lengthSlot[d],updateCount[k],paramUnit[k],heapResult[k/8],k,realVar[d]),128);
                 [mStream,armRuntime] mStream(armRuntime(3));
             }
             // Commands keep the descriptors for output. Raw callers
@@ -309,5 +317,5 @@ unverified proc mBoundary(entry,self,raw,mode,f) uses [size,bufIndex,failAt,armN
         }
         [f,raw] f = (f-1)*raw;
     }
-    [mStream,armRuntime] return mStream(armRuntime(2));
+    [mStream,armRuntime,raw] return mStream(armRuntime(2+2*raw));
 }
