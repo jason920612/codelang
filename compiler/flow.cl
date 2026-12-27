@@ -340,27 +340,30 @@ buffer regionCount[3];
 buffer regionHistory[8192];
 buffer loopKind[16384];
 
-unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideLocal,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,chargeSteps,steps,error] {
+unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,stores,historyFirst,historySecond,historyPrevious,regionParent,outsideWindow,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,chargeSteps,steps,error] {
     // Never cross an unresolved write. Recheck an old index against
     // the saved version only, even if the array was later overwritten.
-    [fallback] var revisit = fallback!=0;
+    [fallback] var revisit = fallback;
     [liveHistory,i] while (liveHistory(i)) {
         [chargeSteps,steps] var charged = chargeSteps(steps,1);
         [charged] if (!charged) { [error] error("proof-budget"); }
-        [i,regionHistory,stores] var entry = i<0 ? regionHistory[-1-i] : stores[i];
-        [historyFirst,entry] var first = historyFirst(entry);
-        [historySecond,entry] var second = historySecond(entry);
-        [] var match = -1;
-        [i] if (i<0) {
+        [i] var masked = i<0;
+        [masked,i,regionHistory,stores] var entry = masked ? regionHistory[-1-i] : stores[i];
+        [] var match = 0;
+        [masked] if (masked) {
             [revisit] if (revisit) {
                 [checked,refine,copyVal,x,at] x = checked(refine(copyVal(x,0),at),at);
                 [] revisit = 0;
             }
-            [outsideLocal,lo,x,hi,first,second] if (outsideLocal(lo[x],hi[x],first,second)) { [] match = 0; }
-        } else { [matchCell,x,first,at] match = matchCell(x,first,at); }
-        [match] if (match==1) { [checked,refine,copyVal,second,at] return checked(refine(copyVal(second,0),at),at); }
+            [outsideWindow,lo,x,hi,entry] match = outsideWindow(lo[x],hi[x],entry)-1;
+        } else {
+            [matchCell,x,historyFirst,entry,at] match = matchCell(x,historyFirst(entry),at);
+            [match] if (match==1) {
+                [checked,refine,copyVal,historySecond,entry,at] return checked(refine(copyVal(historySecond(entry),0),at),at);
+            }
+        }
         [match] if (match<0) { [fallback,snapshotCell,d,x,i,at] return fallback ? fallback : snapshotCell(d,x,i,at); }
-        [historyPrevious,entry] i = historyPrevious(entry);
+        [masked,regionParent,historyPrevious,entry] i = masked ? regionParent(entry) : historyPrevious(entry);
     }
     [i,d] if (!i && d<16384) { [interval] return interval(0,0,2); }
     [snapshotCell,d,x,i,at] return snapshotCell(d,x,i,at);
@@ -369,7 +372,7 @@ unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,st
 // A local declaration can survive several iterations. Its declared
 // bounds, unlike the current value, apply on every visit. Parameters
 // use their immutable input range (including the current split).
-unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updateSize,updateParam,varSlot,updateIndex,writeBound,lower,upper,val,maskWrite,traceOperand,count,child,extent,lhs,havocTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,projectWrite,lastStore,regionHistory,regionCount] {
+unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updateSize,updateParam,varSlot,updateIndex,writeBound,lower,upper,val,maskRegion,traceOperand,count,child,extent,lhs,havocTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,projectRegion,lastStore,regionHistory,regionCount] {
     [i] while (i) {
         [rhs,i] var e = rhs[i];
         [op,e,spec,target] var s = op[e]=="call" ? spec[target[e]] : 0;
@@ -402,14 +405,14 @@ unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updat
                         // A whole view starts at zero. Compound expressions have no direct range.
                         [op,key,target] var src = op[key]=="id" ? target[key] : -1;
                         [src,key,op] var known = src>=0 || !key || op[key]=="num";
-                        [key,val] var value = !key ? 0 : val[key];
-                        [projectWrite,writeBound,src,value,varLo,low,slot,key,lower,formal,known,varHi,high,upper,offset,width,span] span = projectWrite(
+                        [key,val] var value = key ? val[key] : 0;
+                        [projectRegion,writeBound,src,value,varLo,low,slot,key,lower,formal,known,varHi,high,upper,offset,width,span] span = projectRegion(
                             writeBound(src<0 ? value : src ? varLo[src] : low[slot[key]],lower[formal],known,formal!=0,0),
                             writeBound(src<0 ? value : src ? varHi[src] : high[slot[key]],upper[formal],known,formal!=0,1),
-                            offset ? 1 : width,span/32768,span%32768);
+                            offset ? 1 : width,span/2097152,span%2097152,1048576);
                         [offset] offset = offset-1;
                     }
-                    [maskWrite,lastStore,d,regionHistory,regionCount,site,span] maskWrite(
+                    [maskRegion,lastStore,d,regionHistory,regionCount,site,span] maskRegion(
                         lastStore[d,1],regionHistory[regionCount[0],1],regionCount[0,1],site,span);
                 } else {
                     [havocTag,d,epoch] if (havocTag[d]!=epoch[0]) {

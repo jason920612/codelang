@@ -178,67 +178,6 @@ proc viewTail implements ViewTail {
     [named,showUnit,unit] return "],[\"" + named + "\"" + showUnit(unit,1) + "]]";
 }
 
-// A loop region stores the 20-bit first index and 21-bit limit.
-// The exclusive end can equal 1048576. A forwarded assignment
-// first selects a cell inside the fixed view, then shifts the region by
-// the possible slice starts. Zero masks the whole owner.
-intent ProjectRegion<i64>(startLow:-1..1048575, startHigh:-1..1048575, width:1..1024,
-        firstIndex:0..1048575, pastIndex:0..1048576, cellLimit:1024..1048576) -> 0..2199022206976 {
-    uses [];
-    ensures result==(startLow<0 || startHigh<startLow || startHigh+width>cellLimit || startLow+width>cellLimit ? 0 :
-        firstIndex<pastIndex && pastIndex<=width ?
-            (startLow+firstIndex)*2097152+startHigh+pastIndex :
-            startLow*2097152+startHigh+width)
-        && (result==0 || result/2097152<result%2097152 && result%2097152<=1048576);
-}
-proc projectRegion implements ProjectRegion {
-    [startLow,startHigh,width,cellLimit] if (startLow<0 || startLow>=startHigh+1 || startHigh>=cellLimit+1-width || startLow>=cellLimit+1-width) { [] return 0; }
-    [firstIndex,pastIndex,width] if (firstIndex>=pastIndex || firstIndex>=width || pastIndex>width) {
-        [startLow,startHigh,width] return startLow*2097152+(startHigh+width);
-    }
-    [startLow,firstIndex] var first:0..1048575 = startLow+firstIndex;
-    [first,startHigh,startLow,pastIndex,firstIndex] var limit:1..1048576 =
-        first+((startHigh-startLow)+(pastIndex-firstIndex));
-    [first,limit] return first*2097152+limit;
-}
-
-// Loop records have their own bank. Keep the previous version above
-// the two endpoints, without changing the ordinary store representation.
-intent MaskRegion<i64>(head[1]:-16383..131056, record[1]:0..324226187821842431,
-        used[1]:0..8191, site:1..8191, span:0..2199022206976) -> 0..0 {
-    uses [];
-    requires (head[0]<= -8193 || head[0]>= -used[0]) &&
-        (span==0 || span/2097152<span%2097152 && span%2097152<=1048576);
-    updates head[0] = span==0 || used[0]==8191 ? -8192-site : -1-used[0];
-    updates record[0] = span==0 || used[0]==8191 ? record[0] : (head[0]+16384)*2199023255552+span;
-    updates used[0] = span==0 || used[0]==8191 ? used[0] : used[0]+1;
-    ensures result==0;
-}
-proc maskRegion implements MaskRegion {
-    [span,used] var whole = span==0 || used[0]==8191 ? 1 : 0;
-    [record,whole,head,span] record[0] = whole==1 ? record[0] : (head[0]+16384)*2199023255552+span;
-    [head,whole,site,used] head[0] = whole==1 ? -8192-site : -1-used[0];
-    [used,whole] used[0] = whole==1 ? used[0] : used[0]+1;
-    [] return 0;
-}
-
-intent RegionParent<i64>(entry:2199023255552..324226187821842431) -> -16383..131056 {
-    uses [];
-    ensures result==entry/2199023255552-16384;
-}
-fn regionParent implements RegionParent {
-    return [entry] = entry/2199023255552-16384;
-}
-
-intent OutsideWindow<i64>(left:0..1048575, right:0..1048575, entry:2199023255552..324226187821842431) -> 0..1 {
-    uses [];
-    requires left<=right && entry/2097152%1048576<entry%2097152 && entry%2097152<=1048576;
-    ensures result==(left<entry%2097152 && right>=entry/2097152%1048576 ? 0 : 1);
-}
-fn outsideWindow implements OutsideWindow {
-    return [left,right,entry] = right<entry/2097152%1048576 || left>=entry%2097152 ? 1 : 0;
-}
-
 // A heap array takes its length from an immutable parameter, like a
 // named static extent, but may hold up to 1048576 cells. A failed
 // declaration preserves the marker left by the parser. A move inherits

@@ -72,7 +72,7 @@
 "bindFlow":{"statements":62,"expressions":411,"dependencySlots":361},
 "readCell":{"statements":122,"expressions":751,"dependencySlots":594},
 "resolveRead":{"statements":9,"expressions":88,"dependencySlots":69},
-"storedCell":{"statements":24,"expressions":94,"dependencySlots":97},
+"storedCell":{"statements":22,"expressions":93,"dependencySlots":97},
 "havocBlock":{"statements":35,"expressions":258,"dependencySlots":188},
 "checkStore":{"statements":19,"expressions":99,"dependencySlots":100},
 "proveLoop":{"statements":37,"expressions":132,"dependencySlots":128},

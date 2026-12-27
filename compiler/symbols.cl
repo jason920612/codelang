@@ -578,12 +578,3 @@ proc localGap implements LocalGap {
     [highGap,widthB] if (highGap <= -widthB) { [] return 1; }
     [lowGap,widthB,highGap,widthA] return lowGap <= -widthB || highGap >= widthA ? -1 : 0;
 }
-
-intent OutsideLocal(left: 0..1048575, right: 0..1048575, start: 0..1023, limit: 1..1024) -> 0..1 {
-    uses [];
-    requires left <= right && start < limit;
-    ensures result == (left < limit && right >= start ? 0 : 1);
-}
-fn outsideLocal implements OutsideLocal {
-    return [left,right,start,limit] = right < start || left >= limit ? 1 : 0;
-}

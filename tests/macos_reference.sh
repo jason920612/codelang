@@ -34,6 +34,7 @@ sh tools/arm64-graph.sh "$ref" "$seed" examples/heap.cl heapBack "$work/back"
 native "$seed" build examples/heap.cl heapBack --strict -o "$work/direct"
 cmp "$work/back" "$work/direct"
 test "$(native "$work/back" 1000000 999999 -42)" = -42
+test "$(native "$ref" run examples/heap_regions.cl across 1048576 1 --strict)" = 7
 
 # The bridge must not omit unreachable declarations to force a mixed
 # file through the integer-only ARM64 backend. All three sources run in

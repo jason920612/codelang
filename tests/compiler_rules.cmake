@@ -2435,21 +2435,21 @@ reject("${broken}" "proof-required WriteBound")
 string(REPLACE "[literalOffset,known,actual] return literalOffset(known,actual);"
   "[literalOffset,actual] return literalOffset(1,actual);" broken "${original}")
 reject("${broken}" "proof-required WriteBound")
-string(REPLACE "firstIndex >= pastIndex || firstIndex >= width || pastIndex > width"
-  "firstIndex >= pastIndex || firstIndex >= width || pastIndex >= width" broken "${original}")
-reject("${broken}" "proof-required ProjectWrite")
-string(REPLACE "first + ((startHigh - startLow) + (pastIndex - firstIndex));"
-  "first + ((startHigh - startLow) + (pastIndex - firstIndex)) - 1;" broken "${original}")
+string(REPLACE "firstIndex>=pastIndex || firstIndex>=width || pastIndex>width"
+  "firstIndex>=pastIndex || firstIndex>=width || pastIndex>=width" broken "${original}")
+reject("${broken}" "proof-required ProjectRegion")
+string(REPLACE "first+((startHigh-startLow)+(pastIndex-firstIndex));"
+  "first+((startHigh-startLow)+(pastIndex-firstIndex)) - 1;" broken "${original}")
 reject("${broken}" "local-range limit")
-string(REPLACE "first: 0..1023 = startLow + firstIndex;"
-  "first: 0..1023 = startLow + firstIndex + 1;" broken "${original}")
+string(REPLACE "first:0..1048575 = startLow+firstIndex;"
+  "first:0..1048575 = startLow+firstIndex + 1048576;" broken "${original}")
 reject("${broken}" "local-range first")
-string(REPLACE "startHigh >= 1025-width"
-  "startHigh >= 1024-width" broken "${original}")
-reject("${broken}" "proof-required ProjectWrite")
-string(REPLACE "(startHigh + width);"
-  "(startHigh + width - 1);" broken "${original}")
-reject("${broken}" "proof-required ProjectWrite")
+string(REPLACE "startHigh>=cellLimit+1-width"
+  "startHigh>=cellLimit-width" broken "${original}")
+reject("${broken}" "proof-required ProjectRegion")
+string(REPLACE "(startHigh+width);"
+  "(startHigh+width-1);" broken "${original}")
+reject("${broken}" "proof-required ProjectRegion")
 string(REPLACE "if (lowGap >= widthA)" "if (lowGap >= widthA-1)" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
 string(REPLACE "if (highGap <= -widthB)" "if (highGap <= 1-widthB)" broken "${original}")
@@ -2549,19 +2549,22 @@ string(REPLACE "return left > 0 ? side : -side;" "return left > 0 ? -side : side
 reject("${broken}" "postcondition|proof-required")
 # Mutation checks for half-open regions, the interpreter's continuation
 # slots, the reachability queue and the exact cost of a cached proof.
-string(REPLACE "right < start || left >= limit ? 1 : 0" "right <= start || left >= limit ? 1 : 0" broken "${original}")
+string(REPLACE "right<span/2097152 || left>=span%2097152 ? 1 : 0" "right<=span/2097152 || left>=span%2097152 ? 1 : 0" broken "${original}")
 reject("${broken}" "postcondition|proof-required")
-string(REPLACE "var whole = span == 0 || used[0] == 8191"
-  "var whole = span == 0 || used[0] == 8190" broken "${original}")
+string(REPLACE "var whole = span==0 || used[0]==8191"
+  "var whole = span==0 || used[0]==8190" broken "${original}")
 reject("${broken}" "update-value head")
-string(REPLACE "record[0] : historyEntry(head[0],span / 32768,span % 32768);"
-  "0 : historyEntry(head[0],span / 32768,span % 32768);" broken "${original}")
+string(REPLACE "return [prior,span] = (prior+16384)*2199023255552+span;"
+  "return [prior,span] = (prior+16384)*2199023255552+span/2*2;" broken "${original}")
+reject("${broken}" "proof-required EncodeRegion")
+string(REPLACE "whole==1 ? record[0] : encodeRegion(head[0],span);"
+  "whole==1 ? 0 : encodeRegion(head[0],span);" broken "${original}")
 reject("${broken}" "update-value record")
-string(REPLACE "whole == 1 ? -8192 - site : -1 - used[0]"
-  "whole == 1 ? -8192 - site : -used[0]" broken "${original}")
+string(REPLACE "whole==1 ? -8192-site : -1-used[0]"
+  "whole==1 ? -8192-site : -used[0]" broken "${original}")
 reject("${broken}" "update-value head")
-string(REPLACE "whole == 1 ? used[0] : used[0] + 1"
-  "whole == 1 ? used[0] : used[0]" broken "${original}")
+string(REPLACE "whole==1 ? used[0] : used[0]+1"
+  "whole==1 ? used[0] : used[0]" broken "${original}")
 reject("${broken}" "update-value used")
 string(REPLACE "[pointSlot] pointSlot[0] = 0;" "[pointSlot] pointSlot[0] = 1;" broken "${original}")
 reject("${broken}" "update-value")

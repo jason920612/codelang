@@ -638,30 +638,17 @@ build arms "$work/arms.cl" arms --strict
 expect_line 7 "$work/arms" 9 0
 expect_line 8 "$work/arms" 9 1
 
-# The greatest legal gap has both signs. Neither write may be
-# mistaken for a modification of the other end of the allocation.
-cat > "$work/edge.cl" <<'SOURCE'
-intent Copy(dst[1]: 0..9, src[1]: 0..9) -> 0..0 {
-    uses [];
-    updates dst[0] = src[0];
-    ensures result == 0;
-}
-proc copy implements Copy {
-    [dst,src] dst[0] = src[0];
-    [] return 0;
-}
-intent Across(n: 1048576..1048576) -> 0..9 {
-    uses [Copy];
-    ensures result == 7;
-}
-proc across implements Across {
-    [n] var a[heap n]: 0..9 = 0;
-    [a] a[0] = 7;
-    [copy,a] var out: 0..0 = copy(a[1048575,1], a[0,1]);
-    [a] a[0] = 0;
-    [copy,a] var back: 0..0 = copy(a[0,1], a[1048575,1]);
-    [a] return a[0];
-}
+# A store at the final cell must preserve its neighbor. The same
+# program with the destination moved back by one cannot prove 7.
+build edge examples/heap_regions.cl across --strict
+expect_line 7 "$work/edge" 1048576 0
+expect_line 7 "$work/edge" 1048576 1
+sed '/var step/s/1048575/1048574/' examples/heap_regions.cl > "$work/inside.cl"
+reject 1 'proof-required Across' "$third" check "$work/inside.cl" --strict
+sed '/var step/s/a\[1,1\]/a[1048575,1]/' examples/heap_regions.cl > "$work/shared.cl"
+reject 1 update-alias "$third" check "$work/shared.cl" --strict
+
+cat > "$work/names.cl" <<'SOURCE'
 intent Names(heap:1..8) -> 0..0 { uses []; ensures result==0; }
 proc names implements Names {
     [heap] var small[heap]:0..9=0;
@@ -670,11 +657,9 @@ proc names implements Names {
     [large] return large[0];
 }
 SOURCE
-build edge "$work/edge.cl" across --strict
-expect_line 7 "$work/edge" 1048576
-build names "$work/edge.cl" names --strict
+build names "$work/names.cl" names --strict
 expect_line 0 "$work/names" 8
-sed 's/out: 0..0 = copy(a\[1048575,1\]/out: 0..0 = copy(a[0,1]/' "$work/edge.cl" > "$work/alias.cl"
+sed 's/out: 0..0 = copy(a\[1048575,1\]/out: 0..0 = copy(a[0,1]/' examples/heap_regions.cl > "$work/alias.cl"
 reject 1 update-alias "$third" check "$work/alias.cl" --strict
 sed 's/\["heap","n"\]/["wrong","n"]/' "$work/heap.json" > "$work/wrong.json"
 reject 1 expected-integer "$third" check "$work/wrong.json" --strict

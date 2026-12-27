@@ -71,62 +71,78 @@ proc writeBound implements WriteBound {
     [literalOffset,known,actual] return literalOffset(known,actual);
 }
 
-// A nonzero region packs its first and past-the-end indices. A
-// relative region that is unknown or too wide covers the entire view.
-// If the base itself is unknown, zero hides the whole owner instead.
-intent ProjectWrite(startLow: -1..1048575, startHigh: -1..1048575,
-    width: 1..1024, firstIndex: 0..1023, pastIndex: 0..1024) -> 0..33522688 {
+// A loop region stores the 20-bit first index and 21-bit limit.
+// The exclusive end can equal 1048576. A forwarded assignment
+// first selects a cell inside the fixed view, then shifts the region by
+// the possible slice starts. Zero masks the whole owner.
+intent ProjectRegion<i64>(startLow:-1..1048575, startHigh:-1..1048575, width:1..1024,
+        firstIndex:0..1048575, pastIndex:0..1048576, cellLimit:1024..1048576) -> 0..2199022206976 {
     uses [];
-    ensures result == (startLow < 0 || startHigh < startLow || startHigh + width > 1024 || startLow + width > 1024 ? 0 :
-        firstIndex < pastIndex && pastIndex <= width ?
-            (startLow + firstIndex) * 32768 + startHigh + pastIndex :
-            startLow * 32768 + startHigh + width) &&
-        (result == 0 || result / 32768 < result % 32768 && result % 32768 <= 1024);
+    ensures result==(startLow<0 || startHigh<startLow || startHigh+width>cellLimit || startLow+width>cellLimit ? 0 :
+        firstIndex<pastIndex && pastIndex<=width ?
+            (startLow+firstIndex)*2097152+startHigh+pastIndex :
+            startLow*2097152+startHigh+width)
+        && (result==0 || result/2097152<result%2097152 && result%2097152<=1048576);
 }
-proc projectWrite implements ProjectWrite {
-    [startLow,startHigh,width] if (startLow < 0 || startLow >= startHigh+1 || startHigh >= 1025-width || startLow >= 1025-width) { [] return 0; }
-    [firstIndex,pastIndex,width] if (firstIndex >= pastIndex || firstIndex >= width || pastIndex > width) {
-        [startLow,startHigh,width] return startLow * 32768 + (startHigh + width);
+proc projectRegion implements ProjectRegion {
+    [startLow,startHigh,width,cellLimit] if (startLow<0 || startLow>=startHigh+1 || startHigh>=cellLimit+1-width || startLow>=cellLimit+1-width) { [] return 0; }
+    [firstIndex,pastIndex,width] if (firstIndex>=pastIndex || firstIndex>=width || pastIndex>width) {
+        [startLow,startHigh,width] return startLow*2097152+(startHigh+width);
     }
-    [startLow,firstIndex] var first: 0..1023 = startLow + firstIndex;
-    // The base can move by startHigh - startLow. Add that distance
-    // to the positive relative length to prove first < limit.
-    [first,startHigh,startLow,pastIndex,firstIndex] var limit: 1..1024 =
-        first + ((startHigh - startLow) + (pastIndex - firstIndex));
-    [first,limit] return first * 32768 + limit;
+    [startLow,firstIndex] var first:0..1048575 = startLow+firstIndex;
+    [first,startHigh,startLow,pastIndex,firstIndex] var limit:1..1048576 =
+        first+((startHigh-startLow)+(pastIndex-firstIndex));
+    [first,limit] return first*2097152+limit;
 }
 
-// Region positions 0..8190 produce negative heads -1..-8191. The
-// last cell is a spare for a full table. A whole-array mask cannot
-// expose prior versions and leaves the history and its size unchanged.
-intent MaskWrite<i64>(head[1]: -16383..131056, record[1]: 0..158313568272383,
-                      used[1]: 0..8191, site: 1..8191, span: 0..33522688) -> 0..0 {
-    uses [HistoryEntry];
-    requires (head[0] <= -8193 || head[0] >= -used[0]) &&
-        (span == 0 || span / 32768 < span % 32768 && span % 32768 <= 1024);
-    updates head[0] = span == 0 || used[0] == 8191 ? -8192 - site : -1 - used[0];
-    updates record[0] = span == 0 || used[0] == 8191 ? record[0] :
-        (head[0] + 16384) * 1073741824 + (span / 32768) * 32768 + span % 32768;
-    updates used[0] = span == 0 || used[0] == 8191 ? used[0] : used[0] + 1;
-    ensures result == 0;
+// Loop records have their own bank. Keep the previous version above
+// the two endpoints, without changing the ordinary store representation.
+intent EncodeRegion<i64>(prior:-16383..131056, span:0..2199022206976) -> 2199023255552..324226187821842431 {
+    uses [];
+    requires span/2097152<span%2097152 && span%2097152<=1048576;
+    ensures result==(prior+16384)*2199023255552+span &&
+        result/2199023255552-16384==prior &&
+        result%2199023255552==span &&
+        result%2199023255552/2097152==span/2097152 &&
+        result%2199023255552%2097152==span%2097152;
 }
-proc maskWrite implements MaskWrite {
-    [span,used] var whole = span == 0 || used[0] == 8191 ? 1 : 0;
-    [record,whole,historyEntry,head,span] record[0] = whole == 1 ?
-        record[0] : historyEntry(head[0],span / 32768,span % 32768);
-    [head,whole,site,used] head[0] = whole == 1 ? -8192 - site : -1 - used[0];
-    [used,whole] used[0] = whole == 1 ? used[0] : used[0] + 1;
+fn encodeRegion implements EncodeRegion {
+    return [prior,span] = (prior+16384)*2199023255552+span;
+}
+
+intent MaskRegion<i64>(head[1]:-16383..131056, record[1]:0..324226187821842431,
+        used[1]:0..8191, site:1..8191, span:0..2199022206976) -> 0..0 {
+    uses [EncodeRegion];
+    requires (head[0]<= -8193 || head[0]>= -used[0]) &&
+        (span==0 || span/2097152<span%2097152 && span%2097152<=1048576);
+    updates head[0] = span==0 || used[0]==8191 ? -8192-site : -1-used[0];
+    updates record[0] = span==0 || used[0]==8191 ? record[0] : (head[0]+16384)*2199023255552+span;
+    updates used[0] = span==0 || used[0]==8191 ? used[0] : used[0]+1;
+    ensures result==0;
+}
+proc maskRegion implements MaskRegion {
+    [span,used] var whole = span==0 || used[0]==8191 ? 1 : 0;
+    [record,whole,head,span,encodeRegion] record[0] = whole==1 ? record[0] : encodeRegion(head[0],span);
+    [head,whole,site,used] head[0] = whole==1 ? -8192-site : -1-used[0];
+    [used,whole] used[0] = whole==1 ? used[0] : used[0]+1;
     [] return 0;
 }
 
-// The old value survives only when every possible read lies outside
-// the half-open write region. Adjacent cells do not overlap.
-intent OutsideRegion(left: 0..1023, right: 0..1023, start: 0..1023, limit: 1..1024) -> 0..1 {
+intent RegionParent<i64>(entry:2199023255552..324226187821842431) -> -16383..131056 {
     uses [];
-    requires left <= right && start < limit;
-    ensures result == (left < limit && right >= start ? 0 : 1);
+    ensures result==entry/2199023255552-16384;
 }
-fn outsideRegion implements OutsideRegion {
-    return [left,right,start,limit] = right < start || left >= limit ? 1 : 0;
+fn regionParent implements RegionParent {
+    return [entry] = entry/2199023255552-16384;
+}
+
+intent OutsideWindow<i64>(left:0..1048575, right:0..1048575, entry:2199023255552..324226187821842431) -> 0..1 {
+    uses [];
+    requires left<=right && entry%2199023255552/2097152<entry%2199023255552%2097152 && entry%2199023255552%2097152<=1048576;
+    ensures result==(left<entry%2199023255552%2097152 && right>=entry%2199023255552/2097152 ? 0 : 1);
+}
+fn outsideWindow implements OutsideWindow {
+    let span [entry] = entry%2199023255552;
+    return [left,right,span] = right<span/2097152 || left>=span%2097152 ? 1 : 0;
 }
 
