@@ -40,7 +40,7 @@ try {
     Assert-Run invertWord 4294967040 2
     Assert-Run luminance 76 6 -Bypass
     Assert-Run luminance 76 0
-    # The same entry name can change from one parameter to two and back.
+    # Change the same entry name through all three supported signatures.
     # Each cached reference must retain the frame shape of its own shader.
     [IO.File]::WriteAllText($inputFile,@'
 intent Luminance<i64>(p:0..4294967295, i:0..4294967295) -> 0..4294967295 {
@@ -50,6 +50,18 @@ intent Luminance<i64>(p:0..4294967295, i:0..4294967295) -> 0..4294967295 {
 fn luminance implements Luminance { return [i] = i; }
 '@)
     Assert-Run luminance 1 2
+    Assert-Run luminance 1 0
+    $two=[IO.File]::ReadAllText($inputFile)
+    [IO.File]::WriteAllText($inputFile,@'
+intent Luminance<i64>(p:0..4294967295, i:0..4294967295, size:1..4294967295) -> 0..4294967295 {
+    uses [];
+    ensures result==p/size;
+}
+fn luminance implements Luminance { return [p,size] = p/size; }
+'@)
+    Assert-Run luminance 127 2
+    Assert-Run luminance 127 0
+    [IO.File]::WriteAllText($inputFile,$two)
     Assert-Run luminance 1 0
     [IO.File]::WriteAllText($inputFile,$example)
     Assert-Run luminance 76 0

@@ -178,7 +178,7 @@
 "mGuard":{"statements":9,"expressions":29,"dependencySlots":37},
 "mElements":{"statements":14,"expressions":35,"dependencySlots":50},
 "mCheckedCall":{"statements":14,"expressions":52,"dependencySlots":62},
-"mApplication":{"statements":230,"expressions":874,"dependencySlots":789},
+"mApplication":{"statements":229,"expressions":869,"dependencySlots":786},
 "mBoundary":{"statements":63,"expressions":191,"dependencySlots":202},
 "mPublish":{"statements":86,"expressions":261,"dependencySlots":239},
 "mProgram":{"statements":38,"expressions":151,"dependencySlots":124},

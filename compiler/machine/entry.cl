@@ -534,14 +534,18 @@ intent MachineShaderLine(resultType:1..2,code:43..178,rowHex:string,a:string,b:s
     requires #rowHex==8 && #a==8 && #b==8 && #c==8 && #symbol<=5;
     ensures result==(resultType==2 ? "    bool v" : "    uint v")+
         (rowHex+" = "+
-        (code==43 ? "0x"+a+"u" : code==83 ? (a=="00023001" ? "lane" : a=="00023000" ? "v00000000" : "v"+a) : code==168 ? "!v"+a :
+        (code==43 ? "0x"+a+"u" : code==83 ?
+            (a=="00023000" ? "v00000000" : a=="00023001" ? "lane" : a=="00023002" ? "bounds.x" : "v"+a) :
+        code==168 ? "!v"+a :
         code==169 ? "v"+a+" ? v"+b+" : v"+c :
         "v"+a+symbol+b)+";\n");
 }
 fn mShaderLine implements MachineShaderLine {
     return [resultType,rowHex,code,a,b,c,symbol] = (resultType==2 ? "    bool v" : "    uint v")+
         (rowHex+" = "+
-        (code==43 ? "0x"+a+"u" : code==83 ? (a=="00023001" ? "lane" : a=="00023000" ? "v00000000" : "v"+a) : code==168 ? "!v"+a :
+        (code==43 ? "0x"+a+"u" : code==83 ?
+            (a=="00023000" ? "v00000000" : a=="00023001" ? "lane" : a=="00023002" ? "bounds.x" : "v"+a) :
+        code==168 ? "!v"+a :
         code==169 ? "v"+a+" ? v"+b+" : v"+c :
         "v"+a+symbol+b)+";\n");
 }
@@ -602,7 +606,7 @@ intent MachineSpvLeft<i64>(code:43..178,value:-9223372036854775808..922337203685
     uses [];
     requires (code!=43 || (value>=0 && value<=4294967295)) &&
         (code!=83 || (source>=0 && source<params+32)) &&
-        (base<=141311 || base==143359 && params<=2);
+        (base<=141311 || base==143359 && params<=3);
     ensures result==(code==43 ? value : code!=83 ? first :
         source<params ? base+1+source : producers[source-params]);
 }
@@ -700,12 +704,13 @@ proc mSpvRange implements MachineSpvRange {
 
 // Constants, copies and logical NOT have four words, binary operations
 // five and OpSelect six. Type tags 1 and 2 map to uint %9 and bool %14.
-// Wrapper IDs %24 and %18 hold the input word and invocation index.
-// Their virtual rows (0x23000 and 0x23001) never become SPIR-V IDs.
+// Wrapper IDs %24, %18 and %19 hold the word, index and source length.
+// The wrapper checks %18 < %19 before exposing the nonzero length.
+// Virtual rows 0x23000..0x23002 never become SPIR-V IDs.
 intent MachineSpvWords<i64>(words[6]:0..4294967295,code:43..178,
         rowId:1..131071,left:0..4294967295,right:0..131071,third:0..131071,resultType:1..2) -> 4..6 {
     uses [MachineSpvHeader];
-    requires (code==43 || code==83 && (left>=1 && left<=141319 || left==143360 || left==143361) || left>0 && left<rowId &&
+    requires (code==43 || code==83 && (left>=1 && left<=141319 || left>=143360 && left<=143362) || left>0 && left<rowId &&
         (code>=128 && code<=134 && code%2==0 || code==137 || code>=166 && code<=172 ||
          code>172 && code%2==0)) &&
         (code<128 || code==168 ? right==0 : right>0 && right<rowId) &&
@@ -713,7 +718,7 @@ intent MachineSpvWords<i64>(words[6]:0..4294967295,code:43..178,
     updates words[0]=(code<128 || code==168 ? 4 : code==169 ? 6 : 5)*65536+code;
     updates words[1]=4+5*resultType;
     updates words[2]=rowId+32;
-    updates words[3]=code==43 ? left : left==143360 ? 24 : left==143361 ? 18 : left+32;
+    updates words[3]=code==43 ? left : left==143360 ? 24 : left==143361 ? 18 : left==143362 ? 19 : left+32;
     updates words[4]=right==0 ? 0 : right+32;
     updates words[5]=third==0 ? 0 : third+32;
     ensures result==(code<128 || code==168 ? 4 : code==169 ? 6 : 5);
@@ -723,32 +728,32 @@ proc mSpvWords implements MachineSpvWords {
     [words,mSpvHeader,code,length] words[0]=mSpvHeader(code,length);
     [words,resultType] words[1]=4+5*resultType;
     [words,rowId] words[2]=rowId+32;
-    [words,left,code] words[3]=code==43 ? left : left==143360 ? 24 : left==143361 ? 18 : left+32;
+    [words,left,code] words[3]=code==43 ? left : left==143360 ? 24 : left==143361 ? 18 : left==143362 ? 19 : left+32;
     [words,right] words[4]=right==0 ? 0 : right+32;
     [words,third] words[5]=third==0 ? 0 : third+32;
     [length] return length;
     proof { split code at 166; }
 }
 
-// The entry consumes one complete word and optionally its zero-based
-// invocation index. Both are uints. A helper may take narrower
-// word intervals. Neither case allows preconditions or event state.
+// Entries take a word, optionally its zero-based index, then the active
+// length. Helpers may take narrower word intervals. Neither case allows
+// preconditions or event state.
 intent MachineSpvDomain<i64>(arguments:0..8,block:0..16383,guard:0..131071,event:0..1408,
         entry:0..1,invalid:0..1,outMin:-9223372036854775808..9223372036854775807,
         outMax:-9223372036854775808..9223372036854775807) -> 0..1 {
     uses [];
-    ensures result==((entry==0 || arguments==1 || arguments==2) && block==0 && guard==0 && event==0 &&
+    ensures result==((entry==0 || arguments>=1 && arguments<=3) && block==0 && guard==0 && event==0 &&
         invalid==0 && outMin>=0 && outMax<=4294967295 && outMin<=outMax ? 1 : 0);
 }
 fn mSpvDomain implements MachineSpvDomain {
     return [entry,arguments,block,guard,event,invalid,outMin,outMax] =
-        (entry==0 || arguments==1 || arguments==2) && block==0 && guard==0 && event==0 &&
+        (entry==0 || arguments>=1 && arguments<=3) && block==0 && guard==0 && event==0 &&
         invalid==0 && outMin>=0 && outMax<=4294967295 && outMin<=outMax ? 1 : 0;
 }
 
 // Rows 1..lastRow belong to expressions. Each helper's block holds
 // its function ID, up to eight formal parameters and one label.
-// Reserve rows 0x23000 and 0x23001 above every helper for the wrapper.
+// Reserve rows 0x23000..0x23002 above every helper for the wrapper.
 intent MachineShaderBase(lastRow:1..131071,routine:1..1024,entry:0..1) -> 1..143359 {
     uses [];
     ensures result==(entry==1 ? 143359 : lastRow+10*routine) &&
@@ -758,18 +763,26 @@ fn mShaderBase implements MachineShaderBase {
     return [entry,lastRow,routine] = entry==1 ? 143359 : lastRow+10*routine;
 }
 
+// Every active invocation has index < length, so a zero length cannot
+// reach the kernel. Enforce the positive interval only at entry slot 2.
+// Helper parameters and call results retain their own declared ranges.
 intent MachineShaderParameter<i64>(spanPair[2]:-9223372036854775808..9223372036854775807,
         minWord:-9223372036854775808..9223372036854775807,
-        maxWord:-9223372036854775808..9223372036854775807,entry:0..1) -> 0..1 {
+        maxWord:-9223372036854775808..9223372036854775807,entry:0..1,
+        ordinal:0..7,invalid:0..1) -> 0..1 {
     uses [];
     updates spanPair[0]=minWord;
     updates spanPair[1]=maxWord;
-    ensures result==((entry==1 ? minWord==0 && maxWord==4294967295 : minWord>=0 && minWord<=maxWord && maxWord<=4294967295) ? 1 : 0);
+    ensures result==(invalid==0 && (entry==1 ?
+        ordinal<=2 && minWord==(ordinal==2 ? 1 : 0) && maxWord==4294967295 :
+        minWord>=0 && minWord<=maxWord && maxWord<=4294967295) ? 1 : 0);
 }
 proc mShaderParameter implements MachineShaderParameter {
     [spanPair,minWord] spanPair[0]=minWord;
     [spanPair,maxWord] spanPair[1]=maxWord;
-    [minWord,maxWord,entry] return (entry==1 ? minWord==0 && maxWord==4294967295 : minWord>=0 && minWord<=maxWord && maxWord<=4294967295) ? 1 : 0;
+    [invalid] if (invalid==1) { [] return 0; }
+    [entry] if (entry==0) { [minWord,maxWord] return minWord>=0 && minWord<=maxWord && maxWord<=4294967295 ? 1 : 0; }
+    [ordinal,minWord,maxWord] return ordinal<=2 && minWord==(ordinal==2 ? 1 : 0) && maxWord==4294967295 ? 1 : 0;
 }
 
 intent MachineShaderArgument<i64>(actual[2]:0..4294967297,formal[2]:0..4294967295) -> 0..1 {
@@ -822,13 +835,13 @@ fn mSpvStart implements MachineSpvStart {
 
 // Parts 1..3 open a helper and bind formals. 5..7 write a call.
 // The text emitter also closes a helper (4) or the entry (8).
-intent MachineShaderPart(invoking:0..1,k:-1..8,n:0..8) -> 1..7 {
+intent MachineShaderPart(callRow:0..131071,k:-1..8,n:0..8) -> 1..7 {
     uses [];
-    ensures result==(invoking==1 ? (k<0 ? 5 : k<n ? 6 : 7) :
+    ensures result==(callRow!=0 ? (k<0 ? 5 : k<n ? 6 : 7) :
         k<0 ? 1 : k<n ? 2 : 3);
 }
 fn mShaderPart implements MachineShaderPart {
-    return [invoking,k,n] = (invoking==1 ? 4 : 0)+(k<0 ? 1 : k<n ? 2 : 3);
+    return [callRow,k,n] = (callRow!=0 ? 4 : 0)+(k<0 ? 1 : k<n ? 2 : 3);
 }
 
 intent MachineShaderText(piece:1..8,func:string,v:string,comma:0..1,firstMetal:0..1) -> string {
@@ -1060,9 +1073,9 @@ unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrame
         [] var pos=0;
         [pos,n,valid] while (valid && pos<n) {
             [base,pos] var cell=base+pos;
-            [mShaderParameter,flowMemory,mShaderBase,eTop,f,entry,pos,lower,upper,cell] valid=mShaderParameter(
-                flowMemory[2*(mShaderBase(eTop[0],f,entry)+1+pos),2],lower[cell],upper[cell],entry);
-            [valid,extent,parameterRow,realVar,paramUnit,cell] valid=valid && !extent[parameterRow(cell)] && !realVar[parameterRow(cell)] && !paramUnit[cell];
+            [mShaderParameter,flowMemory,mShaderBase,eTop,f,entry,pos,lower,upper,cell,extent,parameterRow,realVar,paramUnit] valid=mShaderParameter(
+                flowMemory[2*(mShaderBase(eTop[0],f,entry)+1+pos),2],lower[cell],upper[cell],entry,pos,
+                extent[parameterRow(cell)] || realVar[parameterRow(cell)] || paramUnit[cell]);
             [pos] pos=pos+1;
         }
         [valid] if (!valid) { [issue,fnLine,f,mShaderError,api,entry] return issue(fnLine[f],mShaderError(api,entry ? 0 : 2),"expected unsigned fn"); }

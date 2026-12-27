@@ -354,22 +354,24 @@ public sealed partial class CodelangBuffers : IDisposable {
         readonly int slots;
         internal CpuKernel(IntPtr reference) {
             run=Marshal.GetDelegateForFunctionPointer<Entry>(reference);
-            // GPU entries are pure and accept zero for every parameter.
-            // Only CL_LENGTH indicates a different frame shape. Probe once.
+            // Use the first word of a one-element dispatch for the probe.
+            // Only CL_LENGTH permits trying a different frame shape.
             const int CL_LENGTH=2;
-            slots=2;
-            int status=run(1,2,new long[2]);
-            if (status==CL_LENGTH) {
-                slots=3;
-                status=run(1,3,new long[3]);
+            for (slots=2;slots<=4;slots++) {
+                var probe=new long[slots];
+                if (slots==4) probe[2]=1;
+                int status=run(1,(ulong)slots,probe);
+                if (status==0) return;
+                if (status!=CL_LENGTH) throw new InvalidOperationException("CPU kernel ABI status "+status);
             }
-            if (status!=0) throw new InvalidOperationException("CPU kernel ABI status "+status);
+            throw new InvalidOperationException("Unsupported CPU kernel frame length");
         }
         internal void Apply(ReadOnlySpan<uint> input, Span<uint> output) {
             var frame=new long[slots];
+            if (slots==4) frame[2]=input.Length;
             for (int i=0;i<input.Length;i++) {
                 frame[0]=input[i];
-                if (slots==3) frame[1]=i;
+                if (slots>=3) frame[1]=i;
                 if (run(1,(ulong)slots,frame)!=0) throw new InvalidOperationException("CPU kernel rejected input");
                 output[i]=checked((uint)frame[slots-1]);
             }

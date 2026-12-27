@@ -26,6 +26,24 @@ CPU 回傳 `76`。輸入以最低位元組放紅色，其次是綠、藍和透�
 
 CPU 版明確傳入像素和索引。上例位於第二格，輸出 `4278190080`，即 `0xFF000000`。用 [Buffers.ps1](../tools/Buffers.ps1) 時選 `-Source examples/compute_index.cl -Kernel checkerTint`，`Reference`、重播與各 GPU 後端都會自動提供索引。
 
+## 依派送長度運算
+
+[整數均分範例](../examples/compute_share.cl)用第三個參數 `lanes:1..4294967295` 接收本次派送的有效筆數。把 101 填入四個輸入元素，整數商是 25，餘數是 1。因此只有索引 0 多分到一單位。換成五個元素分配 3 單位時，輸出為 1、1、1、0、0。
+
+```sh
+./clself context examples/compute_share.cl share extra --links
+./clself build examples/compute_share.cl share --strict -o share
+./share 101 0 4
+./share 101 1 4
+./clself build examples/compute_share.cl share --target spirv-compute -o share.spv
+```
+
+CPU 版的兩次呼叫分別回傳 `26` 和 `25`。直接呼叫時要自行傳入索引及長度。長度為零時程式拒絕執行。依賴圖顯示餘數 `extra` 讀取 `budget` 和 `lanes`。漏寫任一項都無法編譯。
+
+在 [Buffers.ps1](../tools/Buffers.ps1) 指定 `-Source examples/compute_share.cl -Kernel share`。對容量為 128 個元素的兩個緩衝區派送 65 筆，所有有效呼叫都收到 65。最後一組多出的 63 個執行緒會在運算前退出。下一次派送 64 筆就收到 64，即使兩次共用同一管線。CPU 的 `Reference` 使用輸入陣列的長度，空陣列會直接得到空結果。
+
+Vulkan 和 OpenGL 以來源綁定區段的長度取值。DirectX 12 和 Metal 使用 `bounds.x`。兩邊的存取範圍都在讀取前檢查，只有索引小於有效筆數才會進入運算，因此可以直接以長度為除數。參數依位置綁定，名稱可自訂。
+
 ## 共用純函數
 
 [灰階範例](../examples/compute_calls.cl)把一個 RGBA8 像素拆成三個色彩分量，計算四捨五入後的亮度，再把三個分量都設成相同亮度並保留透明度。`toneMap` 明列 `uses [Channel,Shade,PackGray]`。其中 `channel` 被呼叫三次，在每份著色器中只定義一次。
@@ -164,7 +182,7 @@ Windows 和 Linux AMD64 均可直接輸出 HLSL。入口為 `codelang_compute`�
 ## 語言及介面限制
 
 - `spirv-compute`、`metal-compute` 與 `hlsl-compute` 都自動要求嚴格驗證。可用 `--module` 選擇模組，或用 `--incremental` 重用證明。拒絕 `--allow-procedures`、`--self`、`--separate`、`--library`、`--symbols`、`--events`。
-- 入口為無前提的整數 `fn`，第一個參數是輸入值，選填的第二個參數是[元素索引](#依元素位置運算)。兩者均須宣告完整、無單位的 `0..4294967295` 純量，輸出範圍須完全在此區間。函數本體支援明列依賴的 `let`、正向參照、輸入、32 位元非負常數和整數 `+ - * / %`。也支援 `== != < <= > >=`、`! && ||` 以及 `?:`。同一個條件式的兩支可以同為整數或同為布林值，最終輸出須為整數。可以[呼叫純函數](#共用純函數)，尚不支援迴圈。
+- 入口為無前提的整數 `fn`，第一個參數是輸入值，選填的第二個參數是[元素索引](#依元素位置運算)。兩者均須宣告完整、無單位的 `0..4294967295` 純量，輸出範圍須完全在此區間。可在索引後再宣告[派送長度](#依派送長度運算)，限無單位的 `1..4294967295` 純量。函數本體支援明列依賴的 `let`、正向參照、輸入、32 位元非負常數和整數 `+ - * / %`。也支援 `== != < <= > >=`、`! && ||` 以及 `?:`。同一個條件式的兩支可以同為整數或同為布林值，最終輸出須為整數。可以[呼叫純函數](#共用純函數)，尚不支援迴圈。
 - 比較的兩側都要能完整表示為無號 32 位元整數。若 `x` 可達 4,294,967,295，`x+1 > x` 在 i64 成立，到了 GPU 卻可能因環繞而反轉。這時各目標會回報 `spirv-comparison`、`metal-comparison` 或 `hlsl-comparison`。
 - 加減乘保留低 32 位元。已驗證的輸出範圍使最後結果可精確表示。除數可為常數、名稱或整數運算式。對每個 `/` 和 `%`，[產碼範圍檢查](../compiler/machine/entry.cl)必須能確認被除數在 0 到 4,294,967,295 之間，除數在 1 到 4,294,967,295 之間。檢查在編譯時完成。
 - 例如 `pixel/(pixel%256+1)` 的除數介於 1 到 256，可以編譯。`pixel/(pixel+1)` 的除數在最大輸入時需要第 33 位元，截成 32 位元會變成零。因此即使 i64 來源合法也會拒絕。`(pixel+1)/2` 也會因無法保留完整被除數而被拒絕。範圍分析只使用各運算元的上下界，可能無法利用兩者之間的關係。
@@ -189,6 +207,8 @@ pwsh -File tests/amd64_gpu_backends.ps1 -Compiler ./clself
 [函數呼叫驗收](../tests/amd64_compute_calls.ps1)在 1、63、64、65、257 個像素上執行 `toneMap`。每次比對完整結果及未使用的 256 位元組。Windows 的 RTX 4060 使用 Vulkan、OpenGL、DirectX 12，Microsoft Basic Render Driver 使用 DirectX 12。Linux WSL 使用 Mesa 軟體 Vulkan、OpenGL。兩個 AMD64 主機也各自在 Apple A18 Pro 執行 Metal。以上八組各 450 筆，最大無號整數絕對誤差皆為零。
 
 同一支驗收程式也在上述八組環境和兩個主機的 CPU 重播執行 `checkerTint`。每組 1、63、64、65、257、511、512、513、4,097 個元素，共 6,083 筆，誤差皆為零。測試先用索引的第 3、9 位元獨立核對 CPU 結果，再比對整個回讀緩衝區，包含不應變動的 256 位元組尾端。
+
+`share` 在同樣十組環境各比對 70,157 筆，最大誤差皆為零。先對 1、4、5、63、64、65、257、4,097、65,537 筆獨立計算商和餘數，核對逐筆結果與分配總和。65 筆那輪緊接著反向派送 64 筆，中途不等待，最後比對兩次完整回讀及各自未使用的尾端。
 
 [跨後端驗收](../tests/amd64_gpu_backends.ps1)使用同一份 `swapRB`。第一次派送處理 130 個元素中的前 129 個，再用傳輸改寫其中一個。第二次處理全部 130 個元素，同時讀取著色器輸出、局部更新和原本的尾端。可帶 `-MetalCommand $mac` 加入 Metal，或帶 `-DirectXDevice 0` 加入 DirectX 12。所有參與的後端都須符合獨立推算的結果，並直接逐位元組比對。
 

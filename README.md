@@ -76,7 +76,7 @@ ensures result * boxes == boxes * (base + bonus);
 
 ## 在 Apple Silicon Mac 上編譯
 
-下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.392/codelang-1.392-macos-arm64.tar.gz)。以下三代比對請使用套件隨附的原始碼。執行前比對[該套件的種子摘要](https://github.com/jason920612/codelang/blob/v1.392/bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
+下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.393/codelang-1.393-macos-arm64.tar.gz)。以下三代比對請使用套件隨附的原始碼。執行前比對[該套件的種子摘要](https://github.com/jason920612/codelang/blob/v1.393/bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
 
 ```sh
 shasum -a 256 clself
@@ -125,7 +125,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.392/codelang-1.392-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.392/codelang-1.392-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.393/codelang-1.393-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.393/codelang-1.393-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
 
 Windows PowerShell
 
@@ -197,6 +197,8 @@ Windows AMD64 可用 PowerShell 7 執行 `pwsh -File tools/Window.ps1 -Compiler 
 要在多個運算核心共用邏輯，可將計算拆成[有獨立契約的純函數](stdlib/COMPUTE.md#共用純函數)。[灰階範例](examples/compute_calls.cl)用同一個 `channel` 取出三個色彩分量。編譯器依照 `uses` 決定輸出順序，每個函數只產生一份。
 
 需要按位置運算時，可以在輸入值之後宣告[第二個參數](stdlib/COMPUTE.md#依元素位置運算)。[棋盤格範例](examples/compute_index.cl)直接使用 GPU 提供的索引，不必上傳座標陣列。
+
+要取得這次派送的[有效筆數](stdlib/COMPUTE.md#依派送長度運算)，在索引後加上 `lanes:1..4294967295`。[整數均分範例](examples/compute_share.cl)用它當除數，將 101 單位分為 26、25、25、25。
 
 [`gridCell` 範例](stdlib/COMPUTE.md#每筆資料使用不同的除數)用整數商和餘數將索引轉成列、欄。每筆資料可以有不同的網格寬度。編譯器須能證明除數大於零，而且兩個運算元都能以無號 32 位元完整表示。
 

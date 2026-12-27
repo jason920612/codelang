@@ -16,10 +16,34 @@ proc gpuSequence implements GpuSequence {
     [barrier] return barrier;
 }
 
+// Round up to 64 words per group. Express the quotient and remainder
+// identity in bytes so the three planners can use it directly. Capacity
+// may include an arbitrary unused tail beyond the descriptor range.
+intent GpuActiveBindings<i64>(lanes:1..4194240, groups:1..65535, tail:0..63,
+        source:1..2147483647, target:1..2147483647) -> 1..4194240 {
+    uses [GpuGlPlan,GpuDxPlan,GpuMetalPlan];
+    requires (groups*64+tail)*4==(lanes+63)*4 && lanes*4<=source && lanes*4<=target;
+    ensures result==lanes;
+}
+proc gpuActiveBindings implements GpuActiveBindings {
+    [lanes] var bytes=lanes*4;
+    [groups,bytes] assert 256*(groups-1)<bytes && bytes<=256*groups;
+    [bytes,lanes] assert bytes%4==0 && bytes/4==lanes;
+    // A device with exactly enough block space and groups suffices.
+    [gpuGlPlan,bytes,groups] assert gpuGlPlan(1,bytes,groups,bytes,groups)==8192;
+    [] var dx[4]:0..2147483647=0;
+    [] var metal[4]:0..2147483647=0;
+    [gpuDxPlan,dx,source,target,bytes,groups] var grid=gpuDxPlan(dx,source,target,0,0,bytes,groups);
+    [gpuMetalPlan,metal,source,target,bytes,groups] var opcode=gpuMetalPlan(metal,source,target,0,0,bytes,groups);
+    [dx,metal,lanes,grid,groups,opcode] assert dx[0]==lanes && metal[0]==lanes &&
+        grid==groups && opcode==9 && metal[3]==groups;
+    [dx] return dx[0];
+}
+
 // Upload and initialize tails, two ordered dispatches on distinct tracked buffers, then
 // read both prefixes. Completion is observed by the host before readback.
 intent GpuPair<i64>(lanes:1..4194240,completed:2..2147483647) -> 1..65535 {
-    uses [GpuAllocate,GpuHost,GpuTransfer,GpuDispatch];
+    uses [GpuAllocate,GpuHost,GpuTransfer,GpuDispatch,GpuActiveBindings];
     ensures result==(lanes+63)/64;
 }
 proc gpuPair implements GpuPair {
@@ -30,6 +54,8 @@ proc gpuPair implements GpuPair {
     [] var b[4]:0..2147483647=0;
     [gpuAllocate,a,bytes] var capacity=gpuAllocate(a,BufferOp.Create,bytes+256,0);
     [gpuAllocate,b,bytes] var padded=gpuAllocate(b,BufferOp.Create,bytes+256,0);
+    [gpuActiveBindings,lanes,groups,capacity,padded] assert
+        gpuActiveBindings(lanes,groups,(lanes+63)%64,capacity,padded)==lanes;
     [gpuHost,a,capacity] var uploaded=gpuHost(a,BufferMode.Write,0,capacity,0);
     [gpuHost,b,padded] var initialized=gpuHost(b,BufferMode.Write,0,padded,0);
     [gpuTransfer,a,bytes] var firstRead=gpuTransfer(a,BufferMode.Read,0,bytes,0,0);

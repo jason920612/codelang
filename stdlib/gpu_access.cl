@@ -102,9 +102,12 @@ intent GpuDispatch<i64>(region[1]:0..16776960, lanes:1..4194240,
     uses [];
     requires sourceStorage==1 && targetStorage==1;
     updates region[0]=lanes*4;
-    ensures result==(lanes+63)/64;
+    ensures result==(lanes+63)/64 && result*64+(lanes+63)%64==lanes+63;
 }
 proc gpuDispatch implements GpuDispatch {
     [region,lanes] region[0]=lanes*4;
-    [lanes] return (lanes+63)/64;
+    [lanes] var groups=(lanes+63)/64;
+    [lanes] var tail=(lanes+63)%64;
+    [groups,tail,lanes] assert groups*64+tail==lanes+63 && tail>=0 && tail<64;
+    [groups] return groups;
 }

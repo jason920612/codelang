@@ -631,10 +631,10 @@ unverified proc mExpr(f,e) uses [mUnaryChecks,mUnaryLimit,mUnaryBranch,mScalarRe
         [mFlags] var api=mFlags[4];
         [api] if (api>=2) {
             [e,g,f,eTop,mShaderBase] var id=mShaderBase(eTop[0],e ? g : f,0);
-            [e] if (e) { [mShaderParameter,flowMemory,e,outLo,outHi,spec,g] mShaderParameter(flowMemory[e*2,2],outLo[spec[g]],outHi[spec[g]],0); }
+            [e] if (e) { [mShaderParameter,flowMemory,e,outLo,outHi,spec,g] mShaderParameter(flowMemory[e*2,2],outLo[spec[g]],outHi[spec[g]],0,0,0); }
             [] var pos= -1;
             [pos,n] while (pos<=n) {
-                [mShaderPart,e,pos,n] var piece=mShaderPart(e!=0,pos,n);
+                [mShaderPart,e,pos,n] var piece=mShaderPart(e,pos,n);
                 [piece,child,e,pos,id] var operand=piece==6 ? child[e*8+pos] : e ? e : id+1+pos;
                 [piece,flowMemory,mShaderArgument,operand,id,pos] if (piece==6 && !mShaderArgument(flowMemory[operand*2,2],flowMemory[(id+1+pos)*2,2])) {
                     [issue,loc,e,api,mShaderError,k] return issue(loc[e],mShaderError(api,3),k);
