@@ -13,7 +13,7 @@ grep -Fq '"kind":"requires"' "$work/links"
 native "$seed" context "$project" gpuTransfer after --links > "$work/links"
 grep -Fq '"variable":"after","unverified":false' "$work/links"
 grep -Fq '"kind":"requires"' "$work/links"
-for entry in gpuStep gpuCamera gpuAllocate gpuHost gpuTransfer; do
+for entry in gpuStep gpuCamera gpuAllocate gpuHost gpuTransfer gpuDispatch; do
     for target in windows-amd64 linux-amd64; do
         native "$seed" build "$project" "$entry" --strict --library --separate --target "$target" -o "$work/$entry-$target"
     done
@@ -64,7 +64,7 @@ step 5 0 0 '4 4 0 0'
 echo 'GPU layout, exclusive submission, completion, resize, device loss and close passed'
 
 # Run the actual queue contracts without PowerShell, a loader or a GPU.
-for entry in gpuAllocate gpuHost gpuTransfer; do
+for entry in gpuAllocate gpuHost gpuTransfer gpuDispatch; do
     native "$seed" build "$project" "$entry" --strict --separate -o "$work/$entry"
 done
 check_access() {
@@ -81,6 +81,14 @@ check_access() {
         echo "Expected $expected for $entry $*" >&2; exit 1
     fi
 }
+check_access '1 4' gpuDispatch 0 1 1 1
+check_access '1 256' gpuDispatch 0 64 1 1
+check_access '2 260' gpuDispatch 0 65 1 1
+check_access '65535 16776960' gpuDispatch 0 4194240 1 1
+check_access reject gpuDispatch 0 4194241 1 1
+check_access reject gpuDispatch 0 0 1 1
+check_access reject gpuDispatch 0 1 0 1
+check_access reject gpuDispatch 0 1 1 0
 check_access '16 16 0 0 0' gpuAllocate 0 0 0 0 0 16 0
 check_access reject gpuAllocate 16 0 0 0 0 16 0
 check_access reject gpuHost 16 0 0 0 1 1 8 0

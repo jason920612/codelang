@@ -25,7 +25,7 @@ public sealed class CodelangBuffers : IDisposable {
     internal interface Device : IDisposable {
         string Name { get; }
         Allocation Allocate(int size, Usage role);
-        void Copy(Allocation src, int start, Allocation dst, int offset, int bytes, int hazards);
+        void Submit(Allocation src, int start, Allocation dst, int offset, int bytes, int hazards, int groups);
         bool FinishFirst(bool wait);
         bool Drain();
     }
@@ -36,22 +36,27 @@ public sealed class CodelangBuffers : IDisposable {
             if (write) value.CopyTo(data,offset);
             else Array.Copy(data,offset,value,0,value.Length);
         }
-        internal static void Copy(Ram src, int start, Ram dst, int offset, int count) =>
-            Array.Copy(src.data,start,dst.data,offset,count);
+        internal Span<byte> Slice(int offset, int bytes) => data.AsSpan(offset,bytes);
         public override void Dispose() { data=null; }
     }
     sealed class Replay : Device {
         public string Name => "CPU replay";
         public Allocation Allocate(int size, Usage role) => new Ram(size);
-        public void Copy(Allocation src, int start, Allocation dst, int offset, int bytes, int hazards) =>
-            Ram.Copy((Ram)src,start,(Ram)dst,offset,bytes);
+        readonly Entry kernel;
+        internal Replay(Entry kernel) { this.kernel=kernel; }
+        public void Submit(Allocation src, int start, Allocation dst, int offset, int bytes, int hazards, int groups) {
+            var input=((Ram)src).Slice(start,bytes);
+            var output=((Ram)dst).Slice(offset,bytes);
+            if (groups==0) input.CopyTo(output);
+            else Apply(kernel,MemoryMarshal.Cast<byte,uint>(input),MemoryMarshal.Cast<byte,uint>(output));
+        }
         public bool FinishFirst(bool wait) => true;
         public bool Drain() => true;
         public void Dispose() {}
     }
 
     delegate int Entry(ulong version, ulong slots, [In, Out] long[] frame);
-    readonly Entry allocate, host, transfer;
+    readonly Entry allocate, host, transfer, dispatch, kernel;
     readonly Device driver;
     readonly HashSet<Buffer> live = new HashSet<Buffer>();
     readonly List<Buffer> deferred = new List<Buffer>();
@@ -65,20 +70,27 @@ public sealed class CodelangBuffers : IDisposable {
     public int PendingReleases => deferred.Count;
     public static string[] ListDevices() => CodelangVulkan.ListDevices();
 
-    // The caller owns all three shared libraries until Dispose returns.
-    public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, bool replay, int device) {
+    // The host owns the compiled libraries until Dispose returns.
+    public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, bool replay, int device)
+        : this(allocation,cpu,gpu,replay,device,0,0,null) {}
+    public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, bool replay, int device,
+            IntPtr geometry, IntPtr reference, byte[] shader) {
         allocate=Marshal.GetDelegateForFunctionPointer<Entry>(allocation);
         host=Marshal.GetDelegateForFunctionPointer<Entry>(cpu);
         transfer=Marshal.GetDelegateForFunctionPointer<Entry>(gpu);
         if (replay && device!=0) throw new ArgumentOutOfRangeException(nameof(device));
-        driver=replay ? (Device)new Replay() : new CodelangVulkan(device);
+        if (shader!=null) {
+            dispatch=Marshal.GetDelegateForFunctionPointer<Entry>(geometry);
+            kernel=Marshal.GetDelegateForFunctionPointer<Entry>(reference);
+        }
+        driver=replay ? (Device)new Replay(kernel) : new CodelangVulkan(device,shader);
     }
     void Check(Buffer b=null) {
         if (owner!=Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong queue thread");
         if (closed || failed) throw new ObjectDisposedException("queue");
         if (b!=null && (!live.Contains(b) || b.Retired)) throw new ObjectDisposedException("buffer");
     }
-    // Both sides of a copy are planned privately. No state is published
+    // Both sides of a submission are planned privately. No state is published
     // until both calls and the single driver submission have succeeded.
     long[] Plan(Buffer b, Entry entry, params long[] args) {
         if (b==null) throw new ArgumentNullException(nameof(b));
@@ -133,12 +145,40 @@ public sealed class CodelangBuffers : IDisposable {
         b.State=next;
         return data;
     }
-    public int Copy(Buffer src, int start, int readAfter, Buffer dst, int offset, int writeAfter, int bytes) {
-        if (src==dst) throw new ArgumentException("Copy requires distinct allocations");
+    static void Apply(Entry kernel, ReadOnlySpan<uint> input, Span<uint> output) {
+        var frame=new long[2];
+        for (int i=0;i<input.Length;i++) {
+            frame[0]=input[i];
+            if (kernel(1,2,frame)!=0) throw new InvalidOperationException("CPU kernel rejected input");
+            output[i]=checked((uint)frame[1]);
+        }
+    }
+    public uint[] Reference(uint[] input) {
+        Check();
+        if (kernel==null) throw new InvalidOperationException("No kernel");
+        if (input==null) throw new ArgumentNullException(nameof(input));
+        var output=new uint[input.Length];
+        Apply(kernel,input,output);
+        return output;
+    }
+    public int Dispatch(Buffer src, int readAfter, Buffer dst, int writeAfter, int lanes) {
+        Check();
+        if (dispatch==null) throw new InvalidOperationException("No kernel");
+        if (src==null || dst==null) throw new ArgumentNullException(src==null ? nameof(src) : nameof(dst));
+        var frame=new long[]{0,lanes,(src.Role & Usage.Storage)!=0 ? 1 : 0,
+            (dst.Role & Usage.Storage)!=0 ? 1 : 0,0};
+        int status=dispatch(1,5,frame);
+        if (status!=0) throw new ArgumentException("GPU contract rejected dispatch, ABI status "+status);
+        return Submit(src,0,readAfter,dst,0,writeAfter,(int)frame[0],(int)frame[4]);
+    }
+    public int Copy(Buffer src, int start, int readAfter, Buffer dst, int offset, int writeAfter, int bytes) =>
+        Submit(src,start,readAfter,dst,offset,writeAfter,bytes,0);
+    int Submit(Buffer src, int start, int readAfter, Buffer dst, int offset, int writeAfter, int bytes, int groups) {
+        if (src==dst) throw new ArgumentException("Submission requires distinct allocations");
         var read=Plan(src,transfer,0,start,bytes,readAfter,Submitted);
         var write=Plan(dst,transfer,1,offset,bytes,writeAfter,Submitted);
         int hazards=(int)(read[9]|write[9]);
-        try { driver.Copy(src.Data,start,dst.Data,offset,bytes,hazards); }
+        try { driver.Submit(src.Data,start,dst.Data,offset,bytes,hazards,groups); }
         catch { failed=true; throw; }
         src.State=read;
         dst.State=write;

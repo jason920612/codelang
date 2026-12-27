@@ -81,6 +81,19 @@ proc mVerificationMode implements MachineVerificationMode {
     [] return 0;
 }
 
+// The compute target accepts a single strict module closure. It has
+// no event loop, native symbol table, ABI export or unchecked mode.
+intent MachineSpvMode(mode:-1..1, raw:0..1, separate:0..1, events:0..1,
+        symbols:0..1, library:0..1) -> -1..1 {
+    uses [];
+    ensures result==(mode<0 || raw==1 || separate==1 || events==1 ||
+        symbols==1 || library==1 ? -1 : 1);
+}
+fn mSpvMode implements MachineSpvMode {
+    return [mode,raw,separate,events,symbols,library] = mode<0 || raw==1 || separate==1 ||
+        events==1 || symbols==1 || library==1 ? -1 : 1;
+}
+
 // Context requests carry at most a function and a binding before the
 // options. Only one output format can be selected. Return 0 for a
 // symbol, 1 for one function, 2 for a project and -1 on misuse.
@@ -158,13 +171,13 @@ proc mQueryNext implements MachineQueryNext {
 
 intent MachineUsage() -> string {
     uses [];
-    ensures result == "clself build FILE ENTRY -o NEW_FILE [--library] [--symbols] [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|records|exemptions FILE [--strict]\n--proof-costs reports function costs on stderr for check, build or diagnose\n--proof-steps N sets 1..1000000 steps per request, per module with --separate\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-records FILE checks record names, fields and parameter order\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
+    ensures result == "clself build FILE ENTRY -o NEW_FILE [--library] [--symbols] [--target windows-amd64|linux-amd64|spirv-compute] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|records|exemptions FILE [--strict]\n--proof-costs reports function costs on stderr for check, build or diagnose\n--proof-steps N sets 1..1000000 steps per request, per module with --separate\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-records FILE checks record names, fields and parameter order\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 fn mUsage implements MachineUsage {
-    return [] = "clself build FILE ENTRY -o NEW_FILE [--library] [--symbols] [--target windows-amd64|linux-amd64] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|records|exemptions FILE [--strict]\n--proof-costs reports function costs on stderr for check, build or diagnose\n--proof-steps N sets 1..1000000 steps per request, per module with --separate\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-records FILE checks record names, fields and parameter order\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
+    return [] = "clself build FILE ENTRY -o NEW_FILE [--library] [--symbols] [--target windows-amd64|linux-amd64|spirv-compute] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|records|exemptions FILE [--strict]\n--proof-costs reports function costs on stderr for check, build or diagnose\n--proof-steps N sets 1..1000000 steps per request, per module with --separate\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-records FILE checks record names, fields and parameter order\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 
-unverified proc machine() uses [mVerificationMode,read,mPackageRow,mGenericKey,mGenericReport,mVariantOutput,mVariantHeader,mVariantMember,mRecordMapEntry,part,mRecordMapName,mRecordTrail,tokenText,tokens,mRecordMapReport,mSavedField,mCatalog,mCatalogName,mSavedEffect,mSavedContract,mBudgetDigit,mRecordSymbol,mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,mSourcePages,mSourceOwner,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
+unverified proc machine() uses [mVerificationMode,mSpvMode,read,mPackageRow,mGenericKey,mGenericReport,mVariantOutput,mVariantHeader,mVariantMember,mRecordMapEntry,part,mRecordMapName,mRecordTrail,tokenText,tokens,mRecordMapReport,mSavedField,mCatalog,mCatalogName,mSavedEffect,mSavedContract,mBudgetDigit,mRecordSymbol,mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,mSourcePages,mSourceOwner,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -233,7 +246,10 @@ unverified proc machine() uses [mVerificationMode,read,mPackageRow,mGenericKey,m
         }
     }
     [mOutput,mFlags] mOutput[0] = mFlags[7]=="-" ? 0 : mFlags[7];
-    [strict,i,argc,platform] if (strict<0 || i>argc || platform && platform!="windows-amd64" && platform!="linux-amd64") {
+    [platform] if (platform=="spirv-compute") {
+        [strict,raw,separate,mFlags,mSpvMode] strict=mSpvMode(strict,raw,separate,mFlags[9],mFlags[20],mFlags[21]);
+    }
+    [strict,i,argc,platform] if (strict<0 || i>argc || platform && platform!="windows-amd64" && platform!="linux-amd64" && platform!="spirv-compute") {
         [warn,mUsage] warn(mUsage()); [] return 2;
     }
     [mFlags] if (mFlags[21]) {

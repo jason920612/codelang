@@ -64,3 +64,17 @@ proc gpuTransfer implements GpuTransfer {
     [storage,mode,submitted] storage[3]=mode==BufferMode.Write ? submitted+1 : storage[3];
     [hazards] return hazards;
 }
+
+// Both descriptors expose precisely the active prefix. A partial group
+// is safe because each invocation checks both runtime array lengths.
+intent GpuDispatch<i64>(region[1]:0..16776960, lanes:1..4194240,
+        sourceStorage:0..1, targetStorage:0..1) -> 1..65535 {
+    uses [];
+    requires sourceStorage==1 && targetStorage==1;
+    updates region[0]=lanes*4;
+    ensures result==(lanes+63)/64;
+}
+proc gpuDispatch implements GpuDispatch {
+    [region,lanes] region[0]=lanes*4;
+    [lanes] return (lanes+63)/64;
+}

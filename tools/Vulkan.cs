@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Buffers = CodelangBuffers;
 
-internal sealed class CodelangVulkan : Buffers.Device {
+internal sealed partial class CodelangVulkan : Buffers.Device {
     const string Lib="codelang-vulkan";
     static CodelangVulkan() {
         if (RuntimeInformation.ProcessArchitecture!=Architecture.X64)
@@ -122,13 +122,13 @@ internal sealed class CodelangVulkan : Buffers.Device {
             $"type={BitConverter.ToUInt32(info,16)} Vulkan={(api>>22)&127}.{(api>>12)&1023}.{api&4095} "+
             $"driver={BitConverter.ToUInt32(info,4)}";
     }
-    static uint Family(IntPtr physical) {
+    static uint Family(IntPtr physical, bool compute=false) {
         uint count=0;
         vkGetPhysicalDeviceQueueFamilyProperties(physical,ref count,null);
         var families=new QueueFamily[count];
         vkGetPhysicalDeviceQueueFamilyProperties(physical,ref count,families);
         for (uint i=0;i<count;i++)
-            if (families[i].count>0 && (families[i].flags & 7)!=0) return i;
+            if (families[i].count>0 && (families[i].flags & (compute ? 2u : 7u))!=0) return i;
         return uint.MaxValue;
     }
     static (uint coherent,uint cached,uint local) MemoryTypes(IntPtr physical) {
@@ -149,22 +149,23 @@ internal sealed class CodelangVulkan : Buffers.Device {
     internal static string[] ListDevices() {
         using var instance=new Instance();
         return Array.ConvertAll(instance.devices,p =>
-            $"{Describe(p)} transferQueue={Family(p)!=uint.MaxValue} coherent={MemoryTypes(p).coherent!=0}");
+            $"{Describe(p)} transferQueue={Family(p)!=uint.MaxValue} computeQueue={Family(p,true)!=uint.MaxValue} coherent={MemoryTypes(p).coherent!=0}");
     }
 
     readonly Instance instance;
     readonly IntPtr device, queue, pool;
     readonly (uint coherent,uint cached,uint local) memoryTypes;
     public string Name { get; }
-    internal CodelangVulkan(int index) {
+    internal CodelangVulkan(int index, byte[] shader) {
         instance=new Instance();
         try {
             if ((uint)index>=instance.devices.Length) throw new ArgumentOutOfRangeException(nameof(index));
             var physical=instance.devices[index];
             Name=Describe(physical);
             memoryTypes=MemoryTypes(physical);
-            uint family=Family(physical);
-            if (family==uint.MaxValue || memoryTypes.coherent==0) throw new NotSupportedException("Need transfer queue and host coherent memory");
+            uint family=Family(physical,shader!=null);
+            if (family==uint.MaxValue) throw new NotSupportedException(shader==null ? "Need transfer queue" : "Need compute queue");
+            if (memoryTypes.coherent==0) throw new NotSupportedException("Need host coherent memory");
             var priority=GCHandle.Alloc(1.0f,GCHandleType.Pinned);
             try {
                 var info=new QueueInfo{type=2,family=family,count=1,priority=priority.AddrOfPinnedObject()};
@@ -178,6 +179,7 @@ internal sealed class CodelangVulkan : Buffers.Device {
             vkGetDeviceQueue(device,family,0,out queue);
             Check(vkCreateCommandPool(device,new PoolInfo{type=39,family=family},0,out var p),"vkCreateCommandPool");
             pool=p;
+            if (shader!=null) CreatePipeline(shader);
         } catch { Dispose(); throw; }
     }
 
@@ -218,30 +220,42 @@ internal sealed class CodelangVulkan : Buffers.Device {
         new Mapped(device,memoryTypes.coherent,role==Buffers.Usage.Staging ? memoryTypes.cached : memoryTypes.local,size,role);
 
     const uint Transfer=0x1000, Host=0x4000, Read=0x800, Write=0x1000, HostRead=0x2000;
-    static void Sync(IntPtr command, IntPtr buffer, uint from, uint to) {
+    const uint Compute=0x800, ShaderRead=0x20, ShaderWrite=0x40;
+    static void Sync(IntPtr command, IntPtr buffer, uint sourceStage, uint from, uint targetStage, uint to) {
         var barrier=new Barrier{type=44,from=from,to=to,buffer=buffer,size=ulong.MaxValue,
             sourceFamily=uint.MaxValue,destinationFamily=uint.MaxValue};
-        vkCmdPipelineBarrier(command,Transfer,to==HostRead ? Host : Transfer,0,0,0,1,barrier,0,0);
+        vkCmdPipelineBarrier(command,sourceStage,targetStage,0,0,0,1,barrier,0,0);
     }
     const int DeviceLost=-4;
-    readonly Queue<(IntPtr cmd,IntPtr fence)> pending=new Queue<(IntPtr,IntPtr)>();
-    public void Copy(Buffers.Allocation src, int start, Buffers.Allocation dst, int offset, int bytes, int hazards) {
+    readonly Queue<(IntPtr cmd,IntPtr fence,IntPtr descriptors)> pending=new Queue<(IntPtr,IntPtr,IntPtr)>();
+    public void Submit(Buffers.Allocation src, int start, Buffers.Allocation dst, int offset, int bytes, int hazards, int groups) {
         var source=((Mapped)src).buffer;
         var destination=((Mapped)dst).buffer;
         pending.EnsureCapacity(pending.Count+1);
         var alloc=new CommandInfo{type=40,pool=pool,count=1};
         Check(vkAllocateCommandBuffers(device,alloc,out var cmd),"vkAllocateCommandBuffers");
-        IntPtr fence=0;
+        IntPtr fence=0, descriptors=0;
         bool queued=false;
         try {
             Check(vkBeginCommandBuffer(cmd,new EmptyInfo{type=42}),"vkBeginCommandBuffer");
-            if ((hazards&1)!=0) Sync(cmd,source,Write,Read);
-            uint prior=((hazards&2)!=0 ? Read : 0u) | ((hazards&4)!=0 ? Write : 0u);
-            if (prior!=0) Sync(cmd,destination,prior,Write);
-            var region=new CopyRegion{source=(ulong)start,destination=(ulong)offset,size=(ulong)bytes};
-            vkCmdCopyBuffer(cmd,source,destination,1,region);
+            // A partial write can leave earlier data from either stage.
+            uint stages=pipeline==0 ? Transfer : Transfer|Compute;
+            uint reads=pipeline==0 ? Read : Read|ShaderRead;
+            uint writes=pipeline==0 ? Write : Write|ShaderWrite;
+            uint stage=groups==0 ? Transfer : Compute;
+            uint write=groups==0 ? Write : ShaderWrite;
+            if ((hazards&1)!=0) Sync(cmd,source,stages,writes,stage,groups==0 ? Read : ShaderRead);
+            uint prior=((hazards&2)!=0 ? reads : 0u) | ((hazards&4)!=0 ? writes : 0u);
+            if (prior!=0) Sync(cmd,destination,stages,prior,stage,write);
+            if (groups==0) {
+                var region=new CopyRegion{source=(ulong)start,destination=(ulong)offset,size=(ulong)bytes};
+                vkCmdCopyBuffer(cmd,source,destination,1,region);
+            } else {
+                descriptors=CreateDescriptors();
+                Dispatch(cmd,descriptors,source,destination,bytes,groups);
+            }
             // Make the result available for a host read after its fence.
-            Sync(cmd,destination,Write,HostRead);
+            Sync(cmd,destination,stage,write,Host,HostRead);
             Check(vkEndCommandBuffer(cmd),"vkEndCommandBuffer");
             Check(vkCreateFence(device,new EmptyInfo{type=8},0,out var created),"vkCreateFence");
             fence=created;
@@ -251,13 +265,14 @@ internal sealed class CodelangVulkan : Buffers.Device {
                 int result=vkQueueSubmit(queue,1,submit,fence);
                 // VK_ERROR_DEVICE_LOST counts as success for in-use tracking.
                 queued=result==0 || result==DeviceLost;
-                if (queued) pending.Enqueue((cmd,fence));
+                if (queued) pending.Enqueue((cmd,fence,descriptors));
                 Check(result,"vkQueueSubmit");
             } finally { pin.Free(); }
         } finally {
             if (!queued) {
                 if (fence!=0) vkDestroyFence(device,fence,0);
                 vkFreeCommandBuffers(device,pool,1,cmd);
+                if (descriptors!=0) vkDestroyDescriptorPool(device,descriptors,0);
             }
         }
     }
@@ -265,6 +280,7 @@ internal sealed class CodelangVulkan : Buffers.Device {
         var job=pending.Dequeue();
         vkDestroyFence(device,job.fence,0);
         vkFreeCommandBuffers(device,pool,1,job.cmd);
+        if (job.descriptors!=0) vkDestroyDescriptorPool(device,job.descriptors,0);
     }
     public bool FinishFirst(bool wait) {
         var job=pending.Peek();
@@ -282,6 +298,7 @@ internal sealed class CodelangVulkan : Buffers.Device {
     }
     public void Dispose() {
         if (pool!=0) vkDestroyCommandPool(device,pool,0);
+        DestroyPipeline();
         if (device!=0) vkDestroyDevice(device,0);
         instance.Dispose();
     }

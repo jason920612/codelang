@@ -160,6 +160,143 @@ proc mLocal implements MachineLocal {
     [offset,opcode,regBits] return (((8589934592+offset)*256+133+regBits)*256+opcode)*256+72;
 }
 
+// SPIR-V 1.0. The variable words are the bound, constants, expression
+// instructions and final store operand. See tests/amd64_compute.sh for
+// an independent disassembly and Vulkan validation when tools are present.
+intent MachineSpvSection(section:0..4) -> string {
+    uses [];
+    ensures result==(section==0 ? "03022307 00000100 00000000" :
+        section==1 ? "00000000 11000200 01000000 0e000300 00000000 01000000 0f000600 05000000 01000000 6d61696e 00000000 02000000 10000600 01000000 11000000 40000000 01000000 01000000 47000400 02000000 0b000000 1c000000 47000400 03000000 06000000 04000000 48000500 04000000 00000000 23000000 00000000 47000300 04000000 03000000 47000400 05000000 22000000 00000000 47000400 05000000 21000000 00000000 47000300 05000000 18000000 47000400 06000000 22000000 00000000 47000400 06000000 21000000 01000000 47000300 06000000 19000000 13000200 07000000 21000300 08000000 07000000 15000400 09000000 20000000 00000000 17000400 0a000000 09000000 03000000 20000400 0b000000 01000000 0a000000 3b000400 0b000000 02000000 01000000 1d000300 03000000 09000000 1e000300 04000000 03000000 20000400 0c000000 02000000 04000000 3b000400 0c000000 05000000 02000000 3b000400 0c000000 06000000 02000000 20000400 0d000000 02000000 09000000 14000200 0e000000 2b000400 09000000 0f000000 00000000" :
+        section==2 ? "36000500 07000000 01000000 00000000 08000000 f8000200 10000000 3d000400 0a000000 11000000 02000000 51000500 09000000 12000000 11000000 00000000 44000500 09000000 13000000 05000000 00000000 44000500 09000000 1a000000 06000000 00000000 b0000500 0e000000 14000000 12000000 13000000 b0000500 0e000000 1b000000 12000000 1a000000 a7000500 0e000000 1c000000 14000000 1b000000 f7000300 15000000 00000000 fa000400 1c000000 16000000 15000000 f8000200 16000000 41000600 0d000000 17000000 05000000 0f000000 12000000 3d000400 09000000 18000000 17000000" :
+        section==3 ? "41000600 0d000000 19000000 06000000 0f000000 12000000 3e000300 19000000" : "f9000200 15000000 f8000200 15000000 fd000100 38000100");
+}
+match mSpvSection implements MachineSpvSection {
+    [section]
+    // Magic, version and generator. The next word is the ID bound.
+    0 { [] return "03022307 00000100 00000000"; }
+    // Shader, Logical GLSL450, GLCompute main, LocalSize 64 1 1.
+    // GlobalInvocationId %2. Set 0 bindings 0/1 are read/write buffers
+    // %5 and %6 of four-byte uints. %9 is uint, %15 is zero.
+    1 { [] return "00000000 11000200 01000000 0e000300 00000000 01000000 0f000600 05000000 01000000 6d61696e " +
+            "00000000 02000000 10000600 01000000 11000000 40000000 01000000 01000000 47000400 02000000 " +
+            "0b000000 1c000000 47000400 03000000 06000000 04000000 48000500 04000000 00000000 23000000 " +
+            "00000000 47000300 04000000 03000000 47000400 05000000 22000000 00000000 47000400 05000000 " +
+            "21000000 00000000 47000300 05000000 18000000 47000400 06000000 22000000 00000000 47000400 " +
+            "06000000 21000000 01000000 47000300 06000000 19000000 13000200 07000000 21000300 08000000 " +
+            "07000000 15000400 09000000 20000000 00000000 17000400 0a000000 09000000 03000000 20000400 " +
+            "0b000000 01000000 0a000000 3b000400 0b000000 02000000 01000000 1d000300 03000000 09000000 " +
+            "1e000300 04000000 03000000 20000400 0c000000 02000000 04000000 3b000400 0c000000 05000000 " +
+            "02000000 3b000400 0c000000 06000000 02000000 20000400 0d000000 02000000 09000000 14000200 " +
+            "0e000000 2b000400 09000000 0f000000 00000000"; }
+    // Load lane %18, compare with both OpArrayLength results and
+    // branch to %22 only if both indices are valid. %24 is the input.
+    2 { [] return "36000500 07000000 01000000 00000000 08000000 f8000200 10000000 3d000400 0a000000 11000000 " +
+            "02000000 51000500 09000000 12000000 11000000 00000000 44000500 09000000 13000000 05000000 " +
+            "00000000 44000500 09000000 1a000000 06000000 00000000 b0000500 0e000000 14000000 12000000 " +
+            "13000000 b0000500 0e000000 1b000000 12000000 1a000000 a7000500 0e000000 1c000000 14000000 " +
+            "1b000000 f7000300 15000000 00000000 fa000400 1c000000 16000000 15000000 f8000200 16000000 " +
+            "41000600 0d000000 17000000 05000000 0f000000 12000000 3d000400 09000000 18000000 17000000"; }
+    // Store to the output at the same lane through pointer %25.
+    3 { [] return "41000600 0d000000 19000000 06000000 0f000000 12000000 3e000300 19000000"; }
+    // Branch to the merge label, return and end the function.
+    4 { [] return "f9000200 15000000 f8000200 15000000 fd000100 38000100"; }
+}
+
+intent MachineSpvOp(kind:string) -> 0..137 {
+    uses [];
+    ensures result==(kind=="id" ? 83 : kind=="num" ? 43 : kind=="+" ? 128 :
+        kind=="-" ? 130 : kind=="*" ? 132 : kind=="/" ? 134 : kind=="%" ? 137 : 0);
+}
+fn mSpvOp implements MachineSpvOp {
+    return [kind] = kind=="id" ? 83 : kind=="num" ? 43 : kind=="+" ? 128 :
+        kind=="-" ? 130 : kind=="*" ? 132 : kind=="/" ? 134 : kind=="%" ? 137 : 0;
+}
+
+// Phase 0 emits all module-scope constants. Phase 1 emits the function.
+// Reject malformed rows in either phase. A code of 1 skips a valid row.
+intent MachineSpvPhase<i64>(code:0..137, operands:0..8, phase:0..1,
+        value:-9223372036854775808..9223372036854775807) -> 0..137 {
+    uses [];
+    ensures result==(code==43 ?
+        (operands!=0 || value<0 || value>4294967295 ? 0 : phase==0 ? 43 : 1) :
+        code==0 || operands!=(code==83 ? 0 : 2) ? 0 : phase==1 ? code : 1);
+}
+proc mSpvPhase implements MachineSpvPhase {
+    [code] if (code==43) {
+        [operands,value] if (operands!=0 || value<0 || value>4294967295) { [] return 0; }
+        [phase] return phase==0 ? 43 : 1;
+    }
+    [code,operands] if (code==0 || operands!=(code==83 ? 0 : 2)) { [] return 0; }
+    [phase,code] return phase==1 ? code : 1;
+}
+
+// A nonnegative result bounds a value in [0,result]. -1 means that
+// only its low word is known. Addition, subtraction and multiplication
+// preserve congruence modulo 2^32. Division and remainder require the
+// full unsigned dividend and a positive literal divisor, or return -2.
+intent MachineSpvRange<i64>(code:0..137,a:-1..4294967295,b:-1..4294967295,
+        literal:0..1) -> -2..4294967295 {
+    uses [];
+    ensures result==(code==43 || code==83 ? a :
+        code==134 || code==137 ? (literal==0 || a<0 || b<=0 ? -2 :
+            code==134 ? a/b : b-1) :
+        a<0 || b<0 ? -1 :
+        code==128 && a+b<=4294967295 ? a+b :
+        code==130 && b==0 ? a :
+        code==132 && (a<=65535 || b<=65535) && a*b<=4294967295 ? a*b : -1);
+}
+proc mSpvRange implements MachineSpvRange {
+    [code] if (code==43 || code==83) { [a] return a; }
+    [code] if (code==134 || code==137) {
+        [a,b,literal] if (a<0 || b<=0 || literal==0) { [] return -2; }
+        [code,a,b] return code==134 ? a/b : b-1;
+    }
+    [a,b] if (a<0 || b<0) { [] return -1; }
+    [code] if (code==128) { [a,b] return a+b<=4294967295 ? a+b : -1; }
+    [code] if (code==130) { [a,b] return b==0 ? a : -1; }
+    [code,a,b] if (code==132 && (a<=65535 || b<=65535)) {
+        [a,b] return a*b<=4294967295 ? a*b : -1;
+    }
+    [] return -1;
+}
+
+// OpConstant and OpCopyObject have four words. Every binary instruction
+// uses five. Reserve IDs below 32 for the wrapper. Operator IDs are
+// based on expression position, independently of topological order.
+intent MachineSpvWords<i64>(words[5]:0..4294967295,code:43..137,
+        rowId:1..131071,left:0..4294967295,right:0..131071) -> 4..5 {
+    uses [];
+    requires code==43 || (code==83 && (left==24 || left>=33 && left<=131103)) ||
+        ((code==128 || code==130 || code==132 || code==134 || code==137) &&
+            left>=33 && left<rowId+32 && right>0 && right<rowId);
+    updates words[0]=(code<128 ? 4 : 5)*65536+code;
+    updates words[1]=9;
+    updates words[2]=rowId+32;
+    updates words[3]=left;
+    updates words[4]=code<128 ? 0 : right+32;
+    ensures result==(code<128 ? 4 : 5);
+}
+proc mSpvWords implements MachineSpvWords {
+    [code] var length=code<128 ? 4 : 5;
+    [words,code,length] words[0]=length*65536+code;
+    [words] words[1]=9;
+    [words,rowId] words[2]=rowId+32;
+    [words,left] words[3]=left;
+    [words,right,code] words[4]=code<128 ? 0 : right+32;
+    [length] return length;
+}
+
+intent MachineSpvDomain<i64>(inMin:-9223372036854775808..9223372036854775807,
+        inMax:-9223372036854775808..9223372036854775807,
+        outMin:-9223372036854775808..9223372036854775807,
+        outMax:-9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result==(inMin==0 && inMax==4294967295 && outMin>=0 && outMax<=4294967295 && outMin<=outMax ? 1 : 0);
+}
+fn mSpvDomain implements MachineSpvDomain {
+    return [inMin,inMax,outMin,outMax] = inMin==0 && inMax==4294967295 && outMin>=0 && outMax<=4294967295 && outMin<=outMax ? 1 : 0;
+}
+
 // Arguments are pushed in source order. Negative displacements keep the
 // 64 writable local cells separate from the caller's evaluation stack.
 buffer mBuiltin[65536];
@@ -1238,8 +1375,62 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
 
 // Preserve the published AMD64 argument name for its effect baseline.
 // The selected assembler interprets the target ID and rejects other IDs.
-unverified proc mCompile(f,windows,self) uses [capture,put,builtinNames,mBuiltin,finish,summarize,mInit,spec,mApplication,mProgram,nf,reached,mFunction,mAlias,mBss,mLink] {
+unverified proc mCompile(f,windows,self) uses [mFlags,arity,body,pre,mEventId,extent,parameterRow,realUse,realOutLow,realVar,paramUnit,outUnit,lower,upper,outLo,outHi,mSpvDomain,issue,fnLine,mRaw,mSpvSection,mEmit,mWordPacket,eTop,nodeCount,nodeExpr,order,count,child,mSpvPhase,mSpvOp,op,val,loc,slot,evalValue,mSpvRange,mRecord,mSpvWords,mWords,mPos,capture,put,builtinNames,mBuiltin,finish,summarize,mInit,spec,mApplication,mProgram,nf,reached,mFunction,mAlias,mBss,mLink] {
     [] var i = 0;
+    [mFlags] if (mFlags[4]=="spirv-compute") {
+        [spec,f] var s=spec[f];
+        [s] var key=s*8;
+        [arity,f,body,pre,s,mEventId,extent,parameterRow,key,realUse,realOutLow,realVar,paramUnit,outUnit,
+            lower,upper,outLo,outHi,mSpvDomain] if (arity[f]!=1 || body[f] || pre[s] || mEventId[0] ||
+            extent[parameterRow(key)] || realUse[f] || realOutLow[s] || realVar[parameterRow(key)] ||
+            paramUnit[key] || outUnit[s] || !mSpvDomain(lower[key],upper[key],outLo[s],outHi[s])) {
+            [issue,fnLine,f] return issue(fnLine[f],"spirv-entry","expected fn with one 0..4294967295 input and unsigned 32-bit output");
+        }
+        [mRaw,mSpvSection] mRaw(mSpvSection(0));
+        [mEmit,mWordPacket,eTop] mEmit(mWordPacket(eTop[0]+33));
+        // The front end assigns contiguous postorder rows per expression.
+        // First declare the constants, then visit the scheduled dataflow.
+        // Proof evaluation is over. Reuse its scratch cells for upper bounds.
+        [] var pass=0;
+        [] var root=0;
+        [pass] while (pass<2) {
+            [mRaw,mSpvSection,pass] mRaw(mSpvSection(pass+1));
+            [] var j=0;
+            [j,nodeCount,f] while (j<nodeCount[f]) {
+                [nodeExpr,order,f,j] root=nodeExpr[order[f*32+j]];
+                [root] i=root;
+                [count,i] while (count[i]) { [child,i] i=child[i*8]; }
+                [i,root] while (i<=root) {
+                    [mSpvPhase,mSpvOp,op,i,count,pass,val] var code=mSpvPhase(mSpvOp(op[i]),count[i],pass,val[i]);
+                    [code] if (!code) {
+                        [issue,loc,i,op] return issue(loc[i],"spirv-expression",op[i]);
+                    }
+                    [code] if (code!=1) {
+                        [code,slot,i,nodeExpr,f,child] var a=code==83 ?
+                            (slot[i] ? nodeExpr[f*32+slot[i]-1] : 0) : child[i*8];
+                        [code,child,i] var b=code>=128 ? child[i*8+1] : 0;
+                        [evalValue,i,mSpvRange,code,val,a,b,op] var maxWord=mSpvRange(code,
+                            code==43 ? val[i] : a ? evalValue[a] : 4294967295,
+                            b ? evalValue[b] : 0,b && op[b]=="num");
+                        [maxWord] if (maxWord< -1) {
+                            [issue,loc,i] return issue(loc[i],"spirv-division","need unsigned dividend and positive literal divisor");
+                        }
+                        [evalValue,i,maxWord] evalValue[i]=maxWord;
+                        [mSpvWords,mWords,code,i,val,a,b] var nWords=mSpvWords(
+                            mWords[0,5],code,i,code==43 ? val[i] : a ? a+32 : 24,b);
+                        [mRecord,nWords] mRecord(nWords);
+                    }
+                    [i] i=i+1;
+                }
+                [j] j=j+1;
+            }
+            [pass] pass=pass+1;
+        }
+        [mRaw,mSpvSection] mRaw(mSpvSection(3));
+        [mEmit,mWordPacket,root] mEmit(mWordPacket(root+32));
+        [mRaw,mSpvSection] mRaw(mSpvSection(4));
+        [mPos] return mPos[0];
+    }
     [i] while (i<21) {
         [capture] capture();
         [put] put("rt_");
