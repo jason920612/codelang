@@ -24,18 +24,20 @@ buffer orderRight[97];
 buffer orderQueue[97];
 buffer orderSide[97];
 buffer orderSeen[97];
-unverified proc knownOrder(a,b,equalityOnly) uses [sameTermOperand,sameTerms,matchBases,opaque,origin,delta,followAffine,stepOrder,formRow,formKind,formA,formB,initialOrder,orderEndpoint,nextWalk,mergeRange,mergeOrder,orderBound,followRange,enqueue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
-    [initialOrder,identity,a,b,lo,hi,equalityOnly] var inclusive =
-        initialOrder(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b],equalityOnly);
+unverified proc knownOrder(a,b,equalityOnly) uses [narrow,sameTermOperand,sameTerms,matchBases,opaque,origin,delta,followAffine,stepOrder,formRow,formKind,formA,formB,initialOrder,orderEndpoint,nextWalk,mergeRange,mergeOrder,orderBound,followRange,enqueue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
+    // A zero target requests the implied bounds of a single value.
+    // Stop after the forward walk. Do not compare with row zero.
+    [b,initialOrder,identity,a,lo,hi,equalityOnly] var inclusive =
+        b ? initialOrder(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b],equalityOnly) : 3;
     [inclusive] if (inclusive!=3) { [inclusive] return inclusive; }
     // Compare constants only after both rows have the same exact linear
     // part on this path. The origin can differ, even for equal ranges.
-    [sameTerms,matchBases,opaque,a,b,delta] if (matchBases(opaque[a],opaque[b],0,0) && sameTerms(delta[a*16,16],delta[b*16,16])) {
+    [sameTerms,matchBases,opaque,a,b,delta] if (b && matchBases(opaque[a],opaque[b],0,0) && sameTerms(delta[a*16,16],delta[b*16,16])) {
         [followAffine,origin,a,b,equalityOnly] return followAffine(0,origin[a],origin[b],equalityOnly);
     }
     // Inspect the saved form of each value, then its canonical owner
     // only if different. Do not search the bounded term cache for a rank.
-    [] var probe = 0;
+    [b] var probe = b ? 0 : 4;
     [equalityOnly,probe] while (!equalityOnly && probe<4) {
         [probe] var flip = probe%2;
         [flip,b,a] var value = flip ? b : a;
@@ -56,7 +58,8 @@ unverified proc knownOrder(a,b,equalityOnly) uses [sameTermOperand,sameTerms,mat
     // For a comparison of two exact rows preserve the difference as
     // a projection premise. Suppressing that comparison transitively
     // would lose its coefficients before checking a later scaled use.
-    [opaque,a,b,equalityOnly] var linkForms = opaque[a] || opaque[b] || equalityOnly;
+    // -4 permits a direct affine match but cannot reenter this walk.
+    [opaque,a,b,equalityOnly] var matchMode = !b || opaque[a] || opaque[b] || equalityOnly ? -4 : -1;
     // A numeric gap can occur anywhere on an order chain. After walking
     // from A, carry its tightest implied bounds into a walk from B. Keep
     // these bounds local to the query and invert the answer on return.
@@ -68,15 +71,12 @@ unverified proc knownOrder(a,b,equalityOnly) uses [sameTermOperand,sameTerms,mat
     [] var fromB = 0;
     [] var reverse = 0;
     [reverse,orderCount] while (reverse<2 && orderCount[0]) {
-        [reverse,b,a] var root = reverse ? b : a;
         [reverse,a,b] var goal = reverse ? a : b;
-        [reverse,leftLo,lo,b] var goalLo = reverse ? leftLo : lo[b];
-        [reverse,leftHi,hi,b] var goalHi = reverse ? leftHi : hi[b];
         [] var head = 0;
         [] var tail = 0;
         [] var remaining = 0;
         [head,tail,remaining] while (head<=tail && (!head || remaining)) {
-            [head,orderQueue,root] var from = head ? orderQueue[head] : root;
+            [head,orderQueue,reverse,b,a] var from = head ? orderQueue[head] : reverse ? b : a;
             [head,orderSide] var prefix = head ? orderSide[head] : 0;
             [head,reverse] if (head || reverse) {
                 [chargeSteps,steps,orderCount] var charged = chargeSteps(steps,orderCount[0]);
@@ -91,38 +91,36 @@ unverified proc knownOrder(a,b,equalityOnly) uses [sameTermOperand,sameTerms,mat
                 }
                 [x,reverse,orderSeen,j] if (x && (reverse ? orderSeen[j]!=-2 : !orderSeen[j])) {
                     [orderRight,j] var y = orderRight[j];
-                    [head,reverse,fromB] if (!head && !reverse && !fromB) {
-                        [sameTermOperand,b,x,y,sameTerms,matchBases,opaque,origin,delta,linkForms] fromB =
-                            sameTermOperand(b,x,-1) || sameTermOperand(b,y,-1) ||
-                            linkForms && !opaque[b] && (matchBases(opaque[b],opaque[x],origin[b],origin[x]) && sameTerms(delta[b*16,16],delta[x*16,16]) ||
-                            matchBases(opaque[b],opaque[y],origin[b],origin[y]) && sameTerms(delta[b*16,16],delta[y*16,16]));
+                    [head,reverse,fromB,b] if (b && !head && !reverse && !fromB) {
+                        [sameTermOperand,b,x,y,matchMode] fromB =
+                            sameTermOperand(b,x,matchMode) || sameTermOperand(b,y,matchMode);
                     }
                     // The queue occupies slots 1..96. Slot zero holds only the current edge.
-                    [orderEndpoint,orderSide,x,y,orderDir,j,sameTermOperand,from,sameTerms,matchBases,opaque,origin,delta,linkForms] var dest =
+                    [orderEndpoint,orderSide,x,y,orderDir,j,sameTermOperand,from,matchMode] var dest =
                         orderEndpoint(orderSide[0,1],x,y,orderDir[j],
-                            sameTermOperand(from,x,-1) ||
-                                linkForms && matchBases(opaque[from],opaque[x],origin[from],origin[x]) && sameTerms(delta[from*16,16],delta[x*16,16]),
-                            sameTermOperand(from,y,-1) ||
-                                linkForms && matchBases(opaque[from],opaque[y],origin[from],origin[y]) && sameTerms(delta[from*16,16],delta[y*16,16]));
+                            sameTermOperand(from,x,matchMode),sameTermOperand(from,y,matchMode));
                     [dest] if (dest) {
                         [orderSide] var side = orderSide[0];
                         [composeOrder,prefix,side] var joined = composeOrder(prefix,side);
                         [joined] if (joined!=3) {
-                            [sameTermOperand,dest,goal] var atGoal = sameTermOperand(dest,goal,-1);
-                            [mergeOrder,inclusive,orderSeen,j,side,joined,reverse,atGoal] inclusive =
-                                mergeOrder(inclusive,orderSeen[j],side,joined,reverse,atGoal);
-                            // A repeated linear expression may have a different
-                            // row, operand order, grouping or constant term.
-                            [linkForms,atGoal,sameTerms,matchBases,opaque,dest,goal,delta] if (linkForms && !atGoal &&
-                                matchBases(opaque[dest],opaque[goal],0,0) && sameTerms(delta[dest*16,16],delta[goal*16,16])) {
-                                [mergeRange,inclusive,followAffine,joined,origin,dest,goal,equalityOnly,reverse] inclusive =
-                                    mergeRange(inclusive,followAffine(joined,origin[dest],origin[goal],equalityOnly),reverse);
+                            [b] if (b) {
+                                [sameTermOperand,dest,goal] var atGoal = sameTermOperand(dest,goal,-1);
+                                [mergeOrder,inclusive,orderSeen,j,side,joined,reverse,atGoal] inclusive =
+                                    mergeOrder(inclusive,orderSeen[j],side,joined,reverse,atGoal);
+                                // A repeated linear expression may have a different
+                                // row, operand order, grouping or constant term.
+                                [matchMode,atGoal,sameTerms,matchBases,opaque,dest,goal,delta] if (matchMode== -4 && !atGoal &&
+                                    matchBases(opaque[dest],opaque[goal],0,0) && sameTerms(delta[dest*16,16],delta[goal*16,16])) {
+                                    [mergeRange,inclusive,followAffine,joined,origin,dest,goal,equalityOnly,reverse] inclusive =
+                                        mergeRange(inclusive,followAffine(joined,origin[dest],origin[goal],equalityOnly),reverse);
+                                }
+                                [equalityOnly] if (!equalityOnly) {
+                                    [mergeRange,inclusive,followRange,joined,lo,dest,hi,reverse,leftLo,b,leftHi] inclusive =
+                                        mergeRange(inclusive,followRange(joined,lo[dest],hi[dest],
+                                            reverse ? leftLo : lo[b],reverse ? leftHi : hi[b]),reverse);
+                                }
+                                [inclusive] if (inclusive>=-1 && inclusive<=1) { [inclusive] return inclusive; }
                             }
-                            [equalityOnly] if (!equalityOnly) {
-                                [mergeRange,inclusive,followRange,joined,lo,dest,hi,goalLo,goalHi,reverse] inclusive =
-                                    mergeRange(inclusive,followRange(joined,lo[dest],hi[dest],goalLo,goalHi),reverse);
-                            }
-                            [inclusive] if (inclusive>=-1 && inclusive<=1) { [inclusive] return inclusive; }
                             [equalityOnly,reverse] if (!equalityOnly && !reverse) {
                                 [orderBound,leftLo,lo,dest,joined] leftLo = orderBound(leftLo,lo[dest],joined,0);
                                 [orderBound,leftHi,hi,dest,joined] leftHi = orderBound(leftHi,hi[dest],joined,1);
@@ -138,6 +136,9 @@ unverified proc knownOrder(a,b,equalityOnly) uses [sameTermOperand,sameTerms,mat
             [head] head = head+1;
         }
         [nextWalk,reverse,fromB,equalityOnly,tail] reverse = nextWalk(reverse,fromB,equalityOnly,tail);
+    }
+    [b] if (!b) {
+        [narrow,lo,a,hi,leftLo,leftHi] narrow(lo[a,1],hi[a,1],leftLo,leftHi);
     }
     [inclusive] return inclusive;
 }

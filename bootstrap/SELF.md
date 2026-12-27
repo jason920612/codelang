@@ -8,6 +8,8 @@
 
 再用 `./clself check tests/quotient_shift.cl --strict` 驗證有號整除。第一個例子允許正負輸入，要求 `n*8+24` 除以八後商為 `n+3`、餘數為零。把 24 改成 23 就會違反餘數斷言。有 POSIX shell 時可用 `sh tests/quotient_shift.sh ./clself` 一併檢查除數為零與溢位等反例。
 
+執行 `./clself check tests/order_bounds.cl --strict`，可驗證多個比較共同限制區域變數的範圍。例如當 `x<=y`、`y<=z` 且 `z<=60`，就能把非負的 `x` 存入範圍為 `0..60` 的變數。可用 `sh tests/order_bounds.sh ./clself` 檢查顛倒順序的反例。AMD64 的 `clself` 另支援 `sh tests/order_bounds.sh ./clself --budget`，會核對驗證步數上限。
+
 ## Apple Silicon Mac
 
 先在可信任的來源核對 `bootstrap/macos-arm64.sha256` 中的摘要。在套件根目錄可用 `shasum -a 256 -c SHA256SUMS` 核對三個執行檔。套件已把 `clself-macos-arm64` 命名為 `clself`。以下的 `codesign` 指令只用於核對成品。重建編譯器、編譯應用程式和寫入 ad hoc 簽章均由 Codelang 完成。

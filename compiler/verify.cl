@@ -234,49 +234,47 @@ unverified proc multiply(a,b,at,partial) uses [formKind,formRow,productMode,begi
 // A single affine fact may bound a scaled copy of its linear part.
 // The first nonzero fact axis proposes the orientation and the ratio. A
 // match requires all 16 axes, with the constants handled separately.
-unverified proc inRange(v,left,right) uses [rangeState,lo,hi,opaque,facts,affineFact,choiceKind,chargeSteps,steps,error,firstAxis,delta,pivotScale,zeroMultiple,dividedBound,origin,direction,scaledBound,applyBound,projectionPair,residualTerms,residualRow,projectFact,residualTerm,lowerEnvelope,premiseSign] {
+unverified proc inRange(v,left,right) uses [rangeState,knownOrder,orderCount,lo,hi,opaque,facts,affineFact,choiceKind,chargeSteps,steps,error,firstAxis,delta,pivotScale,zeroMultiple,origin,direction,scaledBound,applyBound,beginProjection,projectionPair,residualTerms,residualRow,projectFact,residualTerm,lowerEnvelope,premiseSign] {
     [rangeState,lo,v,hi,left,right] var verdict = rangeState(lo[v],hi[v],left,right);
     [] var a = 1;
     [verdict,opaque,v,a,facts] while (!verdict && !opaque[v] && a<=facts[0]) {
         [affineFact,choiceKind,a] if (affineFact(choiceKind[a])) {
-            [chargeSteps,steps] var charged = chargeSteps(steps,17);
-            [charged] if (!charged) { [error] error("proof-budget"); }
-            [firstAxis,delta,a] var j = firstAxis(delta[a*16,16]);
-            [j] if (j<16) {
-                // Entries 0..2 hold the inverse flag and both coefficient offsets.
-                [pivotScale,residualRow,a,v,delta,j] var scale =
-                    pivotScale(residualRow,a,v,delta[a*16+j],delta[v*16+j]);
-                [scale,zeroMultiple,delta,residualRow] if (scale &&
-                    zeroMultiple(scale,delta[residualRow[1],16],delta[residualRow[2],16])) {
-                    [applyBound,lo,v,hi,residualRow,dividedBound,origin,a,scale,direction,scaledBound] applyBound(
-                        lo[v,1],hi[v,1],
-                        residualRow[0] ? dividedBound(origin[v],origin[a],scale,direction[a]) :
-                                         scaledBound(origin[v],origin[a],scale,direction[a]),
-                        scale,direction[a]);
-                    [rangeState,lo,v,hi,left,right] verdict = rangeState(lo[v],hi[v],left,right);
-                }
-            }
-            // A pair can bound an endpoint only when the effective
-            // signs agree or one premise is an equality. Preserve all
-            // four combinations in the latter case.
-            [a] var b = a+1;
+            // Start with the single premise. Then try pairs whose
+            // effective signs agree, including both sides of equality.
+            [a] var b = a;
             [verdict,b,facts] while (!verdict && b<=facts[0]) {
                 [affineFact,choiceKind,b] if (affineFact(choiceKind[b])) {
-                    [projectionPair,residualRow,direction,a,b] var remaining =
-                        projectionPair(residualRow,0,direction[a],direction[b]);
+                    [beginProjection,residualRow,a,b,direction] var remaining =
+                        beginProjection(residualRow,b==a,direction[a],direction[b]);
                     [chargeSteps,steps,remaining] var paid = chargeSteps(steps,remaining);
                     [paid] if (!paid) { [error] error("proof-budget"); }
-                    [remaining] while (remaining) {
-                        // Snapshot both weights before computing the residual.
-                        [residualRow] var ka = residualRow[1];
-                        [residualRow] var kb = residualRow[2];
-                        [residualTerms,residualRow,delta,v,a,b,ka,kb] residualTerms(
-                            residualRow,delta[v*16,16],delta[a*16,16],delta[b*16,16],ka,kb);
-                        [projectFact,lo,v,hi,residualRow,residualTerm,origin,a,b,ka,kb,direction,lowerEnvelope,premiseSign] projectFact(
-                            lo[v,1],hi[v,1],residualRow,residualTerm(origin[v],origin[a],origin[b],ka,kb),
-                            lowerEnvelope(residualRow),premiseSign(ka,direction[a]),premiseSign(kb,direction[b]));
-                        [projectionPair,residualRow,direction,a,b,remaining] remaining =
-                            projectionPair(residualRow,remaining,direction[a],direction[b]);
+                    [remaining] if (remaining==17) {
+                        [firstAxis,delta,a] var j = firstAxis(delta[a*16,16]);
+                        [j] if (j<16) {
+                            // Entries 0..2 hold the inverse flag and both coefficient offsets.
+                            [pivotScale,residualRow,a,v,delta,j] var scale =
+                                pivotScale(residualRow,a,v,delta[a*16+j],delta[v*16+j]);
+                            [scale,zeroMultiple,delta,residualRow] if (scale &&
+                                zeroMultiple(scale,delta[residualRow[1],16],delta[residualRow[2],16])) {
+                                [applyBound,lo,v,hi,residualRow,origin,a,scale,direction,scaledBound] applyBound(
+                                    lo[v,1],hi[v,1],
+                                    scaledBound(origin[v],origin[a],scale,direction[a],residualRow[0]),
+                                    scale,direction[a]);
+                            }
+                        }
+                    } else {
+                        [remaining] while (remaining) {
+                            // Snapshot both weights before computing the residual.
+                            [residualRow] var ka = residualRow[1];
+                            [residualRow] var kb = residualRow[2];
+                            [residualTerms,residualRow,delta,v,a,b,ka,kb] residualTerms(
+                                residualRow,delta[v*16,16],delta[a*16,16],delta[b*16,16],ka,kb);
+                            [projectFact,lo,v,hi,residualRow,residualTerm,origin,a,b,ka,kb,direction,lowerEnvelope,premiseSign] projectFact(
+                                lo[v,1],hi[v,1],residualRow,residualTerm(origin[v],origin[a],origin[b],ka,kb),
+                                lowerEnvelope(residualRow),premiseSign(ka,direction[a]),premiseSign(kb,direction[b]));
+                            [projectionPair,residualRow,direction,a,b,remaining] remaining =
+                                projectionPair(residualRow,remaining,direction[a],direction[b]);
+                        }
                     }
                     [rangeState,lo,v,hi,left,right] verdict = rangeState(lo[v],hi[v],left,right);
                 }
@@ -285,7 +283,10 @@ unverified proc inRange(v,left,right) uses [rangeState,lo,hi,opaque,facts,affine
         }
         [a] a = a+1;
     }
-    [verdict] return verdict==1;
+    // Spend order-search steps only after direct bounds and affine
+    // projections fail. No additional row is allocated for a bound.
+    [verdict,orderCount] if (!verdict && orderCount[0]>1) { [knownOrder,v] knownOrder(v,0,0); }
+    [rangeState,lo,v,hi,left,right] return rangeState(lo[v],hi[v],left,right)==1;
 }
 unverified proc checked(v,at) uses [activeWidth,lo,hi,issue,inRange] {
     [lo,v,hi] if (lo[v]>hi[v]) { [issue,at] issue(at,"proof-required","path"); }

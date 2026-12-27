@@ -216,47 +216,32 @@ proc firstAxis implements FirstAxis {
 
 // In V = v + k*(A-a), the boundary for an integer fact A is
 // v + k*direction - k*a. Reserve 3M+1 for a rejected product.
+// In A = base + k*(V-v), divide toward the required endpoint.
+// A nonintegral equality supplies no usable limit. Check zero before
+// either operation. The caller certifies the ratio on all 16 axes.
 intent ScaledBound<i64>(v: -18014398509481984..18014398509481984,
                         base: -18014398509481984..18014398509481984,
                         multiplier: -18014398509481984..18014398509481984,
-                        side: -1..1) -> -54043195528445952..54043195528445953 {
+                        side: -1..1, inverse: 0..1) -> -54043195528445952..54043195528445953 {
     uses [];
     ensures result == (multiplier == 0 ? 54043195528445953 :
+        inverse == 1 ? ((side-base) % multiplier == 0 ? v + (side-base)/multiplier :
+            side == 0 ? 54043195528445953 : v + (side-base)/multiplier +
+            (side*(side-base) > 0 ? (multiplier > 0 ? side : -side) : 0)) :
         multiplier > 0 ? (base < -18014398509481984 / multiplier || base > 18014398509481984 / multiplier ?
             54043195528445953 : v - multiplier*base + multiplier*side) :
         (base < 18014398509481984 / multiplier || base > -18014398509481984 / multiplier ?
             54043195528445953 : v - multiplier*base + multiplier*side));
 }
-proc scaledBound implements ScaledBound {
-    [multiplier] if (multiplier == 0) { [] return 54043195528445953; }
-    [multiplier] if (multiplier > 0) {
-        [base,multiplier] if (base < -18014398509481984 / multiplier || base > 18014398509481984 / multiplier) {
-            [] return 54043195528445953;
-        }
-    } else {
-        [base,multiplier] if (base < 18014398509481984 / multiplier || base > -18014398509481984 / multiplier) {
-            [] return 54043195528445953;
-        }
-    }
-    [v,multiplier,base,side] return v - multiplier*base + multiplier*side;
-}
-
-// If A = base + k*(V-v), solve the integer boundary in the
-// direction of k*side. An inexact equality supplies no bound.
-intent DividedBound<i64>(v: -18014398509481984..18014398509481984,
-                         base: -18014398509481984..18014398509481984,
-                         multiplier: -18014398509481984..18014398509481984,
-                         side: -1..1) -> -36028797018963970..54043195528445953 {
-    uses [];
-    requires multiplier != 0;
-    ensures result == ((side-base) % multiplier == 0 ? v + (side-base)/multiplier :
-        side == 0 ? 54043195528445953 :
-        v + (side-base)/multiplier + (side*(side-base) > 0 ? (multiplier > 0 ? side : -side) : 0));
-}
-fn dividedBound implements DividedBound {
-    return [side,base,multiplier,v] = ((side-base) % multiplier == 0 ? v + (side-base)/multiplier :
-        side == 0 ? 54043195528445953 :
-        v + (side-base)/multiplier + (side*(side-base) > 0 ? (multiplier > 0 ? side : -side) : 0));
+fn scaledBound implements ScaledBound {
+    return [multiplier,inverse,side,base,v] = (multiplier == 0 ? 54043195528445953 :
+        inverse == 1 ? ((side-base) % multiplier == 0 ? v + (side-base)/multiplier :
+            side == 0 ? 54043195528445953 : v + (side-base)/multiplier +
+            (side*(side-base) > 0 ? (multiplier > 0 ? side : -side) : 0)) :
+        multiplier > 0 ? (base < -18014398509481984 / multiplier || base > 18014398509481984 / multiplier ?
+            54043195528445953 : v - multiplier*base + multiplier*side) :
+        (base < 18014398509481984 / multiplier || base > -18014398509481984 / multiplier ?
+            54043195528445953 : v - multiplier*base + multiplier*side));
 }
 
 // An equality can constrain both endpoints. The out-of-range marker
@@ -332,6 +317,26 @@ proc projectionPair implements ProjectionPair {
     [weights,first] weights[1] = first;
     [weights,first,remaining,signs] weights[2] = signs != 1 && remaining <= 2 ? -first : first;
     [remaining] return remaining;
+}
+
+// A single premise costs one pivot and all sixteen coefficient
+// checks. For a pair, charge one step for each orientation before
+// consuming the first weights. Only the pair needs initialized weights.
+intent BeginProjection<i64>(weights[16]: -9223372036854775808..9223372036854775807,
+        single: 0..1, sideA: -1..1, sideB: -1..1) -> 2..17 {
+    uses [ProjectionPair];
+    updates weights[1] = single == 1 ? weights[1] : 1;
+    updates weights[2] = single == 1 ? weights[2] : sideA*sideB < 0 ? -1 : 1;
+    ensures result == (single == 1 ? 17 : sideA*sideB == 0 ? 4 : 2);
+}
+proc beginProjection implements BeginProjection {
+    [single] if (single == 1) {
+        [weights] weights[1] = weights[1];
+        [weights] weights[2] = weights[2];
+        [] return 17;
+    }
+    [projectionPair,weights,sideA,sideB] var work = projectionPair(weights,0,sideA,sideB);
+    [work] return work;
 }
 
 // Each residual coordinate lies in [-R,R] with R = 3*2^54.

@@ -303,7 +303,7 @@ def call(name, *args):
 # Every cold proof debit must use the same one-cell meter as a restored
 # cost. Keep the two propagation passes separate and in traversal order.
 STEP_COSTS = {
-    "inRange": [17, "remaining"], "symbolic": [1], "projectEquations": [["?:", "proof", 33, ["+", "n", 1]]],
+    "inRange": ["remaining"], "symbolic": [1], "projectEquations": [["?:", "proof", 33, ["+", "n", 1]]],
     "knownOrder": [at("orderCount")], "compareValues": [1], "refineOrder": ["pos"],
     "propagateEntry": [["*", ["*", 2, "edgesLeft"], at("orderCount")], ["*", 2, at("orderCount")], 4],
     "storedCell": [1], "snapshotCell": [1], "evaluateGuard": [1], "readCell": [1, 1],
@@ -1510,11 +1510,12 @@ def check_lookup_rules(functions):
          ["?:", unsupported, 0, ["?:", ["==", "firstPair", 1], 1,
           ["?:", ["==", "lastPair", 1], 2, ["?:", ordered, 0, crossed]]]])
     # Step probes cannot re-enter knownOrder or construct a scratch difference.
-    rule("operandProbe", [["request", [-3, 0]], ["entries", [0, 96]], ["used", [0, 84192]],
+    rule("operandProbe", [["request", [-4, 0]], ["entries", [0, 96]], ["used", [0, 84192]],
                           ["equality", bit], ["linear", bit]], [0, 3],
-         ["?:", [">=", "used", 65536], 0, ["?:", ["==", "request", -3], ["?:", ["==", "entries", 96], 1, 0],
+         ["?:", ["||", ["==", "request", -4], [">=", "used", 65536]], 0,
+          ["?:", ["==", "request", -3], ["?:", ["==", "entries", 96], 1, 0],
           ["?:", ["==", "equality", 1], ["+", 2, "linear"], ["-", 1, "linear"]]]],
-         ["||", ["==", "request", -3], ["==", "request", 0]], uses=["ProbeLimit"])
+         ["||", ["<=", "request", -3], ["==", "request", 0]], uses=["ProbeLimit"])
 
     def unit(n):
         return ["&&", ["==", "lowEnd", n], ["==", "highEnd", n]]
@@ -1734,12 +1735,8 @@ def check_order_search(procedures):
         terms = [["slice", "delta", ["*", row, 16], 16] for row in (a, b)]
         return ["&&", ready, call("sameTerms", *terms)]
 
-    def link(row):
-        enabled = ["&&", "linkForms", ["!", at("opaque", row)]]
-        return ["&&", enabled, ["||", exact(row, "x"), exact(row, "y")]]
-
-    def endpoint(row):
-        return ["||", value_comparison("from", row), exact("from", row, enabled="linkForms")]
+    def endpoint(start, row):
+        return call("sameTermOperand", start, row, "matchMode")
 
     # The forward and reverse scans share one stamp. The first visit
     # records the edge's own orientation, never a prefix or composed sign.
@@ -1750,25 +1747,27 @@ def check_order_search(procedures):
                    cell("orderSide", next_row), "tail", "dest", "joined", "side", "reverse")
     tighten = [["set", name, call("orderBound", name, at(bound, "dest"), "joined", end)]
                for end, (name, bound) in enumerate((("leftLo", "lo"), ("leftHi", "hi")))]
-    inferred = call("followRange", "joined", at("lo", "dest"), at("hi", "dest"), "goalLo", "goalHi")
+    inferred = call("followRange", "joined", at("lo", "dest"), at("hi", "dest"),
+                    ["?:", "reverse", "leftLo", at("lo", "b")], ["?:", "reverse", "leftHi", at("hi", "b")])
     gap = ["set", "inclusive", call("mergeRange", "inclusive", inferred, "reverse")]
     affine = call("followAffine", "joined", at("origin", "dest"), at("origin", "goal"), "equalityOnly")
-    related = exact("dest", "goal", True, ["&&", "linkForms", ["!", "atGoal"]])
-    joined = [["var", "atGoal", value_comparison("dest", "goal")],
+    related = exact("dest", "goal", True, ["&&", ["==", "matchMode", -4], ["!", "atGoal"]])
+    answer = [["var", "atGoal", value_comparison("dest", "goal")],
               ["set", "inclusive", call("mergeOrder", "inclusive", seen, "side", "joined", "reverse", "atGoal")],
               ["if", related, [["set", "inclusive", call("mergeRange", "inclusive", affine, "reverse")]], []],
               ["if", ["!", "equalityOnly"], [gap], []],
-              stop(["&&", [">=", "inclusive", -1], ["<=", "inclusive", 1]], "inclusive"),
+              stop(["&&", [">=", "inclusive", -1], ["<=", "inclusive", 1]], "inclusive")]
+    joined = [["if", "b", answer, []],
               ["if", ["&&", ["!", "equalityOnly"], ["!", "reverse"]], tighten, []],
               ["set", "tail", enqueue],
               ["set", "remaining", ["-", "remaining", 1]]]
     # Probe both endpoints using the same nonrecursive direct test as
     # the walk. Distinct rows can hold exactly the same singleton.
-    touch = ["||", value_comparison("b", "x"), value_comparison("b", "y")]
-    first = ["&&", ["&&", ["!", "head"], ["!", "reverse"]], ["!", "fromB"]]
-    visit = [["var", "y", at("orderRight", "j")], ["if", first, [["set", "fromB", ["||", touch, link("b")]]], []],
+    touch = ["||", endpoint("b", "x"), endpoint("b", "y")]
+    first = ["&&", ["&&", ["&&", "b", ["!", "head"]], ["!", "reverse"]], ["!", "fromB"]]
+    visit = [["var", "y", at("orderRight", "j")], ["if", first, [["set", "fromB", touch]], []],
              ["var", "dest", call("orderEndpoint", cell("orderSide"), "x", "y", at("orderDir", "j"),
-                                  endpoint("x"), endpoint("y"))],
+                                  endpoint("from", "x"), endpoint("from", "y"))],
              ["if", "dest", [["var", "side", at("orderSide")],
                              ["var", "joined", call("composeOrder", "prefix", "side")],
                              ["if", ["!=", "joined", 3], joined, []]], []]]
@@ -1778,16 +1777,14 @@ def check_order_search(procedures):
               ["set", "remaining", ["+", "remaining", 1]]], []],
             ["if", ["&&", "x", ["?:", "reverse", ["!=", seen, -2], ["!", seen]]], visit, []],
             ["set", "j", ["-", "j", 1]]]
-    walk = [["var", "from", ["?:", "head", at("orderQueue", "head"), "root"]],
+    walk = [["var", "from", ["?:", "head", at("orderQueue", "head"), ["?:", "reverse", "b", "a"]]],
             ["var", "prefix", ["?:", "head", at("orderSide", "head"), 0]],
             ["if", ["||", "head", "reverse"], debit(count), []],
             ["var", "j", count], ["while", "j", scan], ["set", "head", ["+", "head", 1]]]
     # Both ends of all live equality edges have been tested before
     # accepting an isolated root as unknown. An order query can still
     # cross a numeric gap from the reverse side.
-    search = [["var", "root", ["?:", "reverse", "b", "a"]], ["var", "goal", ["?:", "reverse", "a", "b"]],
-              ["var", "goalLo", ["?:", "reverse", "leftLo", at("lo", "b")]],
-              ["var", "goalHi", ["?:", "reverse", "leftHi", at("hi", "b")]],
+    search = [["var", "goal", ["?:", "reverse", "a", "b"]],
               ["var", "head", 0], ["var", "tail", 0], ["var", "remaining", 0],
               ["while", ["&&", ["<=", "head", "tail"], ["||", ["!", "head"], "remaining"]], walk],
               ["set", "reverse", call("nextWalk", "reverse", "fromB", "equalityOnly", "tail")]]
@@ -1809,16 +1806,21 @@ def check_order_search(procedures):
                    ["set", "inclusive", call("mergeRange", "inclusive", step, 0)],
                    stop(["&&", [">=", "inclusive", -1], ["<=", "inclusive", 1]], "inclusive")], []],
                ["set", "probe", ["+", "probe", 1]]]
-    expected = [["var", "inclusive", initial_order("equalityOnly")],
+    # A zero target never starts a reverse scan or a goal comparison.
+    # Only that request may intersect the caller's interval.
+    link = ["||", ["||", ["||", ["!", "b"], at("opaque", "a")], at("opaque", "b")], "equalityOnly"]
+    publish = call("narrow", cell("lo", "a"), cell("hi", "a"), "leftLo", "leftHi")
+    expected = [["var", "inclusive", ["?:", "b", initial_order("equalityOnly"), 3]],
                 stop(["!=", "inclusive", 3], "inclusive"),
-                stop(exact("a", "b", True), call("followAffine", 0, at("origin", "a"), at("origin", "b"), "equalityOnly")),
-                ["var", "probe", 0],
+                stop(exact("a", "b", True, "b"), call("followAffine", 0, at("origin", "a"), at("origin", "b"), "equalityOnly")),
+                ["var", "probe", ["?:", "b", 0, 4]],
                 ["while", ["&&", ["!", "equalityOnly"], ["<", "probe", 4]], inspect],
-                ["var", "linkForms", ["||", ["||", at("opaque", "a"), at("opaque", "b")], "equalityOnly"]],
+                ["var", "matchMode", ["?:", link, -4, -1]],
                 ["var", "leftLo", at("lo", "a")], ["var", "leftHi", at("hi", "a")],
                 ["var", "fromB", 0],
                 ["var", "reverse", 0],
-                ["while", ["&&", ["<", "reverse", 2], count], search], ["return", "inclusive"]]
+                ["while", ["&&", ["<", "reverse", 2], count], search],
+                ["if", ["!", "b"], [["do", publish]], []], ["return", "inclusive"]]
     require([operations(p["body"]) for p in procedures if p["proc"] == "knownOrder"] == [expected],
             "knownOrder: incorrect order search")
 
@@ -1850,7 +1852,8 @@ def check_value_arguments(procedures):
         # The term cache selects its pass dynamically. Other direct probes
         # must stop before any order walk, scratch projection or shift.
         request = "direct" if name == "arithmeticTerm" else -1
-        expected = [call("sameTermOperand", a, b, -3 if name == "knownOrder" and b == "base" else request)
+        expected = [call("sameTermOperand", a, b, (-3 if b == "base" else "matchMode")
+                         if name == "knownOrder" and b != "goal" else request)
                     for a, b in pairs]
         require(callers[name] == expected, f"{name}: incorrect symbolic value arguments")
 
@@ -7409,12 +7412,11 @@ def check_range_flow(procedures):
     # the two full vectors and for the subsequent translation of constants.
     inverse, large, small = (at("residualRow", i) for i in range(3))
     multiple = call("zeroMultiple", "scale", ["slice", "delta", large, 16], ["slice", "delta", small, 16])
-    endpoint = ["?:", inverse, call("dividedBound", *args), call("scaledBound", *args)]
+    endpoint = call("scaledBound", *args, inverse)
     single = [
         ["var", "scale", call("pivotScale", "residualRow", "a", "v", slope("a"), slope("v"))],
         ["if", ["&&", "scale", multiple], [
-            ["do", call("applyBound", *endpoints, endpoint, "scale", at("direction", "a"))],
-            refresh], []]]
+            ["do", call("applyBound", *endpoints, endpoint, "scale", at("direction", "a"))]], []]]
 
     def pair(prior):
         return call("projectionPair", "residualRow", prior, at("direction", "a"), at("direction", "b"))
@@ -7422,23 +7424,25 @@ def check_range_flow(procedures):
     # The old plan is dead before the first pair. Save both weights
     # before residualTerms writes all sixteen cells, then advance once.
     pairs = [
-        ["var", "remaining", pair(0)], *debit("remaining", "paid"),
         ["while", "remaining", [
             ["var", "ka", at("residualRow", 1)], ["var", "kb", at("residualRow", 2)],
-            *project("ka", "kb"), ["set", "remaining", pair("remaining")]]], refresh]
+            *project("ka", "kb"), ["set", "remaining", pair("remaining")]]]]
     more = ["!", "verdict"]
-    probe = [
-        *debit(17), ["var", "j", call("firstAxis", terms("a"))],
-        ["if", ["<", "j", 16], single, []],
-        ["var", "b", ["+", "a", 1]],
-        ["while", ["&&", more, ["<=", "b", at("facts")]], [affine("b", pairs), advance("b")]]]
+    pivot = [["var", "j", call("firstAxis", terms("a"))], ["if", ["<", "j", 16], single, []]]
+    plan = call("beginProjection", "residualRow", ["==", "b", "a"], at("direction", "a"), at("direction", "b"))
+    attempt = [["var", "remaining", plan], *debit("remaining", "paid"),
+               ["if", ["==", "remaining", 17], pivot, pairs], refresh]
+    probe = [["var", "b", "a"],
+             ["while", ["&&", more, ["<=", "b", at("facts")]], [affine("b", attempt), advance("b")]]]
     body("inRange", "v left right", [
         ["var", "verdict", state], ["var", "a", 1],
         ["while", ["&&", ["&&", more, ["!", at("opaque", "v")]], ["<=", "a", at("facts")]],
-         [affine("a", probe), advance("a")]], ["return", ["==", "verdict", 1]]])
+         [affine("a", probe), advance("a")]],
+        ["if", ["&&", more, [">", at("orderCount"), 1]], [["do", call("knownOrder", "v", 0, 0)]], []],
+        ["return", ["==", state, 1]]])
 
 
-RANGE_FUNCTIONS = ("basisWidth", "equationColumn", "rangeState", "firstAxis", "scaledBound", "dividedBound", "applyBound",
+RANGE_FUNCTIONS = ("basisWidth", "equationColumn", "rangeState", "firstAxis", "scaledBound", "beginProjection", "applyBound",
                    "abs", "fitsCoefficient", "pivotScale", "zeroMultiple", "affineFact", "equationFact", "premiseSign",
                    "residualTerm", "residualTerms", "negativePart", "lowerEnvelope",
                    "projectionPair", "projectFact", "coefficientExcess", "rowExcess")
@@ -7522,14 +7526,14 @@ def check_range_rules(functions):
         outside = ["||", ["<", "base", ["/", low, k]], [">", "base", ["/", high, k]]]
         return choose(outside, marker, ["+", ["-", "v", ["*", k, "base"]], product])
 
-    rule("scaledBound", params, domain,
-         choose(["==", k, 0], marker, choose([">", k, 0], scaled(*coef), scaled(*reversed(coef)))))
     numerator = ["-", "side", "base"]
     trunc = ["+", "v", ["/", numerator, k]]
     correction = choose([">", ["*", "side", numerator], 0], choose([">", k, 0], "side", ["-", "side"]), 0)
-    rule("dividedBound", params, [str(-2*m-2), marker],
-         choose(["==", ["%", numerator, k], 0], trunc,
-                choose(["==", "side", 0], marker, ["+", trunc, correction])), ["!=", k, 0])
+    inverse = choose(["==", ["%", numerator, k], 0], trunc,
+                     choose(["==", "side", 0], marker, ["+", trunc, correction]))
+    rule("scaledBound", params + [["inverse", bit]], domain,
+         choose(["==", k, 0], marker, choose(["==", "inverse", 1], inverse,
+                choose([">", k, 0], scaled(*coef), scaled(*reversed(coef))))))
 
     def update(cell_name, op, valid, limit):
         prior = at(cell_name)
@@ -7581,6 +7585,12 @@ def check_range_rules(functions):
     two, four = ["==", "prior", 2], ["==", "prior", 4]
     equality = ["==", product, 0]
     size = choose(equality, 4, 2)
+    single = ["==", "single", 1]
+    rule("beginProjection", [["weights", full, [16]], ["single", bit], ["sideA", sign], ["sideB", sign]],
+         [2, 17], choose(single, 17, size),
+         writes=[["weights", 1, choose(single, at("weights", 1), 1)],
+                 ["weights", 2, choose(single, at("weights", 2), choose(["<", product, 0], -1, 1))]],
+         uses=["ProjectionPair"])
     first = choose(stop, 0, choose(["||", two, four], -1, 1))
     second = choose(stop, 0, choose(start, choose(["<", product, 0], -1, 1),
                                    choose(["&&", two, ["<=", product, 0]], 1, -1)))
@@ -10635,7 +10645,7 @@ def check_entry_contracts(functions):
         applies = both([">=", ["*", "slope", "side"], 0], [">", "bound", at(key)], ["<=", "bound", "maximum"])
         return [key, 0, pair(applies, "bound", at(key))]
     contract("raiseTrial", [["minimum", offset, [1]], ["point", offset, [1]], ["maximum", offset],
-                            ["bound", [str(-(1 << 55)-2), str(3*(1 << 54)+1)]],
+                            ["bound", [str(-3*(1 << 54)), str(3*(1 << 54)+1)]],
                             ["slope", [str(-(1 << 54)), str(1 << 54)]], ["side", [-1, 1]]], [0, 0], 0,
              [raise_cell("minimum"), raise_cell("point")],
              both(["<=", at("minimum"), at("point")], ["<=", at("point"), "maximum"]))
@@ -10888,14 +10898,14 @@ def check_entry_witness(procedures):
     single = ["&&", [">=", "single", 0], ["<", "single", "n"]]
     scale = call("exactSlope", coefficient("i", "single"), coefficient(at("axisRow", "single"), "single"))
     tighten = [["var", "multiplier", scale],
-               ["var", "lowerLimit", call("dividedBound", 0, at("origin", "i"), "multiplier", at("direction", "i"))],
+               ["var", "lowerLimit", call("scaledBound", 0, at("origin", "i"), "multiplier", "side", 1)],
                ["do", call("raiseTrial", cell("axisMin", "single"), cell("axisOffset", "single"), at("axisMax", "single"),
-                           "lowerLimit", "multiplier", at("direction", "i"))]]
+                           "lowerLimit", "multiplier", "side")]]
     columns = [["var", "rangeSize", coefficient(at("axisRow", "j"), "j")],
                ["if", ["&&", "rangeSize", col], [reject(["%", col, "rangeSize"]),
                    ["set", "single", ["?:", ["<", "single", 0], "j", 16]]], []], step]
     projection = [["set", "j", 0], ["var", "single", -1], ["while", ["<", "j", "n"], columns],
-                  ["if", single, tighten, []]]
+                  ["var", "side", at("direction", "i")], ["if", single, tighten, []]]
     # Move only on an unsatisfied row. Consume the clamped offset,
     # not the proposed displacement, when replacing its contribution.
     move = call("trialMove", "v", "side", "span", "width")
@@ -10903,7 +10913,7 @@ def check_entry_witness(procedures):
     residual = call("trialResidual", "v", "prior", "moved", "span", "width")
     updates = [["var", "prior", distance], ["var", "moved", clamped], ["set", "v", residual]]
     pending = ["&&", ["<", "j", "n"], ["!=", call("sign", "v"), "side"]]
-    projection += [["var", "v", evaluation("i")], ["var", "side", at("direction", "i")], ["set", "j", 0],
+    projection += [["var", "v", evaluation("i")], ["set", "j", 0],
                    ["while", pending, [["var", "width", coefficient(at("axisRow", "j"), "j")],
                                        ["var", "span", col], ["if", ["&&", "width", "span"], updates, []], step]]]
     require([stmt[2] for loop in bodies["entryWitness"] if loop[0] == "while"

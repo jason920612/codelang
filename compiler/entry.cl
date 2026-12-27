@@ -206,7 +206,7 @@ unverified proc separateIndices(n) uses [excludeOffset,axisWidth,origin,equation
     }
     [changed] return changed;
 }
-unverified proc entryWitness(n,s) uses [trialLink,raiseTrial,exactSlope,dividedBound,orderDir,setTrial,termTrial,termCount,termOp,termA,termB,remainderBound,termChain,carryDigit,min,orientTrial,trialProduct,trialDigit,advanceDigit,trialPart,beginDigit,quotientStart,residueDistance,shiftTotal,max,alignTrial,inverseEnd,boundRow,termValue,orderLeft,orderRight,orderCount,formRow,formKind,formA,formB,identity,trialAxis,axisWidth,affineFact,equationFact,separateIndices,readCount,axisCeil,projectEquations,axisMin,axisMax,axisRow,refine,copyVal,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,trialMove,moveCoordinate,trialResidual,choiceKind,axisBase,confirmEntry] {
+unverified proc entryWitness(n,s) uses [trialLink,raiseTrial,exactSlope,scaledBound,orderDir,setTrial,termTrial,termCount,termOp,termA,termB,remainderBound,termChain,carryDigit,min,orientTrial,trialProduct,trialDigit,advanceDigit,trialPart,beginDigit,quotientStart,residueDistance,shiftTotal,max,alignTrial,inverseEnd,boundRow,termValue,orderLeft,orderRight,orderCount,formRow,formKind,formA,formB,identity,trialAxis,axisWidth,affineFact,equationFact,separateIndices,readCount,axisCeil,projectEquations,axisMin,axisMax,axisRow,refine,copyVal,origin,intentLine,lo,hi,axisOffset,facts,chargeSteps,steps,error,entryValue,direction,sign,delta,trialMove,moveCoordinate,trialResidual,choiceKind,axisBase,confirmEntry] {
     [] var j = 0;
     [] var hasWideAxis = 0;
     // Hold tight bounds fixed while satisfying later equalities.
@@ -262,16 +262,16 @@ unverified proc entryWitness(n,s) uses [trialLink,raiseTrial,exactSlope,dividedB
             }
             // Project the exact integral slope, including coefficients
             // larger than one. A multi-axis move is only a proposal.
+            [direction,i] var side = direction[i];
             [single,n] if (single>=0 && single<n) {
                 [exactSlope,delta,i,single,axisRow] var multiplier =
                     exactSlope(delta[i*16+single],delta[axisRow[single]*16+single]);
-                [dividedBound,origin,i,multiplier,direction] var lowerLimit =
-                    dividedBound(0,origin[i],multiplier,direction[i]);
-                [raiseTrial,axisMin,single,axisOffset,axisMax,lowerLimit,multiplier,direction,i] raiseTrial(
-                    axisMin[single,1],axisOffset[single,1],axisMax[single],lowerLimit,multiplier,direction[i]);
+                [scaledBound,origin,i,multiplier,side] var lowerLimit =
+                    scaledBound(0,origin[i],multiplier,side,1);
+                [raiseTrial,axisMin,single,axisOffset,axisMax,lowerLimit,multiplier,side] raiseTrial(
+                    axisMin[single,1],axisOffset[single,1],axisMax[single],lowerLimit,multiplier,side);
             }
             [entryValue,origin,i,delta,axisWidth,axisOffset] var v = entryValue(origin[i],delta[i*16,16],axisWidth,axisOffset);
-            [direction,i] var side = direction[i];
             [] j = 0;
             [j,n,sign,v,side] while (j<n && sign(v)!=side) {
                 [delta,axisRow,j] var width = delta[axisRow[j]*16+j];

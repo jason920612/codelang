@@ -870,13 +870,16 @@ proc chargeProbe implements ChargeProbe {
 // 0 stops, 1 compares completed forms, 2 also checks known equality,
 // 3 also allows the existing affine difference probe. A step query
 // may use only the first two outcomes, even when equalities exist.
-intent OperandProbe(request: -3..0, entries: 0..96, used: 0..84192, equality: 0..1, linear: 0..1) -> 0..3 {
+// A queue match (-4) may use a proved affine identity, but must never
+// enter another order search or traverse the arithmetic cache.
+intent OperandProbe(request: -4..0, entries: 0..96, used: 0..84192, equality: 0..1, linear: 0..1) -> 0..3 {
     uses [ProbeLimit];
-    requires request == -3 || request == 0;
-    ensures result == (used >= 65536 ? 0 : request == -3 ? (entries == 96 ? 1 : 0) :
+    requires request <= -3 || request == 0;
+    ensures result == (request == -4 || used >= 65536 ? 0 : request == -3 ? (entries == 96 ? 1 : 0) :
         equality == 1 ? 2+linear : 1-linear);
 }
 proc operandProbe implements OperandProbe {
+    [request] if (request == -4) { [] return 0; }
     [probeLimit,used] if (probeLimit(used,1) == 0) { [] return 0; }
     [request] if (request == -3) { [entries] return entries < 96 ? 0 : 1; }
     [equality] if (equality == 0) { [linear] return linear == 0 ? 1 : 0; }

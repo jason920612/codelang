@@ -199,7 +199,7 @@ proc residueDistance implements ResidueDistance {
 // A lower bound on a single free coordinate survives later trials.
 // Keep the offset inside the interval when replacing its minimum.
 intent RaiseTrial<i64>(minimum[1]: 0..18014398509481984, point[1]: 0..18014398509481984,
-    maximum: 0..18014398509481984, bound: -36028797018963970..54043195528445953,
+    maximum: 0..18014398509481984, bound: -54043195528445952..54043195528445953,
     slope: -18014398509481984..18014398509481984, side: -1..1) -> 0..0 {
     uses [];
     requires minimum[0] <= point[0] && point[0] <= maximum;
