@@ -1,12 +1,12 @@
 # 動態網格與多畫格繪圖
 
-[陶器場景](../tools/Scene.ps1)繪製七個物件。Windows 和 Linux AMD64 都能用 Vulkan 或桌面 OpenGL，Windows 還能用 DirectX 12。每件陶器用一條二次貝茲曲線組成的輪廓繞 Y 軸旋轉。三種釉色和三種底座材質共用方向光、環境光、鏡面高光和距離霧。底座貼圖包含接觸陰影。以 `-Yaw` 和 `-Pitch` 指定相機角度，單位為弧度。畫格之間改變水平角度。
+[陶器場景](../tools/Scene.ps1)繪製七個物件。Windows 和 Linux AMD64 都能用 Vulkan 或桌面 OpenGL，Windows 還能用 DirectX 12。兩個平台也能透過 Metal 將繪圖交給 Mac。每件陶器用一條二次貝茲曲線組成的輪廓繞 Y 軸旋轉。三種釉色和三種底座材質共用方向光、環境光、鏡面高光和距離霧。底座貼圖包含接觸陰影。以 `-Yaw` 和 `-Pitch` 指定相機角度，單位為弧度。畫格之間改變水平角度。
 
-[檢視 960 × 640 的 OpenGL 百萬頂點畫面](https://github.com/jason920612/codelang/releases/download/v1.343/ceramics.png) · [檢視 Vulkan 畫面](https://github.com/jason920612/codelang/releases/download/v1.362/ceramics-vulkan.png) · [檢視 DirectX 12 畫面](https://github.com/jason920612/codelang/releases/download/v1.371/ceramics-directx12.png)
+[檢視 960 × 640 的 OpenGL 百萬頂點畫面](https://github.com/jason920612/codelang/releases/download/v1.343/ceramics.png) · [檢視 Vulkan 畫面](https://github.com/jason920612/codelang/releases/download/v1.362/ceramics-vulkan.png) · [檢視 DirectX 12 畫面](https://github.com/jason920612/codelang/releases/download/v1.371/ceramics-directx12.png) · [檢視 Metal 畫面](https://github.com/jason920612/codelang/releases/download/v1.372/ceramics-metal.png)
 
 ## 執行
 
-請使用 PowerShell 7.4 或更新版本和原生 Codelang 編譯器，搭配 Vulkan 1.0、桌面 OpenGL 4.3 以上或 DirectX 12。Windows 把 `./clself` 換成 `./clself.exe`。Linux 的 OpenGL 路徑使用 EGL，在沒有桌面的 Mesa 環境可設定 `EGL_PLATFORM=surfaceless`。宿主在 PowerShell 程序內運作，使用離屏畫格，不會彈出視窗。輸出須指定新檔案。
+請使用 PowerShell 7.4 或更新版本和原生 Codelang 編譯器，搭配 Vulkan 1.0、桌面 OpenGL 4.3 以上、DirectX 12 或 [Metal 宿主](#metal-繪圖)。Windows 把 `./clself` 換成 `./clself.exe`。Linux 的 OpenGL 路徑使用 EGL，在沒有桌面的 Mesa 環境可設定 `EGL_PLATFORM=surfaceless`。各後端都使用離屏畫格，不會彈出視窗。輸出須指定新檔案。
 
 ```powershell
 ./tools/Buffers.ps1 -List -Backend OpenGL
@@ -50,6 +50,22 @@ Windows AMD64 可直接用以下指令列出裝置、繪圖與驗收。裝置索
 - [繪圖宿主](../tools/DirectX12Draw.cs)用 Windows 內建的 `d3dcompiler_47.dll` 載入[固定的 HLSL 頂點和像素著色器](../tools/mesh.hlsl)。請保留這兩份檔案。每次建立繪圖佇列時建立管線，無需額外安裝 SDK。每個物件傳入 96 位元組的相機、變換與材質資料。同一幀內，共用貼圖的物件共用一個檢視，取樣器可各自選擇。命令清單和描述符等到對應圍欄完成後才重用。
 - [三個 DirectX 12 契約](gpu_dx.cl)分別計算暫存緩衝區的列距與長度、選擇取樣器、檢查影像狀態。RGBA8 上傳和讀回採 [256 位元組列距對齊](https://learn.microsoft.com/en-us/windows/win32/direct3d12/upload-and-readback-of-texture-data)，使用者仍傳入緊密排列的像素。貼圖初次上傳必須完整，之後才可局部更新。複製前後[切換資源狀態](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12)，結束時還原成像素著色器讀取或繪圖目標。貼圖操作和畫格讀回會同步等候本次複製，公開的提交序號和完成序號維持原值。
 - [畫面比對](../tests/amd64_graphics.ps1)沿用 Vulkan 的場景和門檻。RTX 4060 的兩個視角與 OpenGL 逐位元組相同。Microsoft Basic Render Driver 的兩個視角平均每個 RGB 通道絕對誤差分別為 0.03259 和 0.03059，均無像素的任一通道誤差超過 24。
+
+## Metal 繪圖
+
+在具備統一記憶體的 Mac 上更新 [MetalHost.swift](../tools/MetalHost.swift)。先依[操作說明](METAL.md#從-amd64-使用同一套佇列)準備 `$mac`，再於 Windows 或 Linux AMD64 的同一個 PowerShell 工作階段執行。Windows 請將 `./clself` 換成 `./clself.exe`。最後一行另外需要 AMD64 主機上的 OpenGL。
+
+```powershell
+$metal = @{ Backend = 'Metal'; Device = 0; MetalCommand = $mac; Compiler = './clself' }
+./tools/Scene.ps1 @metal -Million -Frames 120 -Png ceramics-metal.png
+./tests/amd64_mesh.ps1 @metal
+./tests/amd64_texture.ps1 @metal
+./tests/amd64_graphics.ps1 @metal
+```
+
+- 下文的範例可用 `./tools/Buffers.ps1 @metal -Graphics -Run { ... }`。繪圖採單佇列，能與複製交錯提交，與運算核心分開。每張畫格包含 RGBA8 顏色與 32 位元浮點深度，讀回時第一列為下緣。
+- [Mac 宿主](METAL.md#網格繪圖協定)使用固定的 Metal 頂點和片段著色器。改變相機不需重傳幾何或貼圖。七個物件合計每幀只傳送 400 位元組的資料及 48 位元組的請求標頭。輪詢、等待及讀回另計。修改頂點、索引或貼圖只需傳送變動區域。
+- [兩個視角的比對](../tests/amd64_graphics.ps1)採用相同門檻。以 Windows RTX 4060 的 OpenGL 為基準，Apple A18 Pro 的平均 RGB 通道絕對誤差分別為 0.02571、0.02556，兩張均無像素的任一通道誤差超過 24。以 Linux WSL 的 Mesa 軟體 OpenGL 為基準則為 0.06262、0.05293，分別有 1 和 0 個像素超過 24，每張共 71,680 個像素。
 
 ## 修改一個正在使用的網格
 
@@ -125,14 +141,14 @@ Windows AMD64 可直接用以下指令列出裝置、繪圖與驗收。裝置索
 場景使用三個畫格目標輪替。每幀會送出一個圍欄。重用目標前先看完成序號，需要時輪詢，仍未完成才等該目標的序號。不同畫格可同時讀取網格和貼圖。繪圖入口不呼叫 `glFinish` 或 `vkDeviceWaitIdle`。三筆未確認完成的提交可並存，實際硬體排程由驅動決定。
 
 - [網格契約](gpu_mesh.cl)驗證位移、位元組上界、畫格尺寸與重用條件、方格索引、曲線及旋轉後的頂點公式。[相機矩陣](gpu_camera.cl)沿用既有契約。動態值在原生函式庫入口檢查。
-- `gpuImageBytes` 根據附件數計算[容量預算](TRANSFERS.md#緩衝區容量預算)。`gpuTexelRegion` 驗證矩形、資料長度、起始位移和跨列範圍，`gpuHost` 再核對整段範圍與已配置容量。`gpuSampler`、`gpuVkSampler` 和 `gpuDxSampler` 分別決定三個後端的取樣設定，使用相同的位置編號。宿主和驅動負責實際傳輸及繪圖。
+- `gpuImageBytes` 根據附件數計算[容量預算](TRANSFERS.md#緩衝區容量預算)。`gpuTexelRegion` 驗證矩形、資料長度、起始位移和跨列範圍，`gpuHost` 再核對整段範圍與已配置容量。`gpuSampler`、`gpuVkSampler`、`gpuDxSampler` 和 `gpuMetalSampler` 分別決定四個後端的取樣設定，使用相同的位置編號。宿主和驅動負責實際傳輸及繪圖。
 - [宿主](../tools/Mesh.cs)先複製網格修改資料，再從同一份快照取最大索引。底層緩衝區不對外暴露。頂點數不變，未修改的索引仍有效。每筆繪圖都對三類讀取和一個寫入套用[傳輸契約](gpu_access.cl)。驗證全部通過才送出。使用者不能在同一繪圖佇列指定運算核心。
 - [驗收](../tests/amd64_mesh.ps1)會讀回不同位置的像素，檢查修改索引和頂點、材質、深度遮蔽與相機角度。另涵蓋未初始化、缺少前序、錯誤長度、越界、非有限數、過早覆寫與延遲釋放。[貼圖驗收](../tests/amd64_texture.ps1)檢查跨列更新、取樣器切換、預算與回收。無 GPU 時可執行 `sh tests/amd64_gpu.sh ./clself` 驗收契約。
-- 幾何輸入快照、取最大值、浮點轉換、資源與物件的對應、[OpenGL 驅動呼叫](../tools/OpenGLDraw.cs)、[頂點](../tools/mesh.vert)和[片段](../tools/mesh.frag)著色器、Vulkan 影像布局的選擇、SPIR-V 操作數的內容和型別、指令順序、DirectX 12 的描述符、列複製和 HLSL、驅動呼叫、實際成像和同步仍須信任。這兩個 GLSL 檔案由驅動載入。Codelang 編譯器本身沒有 Vulkan、OpenGL、DirectX 12 或 PowerShell 依賴。可查閱 Khronos 的[索引繪製](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glDrawElements.xml)、[畫格完整性](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glCheckFramebufferStatus.xml)與[圍欄語義](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glFenceSync.xml)。
+- 幾何輸入快照、取最大值、浮點轉換、資源與物件的對應、[OpenGL 驅動呼叫](../tools/OpenGLDraw.cs)、[頂點](../tools/mesh.vert)和[片段](../tools/mesh.frag)著色器、Vulkan 影像布局的選擇、SPIR-V 操作數的內容和型別、指令順序、DirectX 12 的描述符、列複製和 HLSL、Metal 的傳輸封包、Swift 宿主和著色器、驅動呼叫、實際成像和同步仍須信任。這兩個 GLSL 檔案由驅動載入。Codelang 編譯器本身沒有 Vulkan、OpenGL、DirectX 12、Metal 或 PowerShell 依賴。可查閱 Khronos 的[索引繪製](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glDrawElements.xml)、[畫格完整性](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glCheckFramebufferStatus.xml)與[圍欄語義](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glFenceSync.xml)。
 
 ## 百萬頂點量測
 
-下表為 Ryzen 7 5700X3D 上的單次量測，960 × 640，1,066,083 個不重複計入共用網格的頂點，每幀提交 2,142,464 個三角形，包含曲面端點的退化三角形。先畫三幀暖機，等完成後開始計時，直到最後的圍欄完成。涵蓋主機的逐幀操作和佇列等待。繪圖 FPS 排除啟動、資料生成、上傳、讀回、PNG 編碼與螢幕呈現。
+下表為 以 Ryzen 7 5700X3D 為主機的單次量測，960 × 640，1,066,083 個不重複計入共用網格的頂點，每幀提交 2,142,464 個三角形，包含曲面端點的退化三角形。先畫三幀暖機，等完成後開始計時，直到最後的圍欄完成。涵蓋主機的逐幀操作和佇列等待。繪圖 FPS 排除啟動、資料生成、上傳、讀回、PNG 編碼與螢幕呈現。
 
 | 裝置 | 計時幀數 | 離屏 FPS | 網格生成至送交上傳 | 其中上傳呼叫 | 最後一幀讀回 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -142,5 +158,9 @@ Windows AMD64 可直接用以下指令列出裝置、繪圖與驗收。裝置索
 | Linux WSL，llvmpipe LLVM 21.1.8，Vulkan 1.4.335，軟體繪製 | 36 | 4.20 | 467.60 ms | 77.68 ms | 5.79 ms |
 | Windows，RTX 4060，DirectX 12 | 1,200 | 1,706.93 | 397.38 ms | 19.95 ms | 3.14 ms |
 | Windows，Microsoft Basic Render Driver，DirectX 12，軟體繪製 | 36 | 9.21 | 464.68 ms | 46.67 ms | 2.92 ms |
+| Windows 經 SSH，Apple A18 Pro，Metal | 120 | 254.12 | 5,037.52 ms | 4,592.01 ms | 173.57 ms |
+| Linux WSL 經 SSH，Apple A18 Pro，Metal | 120 | 213.33 | 5,493.07 ms | 5,069.70 ms | 299.43 ms |
+
+兩次 Metal 量測均使用相同的 Mac 和 Windows OpenSSH 用戶端。Linux 經 WSL 呼叫該用戶端。表中的 Metal FPS 包括逐幀提交和查詢完成狀態的網路往返，會受網路延遲影響。網格首次上傳和最後一幀讀回的時間也含網路傳輸。Metal 的 `ResourceBytes` 回報邏輯大小，Mac 的程序峰值與實體記憶體駐留量未量測。
 
 網格上傳共 59,639,904 位元組。上傳時間為八次受檢主機寫入從呼叫到返回的累計，驅動可延後實際傳輸。畫格讀回為 2,457,600 位元組。各後端的網格、六張貼圖與三對畫格附件合計要求 74,584,164 位元組。容量由資源布局計算，不含 CPU 副本、驅動內部配置或額外對齊。另以獨立的 `pwsh -NoProfile` 程序在讀回後、編碼前取得 `PeakWorkingSet64`，OpenGL 的 Windows 峰值為 493,289,472 位元組，Linux 為 685,891,584 位元組。Vulkan 的 Windows 峰值為 435,277,824 位元組，Linux 為 632,344,576 位元組。兩次 Vulkan 量測的 `AllocatedBytes` 含配置對齊，分別為 74,615,392 和 74,615,136 位元組。DirectX 12 的 `AllocatedBytes` 記錄資源的邏輯大小，未計入驅動對齊、描述符及傳輸暫存。RTX 4060 和軟體裝置的程序峰值分別為 479,141,888 和 511,950,848 位元組。程序峰值包含宿主、編譯介面、暫存陣列和驅動在程序內的用量。實體顯示記憶體駐留量未量測。

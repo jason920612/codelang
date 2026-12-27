@@ -95,7 +95,7 @@ sh tests/amd64_gpu.sh ./clself
 
 單佇列以同一個圍欄的遞增值記錄進度。同步的 `Upload` 及 `Read` 透過臨時 UPLOAD 或 READBACK 緩衝區完成，會[同步等待](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-seteventoncompletion)，可能連帶等到同佇列較早的操作。這些內部複製不增加公開序號。`Poll` 與 `Wait` 依提交順序對應實際完成值，只有[確認完成](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandallocator-reset)才重用命令配置器，突發工作結束後保留至多兩對已回收的命令清單及配置器。驅動回傳[裝置已移除](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-getcompletedvalue)時會報錯。
 
-[Metal 介面](../tools/Metal.cs)透過明確指定的子程序送出工作。Mac 預設使用一條受追蹤的 Metal 佇列。`Upload`、`Read` 會傳送資料，`Copy` 與 `Dispatch` 只送出命令並等待提交回覆。結果會留在 Mac，直到讀回。通用契約和 [gpuMetalPlan](gpu_metal.cl) 在 AMD64 執行，實際命令完成與資源持有由 [Mac 宿主](../tools/MetalHost.swift)檢查。
+[Metal 介面](../tools/Metal.cs)透過明確指定的子程序送出工作。Mac 預設使用一條受追蹤的 Metal 佇列。`Upload`、`Read` 會傳送資料，`Copy` 與 `Dispatch` 只送出命令並等待提交回覆。[繪圖](SCENE.md#metal-繪圖)傳送相機、物件變換、色彩與資源編號。結果會留在 Mac，直到讀回。通用契約和 [gpuMetalPlan](gpu_metal.cl) 在 AMD64 執行，實際命令完成與資源持有由 [Mac 宿主](../tools/MetalHost.swift)檢查。
 
 ## 非同步上傳與讀回
 
@@ -138,7 +138,7 @@ sh tests/amd64_gpu.sh ./clself
 `QueueCount` 是實際採用的佇列數。只有要求優先並行、實際降成單佇列時，`QueueFallback` 才有原因。[gpuQueuePlan](gpu_schedule.cl) 接收同一裝置上符合用途的佇列數（最多兩條）、跨佇列同步能力和最低需求。回傳 2 表示具備雙佇列與同步，1 表示只能使用單佇列且呼叫端接受，0 表示拒絕。兩種配置都要遵守相同的[資料依賴](#顯式依賴與同步)。選擇在提交前完成。
 
 - Vulkan 清單的 `transferPair`、`computePair` 表示能否在同一個佇列族找到兩條符合用途的佇列。另需 1.2 和時間軸信號量。若不支援 1.2、同族佇列不足，或驅動明確回報缺少所請求的時間軸功能，可在初始化時降級。
-- OpenGL 固定單佇列。Metal 由 Mac 回報能否同時建立第二條佇列和兩個事件。DirectX 12 和 CPU 重播提供雙佇列路徑。DirectX 12 建立裝置、佇列或圍欄失敗時直接報錯。
+- OpenGL 固定單佇列。Metal 由 Mac 回報能否同時建立第二條佇列和兩個事件。DirectX 12 和 CPU 重播提供雙佇列路徑。DirectX 12 建立裝置、佇列或圍欄失敗時直接報錯。 `-Graphics` 一律使用單佇列，可搭配 `-PreferParallel` 查詢降級原因，若指定 `-Parallel` 會拒絕。
 - 不能用降級略過錯誤的裝置編號、不合法的著色器、通訊失敗或提交失敗。宿主不會自動改選其他裝置、改用 CPU 或重送已提交的工作。
 
 ```powershell

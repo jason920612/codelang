@@ -219,7 +219,7 @@ public sealed partial class CodelangBuffers : IDisposable {
             Backend.OpenGL => new CodelangOpenGL(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(glPlan)),
             Backend.DirectX12 => new CodelangDirectX12(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(dxPlan),
                 graphics ? choice.Select(1,false,"DirectX12 graphics requires one queue") : choice.Select(2,true)),
-            Backend.Metal => new CodelangMetal(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(metalPlan),metalCommand,choice),
+            Backend.Metal => new CodelangMetal(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(metalPlan),metalCommand,choice,graphics),
             Backend.Replay => new Replay(kernel),
             _ => throw new ArgumentOutOfRangeException(nameof(backend))
         };

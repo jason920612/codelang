@@ -1,4 +1,4 @@
-# 在 Apple GPU 執行 Codelang 整數運算
+# 在 Apple GPU 執行 Codelang 整數運算與網格繪圖
 
 Windows 和 Linux AMD64 的 `clself` 可從[相同的整數函數](../examples/compute.cl)產生 Metal Shading Language 原始碼。用 `metal-compute` 時強制驗證契約、依賴及[整數子集](COMPUTE.md#語言及介面限制)。編譯器直接輸出文字，不需要 Apple SDK。載入和執行時由 Mac 的 Metal 驅動編譯。這個目標不產生 `.metallib` 或 Apple GPU 機器碼。Mac ARM64 版 `clself` 尚無這個選項。
 
@@ -25,7 +25,7 @@ od -An -tu4 gray.bin
 在可信任的 Mac 準備本版 [MetalHost.swift](../tools/MetalHost.swift)。以具備 Swift、Metal 和統一記憶體的 Mac 為例，可以在個人目錄將它建成一個可重用的程式。以下指令假設 `MetalHost.swift` 已放在該目錄，並使用新的輸出名稱。
 
 ```sh
-swiftc MetalHost.swift -o metal-host
+swiftc -O MetalHost.swift -o metal-host
 ```
 
 在 Windows 或 Linux AMD64 用 PowerShell 7.4 以上執行。下例使用已設定好主機身分與公鑰登入的 SSH 別名 `my-mac`。換成自己的別名。Linux 把執行檔改為 `./clself`。
@@ -59,8 +59,17 @@ $mac = @('ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
 - [AMD64 宿主](../tools/Metal.cs)檢查回應的協定標記、請求編號及長度。Mac 端檢查配置和已初始化前綴、兩個角色、依賴種類、群組數和提交序號。預設採用一條命令佇列，每次複製或運算送出一份[保留資源參照的命令緩衝區](https://developer.apple.com/documentation/metal/mtlcommandqueue/makecommandbuffer%28%29)。只有連續確認成功的區段能推進完成序號。中間發生錯誤時不會跳過那筆。
 - 加上 `-Parallel` 時，AMD64 宿主在選定裝置後、首次配置前送出操作 12。Mac 建立第二條命令佇列與兩個 [MTLEvent](https://developer.apple.com/documentation/metal/mtlevent) 後才確認。舊宿主不支援這個操作，請同步更新。啟用後，操作 7 到 9 的 48 位元組標頭再附加一個 32 位元小端序等待序號。Mac 按實際資源歷史重算並核對[跨佇列等待](TRANSFERS.md#雙佇列排程)，在命令編碼前加入等待，在編碼完成後送出本佇列的進度訊號。
 - `-PreferParallel` 改用操作 13。Mac 以一個小端序的 32 位元整數回報採用的佇列數。若第二條佇列或任一事件無法建立，保留原佇列並回傳 1。回傳 2 才會加上等待序號。舊版宿主不認得操作 13 時會報錯，請重建 Mac 宿主。
-- `Upload`、`Read` 會同步傳輸。可以在兩者之間多次 `Copy` 或 `Dispatch`，把中間結果留在 Mac 上。`Retire` 將緩衝區標為不可再用，完成後才送出釋放。正常關閉先排空佇列。網格繪圖仍使用 OpenGL。
+- `Upload`、`Read` 會同步傳輸。可以在兩者之間多次 `Copy` 或 `Dispatch`，把中間結果留在 Mac 上。`Retire` 將緩衝區標為不可再用，完成後才送出釋放。正常關閉先排空佇列。網格繪圖和複製共用一組提交與完成序號。
 - [非同步上傳與讀回](TRANSFERS.md#非同步上傳與讀回)使用 Mac 上的獨立暫存緩衝區。`UploadAsync` 先同步傳送輸入，接著排入 GPU 複製。`ReadAsync` 只排入快照複製，直到 `Receive` 才同步傳回內容。放棄請求可避免傳回資料。
+
+### 網格繪圖協定
+
+先按上文重建 Mac 宿主，在同一個 PowerShell 工作階段以 `-Backend Metal -MetalCommand $mac` 執行[陶器場景](SCENE.md#metal-繪圖)。Mac 上的網格、貼圖和畫格在整段 `-Run` 期間可以重用。每次 `Draw` 等到 Mac 確認已提交就返回。讀回畫格前須先確認該序號完成。
+
+- 操作 14 開啟專用的單佇列繪圖模式，建立固定管線和深度測試。舊宿主不認得此操作，請同步更新。操作 15 建立貼圖或成對的顏色與深度附件。操作 16 傳入緊密排列的 RGBA8 矩形，第一次須覆蓋整張貼圖。操作 17 只傳回顏色。操作 4 釋放已完成的資源。
+- 操作 18 按 [gpuMetalSampler](gpu_metal.cl) 的編號建立不可變取樣器。Mac 將傳輸值轉換成平台設定，每條佇列至多保留 18 組，結束時一併釋放。
+- 操作 19 送出畫格編號、模型數、本次序號與畫格的上次使用序號。資料先放 64 位元組的相機矩陣，每個模型接著佔 48 位元組，包含頂點、索引、貼圖及取樣器的四個編號，位置與縮放，還有補齊到四個浮點數的 RGB 色彩。[gpuMetalDraw](gpu_metal.cl) 證明每筆起點與總長度，單次允許 1 至 1,000,000 個模型。實際可繪製數量仍受裝置資源限制。
+- Mac 再檢查影像用途、初始化、前序與完成狀態，以及網格的角色、長度與最大索引。修改索引後第一次繪製會重新計算最大值，之後重用。網格只允許 CPU 寫入。宿主資料打包、裝置資源對應、內嵌的 Metal 著色器及實際同步仍需信任。
 
 ### 共用介面驗收
 

@@ -3,11 +3,12 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using Buffers = CodelangBuffers;
 
-internal sealed class CodelangMetal : Buffers.Device {
+internal sealed class CodelangMetal : Buffers.Device, Buffers.Renderer {
     sealed class Link : IDisposable {
         const int Magic=0x31474c43; // CLG1
         readonly Process process;
@@ -34,8 +35,8 @@ internal sealed class CodelangMetal : Buffers.Device {
         }
         // The request and reply are 12 and 4 little-endian 32-bit words.
         // When operation 12 or 13 enables a pair, submits append a wait ticket.
-        // Only open/upload carry input. Readback goes directly into the array
-        // already checked by gpuHost. Never use an unchecked peer length.
+        // Open, upload, texture patch and draw can carry input. Readback
+        // always uses the size checked by gpuHost, never a peer length.
         internal byte[] Request(int op,byte[] payload,byte[] data,params int[] args) {
             if (closed) throw new InvalidOperationException("Metal link closed");
             if (args.Length>9) throw new ArgumentException("Metal header");
@@ -95,13 +96,14 @@ internal sealed class CodelangMetal : Buffers.Device {
     int id,submitted,finished,reported;
     bool drained;
     public string Name { get; }
-    internal CodelangMetal(int device,byte[] shader,Buffers.Entry plan,string[] command,Buffers.QueueChoice choice) {
+    internal CodelangMetal(int device,byte[] shader,Buffers.Entry plan,string[] command,Buffers.QueueChoice choice,bool graphics) {
         if (device<0) throw new ArgumentOutOfRangeException(nameof(device));
         this.plan=plan;
         link=new Link(command);
         try {
             Name=Encoding.UTF8.GetString(link.Request(2,shader,null,device));
-            if (choice.Requested) {
+            if (graphics) choice.Select(1,false,"Metal graphics requires one queue");
+            else if (choice.Requested) {
                 int available=2;
                 if (choice.Flexible) {
                     var reply=new byte[4];
@@ -119,12 +121,21 @@ internal sealed class CodelangMetal : Buffers.Device {
     sealed class Data : Buffers.Allocation {
         readonly CodelangMetal owner;
         internal readonly int Id;
-        internal Data(CodelangMetal owner,int id,int bytes) {
+        readonly int width,height;
+        internal Data(CodelangMetal owner,int id,int bytes,int width=0,int height=0) {
             this.owner=owner;
             Id=id;
             Size=bytes;
+            this.width=width;
+            this.height=height;
         }
         internal override void Access(int offset,byte[] data,bool write) {
+            if (width!=0) {
+                if (offset!=0 || data.Length!=width*height*4) throw new ArgumentException("Expected complete RGBA image");
+                if (write) owner.Patch(this,0,0,width,height,data);
+                else owner.link.Request(17,null,data,Id);
+                return;
+            }
             if (write) owner.link.Request(5,data,null,Id,offset,data.Length);
             else owner.link.Request(6,null,data,Id,offset,data.Length);
         }
@@ -136,6 +147,57 @@ internal sealed class CodelangMetal : Buffers.Device {
         var buffer=new Data(this,checked(++id),size);
         link.Request(3,null,null,id,size,(int)role);
         return buffer;
+    }
+
+    Buffers.Entry drawPlan;
+    readonly Buffers.Sampler[] samplers=new Buffers.Sampler[18];
+    internal void EnableGraphics(IntPtr draw) {
+        drawPlan=Marshal.GetDelegateForFunctionPointer<Buffers.Entry>(draw);
+        link.Request(14,null,null);
+    }
+    public Buffers.Allocation NewImage(int width,int height,bool target) {
+        var image=new Data(this,checked(++id),checked(width*height*(target ? 8 : 4)),width,height);
+        link.Request(15,null,null,id,width,height,target ? 1 : 0);
+        return image;
+    }
+    public void Patch(Buffers.Allocation texture,int x,int y,int width,int height,byte[] rgba) =>
+        link.Request(16,rgba,null,((Data)texture).Id,x,y,width,height);
+    public Buffers.Sampler GetSampler(int slot,int filter,int u,int v) {
+        if (samplers[slot]==null) {
+            link.Request(18,null,null,slot,filter,u,v);
+            samplers[slot]=new Buffers.Sampler(slot,(uint)slot);
+        }
+        return samplers[slot];
+    }
+    public bool Owns(Buffers.Sampler sampler) => sampler!=null && samplers[sampler.slot]==sampler;
+    static int Resource(Buffers.Buffer buffer) => ((Data)buffer.Data).Id;
+
+    // One column-major camera followed by fixed-size records. Only handles
+    // and per-instance values cross the link again when the camera changes.
+    public void Draw(Buffers.Frame target,float[] matrix,Buffers.Model[] models) {
+        int next=checked(submitted+1);
+        long[] args={0,models.Length,0,0};
+        byte[] payload=null;
+        for (int i=0;i<models.Length;i++) {
+            args[2]=i;
+            int status=drawPlan(1,4,args);
+            if (status!=0) throw new ArgumentException("GPU contract rejected Metal draw, ABI status "+status);
+            if (i==0) {
+                payload=new byte[checked((int)args[3])];
+                Buffer.BlockCopy(matrix,0,payload,0,64);
+            }
+            var item=models[i];
+            var record=payload.AsSpan(checked((int)args[0]),48);
+            var ids=MemoryMarshal.Cast<byte,int>(record);
+            ids[0]=Resource(item.mesh.vertex);
+            ids[1]=Resource(item.mesh.index);
+            ids[2]=Resource(item.texture.image);
+            ids[3]=item.sampler.slot;
+            MemoryMarshal.AsBytes(item.transform.AsSpan()).CopyTo(record.Slice(16,16));
+            MemoryMarshal.AsBytes(item.tint.AsSpan()).CopyTo(record.Slice(32,12));
+        }
+        link.Request(19,payload,null,Resource(target.image),models.Length,next,target.LastUse);
+        submitted=next;
     }
     public void Submit(Buffers.Allocation src,int start,Buffers.Allocation dst,int offset,
                        int bytes,int hazards,int groups,Buffers.Order order) {

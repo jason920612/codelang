@@ -2,11 +2,14 @@
 # No screenshots, shader files or reference images are needed for the comparison.
 param([Parameter(Mandatory)][string]$Compiler,
     [Alias('VulkanDevice')][int]$Device=0,
-    [ValidateSet('Vulkan','DirectX12')][string]$Backend='Vulkan')
+    [ValidateSet('Vulkan','DirectX12','Metal')][string]$Backend='Vulkan',
+    [string[]]$MetalCommand)
 $ErrorActionPreference='Stop'
 $run=Join-Path $PSScriptRoot '../tools/Buffers.ps1'
 $scene=Join-Path $PSScriptRoot '../tools/Scene.ps1'
-$options=@{Compiler=$Compiler;Backend=$Backend;Graphics=$true;Device=$Device}
+$target=@{Backend=$Backend;Device=$Device}
+if ($Backend -eq 'Metal') { $target.MetalCommand=$MetalCommand }
+$options=$target+@{Compiler=$Compiler;Graphics=$true}
 function Reject([scriptblock]$Action,[string]$Reason) {
     try { & $Action }
     catch {
@@ -78,7 +81,7 @@ foreach ($angle in 0.08,-0.59) {
     $settings=@{Compiler=$Compiler;Width=320;Height=224;Frames=3;Yaw=$angle;Pitch=0.23}
     $gl=$image=$null
     $first=& $scene @settings -Backend OpenGL -Readback ([ref]$gl)
-    $second=& $scene @settings -Backend $Backend -Device $Device -Readback ([ref]$image)
+    $second=& $scene @settings @target -Readback ([ref]$image)
     if ($gl.Length -ne 4*$size -or $image.Length -ne $gl.Length -or $first.Objects -ne 7 -or $second.Objects -ne 7) {
         throw 'Incomplete scene'
     }

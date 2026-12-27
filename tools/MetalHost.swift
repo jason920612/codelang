@@ -1,4 +1,4 @@
-// Optional macOS host for clself --target metal-compute.
+// Optional macOS host for clself --target metal-compute and mesh rendering.
 // Use only trusted, compiler-generated Metal source.
 import Foundation
 import Metal
@@ -70,18 +70,219 @@ private func reply(_ sequence: Int, _ status: Int, _ data: Data) throws {
 
 private final class Region {
     let buffer: MTLBuffer
-    let storage: Bool
+    let role: Int
+    var storage: Bool { role & 32 != 0 }
+    var maximumIndex: UInt32?
     var initialized = 0, lastUse = 0, lastWrite = 0
     var uses = [0, 0]
     init(_ buffer: MTLBuffer, _ role: Int) {
         self.buffer = buffer
-        storage = role & 32 != 0
+        self.role = role
+    }
+    // Mesh storage has only CPU producers. Recheck each new index snapshot
+    // once, then compare its maximum against the bound mesh on every draw.
+    func checkMesh(_ vertices: Region) throws {
+        guard role == 64, vertices.role == 128, lastWrite == 0, vertices.lastWrite == 0,
+              initialized == buffer.length, initialized >= 12, initialized % 12 == 0,
+              vertices.initialized == vertices.buffer.length, vertices.initialized >= 96,
+              vertices.initialized % 32 == 0 else { throw Failure("Invalid Metal mesh") }
+        if maximumIndex == nil {
+            let data = buffer.contents()
+            var greatest: UInt32 = 0
+            for offset in stride(from: 0, to: initialized, by: 4) {
+                let word = data.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+                greatest = max(greatest, UInt32(littleEndian: word))
+            }
+            maximumIndex = greatest
+        }
+        guard let maximumIndex, maximumIndex < UInt32(vertices.initialized / 32) else {
+            throw Failure("Metal vertex index outside mesh")
+        }
     }
     func check(_ offset: Int, _ bytes: Int, write: Bool) throws {
         guard bytes > 0, offset <= initialized,
               offset + bytes <= (write ? buffer.length : initialized) else {
             throw Failure("Metal buffer range")
         }
+    }
+}
+
+private final class Image {
+    let color: MTLTexture
+    let depth: MTLTexture?
+    var ready = false
+    var lastUse = 0
+
+    init(_ device: MTLDevice, _ width: Int, _ height: Int, _ target: Bool) throws {
+        guard (1...4096).contains(width), (1...4096).contains(height) else { throw Failure("Metal image size") }
+        let info = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
+                        width: width, height: height, mipmapped: false)
+        info.resourceOptions = [.storageModeShared, .hazardTrackingModeTracked]
+        info.usage = target ? .renderTarget : .shaderRead
+        guard let rgba = device.makeTexture(descriptor: info) else { throw Failure("No Metal color image") }
+        color = rgba
+        if target {
+            info.pixelFormat = .depth32Float
+            info.storageMode = .private
+            guard let z = device.makeTexture(descriptor: info) else { throw Failure("No Metal depth image") }
+            depth = z
+        } else { depth = nil }
+    }
+
+    func patch(_ p: [Int], _ size: Int, _ completed: Int) throws {
+        let x = p[1], y = p[2], w = p[3], h = p[4]
+        guard depth == nil, lastUse <= completed, w > 0, h > 0,
+              x + w <= color.width, y + h <= color.height, size == w * h * 4,
+              ready || (w == color.width && h == color.height) else { throw Failure("Metal texture patch") }
+        let rgba = try receive(size)
+        rgba.withUnsafeBytes {
+            color.replace(region: MTLRegionMake2D(x, y, w, h), mipmapLevel: 0,
+                          withBytes: $0.baseAddress!, bytesPerRow: w * 4)
+        }
+        ready = true
+    }
+
+    func readback(_ completed: Int) throws -> Data {
+        guard ready, lastUse <= completed else { throw Failure("Metal image not ready") }
+        let w = color.width, h = color.height
+        var rgba = Data(count: w * h * 4)
+        rgba.withUnsafeMutableBytes {
+            color.getBytes($0.baseAddress!, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        }
+        return rgba
+    }
+}
+
+// Fixed material shared with mesh.vert and mesh.frag. The camera occupies
+// the first 64 bytes of the draw request. Each 48-byte record consists of
+// four handles, a position/scale vector and a padded tint vector.
+private final class Drawing {
+    let pipeline: MTLRenderPipelineState
+    let depth: MTLDepthStencilState
+    var images = [Int: Image]()
+    var samplers = [Int: MTLSamplerState]()
+
+    init(_ device: MTLDevice) throws {
+        let library = try device.makeLibrary(source: """
+        #include <metal_stdlib>
+        using namespace metal;
+        struct Vertex { packed_float3 position, normal; packed_float2 uv; };
+        struct Instance { float4 transform, tint; };
+        struct Point {
+            float4 clip [[position]];
+            float3 normal, toEye, tint;
+            float2 uv;
+            float distanceToEye;
+        };
+        vertex Point vertexMain(uint index [[vertex_id]], device const Vertex* vertices [[buffer(0)]],
+                       constant float4x4& camera [[buffer(1)]], constant Instance& item [[buffer(2)]]) {
+            Vertex v = vertices[index];
+            float3 position = float3(v.position) * item.transform.w + item.transform.xyz;
+            Point p;
+            p.clip = camera * float4(position, 1.0);
+            // Return the bottom row first and map clip depth to [0,w].
+            p.clip.y = -p.clip.y;
+            p.clip.z = (p.clip.z + p.clip.w) * 0.5;
+            p.normal = v.normal;
+            p.toEye = -5.0 * float3(camera[0].w, camera[1].w, camera[2].w) - position;
+            p.uv = v.uv;
+            p.tint = item.tint.rgb;
+            p.distanceToEye = p.clip.w;
+            return p;
+        }
+        fragment float4 fragmentMain(Point p [[stage_in]], texture2d<float> surface [[texture(0)]],
+                                     sampler state [[sampler(0)]]) {
+            float3 n = p.normal * rsqrt(max(dot(p.normal, p.normal), 1e-12f));
+            float3 sun = normalize(float3(-0.55, 0.85, 0.6));
+            float3 sky = mix(float3(0.09, 0.10, 0.17), float3(0.38, 0.48, 0.62), 0.5f + 0.5f*n.y);
+            float3 illumination = sky + float3(1.2, 1.04, 0.82) * max(dot(n, sun), 0.0f);
+            float4 texel = surface.sample(state, p.uv);
+            float3 rgb = texel.rgb * p.tint * sqrt(illumination);
+            float3 view = normalize(p.toEye);
+            float3 halfVector = normalize(view + sun);
+            float shine = pow(max(0.0f, dot(n, halfVector)), 54.0f);
+            float rim = pow(1.0f - saturate(dot(n, view)), 3.0f);
+            rgb += texel.a * (0.42f * shine + float3(0.11, 0.14, 0.17) * rim);
+            float fog = 0.25f * smoothstep(4.5f, 8.0f, p.distanceToEye);
+            return float4(mix(rgb, float3(0.43, 0.56, 0.71), fog), 1.0);
+        }
+        """, options: nil)
+        let info = MTLRenderPipelineDescriptor()
+        info.vertexFunction = library.makeFunction(name: "vertexMain")
+        info.fragmentFunction = library.makeFunction(name: "fragmentMain")
+        info.colorAttachments[0].pixelFormat = .rgba8Unorm
+        info.depthAttachmentPixelFormat = .depth32Float
+        pipeline = try device.makeRenderPipelineState(descriptor: info)
+        let test = MTLDepthStencilDescriptor()
+        test.depthCompareFunction = .less
+        test.isDepthWriteEnabled = true
+        guard let state = device.makeDepthStencilState(descriptor: test) else { throw Failure("No Metal depth test") }
+        depth = state
+    }
+
+    func makeSampler(_ device: MTLDevice, _ p: [Int]) throws {
+        let modes: [MTLSamplerAddressMode] = [.repeat, .clampToEdge, .mirrorRepeat]
+        guard p[1] <= 1, modes.indices.contains(p[2]), modes.indices.contains(p[3]),
+              p[0] == 9 * p[1] + 3 * p[2] + p[3], samplers[p[0]] == nil else {
+            throw Failure("Invalid Metal sampler")
+        }
+        let info = MTLSamplerDescriptor()
+        info.minFilter = p[1] == 0 ? .nearest : .linear
+        info.magFilter = info.minFilter
+        info.sAddressMode = modes[p[2]]
+        info.tAddressMode = modes[p[3]]
+        guard let state = device.makeSamplerState(descriptor: info) else { throw Failure("No Metal sampler") }
+        samplers[p[0]] = state
+    }
+
+    func draw(_ queue: MTLCommandQueue, _ regions: [Int: Region], _ p: [Int],
+              _ size: Int, _ completed: Int) throws -> MTLCommandBuffer {
+        let count = p[1], tick = p[2]
+        guard (1...1_000_000).contains(count), size == 64 + 48 * count,
+              let target = images[p[0]], let z = target.depth,
+              p[3] == target.lastUse, target.lastUse <= completed else { throw Failure("Invalid Metal draw") }
+        let bytes = try receive(size)
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target.color
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0.039, 0.067, 0.125, 1.0)
+        pass.colorAttachments[0].storeAction = .store
+        pass.depthAttachment.texture = z
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth = 1.0
+        pass.depthAttachment.storeAction = .dontCare
+        guard let command = queue.makeCommandBuffer(),
+              let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
+            throw Failure("No Metal render encoder")
+        }
+        try bytes.withUnsafeBytes { raw in
+            defer { encoder.endEncoding() }
+            func word(_ offset: Int) -> Int {
+                Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
+            }
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setDepthStencilState(depth)
+            encoder.setVertexBytes(raw.baseAddress!, length: 64, index: 1)
+            for offset in stride(from: 64, to: size, by: 48) {
+                guard let vertices = regions[word(offset)], let indices = regions[word(offset + 4)],
+                      let texture = images[word(offset + 8)], texture.depth == nil, texture.ready,
+                      let sampler = samplers[word(offset + 12)] else { throw Failure("Missing Metal draw resources") }
+                try indices.checkMesh(vertices)
+                encoder.setVertexBuffer(vertices.buffer, offset: 0, index: 0)
+                encoder.setVertexBytes(raw.baseAddress!.advanced(by: offset + 16), length: 32, index: 2)
+                encoder.setFragmentTexture(texture.color, index: 0)
+                encoder.setFragmentSamplerState(sampler, index: 0)
+                encoder.drawIndexedPrimitives(type: .triangle, indexCount: indices.initialized / 4,
+                                              indexType: .uint32, indexBuffer: indices.buffer, indexBufferOffset: 0)
+                vertices.lastUse = tick
+                indices.lastUse = tick
+                texture.lastUse = tick
+            }
+        }
+        target.ready = true
+        target.lastUse = tick
+        command.commit()
+        return command
     }
 }
 
@@ -93,6 +294,7 @@ private final class MetalQueue {
     private var kernel: MTLComputePipelineState?
     private var copyBytes: MTLComputePipelineState?
     private var regions = [Int: Region]()
+    private var drawing: Drawing?
     private var pending = [Int: MTLCommandBuffer]()
     private var submitted = 0, completed = 0
     private func describe(_ device: MTLDevice) -> String {
@@ -209,7 +411,7 @@ private final class MetalQueue {
     }
 
     private func execute(_ op: Int, _ p: [Int], _ size: Int) throws -> Data {
-        guard size == 0 || op == 2 || op == 5 else { throw Failure("Unexpected payload") }
+        guard size == 0 || op == 2 || op == 5 || op == 16 || op == 19 else { throw Failure("Unexpected payload") }
         if op == 1 && queue == nil {
             return Data(devices.map(describe).joined(separator: "\n").utf8)
         }
@@ -231,7 +433,7 @@ private final class MetalQueue {
         let id = p[0]
         switch op {
         case 12, 13:
-            guard second == nil, submitted == 0, regions.isEmpty else { throw Failure("Invalid queue negotiation") }
+            guard second == nil, drawing == nil, submitted == 0, regions.isEmpty else { throw Failure("Invalid queue negotiation") }
             guard let other = queue.device.makeCommandQueue(),
                   let firstEvent = queue.device.makeEvent(), let secondEvent = queue.device.makeEvent()
             else {
@@ -242,13 +444,18 @@ private final class MetalQueue {
             events = [firstEvent, secondEvent]
             if op == 13 { return words([2]) }
         case 3:
-            guard id > 0, regions[id] == nil, p[1] > 0, p[1] <= queue.device.maxBufferLength,
+            guard id > 0, regions[id] == nil, drawing?.images[id] == nil, p[1] > 0, p[1] <= queue.device.maxBufferLength,
                   p[2] & ~240 == 0,
                   let buffer = queue.device.makeBuffer(length: p[1],
                       options: [.storageModeShared, .hazardTrackingModeTracked]),
                   buffer.length == p[1] else { throw Failure("Invalid Metal allocation") }
             regions[id] = Region(buffer, p[2])
         case 4:
+            if let drawing, let image = drawing.images[id] {
+                guard image.lastUse <= completed else { throw Failure("Metal image in use") }
+                drawing.images.removeValue(forKey: id)
+                break
+            }
             let item = try region(id)
             guard item.lastUse <= completed else { throw Failure("Metal buffer in use") }
             regions.removeValue(forKey: id)
@@ -265,6 +472,7 @@ private final class MetalQueue {
                 return Data(bytesNoCopy: address, count: bytes, deallocator: .none)
             }
             guard size == bytes else { throw Failure("Metal upload length") }
+            item.maximumIndex = nil
             var done = 0
             while done < bytes {
                 let chunk = try receive(min(65536, bytes - done))
@@ -280,6 +488,29 @@ private final class MetalQueue {
         case 11:
             try advance(to: submitted)
             regions.removeAll()
+            drawing = nil
+        case 14:
+            guard drawing == nil, kernel == nil, second == nil, submitted == 0, regions.isEmpty else {
+                throw Failure("Metal graphics requires a dedicated queue")
+            }
+            drawing = try Drawing(queue.device)
+        case 15:
+            guard let drawing, id > 0, regions[id] == nil, drawing.images[id] == nil,
+                  p[3] <= 1 else { throw Failure("Invalid Metal image") }
+            drawing.images[id] = try Image(queue.device, p[1], p[2], p[3] == 1)
+        case 16, 17:
+            guard let image = drawing?.images[id] else { throw Failure("Unknown Metal image") }
+            if op == 17 { return try image.readback(completed) }
+            try image.patch(p, size, completed)
+        case 18:
+            guard let drawing else { throw Failure("Metal graphics disabled") }
+            try drawing.makeSampler(queue.device, p)
+        case 19:
+            guard let drawing, p[2] == submitted + 1 else { throw Failure("Metal draw serial") }
+            if pending.count >= 64 { try advance(to: 0) }
+            let command = try drawing.draw(queue, regions, p, size, completed)
+            submitted = p[2]
+            pending[submitted] = command
         default:
             throw Failure("Unknown Metal operation")
         }

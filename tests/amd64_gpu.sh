@@ -17,6 +17,10 @@ grep -Fq '"variable":"row","unverified":false' "$work/links"
 grep -Fq '"depends":["width"]' "$work/links"
 grep -Fq '"depends":["pitch","row"]' "$work/links"
 grep -Fq '"depends":["row","height"]' "$work/links"
+native "$seed" context "$project" gpuMetalDraw offset --links > "$work/links"
+grep -Fq '"variable":"offset","unverified":false' "$work/links"
+grep -Fq '"depends":["offset","index"]' "$work/links"
+grep -Fq '"depends":["offset","remaining"]' "$work/links"
 native "$seed" context "$project" gpuStep vertex --links > "$work/links"
 grep -Fq '"kind":"requires"' "$work/links"
 native "$seed" context "$project" gpuSchedule written --links > "$work/links"
@@ -26,7 +30,8 @@ native "$seed" context "$project" gpuTransfer after --links > "$work/links"
 grep -Fq '"variable":"after","unverified":false' "$work/links"
 grep -Fq '"kind":"requires"' "$work/links"
 dx_entries='gpuDxPlan gpuDxFootprint gpuDxSampler gpuDxImage'
-for entry in gpuStep gpuCamera gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan $dx_entries gpuMetalPlan gpuMeshRange gpuSurface gpuImageBytes gpuTexelRegion gpuSampler gpuVkVertices gpuVkBarrier gpuVkSampler gpuQuad gpuCurve gpuRevolve; do
+metal_entries='gpuMetalPlan gpuMetalSampler gpuMetalDraw'
+for entry in gpuStep gpuCamera gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan $dx_entries $metal_entries gpuMeshRange gpuSurface gpuImageBytes gpuTexelRegion gpuSampler gpuVkVertices gpuVkBarrier gpuVkSampler gpuQuad gpuCurve gpuRevolve; do
     for target in windows-amd64 linux-amd64; do
         native "$seed" build "$project" "$entry" --strict --library --separate --target "$target" -o "$work/$entry-$target"
     done
@@ -77,7 +82,7 @@ step 5 0 0 '4 4 0 0'
 echo 'GPU layout, exclusive submission, completion, resize, device loss and close passed'
 
 # Run the actual queue contracts without PowerShell, a loader or a GPU.
-for entry in gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan $dx_entries gpuMetalPlan gpuMeshRange gpuSurface gpuImageBytes gpuTexelRegion gpuSampler gpuVkVertices gpuVkBarrier gpuVkSampler gpuQuad; do
+for entry in gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan $dx_entries $metal_entries gpuMeshRange gpuSurface gpuImageBytes gpuTexelRegion gpuSampler gpuVkVertices gpuVkBarrier gpuVkSampler gpuQuad; do
     native "$seed" build "$project" "$entry" --strict --separate -o "$work/$entry"
 done
 check_access() {
@@ -157,6 +162,16 @@ check_access reject gpuMetalPlan 0 0 0 0 261 263 1 0 260 2
 check_access reject gpuMetalPlan 0 0 0 0 261 263 0 0 261 2
 check_access reject gpuMetalPlan 0 0 0 0 261 263 0 0 260 1
 check_access reject gpuMetalPlan 0 0 0 0 261 263 0 0 256 2
+# The model starts after the camera. For the last model its end is
+# exactly the total returned size, even at the maximum draw count.
+check_access '112 64' gpuMetalDraw 0 1 0
+check_access '208 112' gpuMetalDraw 0 3 1
+check_access '48000064 64' gpuMetalDraw 112 1000000 0
+check_access '48000064 48000016' gpuMetalDraw 0 1000000 999999
+check_access reject gpuMetalDraw 0 0 0
+check_access reject gpuMetalDraw 0 1000001 0
+check_access reject gpuMetalDraw 0 3 -1
+check_access reject gpuMetalDraw 0 3 3
 # Check the four DirectX root constants, unaligned byte copies and both
 # edges of the rounded command grid before any Windows API is involved.
 check_access '0 0 24 32 0' gpuDxPlan 1 2 3 4 24 32 15 1 9 0
@@ -285,6 +300,7 @@ for filter in 0 1; do
             check_access "$slot $((9728+filter)) $(wrap_value "$u") $(wrap_value "$v")" gpuSampler 0 0 0 "$filter" "$u" "$v"
             check_access "$slot $filter $vk_u $vk_v" gpuVkSampler 0 0 0 "$filter" "$u" "$v"
             check_access "$slot $((filter*21)) $((1+vk_u)) $((1+vk_v))" gpuDxSampler 0 0 0 "$filter" "$u" "$v"
+            check_access "$slot $filter $u $v" gpuMetalSampler 0 0 0 "$filter" "$u" "$v"
         done
     done
 done
@@ -294,6 +310,9 @@ check_access reject gpuSampler 0 0 0 0 0 -1
 check_access reject gpuDxSampler 0 0 0 2 0 0
 check_access reject gpuDxSampler 0 0 0 0 3 0
 check_access reject gpuDxSampler 0 0 0 0 0 -1
+check_access reject gpuMetalSampler 0 0 0 2 0 0
+check_access reject gpuMetalSampler 0 0 0 0 3 0
+check_access reject gpuMetalSampler 0 0 0 0 0 -1
 check_access '6 0 1 3 0 3 2' gpuQuad 0 0 0 0 0 0 0 2 4 0
 check_access '6 0 1 2 1 3 2' gpuQuad 0 0 0 0 0 0 0 2 4 1
 check_access reject gpuQuad 0 0 0 0 0 0 1 2 6 0
@@ -411,6 +430,13 @@ reject_image_rule '/\[plan,target\]/s/128/4/' 'update-value plan' gpu_dx.cl
 reject_image_rule '/\[plan,write\]/s/2048/1024/' 'update-value plan' gpu_dx.cl
 cp stdlib/gpu_dx.cl "$work/"
 echo 'D3D12 row pitches, image transfers and sampler settings passed'
+reject_image_rule '/\[settings,u\]/s/Mirror ? 2/Mirror ? 1/' 'update-value settings' gpu_metal.cl
+reject_image_rule '/return settings\[0\]/s/\*9/*8/' 'proof-required GpuMetalSampler' gpu_metal.cl
+reject_image_rule '/\[offset,index\]/s/48/44/' 'update-value offset' gpu_metal.cl
+reject_image_rule '/return offset\[0\]/s/48\*remaining/47*remaining/' 'proof-required GpuMetalDraw' gpu_metal.cl
+reject_image_rule '/var remaining/s/\[count,index\]/[count]/' 'missing-dependency index' gpu_metal.cl
+cp stdlib/gpu_metal.cl "$work/"
+echo 'Metal draw offsets and sampler wire values passed'
 reject_image_rule '/if (full==0/s/return 16777216/return 16777217/' 'proof-required GpuVkVertices' gpu_vk.cl
 reject_image_rule '/plan\[0\]=before==5/s/4096+128/128/' 'update-value plan' gpu_vk.cl
 reject_image_rule '/plan\[2\]=before==5/s/4096+32/32/' 'update-value plan' gpu_vk.cl

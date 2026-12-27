@@ -1,9 +1,11 @@
 # Constant UVs make the expected texel independent of the viewport.
 param([Parameter(Mandatory)][string]$Compiler,
-    [ValidateSet('OpenGL','Vulkan','DirectX12')][string]$Backend='OpenGL',[int]$Device=0)
+    [ValidateSet('OpenGL','Vulkan','DirectX12','Metal')][string]$Backend='OpenGL',[int]$Device=0,
+    [string[]]$MetalCommand)
 $ErrorActionPreference='Stop'
 $run=Join-Path $PSScriptRoot '../tools/Buffers.ps1'
 $opts=@{Compiler=$Compiler;Backend=$Backend;Device=$Device;Graphics=$true}
+if ($Backend -eq 'Metal') { $opts.MetalCommand=$MetalCommand }
 function Reject([scriptblock]$Action,[string]$Reason='GPU contract rejected') {
     try { $null=& $Action }
     catch {

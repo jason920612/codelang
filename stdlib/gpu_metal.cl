@@ -23,3 +23,36 @@ proc gpuMetalPlan implements GpuMetalPlan {
     [groups,start,offset,bytes] return groups>0 ? 9 :
         start%4==0 && offset%4==0 && bytes%4==0 ? 7 : 8;
 }
+
+// The Metal transport uses the public filter and wrap order. These are
+// wire values, independent of the platform's MTLSamplerAddressMode.
+intent GpuMetalSampler(settings[3]:0..2, filter:0..1 @TextureFilter,
+        u:0..2 @TextureWrap, v:0..2 @TextureWrap) -> 0..17 {
+    uses [];
+    updates settings[0]=filter==TextureFilter.Nearest ? 0 : 1;
+    updates settings[1]=u==TextureWrap.Repeat ? 0 : u==TextureWrap.Clamp ? 1 : 2;
+    updates settings[2]=v==TextureWrap.Repeat ? 0 : v==TextureWrap.Clamp ? 1 : 2;
+    ensures result==(filter==TextureFilter.Nearest ? 0 : 9)+
+        (u==TextureWrap.Repeat ? 0 : u==TextureWrap.Clamp ? 3 : 6)+
+        (v==TextureWrap.Repeat ? 0 : v==TextureWrap.Clamp ? 1 : 2);
+}
+proc gpuMetalSampler implements GpuMetalSampler {
+    [settings,filter] settings[0]=filter==TextureFilter.Linear ? 1 : 0;
+    [settings,u] settings[1]=u==TextureWrap.Mirror ? 2 : u==TextureWrap.Clamp ? 1 : 0;
+    [settings,v] settings[2]=v==TextureWrap.Mirror ? 2 : v==TextureWrap.Clamp ? 1 : 0;
+    [settings] return settings[0]*9+settings[1]*3+settings[2];
+}
+
+// A 64-byte camera block precedes count packed 48-byte models.
+intent GpuMetalDraw(offset[1]:0..48000016, count:1..1000000, index:0..999999) -> 112..48000064 {
+    uses [];
+    requires index<count;
+    updates offset[0]=64+48*index;
+    ensures result==64+48*count && 64+48*index+48<=result;
+}
+proc gpuMetalDraw implements GpuMetalDraw {
+    [offset,index] offset[0]=64+48*index;
+    [count,index] var remaining=count-index-1;
+    [remaining] assert remaining>=0;
+    [offset,remaining] return offset[0]+48+48*remaining;
+}

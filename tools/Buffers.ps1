@@ -39,9 +39,9 @@ if ($List) {
 if ($Parallel -and $PreferParallel) { throw 'Choose either -Parallel or -PreferParallel' }
 if ($Parallel -and $Backend -eq 'OpenGL') { throw 'OpenGL requires one queue' }
 if ([bool]$Source -ne [bool]$Kernel) { throw 'Specify both -Source and -Kernel' }
-if ($Graphics -and ($Backend -notin 'OpenGL','Vulkan','DirectX12' -or $Source)) { throw 'Use -Graphics with OpenGL, Vulkan or DirectX12 and no compute kernel' }
-if ($Graphics -and $Backend -eq 'DirectX12' -and ![CodelangBuffers].Assembly.GetType('CodelangDirectX12').GetInterface('Renderer')) {
-    throw 'Start a new PowerShell process to use DirectX12 graphics'
+if ($Graphics -and ($Backend -eq 'Replay' -or $Source)) { throw 'Use -Graphics with OpenGL, Vulkan, DirectX12 or Metal and no compute kernel' }
+if ($Graphics -and $Backend -in 'DirectX12','Metal' -and ![CodelangBuffers].Assembly.GetType("Codelang$Backend",$true,$true).GetInterface('Renderer')) {
+    throw "Start a new PowerShell process to use $Backend graphics"
 }
 if ($Graphics -and $Parallel) { throw 'Graphics requires one queue' }
 $target=if ($Backend -eq 'DirectX12') { 'hlsl-compute' } elseif ($Backend -eq 'Metal') { 'metal-compute' } else { 'spirv-compute' }
@@ -57,6 +57,7 @@ if ($Graphics) {
     $names+='gpuMeshRange','gpuImageBytes','gpuTexelRegion','gpuCamera','gpuQuad','gpuCurve','gpuRevolve'
     if ($Backend -eq 'Vulkan') { $names+='gpuVkVertices','gpuVkSampler','gpuVkBarrier' }
     elseif ($Backend -eq 'DirectX12') { $names+='gpuDxSampler','gpuDxImage','gpuDxFootprint' }
+    elseif ($Backend -eq 'Metal') { $names+='gpuMetalSampler','gpuMetalDraw' }
     else { $names+='gpuSampler' }
 }
 $kernelPath=if ($Source) { (Resolve-Path -LiteralPath $Source).ProviderPath } else { '' }
@@ -107,6 +108,9 @@ try {
             $sampler=$entry.gpuDxSampler
             $barrier=$entry.gpuDxImage
             $limit=$entry.gpuDxFootprint
+        } elseif ($Backend -eq 'Metal') {
+            $sampler=$entry.gpuMetalSampler
+            $limit=$entry.gpuMetalDraw
         }
         $queue.EnableGraphics($entry.gpuMeshRange,$entry.gpuImageBytes,$entry.gpuTexelRegion,$sampler,
             $entry.gpuCamera,$entry.gpuQuad,$entry.gpuCurve,$entry.gpuRevolve,$vertex,$fragment,$barrier,$limit,$gpuBuild)
