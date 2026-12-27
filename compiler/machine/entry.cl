@@ -77,15 +77,48 @@ proc mEventStorage implements MachineEventStorage {
     [named,active,length] return named==0 ? -1 : active==1 ? length : -2;
 }
 
-// Load any of the eight checked parameters directly into a low register.
-// The sign-extended displacement is -8*(position+1) for every register.
-intent MachineParamLoad<i64>(position:0..7, reg:0..7) -> 4294967296..8589934591 {
+// CMP RAX,imm32 sign-extends the last legal start. With JA, every
+// negative index also exceeds this nonnegative unsigned limit.
+intent MachineIndexGuard<i64>(cells:1..1048576, width:1..1024) -> 281474976710656..562949953421311 {
     uses [];
-    ensures result==(((256+248-8*position)*256+(69+8*reg))*256+139)*256+72;
+    requires width<=cells;
+    ensures result==281474976710656+15688+(cells-width)*65536 && cells-width>=0 && cells-width<=1048575;
 }
-fn mParamLoad implements MachineParamLoad {
-    let offset [position] = 248-8*position;
-    return [offset,reg] = (((256+offset)*256+(69+8*reg))*256+139)*256+72;
+fn mIndexGuard implements MachineIndexGuard {
+    return [cells,width] = ((4294967296+cells-width)*256+61)*256+72;
+}
+
+// MOV reg,[RBP+disp8/32]. Only the three ModR/M register bits change.
+intent MachineSlotLoad<i64>(position:0..63, reg:0..7) -> 4294967296..144115188075855871 {
+    uses [MachineDisplacement];
+    ensures result==(position<16 ?
+        (((256+248-8*position)*256+69+8*reg)*256+139)*256+72 :
+        (((8589934592-8*(position+1))*256+133+8*reg)*256+139)*256+72);
+}
+proc mSlotLoad implements MachineSlotLoad {
+    [mDisplacement,position] var offset=mDisplacement(position);
+    [position] if (position<16) {
+        [offset,reg] return (((256+offset)*256+69+8*reg)*256+139)*256+72;
+    }
+    [offset,reg] return (((8589934592+offset)*256+133+8*reg)*256+139)*256+72;
+}
+
+// LEA RDX,[RAX/RCX+disp32] computes the exclusive end of the loan.
+intent MachineViewEnd<i64>(base:0..1, width:1..1024) -> 72057594037927936..144115188075855871 {
+    uses [];
+    ensures result==(((4294967296+8*width)*256+(144+base))*256+141)*256+72;
+}
+fn mViewEnd implements MachineViewEnd {
+    return [base,width] = (((4294967296+width*8)*256+144+base)*256+141)*256+72;
+}
+
+// PUSH qword [RBP-8*(position+1)] leaves all source registers intact.
+intent MachinePushParam(position:0..7) -> 16777216..33554431 {
+    uses [];
+    ensures result==16777216+255+117*256+(248-8*position)*65536;
+}
+fn mPushParam implements MachinePushParam {
+    return [position] = ((256+248-8*position)*256+117)*256+255;
 }
 
 // The iteration count is already in RAX. Load the base in R13, copy
@@ -301,7 +334,7 @@ proc mCallbackPart implements MachineCallbackPart {
 // and its new length. REP MOVSQ drains RCX, so reload it for free.
 intent MachineGrowTransfer<i64>(stage:0..9, owner:0..7, cap:0..7, input:0..7)
         -> 256..8589934591 {
-    uses [MachineParamLoad,MachineLocal,MachinePop];
+    uses [MachineSlotLoad,MachineLocal,MachinePop];
     ensures result==(stage==0 ? 7642630224 : stage==1 ? 8463420232-134217728*owner :
         stage==2 || stage==4 ? 8460798792-134217728*cap : stage==3 ? 27609331 :
         stage==5 ? 8460274504-134217728*owner : stage==6 ? 344 :
@@ -310,8 +343,8 @@ intent MachineGrowTransfer<i64>(stage:0..9, owner:0..7, cap:0..7, input:0..7)
 }
 proc mGrowTransfer implements MachineGrowTransfer {
     [stage] if (stage==0) { [] return 7642630224; } // PUSH RAX, MOV RDI,RAX
-    [stage] if (stage==1) { [mParamLoad,owner] return mParamLoad(owner,6); }
-    [stage] if (stage==2 || stage==4) { [mParamLoad,cap] return mParamLoad(cap,1); }
+    [stage] if (stage==1) { [mSlotLoad,owner] return mSlotLoad(owner,6); }
+    [stage] if (stage==2 || stage==4) { [mSlotLoad,cap] return mSlotLoad(cap,1); }
     [stage] if (stage==3) { [] return 27609331; } // REP MOVSQ
     [stage] if (stage==6) { [mPop] return mPop(0); }
     [mLocal,stage,cap,input,owner] return mLocal(stage==9 ? cap : stage==8 ? input : owner,
@@ -900,6 +933,16 @@ fn mIncoming implements MachineIncoming {
     return [params,position] = (((256+8*(1+params-position))*256+69)*256+139)*256+72;
 }
 
+// POP RCX, TEST RCX,RCX, LEAVE. The stream selector survives the
+// checked call on the stack. LEAVE preserves the condition flags.
+intent MachineTextExit<i64>() -> 1099511627776..2199023255551 {
+    uses [];
+    ensures result==1966181009497;
+}
+fn mTextExit implements MachineTextExit {
+    return [] = ((((256+201)*256+201)*256+133)*256+72)*256+89;
+}
+
 // LEAVE (C9), RET (C3). The high byte is mEmit's packet terminator.
 // Only raw procedures own a depth slot. Their block exit releases it
 // before emitting this same two-byte tail.
@@ -988,9 +1031,8 @@ unverified proc mElements(j,p,isReal,reading) uses [mViewSetup,mEmit,mFresh,mMar
     [mMark,done] return mMark(done);
 }
 
-unverified proc mCheckedCall(f,fault,startup) uses [mLinkId,mLinkSlot,mEmit,mEventGuard,mEventId,spec,pre,mExpr,mRip,arity,mLocal,mPush,mRaw,mTextCode,mCallFrame] {
-    [spec,f] var s = spec[f];
-    [mEventGuard,f,mEventId,pre,s,startup] var guard = mEventGuard(f,mEventId[0],pre[s],startup ? 0 : 1);
+unverified proc mCheckedCall(f,fault,mode) uses [mLinkId,mLinkSlot,mEmit,mCallGuard,mEventId,spec,pre,mExpr,mRip,arity,mPushParam,mRaw,mTextCode,mCallFrame] {
+    [mCallGuard,f,mEventId,pre,spec,mode] var guard = mCallGuard(f,mEventId[0],pre[spec[f]],mode);
     [guard] if (guard) {
         // Successive event guards can receive different lines at the
         // same address in a single persistent application frame.
@@ -998,18 +1040,21 @@ unverified proc mCheckedCall(f,fault,startup) uses [mLinkId,mLinkSlot,mEmit,mEve
         [mExpr,f,guard] mExpr(f,guard);
         [mRip,fault] mRip("test rax je",fault);
     }
-    [startup] if (startup) { [] return 0; }
+    [mLinkId,mLinkSlot,f] var label=65536+mLinkId(f,mLinkSlot[f]);
+    [mode] if (mode) {
+        // LEAVE exposes the original return address and argument vector.
+        [mode,mRip,label] return mode==1 ? 0 : mRip("leave jmp",label);
+    }
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
-        [mEmit,mLocal,j] mEmit(mLocal(j,0));
-        [mEmit,mPush] mEmit(mPush(0));
+        [mEmit,mPushParam,j] mEmit(mPushParam(j));
         [j] j = j+1;
     }
-    [mRip,f,mLinkId,mLinkSlot] mRip("call",65536+mLinkId(f,mLinkSlot[f]));
+    [mRip,label] mRip("call",label);
     [mEmit,mCallFrame,j] return mEmit(mCallFrame(j,0));
 }
 
-unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrameProbe,mFrameTail,mFrameBranch,mFrameResult,mSaveStatus,mAbiArgs,mProviderTest,mProviderFault,mCallbackPart,mGrowTransfer,mParamLoad,mAbiTarget,mMandatory,heapResult,writeCount,mCString,len,mWindows,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputWindow,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords,fnIndex,arg,mSpvDomain,body,pre,outLo,outHi,realUse,mShaderParameter,flowMemory,mShaderBase,eTop,lower,issue,fnLine,mShaderError,mExpr,mSpvSection,mShaderOpen,mPos,mShaderEnd] {
+unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrameProbe,mFrameTail,mFrameBranch,mFrameResult,mSaveStatus,mAbiArgs,mProviderTest,mProviderFault,mCallbackPart,mGrowTransfer,mSlotLoad,mAbiTarget,mMandatory,heapResult,writeCount,mCString,len,mWindows,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputWindow,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords,fnIndex,arg,mSpvDomain,body,pre,outLo,outHi,realUse,mShaderParameter,flowMemory,mShaderBase,eTop,lower,issue,fnLine,mShaderError,mExpr,mSpvSection,mShaderOpen,mPos,mShaderEnd] {
     [spec,f] var s = spec[f];
     [s] var base=s*8;
     [outUnit,s,byte] if (outUnit[s] && byte(outUnit[s],0)==64) {
@@ -1128,7 +1173,7 @@ unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrame
                 [rowId] if (!rowId) {
                     [mRaw] mRaw("488b45b8"); // Reload result slot eight.
                 } else {
-                    [mEmit,mParamLoad,k] mEmit(mParamLoad(k,6));
+                    [mEmit,mSlotLoad,k] mEmit(mSlotLoad(k,6));
                     [mImm,width] mImm(14,width);
                     [mMark,again] mMark(again);
                     [mRaw] mRaw("48ad");
@@ -1203,7 +1248,7 @@ unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrame
         }
         [mEmit,mLocal,j] mEmit(mLocal(j,1));
         [storage,events] if (storage>=0 && events) {
-            [mEmit,mParamLoad,storage] mEmit(mParamLoad(storage,1));
+            [mEmit,mSlotLoad,storage] mEmit(mSlotLoad(storage,1));
             [mRaw] mRaw("4889c7 58 f3 48 ab");
         } else {
             [w,owned,p] if (w && owned!=p) {
@@ -1294,7 +1339,7 @@ unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrame
             [mElements,j,key,realVar,rowId] mElements(j,key,realVar[rowId],0);
         }
         [lengthName,rowId] if (lengthName[rowId]) {
-            [mEmit,mParamLoad,lengthSlot,rowId] mEmit(mParamLoad(lengthSlot[rowId],1));
+            [mEmit,mSlotLoad,lengthSlot,rowId] mEmit(mSlotLoad(lengthSlot[rowId],1));
             [mEmit,mLocal,j] mEmit(mLocal(j,0));
             [mRip] mRip("call","free");
         }
@@ -1305,9 +1350,12 @@ unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrame
 
 // A raw caller checks the physical extent of every view. Reject overlaps
 // involving a writer before reading elements or evaluating a precondition.
-unverified proc mBoundary(f) uses [mEmit,spec,outUnit,mFresh,mMark,mImm,mRip,mPrologue,mPush,arity,extent,parameterRow,updateCount,mLocal,mRR,mRaw,mGuard,paramUnit,mCheckedCall,mPop,mReturn,mNext] {
+unverified proc mBoundary(f) uses [mSlotLoad,mViewEnd,heapResult,mEmit,spec,outUnit,mFresh,mMark,mImm,mRip,mPrologue,mPush,arity,extent,parameterRow,updateCount,mLocal,mTextExit,mRaw,mGuard,paramUnit,mCheckedCall,mReturn,mNext] {
     [spec,f] var s = spec[f];
     [outUnit,s] var isText = outUnit[s]=="$string";
+    // Forward only an unchanged argument vector with a plain return.
+    // Text handles and heap destinations can be replaced in local slots.
+    [isText,heapResult,s] var mode = isText || heapResult[s] ? 0 : 2;
     [mFresh,mNext] var common = mFresh(mNext);
     [isText] if (isText) {
         [mMark,f] mMark(69000+f);
@@ -1333,14 +1381,11 @@ unverified proc mBoundary(f) uses [mEmit,spec,outUnit,mFresh,mMark,mImm,mRip,mPr
             [extent,parameterRow,q] var other = extent[parameterRow(q)];
             [other,updateCount,p,q] if (other && (updateCount[p] || updateCount[q])) {
                 [mFresh,mNext] var apart = mFresh(mNext);
-                [mEmit,mLocal,i] mEmit(mLocal(i,0));
-                [mEmit,mRR] mEmit(mRR(137,1,0));
+                [mEmit,mSlotLoad,i] mEmit(mSlotLoad(i,1));
                 [mEmit,mLocal,j] mEmit(mLocal(j,0));
-                [mImm,other] mImm(2,8*other);
-                [mEmit,mRR] mEmit(mRR(1,2,1));
+                [mEmit,mViewEnd,other] mEmit(mViewEnd(1,other));
                 [mRip,apart] mRip("cmp rdx rax jbe",apart);
-                [mImm,w] mImm(2,8*w);
-                [mEmit,mRR] mEmit(mRR(1,2,0));
+                [mEmit,mViewEnd,w] mEmit(mViewEnd(0,w));
                 [mRip] mRip("cmp rdx rcx ja","fault:update-alias");
                 [mMark,apart] mMark(apart);
             }
@@ -1352,9 +1397,8 @@ unverified proc mBoundary(f) uses [mEmit,spec,outUnit,mFresh,mMark,mImm,mRip,mPr
     [j,arity,f] while (j<arity[f]) {
         [s,j] var key = s*8+j;
         [extent,parameterRow,key] var width = extent[parameterRow(key)];
-        [mEmit,mLocal,j] mEmit(mLocal(j,0));
+        [mEmit,mSlotLoad,j,width] mEmit(mSlotLoad(j,width ? 6 : 0));
         [width] if (width) {
-            [mEmit,mRR] mEmit(mRR(137,6,0));
             [mImm,width] mImm(7,width);
             [mFresh,mNext] var again = mFresh(mNext);
             [mMark,again] mMark(again);
@@ -1364,6 +1408,7 @@ unverified proc mBoundary(f) uses [mEmit,spec,outUnit,mFresh,mMark,mImm,mRip,mPr
             [mRip,again] mRip("jne",again);
         } else {
             [paramUnit,key] if (paramUnit[key]=="$string") {
+                [] mode=0;
                 [mRip] mRip("call","ptr");
                 [mRaw] mRaw("4881f900100000");
                 [mRip] mRip("ja","fault:string-length");
@@ -1374,11 +1419,10 @@ unverified proc mBoundary(f) uses [mEmit,spec,outUnit,mFresh,mMark,mImm,mRip,mPr
         }
         [j] j = j+1;
     }
-    [mCheckedCall,f] mCheckedCall(f,"fault:precondition",0);
+    [mCheckedCall,f,mode] mCheckedCall(f,"fault:precondition",mode);
+    [mode] if (mode) { [] return 0; }
     [isText] if (isText) {
-        [mEmit,mPop] mEmit(mPop(1));
-        [mEmit,mRR] mEmit(mRR(133,1,1));
-        [mRaw] mRaw("c9");
+        [mEmit,mTextExit] mEmit(mTextExit());
         [mRip] mRip("jne","stream");
         [mRip] return mRip("jmp","cstr");
     }

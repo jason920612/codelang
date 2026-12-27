@@ -34,13 +34,16 @@ reject() {
     reason=$1
     shift
     rc=0
-    native "$seed" "$@" >"$d/out" 2>"$d/err" || rc=$?
+    native "$@" >"$d/out" 2>"$d/err" || rc=$?
     if [ "$rc" != 1 ] || ! grep -Fq "$reason" "$d/err"; then
         tail -n 4 "$d/err" >&2
         echo "Expected $reason, got status $rc" >&2
         exit 1
     fi
-    test ! -e "$d/rejected"
+    case "$reason" in
+        runtime:*) test ! -s "$d/out" && grep -Fxq "$reason" "$d/err" || exit 1 ;;
+        *) test ! -e "$d/rejected" ;;
+    esac
 }
 # Keep all 1,408 definitions reachable. Cross both ends of the checked
 # boundary and pass the eighth argument of the last raw procedure.
@@ -61,7 +64,7 @@ awk 'BEGIN {
 cat "$d/checked" "$d/raw" > "$d/max.cl"
 native "$seed" check "$d/max.cl" > "$d/out"
 grep -Fq 'EXEMPT 384 procedures, 0 buffers; dependencies checked' "$d/out"
-reject 'unverified-forbidden r1' check "$d/max.cl" --strict
+reject 'unverified-forbidden r1' "$seed" check "$d/max.cl" --strict
 native "$seed" context "$d/max.cl" machine > "$d/reach"
 grep -Fq '"r382","machine","final"]' "$d/reach"
 native "$seed" context "$d/max.cl" final --links > "$d/links"
@@ -83,6 +86,45 @@ native "$seed" build "$d/graph" machine --allow-procedures -o "$d/from-graph"
 cmp "$d/cold" "$d/warm"
 cmp "$d/cold" "$d/from-graph"
 test "$(native "$d/cold")" = 7
+
+# Arguments on the raw caller's stack can be forwarded only when
+# unchanged. A nested text conversion must still pass the decoded pointer.
+cat > "$d/guard.cl" <<'EOF'
+intent MovePair(src[2]:0..9, dst[2]:0..9, n:0..9) -> 0..9 {
+    uses [];
+    requires n>0;
+    updates dst[1]=src[0];
+    ensures result==src[1];
+}
+proc movePair implements MovePair {
+    [src,dst] dst[1]=src[0];
+    [src] return src[1];
+}
+intent Length(s:string) -> 0..4096 { uses []; ensures result==#s; }
+fn lengthOf implements Length { return [s] = #s; }
+buffer cells[4];
+unverified proc machine() uses [arg,number,cells,movePair,lengthOf,num] {
+    [arg,number] var i=number(arg(1));
+    [arg,number] var j=number(arg(2));
+    [cells,arg,number] cells[1]=number(arg(3));
+    [cells,arg,number] cells[3]=number(arg(3));
+    [cells] cells[0]=5;
+    [cells] cells[2]=6;
+    [cells,i,j,movePair,lengthOf,arg] var v=movePair(cells[i,2],cells[j,2],lengthOf(arg(4)));
+    [num,cells,j,v] num(10*v+cells[j+1]);
+    [] return 0;
+}
+EOF
+native "$seed" build "$d/guard.cl" machine --allow-procedures -o "$d/guard"
+test "$(native "$d/guard" 0 2 9 pass)" = 95
+test "$(native "$d/guard" 2 0 8 pass)" = 86
+# Physical bounds precede overlap, then element ranges, then the predicate.
+reject 'runtime: buffer bounds' "$d/guard" -1 2 10 ''
+reject 'runtime: buffer bounds' "$d/guard" 0 3 10 ''
+reject 'runtime: update-alias' "$d/guard" 0 1 10 ''
+reject 'runtime: update-alias' "$d/guard" 2 1 10 ''
+reject 'runtime: argument-range' "$d/guard" 0 2 10 ''
+reject 'runtime: precondition' "$d/guard" 0 2 8 ''
 
 # The entry and 383 recursive frames fill the raw depth counter.
 # A checked call at that depth is legal. A second descent needs every
@@ -113,18 +155,18 @@ grep -Fxq 'runtime: call depth' "$d/err"
 # The first excess declaration must not enter any table. Retain the
 # independent limits of 1,024 contracts and 1,024 raw procedures.
 sed 's/\[h,r382\]/[h]/' "$d/max.cl" > "$d/bad.cl"
-reject 'missing-dependency r382' build "$d/bad.cl" machine --allow-procedures -o "$d/rejected"
+reject 'missing-dependency r382' "$seed" build "$d/bad.cl" machine --allow-procedures -o "$d/rejected"
 printf 'unverified proc extra() uses [] { [] return 0; }\n' >> "$d/max.cl"
-reject 'limit' build "$d/max.cl" machine --allow-procedures -o "$d/rejected"
+reject 'limit' "$seed" build "$d/max.cl" machine --allow-procedures -o "$d/rejected"
 printf 'intent Extra()->0..0 { uses []; ensures result==0; }\nfn extra implements Extra { return [] = 0; }\n' >> "$d/checked"
-reject 'limit' check "$d/checked"
+reject 'limit' "$seed" check "$d/checked"
 awk 'BEGIN {
     for(i=1;i<=1024;i++) print "unverified proc r" i "() uses [] { [] return 0; }"
 }' > "$d/raw.cl"
 native "$seed" check "$d/raw.cl" > "$d/out"
 grep -Fq 'EXEMPT 1024 procedures' "$d/out"
 printf 'unverified proc extra() uses [] { [] return 0; }\n' >> "$d/raw.cl"
-reject 'limit' check "$d/raw.cl"
+reject 'limit' "$seed" check "$d/raw.cl"
 
 # Extend the real compiler across the original 1,024-entry boundary.
 # One symlink keeps generated baselines and test sources outside the tree.
@@ -158,5 +200,5 @@ cmp "$d/expanded" "$d/next"
 native "$d/next" build compiler/self.clproj machine --allow-procedures --self -o "$d/rebuilt"
 cmp "$seed" "$d/rebuilt"
 printf '{}\n' > "$p.limits.json"
-reject 'exemption-mismatch' build "$p" machine --allow-procedures --self -o "$d/rejected"
+reject 'exemption-mismatch' "$seed" build "$p" machine --allow-procedures --self -o "$d/rejected"
 echo 'AMD64 checked and raw procedure capacity, reachability, reports, reuse and self-hosting passed'

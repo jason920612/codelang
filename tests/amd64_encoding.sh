@@ -13,7 +13,7 @@ native() { PATH='' "$@"; }
     sed '/^buffer mHost/,$d' compiler/machine/entry.cl
     sed '/^unverified proc mTransfer/,$d' compiler/machine/runtime.cl
 } > "$work/ops.cl"
-for entry in mIncoming mTracksDepth mReturn mOsExit mRR mPush mPop mBool mBranch mRipHead mMoveHead mMoveStart mMoveTail mPacketSize mPacketRoom mImageIndex mImageStep mLocal mParamLoad mViewSetup mMandatory mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
+for entry in mIncoming mTracksDepth mReturn mOsExit mRR mPush mPop mBool mBranch mRipHead mMoveHead mMoveStart mMoveTail mPacketSize mPacketRoom mImageIndex mImageStep mLocal mSlotLoad mViewSetup mIndexGuard mPushParam mTextExit mViewEnd mMandatory mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
     native "$seed" build "$work/ops.cl" "$entry" --strict -o "$work/$entry"
 done
 
@@ -66,6 +66,10 @@ reject_encoding mPacketRoom 'position+width<=' 'position+width<' MachinePacketRo
 reject_encoding mMoveStart 'position+10' 'position+9' MachineMoveStart
 reject_encoding mMoveTail '8589934592' '8589934591' MachineMoveTail
 reject_encoding mIncoming '1+params-position' '2+params-position' MachineIncoming
+reject_encoding mIndexGuard '+61)' '+60)' MachineIndexGuard
+reject_encoding mViewEnd '144+base' '143+base' MachineViewEnd
+reject_encoding mPushParam '+117)' '+118)' MachinePushParam
+reject_encoding mControl '233)\*256+201' '232)*256+201' MachineControl
 reject_encoding mTracksDepth 'signature>0' 'signature>1' MachineTracksDepth
 reject_encoding mReturn '256+195' '256+194' MachineReturn
 reject_encoding mOsExit '4889c1' '4889c7' MachineOsExit
@@ -115,8 +119,19 @@ grep -Eq '(postcondition|proof-required) MachineBoolean$' "$work/error"
 
 check 13d8d4c mRipHead 141 15
 check 180458b48 mLocal 15 0
-check 1f84d8b48 mParamLoad 0 1
-check 1c0758b48 mParamLoad 7 6
+check 1f84d8b48 mSlotLoad 0 1
+check 1c0758b48 mSlotLoad 7 6
+check 1804d8b48 mSlotLoad 15 1
+check 1ffffff78958b48 mSlotLoad 16 2
+check 1fffffe00b58b48 mSlotLoad 63 6
+check 1000000003d48 mIndexGuard 1024 1024
+check 1000fffff3d48 mIndexGuard 1048576 1
+if native "$work/mIndexGuard" 3 4 >"$work/out" 2>"$work/err"; then exit 1; fi
+check 1f875ff mPushParam 0
+check 1c075ff mPushParam 7
+check 1c9c9854859 mTextExit
+check 100000008908d48 mViewEnd 0 1
+check 100002000918d48 mViewEnd 1 1024
 check 1c68949f86d8b4c mViewSetup 0
 check 1c68949c06d8b4c mViewSetup 7
 test "$(native "$work/mMandatory" 0 1 1)" = 0
@@ -320,6 +335,7 @@ packet() {
 }
 packet call 1 1e8
 packet jmp 1 1e9
+packet 'leave jmp' 2 1e9c9
 packet je 2 1840f
 packet jg 2 18f0f
 packet 'lea r15' 3 13d8d4c

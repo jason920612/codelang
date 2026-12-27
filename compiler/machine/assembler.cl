@@ -278,10 +278,11 @@ proc mUpperWord implements MachineUpperWord {
 // The numeric postconditions specify complete little-endian packets,
 // including the length marker. Compute each from the instruction fields.
 // Unknown names yield zero, checked by mRipPacket before emission.
-intent MachineControl<i64>(name:string) -> 0..102159 {
+intent MachineControl<i64>(name:string) -> 0..125385 {
     uses [MachineBranch];
     ensures result==(name=="call" ? 488 :
         name=="jmp" ? 489 :
+        name=="leave jmp" ? 125385 :
         name=="je" ? 99343 :
         name=="jne" ? 99599 :
         name=="ja" ? 100111 :
@@ -303,6 +304,7 @@ intent MachineControl<i64>(name:string) -> 0..102159 {
 proc mControl implements MachineControl {
     [name] if (name=="call") { [] return 256+232; }
     [name] if (name=="jmp") { [] return 256+233; }
+    [name] if (name=="leave jmp") { [] return (256+233)*256+201; }
     [name] if (name=="je") { [mBranch] return mBranch(4); }
     [name] if (name=="jne") { [mBranch] return mBranch(5); }
     [name] if (name=="ja") { [mBranch] return mBranch(7); }
@@ -465,7 +467,7 @@ proc mRipRoom implements MachineRipRoom {
 // Check for enough room for the entire instruction and its disp32 before
 // the first byte goes out. A name must match exactly one family. The
 // marker fixes the width including any comparison before the branch.
-intent MachineRipPacket<i64>(control:0..102159, memory:0..33554431, probe:0..2199023255551,
+intent MachineRipPacket<i64>(control:0..125385, memory:0..33554431, probe:0..2199023255551,
                              room:0..5) -> 0..2199023255551 {
     uses [];
     ensures result==(control!=0 ? (memory!=0 || probe!=0 ? 0 :

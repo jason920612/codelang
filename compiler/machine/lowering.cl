@@ -109,6 +109,20 @@ proc mIntOp implements MachineIntOp {
     [mRR,k] return mRR(k=="+" ? 1 : 41,0,1);
 }
 
+// Startup checks the handler once. An ordinary dispatch relies on
+// that invariant only for the handler itself. Raw tail transfers always
+// require the predicate, even if the handler identifier were to match.
+intent MachineCallGuard(callee:1..1024, handler:0..1024, predicate:0..131071,
+                        mode:0..2) -> 0..131071 {
+    uses [EventGuard];
+    ensures result==(mode==2 ? predicate : mode==1 ? (callee==handler ? predicate : 0) :
+        (callee==handler ? 0 : predicate));
+}
+proc mCallGuard implements MachineCallGuard {
+    [mode] if (mode==2) { [predicate] return predicate; }
+    [mEventGuard,callee,handler,predicate,mode] return mEventGuard(callee,handler,predicate,1-mode);
+}
+
 // A named call drops its arguments after the call with ADD RSP,imm8.
 // Builtins consume those same slots before the call, popping in reverse
 // order into R8 (41 58), RDX, RCX and RAX. A bare marker emits no bytes.
@@ -554,36 +568,36 @@ fn mSourceMarker implements SourceMarker {
 // An indexed store must finish checking its destination before evaluating
 // its RHS. Check the entire slice as an unsigned offset <= length - width.
 // Checked arrays hold a pointer in a frame slot. Raw buffers have a label.
-unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,size,mRip,lengthName,lengthSlot,mLocal,mRR,extent,slot,mRaw,mPush,mPop] {
+unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,size,mRip,lengthName,lengthSlot,mSlotLoad,mRR,extent,slot,mRaw,mIndexGuard] {
     [target,e] var d = target[e];
     [op,e,child] var width = op[e]=="slice" ? child[e*8+1] : 0;
     [width,op] var named = width && op[width]=="id";
     [width,named,val] var w = width && !named ? val[width] : 1;
     [mExpr,f,child,e] mExpr(f,child[e*8]);
     [spec,f] if (!spec[f]) {
-        [mImm,size,d,w] mImm(1,size[d]-w);
-        [mRip] mRip("cmp rax rcx ja","fault:buffer bounds");
+        [mEmit,mIndexGuard,size,d,w] mEmit(mIndexGuard(size[d],w));
+        [mRip] mRip("ja","fault:buffer bounds");
         [mRip,d] mRip("lea rcx",71000+d);
         [mRaw] return mRaw("48 8d 04 c1");
     }
     [lengthName,d,named] if (lengthName[d] || named) {
-        [mEmit,mPush] mEmit(mPush(0));
+        // RAX keeps the start. Reject width > length before testing
+        // the unsigned index, including when an empty slice ends at length.
         [named] if (named) {
-            [mEmit,mLocal,slot,width] mEmit(mLocal(slot[width],0));
-            [mEmit,mRR] mEmit(mRR(137,1,0));
-        } else { [mImm,w] mImm(1,w); }
+            [mEmit,mSlotLoad,slot,width] mEmit(mSlotLoad(slot[width],2));
+        } else { [mImm,w] mImm(2,w); }
         [lengthName,d] if (lengthName[d]) {
-            [mEmit,mLocal,lengthSlot,d] mEmit(mLocal(lengthSlot[d],0));
-        } else { [mImm,extent,d] mImm(0,extent[d]); }
-        [mEmit,mRR] mEmit(mRR(41,0,1));
+            [mEmit,mSlotLoad,lengthSlot,d] mEmit(mSlotLoad(lengthSlot[d],1));
+        } else { [mImm,extent,d] mImm(1,extent[d]); }
+        [mEmit,mRR] mEmit(mRR(41,1,2));
         [mRip] mRip("jb","bad");
-        [mEmit,mRR] mEmit(mRR(137,1,0));
-        [mEmit,mPop] mEmit(mPop(0));
-    } else { [mImm,extent,d,w] mImm(1,extent[d]-w); }
-    [mRip] mRip("cmp rax rcx ja","bad");
-    [mEmit,mRR] mEmit(mRR(137,1,0));
-    [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],0));
-    [mRaw] return mRaw("48 8d 04 c8");
+        [mRip] mRip("cmp rax rcx ja","bad");
+    } else {
+        [mEmit,mIndexGuard,extent,d,w] mEmit(mIndexGuard(extent[d],w));
+        [mRip] mRip("ja","bad");
+    }
+    [mEmit,mSlotLoad,slot,e] mEmit(mSlotLoad(slot[e],1));
+    [mRaw] return mRaw("48 8d 04 c1");
 }
 
 // Expression results live in RAX. Preserve intermediate operands on the
