@@ -126,20 +126,47 @@ fn heapTransfer implements HeapTransfer {
     return [length,source,moving] = (moving==1 ? source/2 : length)*2;
 }
 
+// Only moved arrays have a negative tag. The tag names the first
+// declaration, never an intermediate owner or a history version.
+intent AllocationOwner<i64>(descriptor:1..24583, tag:-16383..9223372036854775807) -> 1..24583 {
+    uses [];
+    ensures result==(descriptor<16384 && tag<0 ? -tag : descriptor) &&
+        (descriptor>=16384 || result<16384);
+}
+proc allocationOwner implements AllocationOwner {
+    [descriptor,tag] if (descriptor>=16384 || tag>=0) { [descriptor] return descriptor; }
+    [tag] return -tag;
+}
+
+// Only a heap initializer can transfer ownership (1) or build a new
+// allocation through a callee (2). Zero initializers use ordinary stores.
+intent HeapAction(kind:string) -> 0..2 {
+    uses [];
+    ensures result==(kind=="id" ? 1 : kind=="call" ? 2 : 0);
+}
+fn heapAction implements HeapAction {
+    return [kind] = kind=="id" ? 1 : kind=="call" ? 2 : 0;
+}
+
 // Move the history head, including a loop mask or a whole-slice update.
 // Prior snapshots use their own immutable version and stay readable.
 // Second field zero is disjoint from all stored value rows. It marks
 // the old exclusive end before a possible loop mask or opaque write.
-// A transfer without growth needs no extra row.
+// A transfer without growth needs no extra row. On overflow no part
+// of the transfer is committed, including the allocation identity.
 intent MoveHistory<i64>(source[1]:-16383..32767, dest[1]:-16383..32767,
-        record[1]:0..158313568272383, used[1]:0..32767, guardRow:0..32767) -> 0..1 {
-    uses [HistoryEntry];
+        record[1]:0..158313568272383, used[1]:0..32767, guardRow:0..32767,
+        destOrigin[1]:-16383..0, priorOrigin:-16383..0, fromId:1..16383) -> 0..1 {
+    uses [HistoryEntry,AllocationOwner];
     requires source[0]<=used[0];
     updates record[0]=guardRow>0 && source[0]!=0 && used[0]<32767 ?
         (source[0]+16384)*1073741824+guardRow*32768 : record[0];
-    updates dest[0]=guardRow>0 && source[0]!=0 && used[0]<32767 ? used[0]+1 : source[0];
+    updates dest[0]=guardRow>0 && source[0]!=0 && used[0]==32767 ? dest[0] :
+        guardRow>0 && source[0]!=0 && used[0]<32767 ? used[0]+1 : source[0];
     updates used[0]=guardRow>0 && source[0]!=0 && used[0]<32767 ? used[0]+1 : used[0];
-    updates source[0]=0;
+    updates destOrigin[0]=guardRow>0 && source[0]!=0 && used[0]==32767 ? destOrigin[0] :
+        priorOrigin<0 ? priorOrigin : -fromId;
+    updates source[0]=guardRow>0 && source[0]!=0 && used[0]==32767 ? source[0] : 0;
     ensures result==(guardRow>0 && source[0]!=0 && used[0]==32767 ? 0 : 1);
 }
 proc moveHistory implements MoveHistory {
@@ -147,9 +174,10 @@ proc moveHistory implements MoveHistory {
     [marker,used] var full=marker==1 && used[0]==32767 ? 1 : 0;
     [marker,used,source,record,guardRow,historyEntry] record[0]=marker==1 && used[0]<32767 ?
         historyEntry(source[0],guardRow,0) : record[0];
-    [dest,marker,source,used] dest[0]=marker==1 && used[0]<32767 ? used[0]+1 : source[0];
+    [dest,marker,source,used,full] dest[0]=full==1 ? dest[0] : marker==1 && used[0]<32767 ? used[0]+1 : source[0];
     [used,marker] used[0]=marker==1 && used[0]<32767 ? used[0]+1 : used[0];
-    [source] source[0]=0;
+    [destOrigin,full,allocationOwner,fromId,priorOrigin] destOrigin[0]=full==1 ? destOrigin[0] : -allocationOwner(fromId,priorOrigin);
+    [source,full] source[0]=full==1 ? source[0] : 0;
     [full] return 1-full;
 }
 
@@ -621,7 +649,11 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mVariantName,mRecordCopyTy
 buffer lastStore[24584];
 buffer stores[32768];
 buffer axes[1];
-buffer havocTag[16384];
+// Statement IDs distinguish scalar declarations from arrays for the
+// entire project. Scalars record positive havoc epochs. Original arrays
+// keep zero and moved arrays keep the negated first declaration ID.
+// Project loading clears the slots before IDs can be reused.
+buffer localTag[16384];
 buffer epoch[1];
 
 // Each region records a possible loop write, independently of the
@@ -704,7 +736,7 @@ unverified proc storedCell(d,x,i,at,fallback,window) uses [freshOwner,heapResult
 // A local declaration can survive several iterations. Its declared
 // bounds, unlike the current value, apply on every visit. Parameters
 // use their immutable input range (including the current split).
-unverified proc havocBlock(i,n,site) uses [lengthName,parameterRow,rhs,op,spec,target,updateSize,updateParam,varSlot,updateIndex,writeBound,lower,upper,val,maskRegion,traceOperand,count,child,extent,lhs,havocTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,heapCells,projectRegion,lastStore,regionHistory,regionCount] {
+unverified proc havocBlock(i,n,site) uses [lengthName,parameterRow,rhs,op,spec,target,updateSize,updateParam,varSlot,updateIndex,writeBound,lower,upper,val,maskRegion,traceOperand,count,child,extent,lhs,localTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,heapCells,projectRegion,lastStore,regionHistory,regionCount] {
     [i] while (i) {
         [rhs,i] var e = rhs[i];
         // A builder writes only the newly declared array in this block.
@@ -749,8 +781,8 @@ unverified proc havocBlock(i,n,site) uses [lengthName,parameterRow,rhs,op,spec,t
                     [maskRegion,lastStore,d,regionHistory,regionCount,site,span] maskRegion(
                         lastStore[d,1],regionHistory[regionCount[0],1],regionCount[0,1],site,span);
                 } else {
-                    [havocTag,d,epoch] if (havocTag[d]!=epoch[0]) {
-                        [havocTag,d,epoch] havocTag[d] = epoch[0];
+                    [localTag,d,epoch] if (localTag[d]!=epoch[0]) {
+                        [localTag,d,epoch] localTag[d] = epoch[0];
                         [env,varSlot,d,interval,varLo,varHi] env[varSlot[d]] = interval(varLo[d],varHi[d],1);
                     }
                 }
@@ -824,40 +856,39 @@ unverified proc proveLoop(i) uses [loopTurn,storeRow,regionCount,loopKind,lo,sym
     }
     [issue,at] return issue(at,"proof-budget","loop iterations");
 }
-unverified proc proveBlock(i) uses [regionCount,nextIndex,stores,hi,narrow,memOffset,compareValues,env,lengthSlot,interval,heapCells,op,moveHistory,lastStore,target,issue,stLine,action,proveLoop,symbolic,rhs,proveBlock,lo,yes,no,checkStore,after] {
+unverified proc proveBlock(i) uses [regionCount,nextIndex,stores,hi,narrow,memOffset,compareValues,env,lengthSlot,interval,heapCells,op,heapAction,moveHistory,localTag,lastStore,target,issue,stLine,action,proveLoop,symbolic,rhs,proveBlock,lo,yes,no,checkStore,after] {
     [i] while (i) {
         [action,i] var k = action[i];
         [k] if (k=="while") {
             [proveLoop,i] var loopOut = proveLoop(i);
             [loopOut] if (loopOut) { [loopOut] return loopOut; }
         } else {
-            [heapCells,i,op,rhs] var moving = heapCells[i] && op[rhs[i]]=="id";
-            [moving] if (moving) {
-                [target,rhs,i] var from=target[rhs[i]];
-                [moveHistory,lastStore,from,i,stores,nextIndex,regionCount,memOffset,env,lengthSlot] var moved =
+            [rhs,i] var e = rhs[i];
+            [heapAction,heapCells,i,op,e] var mode = heapCells[i] ? heapAction(op[e]) : 0;
+            [mode] if (mode==1) {
+                [target,e] var from=target[e];
+                [moveHistory,lastStore,from,i,stores,nextIndex,regionCount,memOffset,env,lengthSlot,localTag] var moved =
                     moveHistory(lastStore[from,1],lastStore[i,1],stores[nextIndex(regionCount[1],32768),1],
-                        regionCount[1,1],memOffset[i]%2 ? env[lengthSlot[from]] : 0);
+                        regionCount[1,1],memOffset[i]%2 ? env[lengthSlot[from]] : 0,localTag[i,1],localTag[from],from);
                 [moved] if (!moved) { [issue,stLine,i] issue(stLine[i],"proof-budget","growth history"); }
             }
-            [heapCells,i,op,rhs] var constructing=heapCells[i] && op[rhs[i]]=="call";
-            [constructing] if (constructing) {
+            [mode] if (mode==2) {
                 // The mapping is zero before the call. Apply the callee's
                 // updates to that version without clearing it afterwards.
                 [lastStore,i] lastStore[i]=0;
-                [symbolic,rhs,i] symbolic(rhs[i],0,0);
+                [symbolic,e] symbolic(e,0,0);
             }
             // Only a named owned output may reach a return as a view.
             // Its observable scalar is the declared immutable length.
-            [k,op,rhs,i,target] if (k=="return" && op[rhs[i]]=="id" && target[rhs[i]]>=16384) {
-                [env,lengthSlot,target,rhs,i] return env[lengthSlot[target[rhs[i]]]];
+            [k,op,e,target] if (k=="return" && op[e]=="id" && target[e]>=16384) {
+                [env,lengthSlot,target,e] return env[lengthSlot[target[e]]];
             }
-            [moving,constructing,k] if (!moving && !constructing && k!="seal" && k!="release") {
+            [mode,k] if (!mode && k!="seal" && k!="release") {
                 [yes,i] var dest = yes[i];
                 [] var v = 0;
                 [k,heapCells,dest,memOffset] if (k=="if" && heapCells[dest] && memOffset[dest]%2) {
                     // Allocation may fail independently on every attempt.
                     // The old owner remains live until the success arm.
-                    [rhs,i] var guard = rhs[i];
                     [stLine,i] var at = stLine[i];
                     [env,lengthSlot,dest] var requested = env[lengthSlot[dest]];
                     [env,memOffset,dest] var reservedSize = env[memOffset[dest]/2];
@@ -866,19 +897,19 @@ unverified proc proveBlock(i) uses [regionCount,nextIndex,stores,hi,narrow,memOf
                     [owner,env,memOffset] var previous = owner ? env[memOffset[owner]/2] : 0;
                     // Equal capacities reuse the mapping and cannot fail
                     // after the logical length checks have passed.
-                    [compareValues,reservedSize,interval,at,guard,requested,owner,prior,previous] var success =
-                        compareValues(reservedSize,interval(1048576,0,2),3,at,guard,0) &&
-                        (requested==reservedSize || compareValues(requested,reservedSize,3,at,guard,0)) &&
-                        (!owner || compareValues(prior,requested,3,at,guard,0)) &&
-                        (!owner || prior==previous && requested==reservedSize || compareValues(previous,reservedSize,3,at,guard,0)) &&
-                        (owner && compareValues(previous,reservedSize,2,at,guard,0) ||
-                            compareValues(interval(0,1,0),interval(1,0,2),2,at,guard,0));
+                    [compareValues,reservedSize,interval,at,e,requested,owner,prior,previous] var success =
+                        compareValues(reservedSize,interval(1048576,0,2),3,at,e,0) &&
+                        (requested==reservedSize || compareValues(requested,reservedSize,3,at,e,0)) &&
+                        (!owner || compareValues(prior,requested,3,at,e,0)) &&
+                        (!owner || prior==previous && requested==reservedSize || compareValues(previous,reservedSize,3,at,e,0)) &&
+                        (owner && compareValues(previous,reservedSize,2,at,e,0) ||
+                            compareValues(interval(0,1,0),interval(1,0,2),2,at,e,0));
                     [success] if (success) {
                         [narrow,lo,reservedSize,hi] narrow(lo[reservedSize,1],hi[reservedSize,1],0,1048576);
                         [narrow,lo,requested,hi] narrow(lo[requested,1],hi[requested,1],0,1048576);
                     }
                     [interval,success] v=interval(success,0,2);
-                } else { [symbolic,rhs,i] v = symbolic(rhs[i],0,0); }
+                } else { [symbolic,e] v = symbolic(e,0,0); }
                 [k] if (k=="return") { [v] return v; }
                 [k,lo,v] if (k=="assert" && !lo[v]) { [issue,stLine,i] issue(stLine[i],"assertion","proof required"); }
                 [k] if (k=="if") {
