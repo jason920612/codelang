@@ -801,6 +801,13 @@ if [ "$mode" = reference ] || [ "$mode" = portable ] || [ "$mode" = cross ] || [
             image="$work/$entry.macho"
             native "$arm" build "$work/graph.json" "$entry" --strict --target macos-arm64 \
                 --require-contracts "$work/contracts.json" --require-effects "$work/effects.json" -o "$image"
+            native "$arm" build "$src" "$entry" --strict --target macos-arm64 \
+                --require-contracts "$work/contracts.json" --require-effects "$work/effects.json" -o "$work/direct-$entry"
+            cmp "$image" "$work/direct-$entry"
+            if [ "$mode" = macos ]; then
+                native "$arm" graph "$src" --strict > "$work/arm-source.json"
+                cmp "$work/graph.json" "$work/arm-source.json"
+            fi
             sh tools/arm64-graph.sh "$seed" "$arm" "$src" "$entry" "$work/bridged-$entry" \
                 "$work/contracts.json" "$work/effects.json"
             cmp "$image" "$work/bridged-$entry"

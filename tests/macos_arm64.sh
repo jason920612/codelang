@@ -584,6 +584,61 @@ expect_line -4097 "$work/scratch" bss3 4097
 reject 2 '' "$work/scratch" bss3 4210688
 reject 2 '' "$work/scratch" bss1 4097
 
+# A lane reads the previous lane's writes. Scalar reduction and a
+# dynamic subscript must not be rewritten as simultaneous assignments.
+lanes=examples/integer_lanes.cl
+build lanes "$lanes" prefixSum --strict
+expect_line -34 "$work/lanes" -10
+expect_line 26 "$work/lanes" 5
+expect_line 46 "$work/lanes" 10
+native "$third" graph "$lanes" --strict > "$work/lanes.json"
+build replay "$work/lanes.json" prefixSum --strict
+cmp "$work/lanes" "$work/replay"
+printf '%s\n' "$work/lanes-warm" | native "$third" build "$lanes" prefixSum \
+    --strict --incremental -o "$work/initial" > "$work/out" 2> "$work/log"
+cmp "$work/lanes" "$work/initial"
+cmp "$work/lanes" "$work/lanes-warm"
+grep -q '^incremental verified=0 proof_hits=1' "$work/log"
+
+cat > "$work/dynamic.cl" <<'EOF'
+intent Shift() -> 1..1 { uses []; ensures result==1; }
+proc shift implements Shift {
+    [] var a[3]:0..1=0;
+    [a] (a[a[0],2])=1;
+    [a] return a[2];
+}
+EOF
+build dynamic "$work/dynamic.cl" shift --strict
+expect_line 1 "$work/dynamic"
+
+# A complete call argument borrows a slice even through parentheses.
+# A separate slice in the same expression expands into scalar reads.
+cat > "$work/borrow.cl" <<'EOF'
+intent Get(x[2]:0..4)->0..4 { uses []; ensures result==x[0]; }
+fn get implements Get { return [x]=x[0]; }
+intent Fold()->0..16 { uses [Get]; ensures result==4; }
+proc fold implements Fold {
+    [] var data[2]:0..4=0;
+    [data] data[0,2]=1;
+    [] var total:0..16=0;
+    [data,total,get] total=total+get((data[0,2]))+((data[0,2]));
+    [total] return total;
+}
+EOF
+build borrow "$work/borrow.cl" fold --strict
+expect_line 4 "$work/borrow"
+for pair in 'v[0,2] lane-width' 'v[v[0,3],3] lane-width' 'v[9223372036854775807,3] index-range'; do
+    sed "s/v\\[0,3\\]/${pair% *}/" "$lanes" > "$work/malformed.cl"
+    reject 1 "${pair#* }" "$third" build "$work/malformed.cl" prefixSum --strict -o "$work/invalid"
+    test ! -e "$work/invalid"
+done
+sed 's/\[total,v\]/[total]/' "$lanes" > "$work/malformed.cl"
+reject 1 'missing-dependency v' "$third" check "$work/malformed.cl" --strict
+awk '{sub(/v\[0,3\]/,"v[0,0]\n"); print}' "$lanes" > "$work/malformed.cl"
+reject 1 ':10: slice-length v' "$third" check "$work/malformed.cl" --strict
+awk '{sub(/return total;/,"return total " sprintf("%04100d",0) ";"); print}' "$lanes" > "$work/malformed.cl"
+reject 1 'expected ;' "$third" check "$work/malformed.cl" --strict
+
 # The default target and the explicit target must produce the same
 # signed bytes even when the entire image is routed through stdout.
 build checkout examples/checkout.cl checkout --strict

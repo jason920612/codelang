@@ -37,23 +37,6 @@ unverified proc field(key,lead) uses [readWord,issue,row,need,currentToken] {
     [readWord,key,need,issue,row,currentToken] return readWord(-1)==key ?
         need(":") : issue(row(currentToken),"expected-field",key);
 }
-// Depth zero selects the source parser. Graph roots start at one.
-unverified proc graphExpr(depth) uses [readOperands,parseExpr,graphTag,issue,row,tokenKind,make,readWord,integer,tokenText,alpha,need,byte,currentToken] {
-    [depth] if (!depth) { [parseExpr] return parseExpr(1,0,0); }
-    [row,currentToken] var at = row(currentToken);
-    [depth] if (depth>64) { [issue,at] issue(at,"limit","expression height"); }
-    [tokenKind,alpha,byte,tokenText,currentToken] if (tokenKind(currentToken[0])==3 && alpha(byte(tokenText(currentToken[0]),0))) { [make,readWord,at] return make("id",readWord(-2),at); }
-    [readWord] if (!readWord("[")) { [make,integer,at] return make("num",integer(2),at); }
-    [readWord] var k = readWord(-1);
-    [graphTag,k] var form = graphTag(k);
-    [form] if (form>=8) { [need] need(","); }
-    [form] if (form==11) {
-        [readWord] var value = readWord(-1);
-        [need] need("]");
-        [make,value,at] return make("text",value,at);
-    }
-    [readOperands,k,form,readWord,at,depth] return readOperands(k,form>=8 ? readWord(-2) : 0,at,depth,depth-1,form);
-}
 buffer intentIndex[65536];
 unverified proc bounds(s,p) uses [strings,typeToken,currentToken,readWord,wide,paramUnit,outUnit,dimension,wire,need,integer,error,lower,upper,outLo,outHi,storeBounds] {
     // Quoted integers still take the numeric path. Both spellings

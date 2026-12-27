@@ -43,16 +43,16 @@ shasum -a 256 -c bootstrap/reference-arm64.sha256
 cmp clref clref-macos-arm64
 ```
 
-`--allow-procedures` 允許重建參考直譯器本身的豁免部分。應用程式請用 `--strict`。Mac 的 `clself` 可以讀取展開後的整數向量程式圖。以下指令會在兩端檢查相同的契約和效果，再產生 ARM64 執行檔，結果為 `26`。
+`--allow-procedures` 允許重建參考直譯器本身的豁免部分。應用程式請用 `--strict`。Mac 的 `clself` 可直接讀取固定長度的整數向量原始碼，逐道驗證後產生 ARM64 執行檔。下例輸出 `26`。
 
 ```sh
-sh tools/arm64-graph.sh ./clref ./clself examples/integer_lanes.cl prefixSum lanes
+./clself build examples/integer_lanes.cl prefixSum --strict -o lanes
 ./lanes 5
 ```
 
 ### 從 AMD64 產生第一顆 Mac 種子
 
-若已有 Mac 種子，請直接使用上一節。首次移植可從 1.244.1 的 Linux AMD64 種子開始，在本版儲存庫根目錄執行下列指令。先核對儲存庫中 `bootstrap/self.sha256` 的 Linux 摘要。第一步產生在 Linux 執行的交叉編譯器，第二步直接產生已簽章的 ARM64 Mach-O。
+若已有 Mac 種子，請直接使用上一節。首次移植可從 [1.331 的 Linux AMD64 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)開始，在本版儲存庫根目錄執行下列指令。先核對儲存庫中 `bootstrap/amd64-stage2.sha256` 的 Linux 摘要。第一步產生在 Linux 執行的交叉編譯器，第二步直接產生已簽章的 ARM64 Mach-O。
 
 ```sh
 ./clself build compiler/macos.clproj machine --allow-procedures --self -o cross

@@ -20,12 +20,12 @@ Windows、Linux AMD64 和 macOS ARM64 皆可執行同一份 [Codelang 參考前�
 | [f32.cl](../examples/f32.cl) 的 binary32 | 已執行 | 拒絕 `f32` 型別 | 已在 Windows 與 Linux 執行，含轉型、位元與寫回 | 已執行轉換、除法和陣列寫回 |
 | [vectors.cl](../examples/vectors.cl) 的混合型別向量 | 已執行 | 先拒絕浮點範圍 | 四個入口均在 Windows 與 Linux 執行 | 四個入口均已執行 |
 | [浮點堆積切片](../examples/simd_slice.cl) 的 `probe` | 已執行 | 拒絕變長參數 | 在 Windows 與 Linux 執行，核對空切片與非零偏移量 | 已執行 |
-| [integer_lanes.cl](../examples/integer_lanes.cl) 的整數向量原始碼 | 已執行 | 拒絕切片賦值 | 已產生 C，在 Windows 與 Linux 執行 | 已執行 |
+| [integer_lanes.cl](../examples/integer_lanes.cl) 的整數向量原始碼 | 已執行 | 直接編譯並執行 | 已產生 C，在 Windows 與 Linux 執行 | 已執行 |
 | 上列整數向量及單獨的 `halve` 展開為程式圖 | 已執行 | 兩者已在 Mac 原生執行 | 已產生 C | 已執行 |
 
 ## 在 Apple Silicon 執行
 
-在 [Mac 離線套件](https://github.com/jason920612/codelang/releases/download/v1.378/codelang-1.378-macos-arm64.tar.gz)根目錄直接執行下列指令。
+在 [Mac 離線套件](https://github.com/jason920612/codelang/releases/download/v1.382/codelang-1.382-macos-arm64.tar.gz)根目錄直接執行下列指令。
 
 ```sh
 ./clref run examples/heap_return.cl create 4 73 --strict
@@ -37,14 +37,14 @@ Windows、Linux AMD64 和 macOS ARM64 皆可執行同一份 [Codelang 參考前�
 
 前四行依序輸出 `4 0 0 0 73`、`4 99 98 97 96`、`0.30000000000000004`、`0 4 -3 500 -500`。最後一行列出區域陣列 `v` 的依賴和讀寫位置。`clref` 會先驗證再直譯，使用稀疏儲存模擬堆積陣列，假定合法配置成功。它接受單檔來源和相容程式圖。整份輸入需符合參考前端的限制。
 
-若程式只使用 Mac 後端支援的整數語法及可展開的向量敘述，可以生成獨立執行檔。
+固定長度整數向量可以直接編成 ARM64 執行檔。`prefixSum` 的寫入與下一次讀取重疊，逐道執行後總和為 `26`。
 
 ```sh
-sh tools/arm64-graph.sh ./clref ./clself examples/integer_lanes.cl prefixSum lanes
+./clself build examples/integer_lanes.cl prefixSum --strict -o lanes
 ./lanes 5
 ```
 
-[建置腳本](../tools/arm64-graph.sh)使用 `clref` 展開向量，交由 `clself` 讀回純量程式圖。兩端都用 `--strict` 檢查依賴、契約與效果。產物會自行簽章，直接執行可得 `26`。若已有獨立核對的契約及效果基準，可依序把兩個路徑加在輸出檔名後。省略時從來源建立兩份臨時基準，只保證兩端一致。腳本結束時清掉程式圖和臨時基準。
+如需交叉核對兩個前端，可以用 `sh tools/arm64-graph.sh ./clref ./clself examples/integer_lanes.cl prefixSum checked`，再執行 `cmp lanes checked`。[建置腳本](../tools/arm64-graph.sh)使用 `clref` 展開向量，交由 `clself` 讀回純量程式圖。兩端都用 `--strict` 檢查依賴、契約與效果。產物會自行簽章，直接執行可得 `26`。若已有獨立核對的契約及效果基準，可依序把兩個路徑加在輸出檔名後。省略時從來源建立兩份臨時基準，只保證兩端一致。腳本結束時清掉程式圖和臨時基準。
 
 Mac 原生產碼仍不支援浮點、堆積或變長檢視。即使指定整數入口 `halve`，同一檔案的浮點宣告也會讓整份 `vectors.cl` 無法產生 Mach-O。需要直接使用整份檔案時，請用上方的 `clref run`。若要獨立重建直譯器，參照[Mac 參考直譯器](../bootstrap/SELF.md#mac-參考直譯器)。
 
