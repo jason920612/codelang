@@ -68,7 +68,7 @@ proc refCWrite implements RefCWrite {
 // Requested flags in OptionMode order. Strict uses the nonzero spelling
 // of --strict. The three paired options keep the original path handles.
 buffer cliFlags[4];
-unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode,len,cliFlags,commandMode,diagnostics,loadProgram,enforce,showEffects,contracts,reportProcs,put,contextMode,context,nf,localGraph,fnIndex,issue,emitModule,refCReal,runPure,eTop,op,realOperator,realCast,target,val,refCOperation,realText,strings,emitJoin,ownedText,emitSpan,pureCount,emitUnit,schedule,spec,arity,parameterRow,num,entryOffset,extent,paramUnit,textInput,refCRead,realVar,showNumber,lower,upper,pre,showExpr,refCCall,fnName,outUnit,realOutLow,updateCount,refCWrite,writeCount,realResultKind,capture,finish,refCArithmetic,refABIStart,refABIField,refABIHeader,showC,resultDeclaration,refABIRead,refABICall,refABIWrite] {
+unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode,len,cliFlags,commandMode,diagnostics,loadProgram,enforce,showEffects,contracts,reportProcs,put,contextMode,context,nf,localGraph,fnIndex,issue,emitModule,refFeatures,refCImports,refCExport,refCBody,runPure,eTop,op,realOperator,realCast,target,val,refCOperation,realText,strings,emitJoin,ownedText,emitSpan,pureCount,emitUnit,schedule,spec,arity,parameterRow,num,entryOffset,extent,paramUnit,textInput,refCRead,realVar,showNumber,lower,upper,pre,showExpr,refCCall,fnName,outUnit,realOutLow,updateCount,refCWrite,writeCount,realResultKind,capture,finish,refCArithmetic,refABIStart,refABIField,refABIHeader,showC,resultDeclaration,refABIRead,refABICall,refABIWrite] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -104,6 +104,8 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
     [loadProgram,arg] loadProgram(arg(2));
     [enforce,cliFlags,preview] enforce(cliFlags[0]!=0,cliFlags[2],cliFlags[3],preview);
     [preview] if (preview) { [warn] warn("candidate only: project baselines not compared\n"); }
+    [put,refCImports,refFeatures] stream put(refCImports(refFeatures[1],
+        "#ifndef CL_HEAP_API_V1\n#define CL_HEAP_API_V1\n/* Supply disjoint writable cells or return null. Never return from\n   cl_heap_failure. A failed reserve is handled by the checked caller. */\nlong long *cl_heap_acquire(unsigned long long cells);\nvoid cl_heap_release(long long *data);\n_Noreturn void cl_heap_failure(void);\n#endif\n"));
     [] var status = 0;
     [diagnostics] if (diagnostics[0]) { [showEffects] status = showEffects(-1); }
     else {
@@ -136,14 +138,14 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
                         [localGraph,f,argc,arg,links] localGraph(f,argc==5 ? arg(4) : "--locals",links);
                         [put] status = put("\n");
                     } else {
-                        [mode,emitModule,f,refCReal,runPure,argc] status = mode==7 ? runPure(f,argc) :
-                            refCReal[0] ? 0 : emitModule(f,mode-9);
+                        [mode,emitModule,f,refFeatures,runPure,argc,refCExport,refCBody] status = mode==7 ? runPure(f,argc) :
+                            refFeatures[0] ? 0 : emitModule(f,refCExport(mode,refCBody[f]));
                     }
                 }
             }
         }
     }
-    [refCReal] if (!refCReal[0]) { [status] return status; }
+    [refFeatures] if (!refFeatures[0]) { [status] return status; }
 
     [fnIndex,arg] var entryId=fnIndex[arg(3)];
     [spec,entryId] var s=spec[entryId];
@@ -270,7 +272,7 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
     [put,emitSpan,strings] put(emitSpan(strings[2]));
     [] var seq=0;
     [seq,pureCount] while (seq<pureCount[0]) {
-        [mode,schedule,seq,entryId] if (mode==11 && schedule[seq]==entryId) { [showC,entryId] showC(entryId,1); }
+        [mode,schedule,seq,entryId,refCBody,refCExport] if (schedule[seq]==entryId && refCExport(mode,refCBody[entryId])==2) { [showC,entryId] showC(entryId,1); }
         else { [emitUnit,schedule,seq] emitUnit(schedule[seq]); }
         [seq] seq=seq+1;
     }

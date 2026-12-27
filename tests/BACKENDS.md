@@ -91,7 +91,28 @@ C 呼叫端可用 `struct cl_arg_halve_0 input = {{9, -7, 1000, -1000}};` 建立
 
 在 C 端引入 `reflect.h` 後呼叫 `cl_api_reflectLocal(0,27)`，結果的 `status` 為 0，`value` 為 27。把長度改成 4，`value` 為 73。長度 5 超出契約範圍，`status` 為 1，`value` 為 0。相同的標頭也能搭配 `emit-parallel`。這個範例不需要堆積配置器。
 
-`run`、`emit-c` 和三個模組輸出命令都要求固定長度的公開參數。把 `reflect` 直接用作入口會報 `reference-view`。獨立模組可在內部借用變長切片，入口或其依賴若需要堆積配置則回報 `reference-heap`。拒絕均發生於輸出前。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
+`run`、`emit-c` 和三個模組輸出命令都要求固定長度的公開參數。直接匯出 `reflect` 或帶具名堆積回傳的 `create` 會在輸出前報 `reference-view`。可改用 [take](../examples/heap_return.cl) 這類固定入口，在受檢程式內建立、使用及釋放陣列。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
+
+## 在獨立 C 模組配置堆積陣列
+
+```sh
+./clref emit-header examples/heap.cl heapBack --strict > heap.h
+./clref emit-module examples/heap.cl heapBack --strict > heap.c
+```
+
+呼叫端引入 `heap.h`，另行編譯 `heap.c`，並在連結時提供下列三個 C11 函數。只有入口或它會呼叫的函數配置堆積陣列時，標頭才宣告這些函數。單純借用不需要配置器。完整的驗收宿主見 [amd64_module_heap.c](amd64_module_heap.c)，其中的 `heap_api.h` 由[驗收腳本](backend_parity.sh)合併多個入口的標頭產生。
+
+| 宿主函數 | 宿主須保證的行為 |
+| --- | --- |
+| `long long *cl_heap_acquire(unsigned long long cells)` | 取得 1 至 1,048,576 格可讀寫、依 `long long` 對齊且與其他存活區塊不重疊的空間。單位是元素。失敗時回傳空指標。 |
+| `void cl_heap_release(long long *data)` | 收回一個仍有效的區塊。模組不會傳入空指標。 |
+| `_Noreturn void cl_heap_failure(void)` | 一般配置失敗時終止執行，不可返回。模組不會自動展開呼叫堆疊。若宿主另行恢復執行，須自行清理所有中斷的呼叫仍持有的區塊。 |
+
+模組會將取得的空間清零，邏輯長度為零時只要一格。呼叫 `cl_api_heapBack(4,2,42)` 會取得四格並在返回前釋放，結果為 `status == 0`、`value == 42`。輸入範圍和前置條件在配置前檢查。
+
+[resize](../examples/heap_capacity.cl) 使用 `reserve`，允許多種結果，匯出時請省略 `--strict`。容量相同可以沿用原區塊。擴容失敗時保留原資料，執行程式明列的備援分支，不呼叫 `cl_heap_failure`。例如 `cl_api_resize(3,4,4,8,40)` 成功回傳 42，第二次配置失敗回傳 40，第一次配置失敗回傳 −1。
+
+`emit-parallel` 沿用同一份標頭。需要管理陣列生命週期的程序按原順序執行。若多個執行緒同時呼叫配置器，宿主須確保上述介面可並行使用。
 
 ## 在獨立 C 模組使用浮點數
 

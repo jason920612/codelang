@@ -237,6 +237,41 @@ SOURCE
     echo 'Interpreted heap loans, transfers, reserve and release passed'
 }
 
+# These closures have disjoint internal names. Combine them to check that
+# shared helpers are guarded, even when a later module adds reserve.
+reference_heap_modules() {
+    for op in emit-header emit-module emit-parallel; do
+        output="$work/heap_impl.c"
+        if [ "$op" = emit-header ]; then output="$work/heap_api.h"; fi
+        : > "$output"
+        for unit in heap:heapBack heap:churn heap_return:take heap_builder:last \
+                dynamic_views:window simd_slice:probe heap_capacity:resize \
+                heap_capacity:batch nested:entry; do
+            src="examples/${unit%:*}.cl"
+            entry=${unit#*:}
+            opts=--strict
+            case "$unit" in
+                heap_capacity:*) opts= ;;
+                nested:*) src="$work/nested.cl" ;;
+            esac
+            native "$ref" "$op" "$src" "$entry" $opts > "$work/heap-unit.c"
+            grep -Fq 'cl_heap_acquire' "$work/heap-unit.c"
+            if grep -Eq '#include|calloc|free\(|exit\(|stderr|size_t' "$work/heap-unit.c"; then
+                echo "Hosted dependency in $op for $entry" >&2
+                exit 1
+            fi
+            cat "$work/heap-unit.c" >> "$output"
+        done
+        if [ -n "$cc" ] && [ "$op" != emit-header ]; then
+            "$cc" -std=c11 -O2 -ffreestanding -nostdinc -fno-builtin -pedantic-errors \
+                -c "$output" -o "$work/heap.o"
+            "$cc" -std=c11 -O2 -I"$work" tests/amd64_module_heap.c "$work/heap.o" -o "$work/heap-call"
+            native "$work/heap-call"
+        fi
+    done
+    echo 'Freestanding heap modules and host declarations passed'
+}
+
 # The C caller supplies and receives typed numbers, never internal keys.
 # Compare headers separately from definitions to cover the link layout.
 reference_modules() {
@@ -657,18 +692,13 @@ SOURCE
         native "$ref" check "$work/nested.cl" --strict > /dev/null
         compare_case "$work/nested.cl" entry 0
         hosted_case "$work/nested.cl" entry 0 --strict
+        reference_heap_modules
         sed 's/\[\] return 0;/[a] return a[0];/' "$work/nested.cl" > "$work/late.cl"
         reject 'released a' "$ref" check "$work/late.cl" --strict
         awk '/^proc reflect / {body=1} {print} body && /^}/ {exit}' examples/dynamic_views.cl > "$work/view.cl"
         for op in run emit-c emit-header emit-module emit-parallel; do
-            if [ "$op" != run ] && [ "$op" != emit-c ]; then
-                reject 'reference-heap alloc' "$ref" "$op" "$work/nested.cl" entry --strict
-                test ! -s "$work/out"
-                reject reference-heap "$ref" "$op" examples/heap.cl heapBack --strict
-                test ! -s "$work/out"
-                reject reference-heap "$ref" "$op" examples/simd_slice.cl probe --strict
-                test ! -s "$work/out"
-            fi
+            reject 'reference-view create' "$ref" "$op" examples/heap_return.cl create --strict
+            test ! -s "$work/out"
             reject reference-view "$ref" "$op" "$work/view.cl" reflect --strict
             test ! -s "$work/out"
         done
@@ -697,10 +727,11 @@ SOURCE
             test ! -s "$work/out"
             reject 'contract-mismatch' "$ref" "$op" "$work/mixed.cl" halve --strict --require-contracts "$work/wrong-contracts.json"
             test ! -s "$work/out"
-            if [ "$op" != emit-c ]; then
-                reject 'reference-heap alloc' "$ref" "$op" "$work/mixed.cl" entry --strict
-                test ! -s "$work/out"
-            fi
+            native "$ref" "$op" "$work/nested.cl" entry --strict > "$work/isolated"
+            native "$ref" "$op" "$work/mixed.cl" entry --strict | cmp - "$work/isolated"
+            native "$ref" "$op" "$work/mixed-graph.json" entry --strict | cmp - "$work/isolated"
+            reject 'contract-mismatch' "$ref" "$op" "$work/mixed.cl" entry --strict --require-contracts "$work/wrong-contracts.json"
+            test ! -s "$work/out"
         done
         # Public arguments stay fixed. The internal call borrows a
         # subrange of a local array without pulling in an allocator.
@@ -709,15 +740,15 @@ SOURCE
         for op in emit-header emit-module emit-parallel; do
             native "$ref" "$op" "$views" reflectLocal --strict > "$work/loan-$op.c"
             native "$ref" "$op" "$work/views.json" reflectLocal --strict | cmp - "$work/loan-$op.c"
-            if grep -Eq 'calloc|free\(|f_window|f_adjacent|cl_take|stdlib.h' "$work/loan-$op.c"; then
+            if grep -Eq 'calloc|free\(|f_window|f_adjacent|cl_heap_|cl_zero|cl_take|stdlib.h' "$work/loan-$op.c"; then
                 echo 'Hosted dependency in freestanding slice output' >&2
                 exit 1
             fi
             if [ "$op" != emit-header ]; then
                 grep -Fq 'static long long f_reflect(long long v0, long long *v1)' "$work/loan-$op.c"
             fi
-            reject 'reference-heap window' "$ref" "$op" "$views" window --strict
-            test ! -s "$work/out"
+            native "$ref" "$op" "$views" window --strict > "$work/window.c"
+            native "$ref" "$op" "$work/views.json" window --strict | cmp - "$work/window.c"
         done
         if [ -n "$cc" ]; then
             cat > "$work/caller.c" <<'SOURCE'
