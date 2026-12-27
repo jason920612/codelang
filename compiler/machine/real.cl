@@ -772,18 +772,53 @@ proc realNormStep implements RealNormStep {
     [plus,suffix,budget] return plus==1 && suffix==1 ? budget-1 : 0;
 }
 
-// Append two radicand bits to a prefix q*q+r, with r<=2*q.
-// The next root is either 2*q or 2*q+1. A negative result encodes
-// the second choice and the new remainder as -1-remainder.
-intent RealRootDigit<i64>(q:0..4503599627370495, r:0..9007199254740990,
-                          pair:0..3) -> -36028797018963963..36028797018963963 {
+// The unbiased exponent is biased-1023. An odd exponent needs
+// one extra factor of two before extracting the root.
+intent RealRootSource<i64>(mant:4503599627370496..9007199254740991,
+                           biased:-51..2046) -> 4503599627370496..18014398509481982 {
     uses [];
-    requires r<=2*q;
-    ensures result==(4*r+pair>4*q ? 4*q-(4*r+pair) : 4*r+pair);
+    ensures result==(biased%2==0 ? mant*2 : mant);
+}
+fn realRootSource implements RealRootSource {
+    return [mant,biased] = biased%2==0 ? mant*2 : mant;
+}
+
+// Read two bits at a time from the normalized significand. The
+// leading pair is never zero. A zero weight supplies the 26 pairs
+// of trailing zeroes of the 106-bit integer mant*2^52.
+intent RealRootPair<i64>(mant:4503599627370496..18014398509481982,
+                         weight:0..4503599627370496) -> 0..3 {
+    uses [];
+    ensures result==(weight==0 ? 0 : mant/weight%4) &&
+        (weight!=4503599627370496 || result>=1);
+}
+proc realRootPair implements RealRootPair {
+    [weight,mant] return weight==0 ? 0 : mant/weight%4;
+    proof { split weight at 4503599627370496; }
+}
+
+// Each base-four digit appends two bits to q*q+r. Comparing the
+// tail with 4*q avoids forming the square. A negative result carries
+// the next root bit and encodes the new remainder as -1-result.
+intent RealRootDigit<i64>(q:0..4503599627370495, r:0..9007199254740990,
+                          pair:0..3) -> -18014398509481983..18014398509481980 {
+    uses [];
+    // For integral r and 0<=pair<=3, this is exactly r<=2*q:
+    // 4*r+pair<=8*q+3. Keep the signed difference visible so the
+    // upper bound can be applied to the encoded result.
+    requires 4*q-(4*r+pair)>= -4*q-3;
+    // If the bit is one, -1-(-4*q-3) = 2*(2*q+1).
+    // If it is zero, the next remainder is at most 2*(2*q).
+    ensures result==(4*r+pair>4*q ? 4*q-(4*r+pair) : 4*r+pair) &&
+        result<=4*q && result>= -4*q-3 &&
+        (result<0 ? 4*r+pair>4*q : 4*r+pair<=4*q) &&
+        (result<0 ? -1-result<= -1-(-4*q-3) : result<=4*q);
 }
 proc realRootDigit implements RealRootDigit {
     [r,pair] var tail=4*r+pair;
-    [tail,q] if (tail>4*q) { [q,tail] return 4*q-tail; }
+    [tail,q] if (tail>4*q) {
+        [tail,q] return 4*q-tail;
+    }
     [tail] return tail;
 }
 
@@ -947,7 +982,7 @@ proc realDiv implements RealDiv {
 buffer realLimb[56];
 
 // Code 5 negates its second operand. Conversions use only the first.
-unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,singlePattern,realNone,realSigned,realPack,realNormalize,realScale,singleImage,realSignificand,realMul,realDiv,realRootDigit,realRootRound,singleAdjacent,singleBridge,realAdd,max,realLimit,realIntegral] {
+unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,singlePattern,realNone,realSigned,realPack,realNormalize,realScale,singleImage,realSignificand,realMul,realDiv,realRootSource,realRootPair,realRootDigit,realRootRound,singleAdjacent,singleBridge,realAdd,max,realLimit,realIntegral] {
     [code] if (code==19) { [singlePattern,a] return singlePattern(a); }
     [code] if (code==20) { [singleImage,a] return singleImage(a); }
     // sqrt on the binary32 grid has at most 24 input bits. Even the
@@ -984,18 +1019,15 @@ unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,si
         }
         // Normalize the radicand into [1,4), then extract 53 bits of
         // sqrt(mant * 2^52) without materializing the 106-bit product.
-        [power] if (power%2==0) { [mant] mant=mant*2; }
+        [realRootSource,mant,power] var radicand=realRootSource(mant,power);
         [] var weight=4503599627370496;
         [] var remaining=53;
         [] var root=0;
         [] var rem=0;
         [remaining] while (remaining) {
-            [weight,mant] var pair=weight ? mant/weight : 0;
-            [weight] if (weight) {
-                [mant,weight] mant=mant%weight;
-                [weight] weight=weight/4;
-            }
-            [realRootDigit,root,rem,pair] var step=realRootDigit(root,rem,pair);
+            [realRootDigit,root,rem,realRootPair,radicand,weight] var step=
+                realRootDigit(root,rem,realRootPair(radicand,weight));
+            [weight] weight=weight/4;
             [root,step] root=2*root+(step<0);
             [step] rem=step<0 ? -1-step : step;
             [remaining] remaining=remaining-1;
