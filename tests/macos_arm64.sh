@@ -80,6 +80,8 @@ break_body() {
 }
 
 check_section machine/storage
+cat tests/arm_commit.cl >> "$work/strict.cl"
+native "$third" check "$work/strict.cl" --strict > "$work/commit-proof"
 break_body a64Scale 281474976710656 281474976710655 'proof-required A64Scale'
 break_body a64Packet '2097152\*phase' '2097151*phase' 'proof-required A64Packet'
 break_body a64Packet '65535-bits' '65534-bits' 'proof-required A64Packet'
@@ -173,7 +175,7 @@ break_body armPublish 214081d2 204081d2 'postcondition ArmPublish'
 break_body macBuiltin e30741f8 e20741f8 'proof-required MacBuiltin'
 break_body macBuiltin rt_ rr_ 'proof-required MacBuiltin'
 
-check_section macos/runtime
+check_section macos/entry macos/runtime
 break_body armStorage 8192 8191 'proof-required ArmStorage'
 break_body armStorage 25601 25600 'proof-required ArmStorage'
 break_body armRead 9f2210f1 9f2610f1 'postcondition ArmRead'
@@ -218,8 +220,9 @@ break_body armConsole 'b sys_exit' 'b bad' 'postcondition ArmConsole'
 break_body armCommandRuntime 'armInteger()+armOutput()' 'armOutput()+armInteger()' 'postcondition ArmCommandRuntime'
 break_body armSystemRuntime 'label sys_init' 'label sys_read' 'postcondition ArmSystemRuntime'
 break_body armSystemRuntime 'interactive==0' 'interactive==1' 'postcondition ArmSystemRuntime'
-break_body armInputRuntime 'label intern' 'label insert' 'postcondition ArmInputRuntime'
-break_body armOutputRuntime 'label stream_write' 'label stream_raw' 'postcondition ArmOutputRuntime'
+break_body armRuntime 011000d4 011100d4 'proof-required ArmRuntime'
+break_body armRuntime 'label intern' 'label insert' 'postcondition ArmRuntime'
+break_body armRuntime 'label stream_write' 'label stream_raw' 'proof-required ArmRuntime'
 
 check_section macos/session
 break_body armSession 'store0@ mHost' 'store0@ mOutput' 'proof-required ArmSession'
@@ -551,10 +554,15 @@ expect_line 'hex 1f0000ea c1000054;' "$work/ready" 1048572
 # The last valid frame slot is 63. A full frame may still return.
 offsets=03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff
 build store "$work/strict.cl" armFinish --strict
-expect_line 'hex a0ff00f9;' "$work/store" 2 0 63 0 0 "$offsets"
-expect_line 'hex bf030891 fd7bc1a8 c0035fd6;' "$work/store" 4 0 64 0 0 "$offsets"
-reject 2 '' "$work/store" 2 0 64 0 0 "$offsets"
-reject 2 '' "$work/store" 2 0 0 0 0 "00$offsets"
+encoding="${offsets}0123456789abcdef"
+expect_line 'hex a0ff00f9;' "$work/store" 2 0 63 0 1 "$encoding" 0 0
+expect_line 'hex a01f40f9;bl heap_alloc;hex a0ff00f9;' "$work/store" 2 0 63 0 1 "$encoding" -1048576 7
+expect_line 'hex a00300f9;hex 018080d2 1f8400f8 210400f1 c1ffff54;' "$work/store" 2 0 0 0 1 "$encoding" 1024 0
+expect_line 'b heap_return;' "$work/store" 4 0 64 0 1 "$encoding" 0 0
+expect_line 'bl heap_release;' "$work/store" 7 0 64 0 1 "$encoding" 0 0
+reject 2 '' "$work/store" 2 0 64 0 1 "$encoding" 0 0
+reject 2 '' "$work/store" 2 0 0 0 1 "00$encoding" 0 0
+reject 2 '' "$work/store" 2 0 0 0 1 "$encoding" -1048576 8
 
 check_section macos/images
 # Two VM pages cover eight hash slots. Reserve a page after __TEXT.
@@ -573,7 +581,7 @@ expect_line '0 -1 16384' "$work/link_start" -1 4100 0
 expect_line '0 80000 16384' "$work/link_start" 80000 4096 0
 
 # Keep whitespace in literal operands, including the empty string.
-check_section macos/runtime
+check_section macos/entry macos/runtime
 build field "$work/strict.cl" armField --strict
 expect_line ' text' "$work/field" 'lit0  text;' 5 10 59
 expect_line '' "$work/field" 'lit1 ;' 5 5 59
@@ -583,6 +591,108 @@ build scratch "$work/strict.cl" armScratch --strict
 expect_line -4097 "$work/scratch" bss3 4097
 reject 2 '' "$work/scratch" bss3 4210688
 reject 2 '' "$work/scratch" bss1 4097
+
+# Named heap locals round-trip through the same graph as the AMD64
+# reader. Check cold and incremental emission with the host tools hidden.
+heap=examples/heap.cl
+build back "$heap" heapBack --strict
+expect_line 0 "$work/back" 0 0 42
+expect_line -42 "$work/back" 1000000 999999 -42
+build churn "$heap" churn --strict
+expect_line 1000 "$work/churn" 500000 1000
+native "$third" graph "$heap" --strict > "$work/heap.json"
+grep -Fq '[["heap","n"],-100,100]' "$work/heap.json"
+native "$third" source "$heap" --strict > "$work/direct.cl"
+native "$third" source "$work/heap.json" --strict > "$work/round.cl"
+cmp "$work/direct.cl" "$work/round.cl"
+build reloaded "$work/heap.json" heapBack --strict
+cmp "$work/back" "$work/reloaded"
+printf '%s\n' "$work/back-warm" | native "$third" build "$heap" heapBack \
+    --incremental --strict -o "$work/back-first" > "$work/out" 2> "$work/heap-session"
+grep -q '^incremental verified=0 proof_hits=3' "$work/heap-session"
+cmp "$work/back" "$work/back-first"
+cmp "$work/back" "$work/back-warm"
+
+# Both arms reuse frame slots. Check explicit release, a fresh mapping,
+# normal fallthrough and a return that unwinds two lexical scopes.
+cat > "$work/arms.cl" <<'SOURCE'
+intent Arms(n:1..9, choice:0..1) -> 7..8 { uses []; ensures result==7+choice; }
+proc arms implements Arms {
+    [n] var outer[heap n]:0..9=0;
+    [outer] outer[0]=7;
+    [choice] if (choice==0) {
+        [n] var first[heap n]:0..9=0;
+        [first] first[0]=9;
+        [first] release first;
+        [n] var last[heap n]:0..9=0;
+        [last,outer] last[0]=outer[0];
+    } else {
+        [n] var other[heap n]:0..9=0;
+        [other,outer] other[0]=outer[0]+1;
+        [other] return other[0];
+    }
+    [outer] return outer[0];
+}
+SOURCE
+build arms "$work/arms.cl" arms --strict
+expect_line 7 "$work/arms" 9 0
+expect_line 8 "$work/arms" 9 1
+
+# The greatest legal gap has both signs. Neither write may be
+# mistaken for a modification of the other end of the allocation.
+cat > "$work/edge.cl" <<'SOURCE'
+intent Copy(dst[1]: 0..9, src[1]: 0..9) -> 0..0 {
+    uses [];
+    updates dst[0] = src[0];
+    ensures result == 0;
+}
+proc copy implements Copy {
+    [dst,src] dst[0] = src[0];
+    [] return 0;
+}
+intent Across(n: 1048576..1048576) -> 0..9 {
+    uses [Copy];
+    ensures result == 7;
+}
+proc across implements Across {
+    [n] var a[heap n]: 0..9 = 0;
+    [a] a[0] = 7;
+    [copy,a] var out: 0..0 = copy(a[1048575,1], a[0,1]);
+    [a] a[0] = 0;
+    [copy,a] var back: 0..0 = copy(a[0,1], a[1048575,1]);
+    [a] return a[0];
+}
+intent Names(heap:1..8) -> 0..0 { uses []; ensures result==0; }
+proc names implements Names {
+    [heap] var small[heap]:0..9=0;
+    [heap] var large[heap heap]:0..9=0;
+    [small] release small;
+    [large] return large[0];
+}
+SOURCE
+build edge "$work/edge.cl" across --strict
+expect_line 7 "$work/edge" 1048576
+build names "$work/edge.cl" names --strict
+expect_line 0 "$work/names" 8
+sed 's/out: 0..0 = copy(a\[1048575,1\]/out: 0..0 = copy(a[0,1]/' "$work/edge.cl" > "$work/alias.cl"
+reject 1 update-alias "$third" check "$work/alias.cl" --strict
+sed 's/\["heap","n"\]/["wrong","n"]/' "$work/heap.json" > "$work/wrong.json"
+reject 1 expected-integer "$third" check "$work/wrong.json" --strict
+
+heap_error() {
+    printf '%s\n' "intent E($1) -> 0..9 { uses []; ensures $2; }" \
+        "proc e implements E { $3 }" > "$work/probe.cl"
+    reject 1 "$4" "$third" build "$work/probe.cl" e --strict -o "$work/invalid"
+    test ! -e "$work/invalid"
+}
+heap_error 'n:0..1048577' 'result==0' '[n] var a[heap n]:0..9=0; [] return 0;' 'array-size n'
+heap_error 'n:1..2' 'result==0' '[] var a[heap n]:0..9=0; [] return 0;' 'missing-dependency n'
+heap_error 'n:1..2' 'result==0' '[] var m=1; [m] var a[heap m]:0..9=0; [] return 0;' 'unknown-value m'
+heap_error 'n:1..1048576' 'result>=0' '[n] var a[heap n]:0..9=0; [a] return a[1024];' 'index-range a'
+heap_error 'n:1..2' 'result>=0' '[n] var a[heap n]:0..9=0; [a] release a; [a] return a[0];' 'released a'
+heap_error 'n:3000..500000' 'result==0' '[n] var a[heap n]:0..9=0; [a] a[2000]=1; [a] return a[2000];' 'postcondition E'
+heap_error 'n:3000..500000,i:1024..2999,j:1024..2999' 'result==7' \
+    '[n] var a[heap n]:0..9=0; [a,i] a[i]=7; [a,j] a[j]=3; [a,i] return a[i];' 'proof-required E'
 
 # A lane reads the previous lane's writes. Scalar reduction and a
 # dynamic subscript must not be rewritten as simultaneous assignments.

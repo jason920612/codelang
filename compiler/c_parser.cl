@@ -25,6 +25,78 @@ unverified proc integer(mode) uses [readWord,wire,tokenText,currentToken,integer
     [decimalValue,neg,x] return decimalValue(x,neg);
 }
 
+unverified proc bounds(s,p) uses [strings,typeToken,currentToken,readWord,wide,paramUnit,outUnit,dimension,wire,need,integer,error,lower,upper,outLo,outHi,storeBounds] {
+    // Quoted integers still take the numeric path. Both spellings
+    // publish one checked interval and its unit after the closing token.
+    [wire] var json = wire[0]!=0;
+    [json] if (json) { [need] need("["); }
+    [] var lowBound = 0;
+    [] var highBound = 536870912;
+    [] var tag = "$string";
+    [typeToken,currentToken,json] if (typeToken(currentToken,json,"string")) {
+        [readWord] readWord(0);
+        [strings] strings[0] = 1;
+    } else {
+        [integer] lowBound = integer(2);
+        [need,json] need(json ? "," : "..");
+        [integer] highBound = integer(2);
+        [dimension] tag = dimension(1);
+    }
+    [json] if (json) { [need] need("]"); }
+    [] var valid = 0;
+    [p] if (p) {
+        [storeBounds,lower,p,upper,paramUnit,lowBound,highBound,tag,wide,s] valid =
+            storeBounds(lower[p,1],upper[p,1],paramUnit[p,1],lowBound,highBound,tag,wide[s]);
+    } else {
+        [storeBounds,outLo,s,outHi,outUnit,lowBound,highBound,tag,wide] valid =
+            storeBounds(outLo[s,1],outHi[s,1],outUnit[s,1],lowBound,highBound,tag,wide[s]);
+    }
+    [valid] if (!valid) { [error] error("range"); }
+    [] return 0;
+}
+
+// A graph local carries its width and type in one bracketed record.
+// Formal views carry a separate width, after the type in a graph and
+// before it in source. Only a local can name a length parameter.
+unverified proc readRange(i) uses [cellOwner,declareWidth,viewCells,strings,typeToken,storeBounds,lengthName,dimension,indexUnit,varUnit,readWord,typed,wire,need,extent,error,varLo,varHi,integer,currentToken] {
+    [wire] var json = wire[0]!=0;
+    [cellOwner,i] var owner = cellOwner(i);
+    [owner,json,readWord] if (json ? !owner || readWord(",") : readWord("[")) {
+        [json] if (json) { [need] need("["); }
+        [owner,typeToken,currentToken,json] if (!owner && typeToken(currentToken,json,0)) { [lengthName,i,readWord] lengthName[i] = readWord(-2); }
+        else {
+            [declareWidth,extent,i,viewCells,owner,integer,json] var valid =
+                declareWidth(extent[i,1],viewCells[owner,1],integer(0),owner,json);
+            [valid] if (!valid) { [error] error("array-size"); }
+        }
+        [json,owner] if (json && !owner) { [need] need(","); }
+        else { [indexUnit,i,dimension] indexUnit[i] = dimension(1); [need] need("]"); }
+    }
+    [owner,json,readWord] if (!owner && (json || readWord(":"))) {
+        [typed,i] typed[i] = 1;
+        [typeToken,currentToken,json] if (typeToken(currentToken,json,"string")) {
+            [extent,i,lengthName,indexUnit] if (extent[i] || lengthName[i] || indexUnit[i]) { [error] error("string-array"); }
+            [readWord] readWord(0);
+            [strings] strings[0] = 1;
+            [storeBounds,varLo,i,varHi,varUnit] storeBounds(varLo[i,1],varHi[i,1],varUnit[i,1],0,536870912,"$string",1);
+        } else {
+            [varLo,i,integer] varLo[i] = integer(2);
+            [need,json] need(json ? "," : "..");
+            [varHi,i,integer] varHi[i] = integer(2);
+            [varLo,i,varHi] if (varLo[i]>varHi[i]) { [error] error("range"); }
+            [json] if (json) {
+                [readWord] if (readWord(",")) {
+                    [varUnit,i,readWord,dimension] varUnit[i] = readWord("null") ? 0 : dimension(0);
+                    [indexUnit,i,dimension] indexUnit[i] = dimension(1);
+                    [indexUnit,i,extent,lengthName] if (indexUnit[i] && !extent[i] && !lengthName[i]) { [error] error("index-unit"); }
+                }
+            } else { [varUnit,i,dimension] varUnit[i] = dimension(1); }
+        }
+        [json] if (json) { [need] need("]"); [need] need(","); }
+    }
+    [] return 0;
+}
+
 // A negative name supplies the completed first child of a source operator.
 // The two unused parser arguments then hold its optional second and third children.
 // Otherwise positive forms are graph nodes, and -9 and -8 are source brackets and calls.

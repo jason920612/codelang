@@ -91,12 +91,12 @@ fn armEpilogue implements ArmEpilogue {
 intent ArmReturn(mode:0..2) -> string {
     uses [ArmEpilogue];
     ensures result == (mode==0 ? "hex bf030891 fd7bc1a8 c0035fd6;" :
-        mode==1 ? "load1 depth;hex 210400d1;store1 depth;hex bf030891 fd7bc1a8 c0035fd6;" :
+        mode==2 ? "load1 depth;hex 210400d1;store1 depth;hex bf030891 fd7bc1a8 c0035fd6;" :
         "hex e10741f8 3f0001ea bf030891 fd7bc1a8;b.ne stream;b cstr;");
 }
 fn armReturn implements ArmReturn {
-    return [mode,armEpilogue] = mode==2 ? "hex e10741f8 3f0001ea bf030891 fd7bc1a8;b.ne stream;b cstr;" :
-        (mode==1 ? "load1 depth;hex 210400d1;store1 depth;" : "")+armEpilogue();
+    return [mode,armEpilogue] = mode==1 ? "hex e10741f8 3f0001ea bf030891 fd7bc1a8;b.ne stream;b cstr;" :
+        (mode==2 ? "load1 depth;hex 210400d1;store1 depth;" : "")+armEpilogue();
 }
 
 // X10 walks eight-byte cells, X11 writes bytes and X12 counts down.
@@ -240,7 +240,7 @@ buffer mNextOutput[1];
 
 // Raw entries and checked commands share the same descriptor format.
 // Only raw entries emit the session and the reachable boundary labels.
-unverified proc mBoundary(entry,self,raw,mode,f) uses [armCommandRuntime,size,bufIndex,failAt,armNextField,armFieldName,mStream,armSession,nb,listedMode,mPatch,armPublish,armSystemRuntime,armInputRuntime,armOutputRuntime,reached,boundaryUse,spec,arity,mExpr,paramUnit,updateCount,parameterRow,extent,armTag,armRecord,armFrame,armReturn,lower,upper,outUnit] {
+unverified proc mBoundary(entry,self,raw,mode,f) uses [armCommandRuntime,size,bufIndex,failAt,armNextField,armFieldName,mStream,armSession,nb,listedMode,mPatch,armPublish,armSystemRuntime,armRuntime,reached,boundaryUse,spec,arity,mExpr,paramUnit,updateCount,parameterRow,extent,armTag,armFrame,armReturn,lower,upper,outUnit] {
     [mode] while (mode>1) {
         [mode,armNextField,size,bufIndex,armFieldName]
             mode = armNextField(mode,size[bufIndex[armFieldName(mode)]]);
@@ -253,18 +253,18 @@ unverified proc mBoundary(entry,self,raw,mode,f) uses [armCommandRuntime,size,bu
         // Buffer reservations below emit no text. The host store can
         // therefore use a forward reference to the same zero-fill region.
         [mStream,armSession,mode,self] mStream(armSession(mode,self));
-        [] var b = 1;
-        [b,nb] while (b<=nb[0]) {
+        [nb] var b = nb[0];
+        [b] while (b) {
             [listedMode,b] if (listedMode[b]) {
                 [b,mPatch,size] mPatch(71000+b,size[b]*-8);
             }
-            [b] b = b+1;
+            [b] b = b-1;
         }
         [mPatch,entry] mPatch(65536+entry,15);
         [self] if (self) { [mStream,armPublish,mode] mStream(armPublish(mode)); }
         [mStream,armSystemRuntime,mode] mStream(armSystemRuntime(mode));
-        [mStream,armInputRuntime] mStream(armInputRuntime());
-        [mStream,armOutputRuntime] mStream(armOutputRuntime());
+        [mStream,armRuntime] mStream(armRuntime(0));
+        [mStream,armRuntime] mStream(armRuntime(1));
     }
     // A command has one entry. A raw program visits the checked
     // prefix in reverse order, skipping unused boundaries.
@@ -288,15 +288,15 @@ unverified proc mBoundary(entry,self,raw,mode,f) uses [armCommandRuntime,size,bu
                 [mPatch,upper,k] mPatch(upper[k],130);
                 [mPatch,armTag,extent,parameterRow,k,updateCount,paramUnit]
                     mPatch(armTag(extent[parameterRow(k)],updateCount[k],paramUnit[k]),128);
-                [mStream,armRecord] mStream(armRecord());
+                [mStream,armRuntime] mStream(armRuntime(3));
             }
             // Commands keep the descriptors for output. Raw callers
             // discard them after validation, before the precondition.
             [mStream,raw] mStream(raw ? "bl boundary;" : "bl input;");
             [mExpr,f,raw] mExpr(f,131072+raw);
-            [mStream,armReturn,text,raw,armCommandRuntime] mStream(raw ? armReturn(2*text) : armCommandRuntime(text));
+            [mStream,armReturn,text,raw,armCommandRuntime] mStream(raw ? armReturn(text) : armCommandRuntime(text));
         }
-        [f,raw] f = raw ? f-1 : 0;
+        [f,raw] f = (f-1)*raw;
     }
-    [] return 0;
+    [mStream,armRuntime] return mStream(armRuntime(2));
 }

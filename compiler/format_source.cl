@@ -163,11 +163,12 @@ proc outcomeHead implements OutcomeHead {
         (alternatives == 0 ? ",\"ensures\":" : ",\"allows\":");
 }
 
-intent RangeHead<i64>(digits: string, width: 0..1024, unit: string, named: string, json: 0..1, formal: 0..1) -> string {
+intent RangeHead<i64>(digits: string, width: -1048576..1024, unit: string, named: string, json: 0..1, formal: 0..1) -> string {
     uses [WidthText,ShowUnit];
-    requires digits == "0123456789" && #unit <= 1025 && #named <= 63;
+    requires digits == "0123456789" && #unit <= 1025 && #named <= 63 && (width>=0 || formal==0 && #named>0);
     ensures result == (json == 1 && formal == 1 ? "" :
         json == 0 && width == 0 ? ": " :
+        width<0 ? (json==1 ? "[[\"heap\",\""+named+"\"]," : "[heap "+named+(#unit==0 ? "" : " @"+unit)+"]: ") :
         "[" + (#named > 0 ? (json == 1 ? "\"" + named + "\"" : named) :
         digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
         digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1]) +
@@ -176,14 +177,17 @@ intent RangeHead<i64>(digits: string, width: 0..1024, unit: string, named: strin
 proc rangeHead implements RangeHead {
     [json,formal] if (json == 1 && formal == 1) { [] return ""; }
     [json,width] if (json == 0 && width == 0) { [] return ": "; }
+    [width] if (width<0) {
+        [json,named,showUnit,unit] return json==1 ? "[[\"heap\",\""+named+"\"]," : "[heap "+named+showUnit(unit,0)+"]: ";
+    }
     [named,json,widthText,digits,width] var label: string = #named > 0 ?
         (json == 1 ? "\"" + named + "\"" : named) : widthText(digits,width);
     [json,label,unit,showUnit] return "[" + label + (json == 1 ? "," : showUnit(unit,0) + "]: ");
 }
 
-intent RangeTail<i64>(digits: string, width: 0..1024, unit: string, plain: 0..1, formal: 0..1) -> string {
+intent RangeTail<i64>(digits: string, width: -1048576..1024, unit: string, plain: 0..1, formal: 0..1) -> string {
     uses [ShowView,ShowUnit];
-    requires digits == "0123456789" && #unit <= 1025;
+    requires digits == "0123456789" && #unit <= 1025 && (width>=0 || formal==0);
     ensures result == (formal == 0 ? (plain == 1 && #unit > 0 ? ",null" : "") + (#unit == 0 ? "" : ",\"" + unit + "\"") + "]," :
         "]" + (width == 0 ? "" : ",[" + (digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
         digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1]) +

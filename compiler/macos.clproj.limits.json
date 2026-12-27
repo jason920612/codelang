@@ -1,4 +1,6 @@
 {"procedures":{
+"bounds":{"statements":20,"expressions":75,"dependencySlots":76},
+"readRange":{"statements":36,"expressions":156,"dependencySlots":142},
 "issue":{"statements":7,"expressions":21,"dependencySlots":33},
 "lex":{"statements":60,"expressions":237,"dependencySlots":189},
 "error":{"statements":1,"expressions":7,"dependencySlots":11},
@@ -22,7 +24,6 @@
 "checkBlock":{"statements":48,"expressions":265,"dependencySlots":243},
 "checkProcs":{"statements":30,"expressions":195,"dependencySlots":147},
 "field":{"statements":3,"expressions":15,"dependencySlots":18},
-"bounds":{"statements":22,"expressions":75,"dependencySlots":77},
 "readParams":{"statements":24,"expressions":70,"dependencySlots":84},
 "readIntent":{"statements":24,"expressions":61,"dependencySlots":74},
 "readFn":{"statements":38,"expressions":114,"dependencySlots":119},
@@ -67,7 +68,6 @@
 "confirmEntry":{"statements":89,"expressions":426,"dependencySlots":355},
 "separateIndices":{"statements":49,"expressions":219,"dependencySlots":169},
 "entryWitness":{"statements":167,"expressions":889,"dependencySlots":684},
-"readRange":{"statements":38,"expressions":156,"dependencySlots":142},
 "showRange":{"statements":14,"expressions":71,"dependencySlots":71},
 "bindFlow":{"statements":62,"expressions":411,"dependencySlots":361},
 "readCell":{"statements":122,"expressions":751,"dependencySlots":594},
@@ -119,7 +119,7 @@
 "macHeader":{"statements":37,"expressions":149,"dependencySlots":144},
 "mStream":{"statements":30,"expressions":146,"dependencySlots":116},
 "mExpr":{"statements":94,"expressions":419,"dependencySlots":354},
-"mBlock":{"statements":40,"expressions":155,"dependencySlots":163},
+"mBlock":{"statements":39,"expressions":154,"dependencySlots":163},
 "mBoundary":{"statements":38,"expressions":160,"dependencySlots":159},
 "mExemptions":{"statements":21,"expressions":95,"dependencySlots":80},
 "machine":{"statements":64,"expressions":316,"dependencySlots":242}

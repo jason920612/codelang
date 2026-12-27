@@ -2,22 +2,24 @@
 // needs no shift, so the divisor stays at one.
 intent A64Scale<i64>(phase:0..83886079) -> 1..281474976710656 {
     uses [];
-    ensures result == (phase==1 ? 65536 : phase==2 ? 4294967296 : phase==3 ? 281474976710656 : 1);
+    ensures result == (phase==1 ? 65536 : phase==2 ? 4294967296 : phase==3 ? 281474976710656 : 1) &&
+        result==(phase>=4 ? 1 : (1+65535*(phase%2))*(1+4294967295*(phase/2)));
 }
 fn a64Scale implements A64Scale {
     return [phase] = phase==1 ? 65536 : phase==2 ? 4294967296 : phase==3 ? 281474976710656 : 1;
 }
 
+// One lane advances by 2^16. The low bit selects 1 or 2^16, the
+// high bit selects 1 or 2^32. A64Scale proves their product equals
+// the selected divisor without splitting the rest of the packet proof.
 // MOVN uses the one's complement to avoid negating INT64_MIN.
-// A pending word precedes a marker for the next halfword lane. Marker
-// four finishes the sequence. Values below four skip an unchanged lane.
 intent A64Packet<i64>(mode:127..159, value:-9223372036854775808..9223372036854775807,
                       phase:0..83886079, bits:0..9223372036854775807,
                       scale:1..281474976710656) -> 1..21474836479 {
     uses [];
     requires (phase<4 || phase>=256) && ((mode!=127 && mode!=159) || value>=0 && value<=4294967551) &&
         bits==(value<0 ? -1-value : value) &&
-        scale==(phase==1 ? 65536 : phase==2 ? 4294967296 : phase==3 ? 281474976710656 : 1);
+        scale==(phase>=4 ? 1 : (1+65535*(phase%2))*(1+4294967295*(phase/2)));
     ensures result == (phase>=256 ? phase : mode==127 || mode==159 ?
         (value<4294967296 ? 17179869184+value : 1024+value-4294967296) :
         bits/scale>=65536 && bits/scale%65536==0 ? phase+1 :

@@ -402,16 +402,16 @@ proc writeTarget implements WriteTarget {
 // window is either the full extent or the literal slice width. A zero
 // required width denotes a scalar context, including text indexing.
 intent ViewFault(k: string, descriptor: 0..24583, status: 0..3,
-                 physical: 0..1024, required: 0..1024, window: 0..1024) -> string {
+                 physical: -1048576..1024, required: 0..1024, window: -1048576..1024) -> string {
     uses [];
     ensures result == (status == 3 && descriptor > 0 && descriptor < 16384 ? "released" :
-        required > 0 ? (window > physical || window != required ? "array-length" : "") :
-        k != "at" && physical > 0 ? "type" : "");
+        required > 0 ? (window!=required && window!= -required || physical<required && physical> -required ? "array-length" : "") :
+        k != "at" && physical != 0 ? "type" : "");
 }
 proc viewFault implements ViewFault {
     [status,descriptor] if (status == 3 && descriptor > 0 && descriptor < 16384) { [] return "released"; }
     [required] if (required == 0) { [physical,k] return physical == 0 || k == "at" ? "" : "type"; }
-    [required,window,physical] return required == window && window <= physical ? "" : "array-length";
+    [required,window,physical] return window!=required && window!= -required || physical<required && physical> -required ? "array-length" : "";
 }
 
 // The index has already been bound. Validate the element interval
@@ -467,4 +467,123 @@ proc actionError implements ActionError {
     }
     [json,k] if (json == 0 || k == "var" || k == "set" || k == "return") { [] return ""; }
     [safe,k] return safe == 1 && (k == "assert" || k == "seal" || k == "release") ? "" : "action";
+}
+
+// Local descriptors use zero for a scalar, positive widths for frame
+// storage and negative bounds for heap storage. Only the latter may
+// exceed 1024 cells. The live length always comes from the parameter.
+intent ResolveExtent<i64>(width[1]: -1048576..1024, position[1]: -1..7, j: -1..7,
+    descriptors[8]: 0..24583, minimum[8]: -9223372036854775808..9223372036854775807,
+    maximum[8]: -9223372036854775808..9223372036854775807, units[8]: 0..65535, index: 0..65535) -> string {
+    uses [];
+    requires width[0]<=0 && width[0]>=-1;
+    updates position[0] = j;
+    updates width[0] = j >= 0 && descriptors[j] == 0 && minimum[j] >= 0 && maximum[j] >= 1 && maximum[j] <= (width[0]<0 ? 1048576 : 1024) &&
+        (units[j] == 0 || units[j] == index) ? (width[0]<0 ? -maximum[j] : maximum[j]) : width[0];
+    ensures result == (j < 0 ? "unknown-value" : descriptors[j] != 0 ? "array-length" :
+        minimum[j] < 0 || maximum[j] < 1 || maximum[j] > (width[0]<0 ? 1048576 : 1024) ? "array-size" :
+        units[j] != 0 && units[j] != index ? "index-unit" : "");
+}
+proc resolveExtent implements ResolveExtent {
+    [position,j] position[0] = j;
+    [j] if (j < 0) { [width] width[0] = width[0]; [] return "unknown-value"; }
+    [width,descriptors,minimum,maximum,units,j,index] var status: string =
+        descriptors[j] != 0 ? "array-length" :
+        minimum[j] < 0 || maximum[j] < 1 || maximum[j] > (width[0]<0 ? 1048576 : 1024) ? "array-size" :
+        units[j] != 0 && units[j] != index ? "index-unit" : "";
+    [width,maximum,status,j] width[0] = status == "" ? (width[0]<0 ? -maximum[j] : maximum[j]) : width[0];
+    [status] return status;
+}
+
+intent LocalGate(root[1]: 0..16383, site: 1..16383, k: string,
+                 width: -1048576..1024, direct: 0..1, raw: 0..1) -> 0..1 {
+    uses [];
+    updates root[0] = k == "return" || k == "var" && width == 0 || k == "set" && direct == 1 ||
+        raw == 1 && k == "do" ? site : 0;
+    ensures result == (k == "if" || k == "while" ? 1 : 0);
+}
+proc localGate implements LocalGate {
+    [root,site,k,width,direct,raw] root[0] = k == "do" ? (raw == 1 ? site : 0) :
+        k == "return" || k == "var" && width == 0 || k == "set" && direct == 1 ? site : 0;
+    [k] return k == "if" || k == "while" ? 1 : 0;
+}
+
+intent PlaceLocal<i64>(declared[64]: 0..24583, access[64]: 0..3 @Access,
+    offsetCell[1]: 0..1024 @Cells, cellPeak[1]: 0..1024 @Cells, sizeInSlots: 1..64,
+    width: -1048576..1024 @Cells, i: 1..16383, used: 0..1024 @Cells) -> -1..1024 @Cells {
+    uses [ReserveCells];
+    updates declared[sizeInSlots - 1] = i;
+    updates access[sizeInSlots - 1] = width == 0 ? 0 : 1;
+    updates offsetCell[0] = width <= 0 ? offsetCell[0] : used;
+    updates cellPeak[0] = width > 0 && used + width <= 1024 && used + width > cellPeak[0] ? used + width : cellPeak[0];
+    ensures result == (width<=0 ? used : used + width > 1024 ? -1 : used + width);
+}
+proc placeLocal implements PlaceLocal {
+    [declared,sizeInSlots,i] declared[sizeInSlots - 1] = i;
+    [access,sizeInSlots,width] access[sizeInSlots - 1] = width == 0 ? 0 : 1;
+    [width] if (width <= 0) {
+        [offsetCell] offsetCell[0] = offsetCell[0];
+        [cellPeak] cellPeak[0] = cellPeak[0];
+        [used] return used;
+    }
+    [offsetCell,used] offsetCell[0] = used;
+    [reserveCells,used,width] var next: -1..1024 @Cells = reserveCells(used,width);
+    [cellPeak,next] cellPeak[0] = next > cellPeak[0] ? next : cellPeak[0];
+    [next] return next;
+}
+
+intent ExactCapacity<i64>(lowEnd: -9223372036854775808..9223372036854775807,
+                       highEnd: -9223372036854775808..9223372036854775807,
+                       width: -1048576..1024) -> 0..1 {
+    uses [];
+    ensures result == (lowEnd == (width<0 ? -width : width) && highEnd == lowEnd ? 1 : 0);
+}
+fn exactCapacity implements ExactCapacity {
+    return [lowEnd,highEnd,width] = lowEnd != (width<0 ? -width : width) || highEnd != lowEnd ? 0 : 1;
+}
+
+intent LocalLimit(available: -1048576..1024, width: 1..1024) -> -1..1048575 {
+    uses [SliceLimit];
+    ensures result == (available<0 ? (-available<width ? -1 : -available-width) :
+        available<width ? -1 : available-width);
+}
+fn localLimit implements LocalLimit {
+    return [sliceLimit,available,width] = sliceLimit(available<0 ? -available : available,width);
+}
+
+intent WindowCapacity<i64>(first: -9223372036854775808..9223372036854775807,
+                       last: -9223372036854775808..9223372036854775807,
+                       least: -9223372036854775808..9223372036854775807,
+                       most: -9223372036854775808..9223372036854775807,
+                       capacityLimit: -1048576..1024, limit: -1..1048575) -> 0..1 {
+    uses [];
+    ensures result == (first >= 0 && first < limit+1 && first <= last &&
+                       least >= 0 && least <= most && most <= (capacityLimit<0 ? -capacityLimit : capacityLimit) ? 1 : 0);
+}
+proc windowCapacity implements WindowCapacity {
+    [first,last,limit,least,most,capacityLimit] return
+        first >= 0 && first < limit+1 && first <= last &&
+        least >= 0 && least <= most && most <= (capacityLimit<0 ? -capacityLimit : capacityLimit) ? 1 : 0;
+}
+
+intent LocalGap(lowGap: -1048575..1048575, highGap: -1048575..1048575,
+                widthA: 1..1024, widthB: 1..1024) -> -1..1 {
+    uses [];
+    requires lowGap <= highGap;
+    ensures result == (lowGap >= widthA || highGap <= -widthB ? 1 :
+        lowGap > -widthB && highGap < widthA ? 0 : -1);
+}
+proc localGap implements LocalGap {
+    [lowGap,widthA] if (lowGap >= widthA) { [] return 1; }
+    [highGap,widthB] if (highGap <= -widthB) { [] return 1; }
+    [lowGap,widthB,highGap,widthA] return lowGap <= -widthB || highGap >= widthA ? -1 : 0;
+}
+
+intent OutsideLocal(left: 0..1048575, right: 0..1048575, start: 0..1023, limit: 1..1024) -> 0..1 {
+    uses [];
+    requires left <= right && start < limit;
+    ensures result == (left < limit && right >= start ? 0 : 1);
+}
+fn outsideLocal implements OutsideLocal {
+    return [left,right,start,limit] = right < start || left >= limit ? 1 : 0;
 }

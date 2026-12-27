@@ -20,47 +20,6 @@ buffer rankExpr[16384];
 buffer scopeAt[16384];
 buffer flowScope[1];
 
-// A graph local carries its width and type in one bracketed record.
-// Formal views carry a separate width, after the type in a graph and
-// before it in source. Only a local can name a length parameter.
-unverified proc readRange(i) uses [cellOwner,declareWidth,viewCells,strings,typeToken,storeBounds,lengthName,dimension,indexUnit,varUnit,readWord,typed,wire,need,extent,error,varLo,varHi,integer,currentToken] {
-    [wire] var json = wire[0]!=0;
-    [cellOwner,i] var owner = cellOwner(i);
-    [owner,json,readWord] if (json ? !owner || readWord(",") : readWord("[")) {
-        [json] if (json) { [need] need("["); }
-        [owner,typeToken,currentToken,json] if (!owner && typeToken(currentToken,json,0)) { [lengthName,i,readWord] lengthName[i] = readWord(-2); }
-        else {
-            [declareWidth,extent,i,viewCells,owner,integer,json] var valid =
-                declareWidth(extent[i,1],viewCells[owner,1],integer(0),owner,json);
-            [valid] if (!valid) { [error] error("array-size"); }
-        }
-        [json,owner] if (json && !owner) { [need] need(","); }
-        else { [indexUnit,i,dimension] indexUnit[i] = dimension(1); [need] need("]"); }
-    }
-    [owner,json,readWord] if (!owner && (json || readWord(":"))) {
-        [typed,i] typed[i] = 1;
-        [typeToken,currentToken,json] if (typeToken(currentToken,json,"string")) {
-            [extent,i,lengthName,indexUnit] if (extent[i] || lengthName[i] || indexUnit[i]) { [error] error("string-array"); }
-            [readWord] readWord(0);
-            [strings] strings[0] = 1;
-            [storeBounds,varLo,i,varHi,varUnit] storeBounds(varLo[i,1],varHi[i,1],varUnit[i,1],0,536870912,"$string",1);
-        } else {
-            [varLo,i,integer] varLo[i] = integer(2);
-            [need,json] need(json ? "," : "..");
-            [varHi,i,integer] varHi[i] = integer(2);
-            [varLo,i,varHi] if (varLo[i]>varHi[i]) { [error] error("range"); }
-            [json] if (json) {
-                [readWord] if (readWord(",")) {
-                    [varUnit,i,readWord,dimension] varUnit[i] = readWord("null") ? 0 : dimension(0);
-                    [indexUnit,i,dimension] indexUnit[i] = dimension(1);
-                    [indexUnit,i,extent,lengthName] if (indexUnit[i] && !extent[i] && !lengthName[i]) { [error] error("index-unit"); }
-                }
-            } else { [varUnit,i,dimension] varUnit[i] = dimension(1); }
-        }
-        [json] if (json) { [need] need("]"); [need] need(","); }
-    }
-    [] return 0;
-}
 buffer invLine[16384];
 buffer rankLine[16384];
 unverified proc showRange(i,json) uses [formalPosition,typed,varUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,varLo,varHi,showUnit] {
@@ -82,7 +41,7 @@ unverified proc showRange(i,json) uses [formalPosition,typed,varUnit,rangeHead,r
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[16384];
-unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,resolveExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,placeLocal,accessState,transition,bindingFault,bindBranches,beginBinding,localGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
     [] var exits = 0;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
@@ -96,8 +55,8 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
         [key] if (key) {
             [has,deps,i,key,at] has(deps[i],key,at,1,0);
             [spec,f] var base = spec[f]*8;
-            [setExtent,extent,i,lengthSlot,localIndex,local,f,arity,key,nameSlots,declSlot,lower,base,upper,paramUnit,indexUnit] var status =
-                setExtent(extent[i,1],lengthSlot[i,1],localIndex(local[f*64,64],arity[f],key,nameSlots[key/2]),
+            [resolveExtent,extent,i,lengthSlot,localIndex,local,f,arity,key,nameSlots,declSlot,lower,base,upper,paramUnit,indexUnit] var status =
+                resolveExtent(extent[i,1],lengthSlot[i,1],localIndex(local[f*64,64],arity[f],key,nameSlots[key/2]),
                     declSlot[0,8],lower[base,8],upper[base,8],paramUnit[base,8],indexUnit[i]);
             [status] if (status!="") {
                 [issue,at,status,key] issue(at,status,key);
@@ -126,7 +85,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
                 }
             }
         }
-        [writeGate,writeRoot,i,k,width,l,op] var branch = writeGate(writeRoot,i,k,width,op[l]=="id",0);
+        [localGate,writeRoot,i,k,width,l,op] var branch = localGate(writeRoot,i,k,width,op[l]=="id",0);
         [transfer] if (!transfer) {
             [bindName,value,i,f,deps,branch,k] if (bindName(value,f,-1-deps[i],0)!=(branch || k=="assert")) { [issue,at,k] issue(at,"type",k); }
             [writeRoot] writeRoot[0] = 0;
@@ -143,7 +102,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
             [n,width,op,value,val] if (!n || width && (op[value]!="num" || val[value])) {
                 [issue,n,at,varLine,i,name] issue(n ? at : varLine[i],n ? "zero-initializer" : "duplicate",name);
             }
-            [publishLocal,declSlot,accessState,memOffset,i,cellsUsed,f,n,width,used] used = publishLocal(
+            [placeLocal,declSlot,accessState,memOffset,i,cellsUsed,f,n,width,used] used = placeLocal(
                 declSlot,accessState,memOffset[i,1],cellsUsed[f,1],n,width,i,used);
             [used] if (used<0) { [issue,at,name] issue(at,"array-size",name); }
         }
@@ -381,7 +340,7 @@ buffer regionCount[3];
 buffer regionHistory[8192];
 buffer loopKind[16384];
 
-unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideRegion,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,chargeSteps,steps,error] {
+unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideLocal,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,chargeSteps,steps,error] {
     // Never cross an unresolved write. Recheck an old index against
     // the saved version only, even if the array was later overwritten.
     [fallback] var revisit = fallback!=0;
@@ -397,7 +356,7 @@ unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,st
                 [checked,refine,copyVal,x,at] x = checked(refine(copyVal(x,0),at),at);
                 [] revisit = 0;
             }
-            [outsideRegion,lo,x,hi,first,second] if (outsideRegion(lo[x],hi[x],first,second)) { [] match = 0; }
+            [outsideLocal,lo,x,hi,first,second] if (outsideLocal(lo[x],hi[x],first,second)) { [] match = 0; }
         } else { [matchCell,x,first,at] match = matchCell(x,first,at); }
         [match] if (match==1) { [checked,refine,copyVal,second,at] return checked(refine(copyVal(second,0),at),at); }
         [match] if (match<0) { [fallback,snapshotCell,d,x,i,at] return fallback ? fallback : snapshotCell(d,x,i,at); }

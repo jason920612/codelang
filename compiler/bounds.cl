@@ -38,32 +38,3 @@ unverified proc field(key,lead) uses [readWord,issue,row,need,currentToken] {
         need(":") : issue(row(currentToken),"expected-field",key);
 }
 buffer intentIndex[65536];
-unverified proc bounds(s,p) uses [strings,typeToken,currentToken,readWord,wide,paramUnit,outUnit,dimension,wire,need,integer,error,lower,upper,outLo,outHi,storeBounds] {
-    // Quoted integers still take the numeric path. Both spellings
-    // publish one checked interval and its unit after the closing token.
-    [wire] var json = wire[0]!=0;
-    [json] if (json) { [need] need("["); }
-    [] var lowBound = 0;
-    [] var highBound = 536870912;
-    [] var tag = "$string";
-    [typeToken,currentToken,json] if (typeToken(currentToken,json,"string")) {
-        [readWord] readWord(0);
-        [strings] strings[0] = 1;
-    } else {
-        [integer] lowBound = integer(2);
-        [need,json] need(json ? "," : "..");
-        [integer] highBound = integer(2);
-        [dimension] tag = dimension(1);
-    }
-    [json] if (json) { [need] need("]"); }
-    [] var valid = 0;
-    [p] if (p) {
-        [storeBounds,lower,p,upper,paramUnit,lowBound,highBound,tag,wide,s] valid =
-            storeBounds(lower[p,1],upper[p,1],paramUnit[p,1],lowBound,highBound,tag,wide[s]);
-    } else {
-        [storeBounds,outLo,s,outHi,outUnit,lowBound,highBound,tag,wide] valid =
-            storeBounds(outLo[s,1],outHi[s,1],outUnit[s,1],lowBound,highBound,tag,wide[s]);
-    }
-    [valid] if (!valid) { [error] error("range"); }
-    [] return 0;
-}

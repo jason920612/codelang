@@ -25,6 +25,7 @@ project [
     "format.cl",
     "format_source.cl",
     "macos/lanes.cl",
+    "macos/heap.cl",
     "syntax.cl",
     "macos/parser.cl",
     "procedures.cl",

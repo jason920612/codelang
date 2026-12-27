@@ -30,10 +30,15 @@ if [ "$#" = 2 ]; then cmp "$ref" "$2"; fi
 sh tests/backend_parity.sh run "$ref"
 sh tests/backend_parity.sh macos "$ref" "$seed"
 
+sh tools/arm64-graph.sh "$ref" "$seed" examples/heap.cl heapBack "$work/back"
+native "$seed" build examples/heap.cl heapBack --strict -o "$work/direct"
+cmp "$work/back" "$work/direct"
+test "$(native "$work/back" 1000000 999999 -42)" = -42
+
 # The bridge must not omit unreachable declarations to force a mixed
-# file through the integer-only ARM64 backend. All four sources run in
+# file through the integer-only ARM64 backend. All three sources run in
 # the interpreter. None can become a standalone integer image as-is.
-for pair in heap:heapBack f64:tenths dynamic_views:reflectLocal vectors:halve; do
+for pair in f64:tenths dynamic_views:reflectLocal vectors:halve; do
     src=examples/${pair%:*}.cl
     entry=${pair#*:}
     status=0

@@ -27,13 +27,17 @@ proc a64Address implements A64Address {
 // may be anywhere ahead up to the image limit. Reserve B.!cond and B if
 // the shorter encoding is not guaranteed to reach it. A long branch
 // stores the native condition plus 17. Code 16 never reaches the table.
+// Both record cells are nonnegative and their sum fits i64. Test them
+// together. A two-word address needs room for both words. Only a bound
+// conditional branch can need a second word at the last legal position.
 intent A64Commit<i64>(position[2]:0..2097152, slotCell[2]:0..140737488355327,
                       label:0..262143, kind:0..126, binding:0..8589934591) -> 0..0 {
     uses [];
-    requires position[0]>=4096 && position[0]<=2097148 && position[0]%4==0 && position[1]*4<=position[0]-4096 && slotCell[0]==0 && slotCell[1]==0 &&
-        (kind<16 || (kind>=32 && kind%32!=31)) &&
-        (kind>=32 || binding==0 || (binding%16==1 && binding/4<=position[0])) &&
-        (position[0]<=2097144 || (kind<16 && (kind>=14 || binding==0 || binding/4>=position[0]-1048576)));
+    requires position[0]>=4096 && position[0]<=2097148 && position[0]%4==0 && position[1]*4<=position[0]-4096 &&
+        slotCell[0]+slotCell[1]==0 && (kind<16 || kind>=32 && kind%32!=31) &&
+        (kind>=32 ? position[0]<=2097144 :
+         binding==0 || binding%16==1 && binding/4<=position[0] &&
+             (kind>=14 || position[0]<=2097144 || binding/4>=position[0]-1048576));
     updates slotCell[0] = (position[0]*262144+label)*128+kind+
         (kind<14 && (binding==0 ? position[0]<1048576 : binding/4<position[0]-1048576) ? 17 : 0);
     updates slotCell[1] = kind>=32 || (kind<14 && (binding==0 ? position[0]<1048576 : binding/4<position[0]-1048576)) ?
