@@ -1,9 +1,3 @@
-// A direct access belongs to the owning procedure's dependency slot.
-// List one record at a time in buffer declaration order. The write pass
-// drains listedMode, including cells which were only read.
-buffer edgeMode[65536];
-buffer listedMode[513];
-buffer peakCells[1025];
 
 // Source (0), graph (1), direct effects (2), or a symbol query (3).
 // Source and graph supply the first edge. Effect records supply the
@@ -59,8 +53,6 @@ unverified proc effectRecord(f,mode) uses [argumentLabel,viewCells,spec,writeCou
     [put,plain] put(plain ? "]" : "]}");
     [mode,showEffects,f] return mode==3 ? showEffects(f) : 0;
 }
-buffer reached[1025];
-buffer pending[1025];
 // A symbol query and a local graph query are separate commands. Use
 // the same ordered name set for builtins and for calls at a local site.
 // Module output traverses contracted definitions only.

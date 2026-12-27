@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.330/codelang-1.330-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.330/codelang-1.330-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.331/codelang-1.331-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.331/codelang-1.331-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。使用較早的種子時，請先重建編譯器，並比對[重建摘要](bootstrap/rebuilt.sha256)。也可用[固定的 1.262 種子](bootstrap/amd64-stage1.sha256)重建兩代。原始碼合計已超過 1 MiB。若手上只有 1.248，請先重建 [1.262](https://github.com/jason920612/codelang/releases/tag/v1.262)，再換成本版來源。詳見[自舉步驟](bootstrap/SELF.md)。
 
 Windows PowerShell
 
@@ -1043,7 +1043,7 @@ Windows 使用 `.\clself.exe`、`-o shop.exe` 與 `.\shop.exe 80 30 6`。商品 
 - 每個模組對應一個 `.cl` 檔案，先列提供功能的模組。模組名稱不可重複。只有明列 `for` 型別的泛型實例能共用同一個來源路徑。每個模組至少公開一個函數。意圖與實作必須在同一個檔案內。載入的檔案共用函數與意圖名稱空間。
 - 模組的 `uses` 精確列出直接依賴。函數的意圖仍須宣告使用哪些契約，敘述仍須列出直接讀寫與呼叫。間接依賴不授予直接呼叫權。沒有列在 `exports` 的函數只供檔案內使用，不能當作建置入口。
 - 省略 `--module` 時驗證全部檔案。指定名稱後，編譯器檢查整份清單的結構，只讀取該模組與其直接、間接依賴的來源。入口必須由指定的模組公開。未載入的來源及其公開函數實作不在此次證明範圍內。可搭配 `--incremental` 與 `--events`。
-- 一份清單最多 1,024 個模組，每個模組最多 63 個直接依賴。AMD64 預設模式可選取 1,024 份來源，合計最多 2 MiB 和 1,024 個實作。它一次載入全部選取的函數本體，合計上限為 131,071 個運算式。
+- 一份清單最多 1,024 個模組，每個模組最多 63 個直接依賴。AMD64 預設模式可選取 1,024 份來源，合計最多 2 MiB 和 1,024 個有契約的實作。它一次載入全部選取的函數本體，合計上限為 131,071 個運算式。
 - `modules` 輸出可作為審查基準。來源路徑相對於清單，公開函數依實作順序列出。用 `--require-modules path.json` 核對本次範圍，也可在清單結尾加上 `modules "surface.json";` 固定全專案的公開範圍。修改規格時用 `preview-modules` 取得候選清單。契約與副作用基準各自保護函數規格和存取行為。專案內指定任一全域基準時，編譯器拒絕選取不完整的範圍。
 - `source` 和 `graph` 會攤平選取的來源，無法保留模組邊界。需要強制執行公開規則時，請從模組清單建置。用 `./clself context examples/shop/shop.clproj netPrice --module Checkout` 可查到使用 `netPrice` 的 `payable`。未選取的 `Offers` 不會出現在呼叫者清單。
 
@@ -2435,7 +2435,7 @@ ensures result >= x && result >= y && result >= z &&
 | AMD64 模組宣告、單一模組直接依賴 | 1,024、63 |
 | 專案依賴表 | 65,535 格，每個名稱占一格，每份清單另占一格作結尾，空清單也占一格。`--separate` 在模組間回收本體依賴 |
 | 有契約的實作數量、每函數參數、資料流節點含回傳 | 1,024（AMD64 `--separate` 全案 4,096，每批含直接匯入 1,024）、8、32 |
-| 純函數與程序合計、每程序可見參數與區域名稱合計 | 1,024（AMD64 `--separate` 全案 4,096）、64 |
+| 函數與程序合計、每程序可見參數與區域名稱合計 | AMD64 `clself` 的一般專案、單檔與程式圖可混合最多 1,408 個實作，其中有契約的實作和 `unverified proc` 各最多 1,024 個。其他前端合計最多 1,024 個。AMD64 `--separate` 全案最多 4,096 個有契約的實作。每程序最多 64 個名稱 |
 | 詞元表、運算式節點、運算式樹高度 | 1,048,576 格（每個來源檔的結尾各用一格）、131,071、64 |
 | 程序陳述式、區塊巢狀深度、豁免程序的 C 呼叫深度 | 16,383（`--separate` 按模組計算）、48、384 |
 

@@ -391,3 +391,19 @@ unverified proc procBlock(safe,json) uses [need,storeRow,stTop,error,stLine,row,
     }
     [i] return i;
 }
+
+// Storage for procedures.cl. Table sizes follow this frontend's declaration limits.
+// Eight origins and their signed displacements. Binding all arguments
+// precedes planning. No recursive expression walk can intervene.
+buffer loanTerms[16];
+buffer guardPairs[16384];
+buffer lastGuard[1025];
+// Count temporary slots in the existing binding walk. Eager calls and
+// binary operators save earlier operands. Lazy branches reuse the same slots.
+buffer scratch[1025];
+buffer literalCount[1025];
+// A checked callee needs an ordinary boundary (1), a direct writer (2),
+// both (3), or neither (0). Call slots start at zero. Only the producer
+// immediately under a stream statement is marked as a direct writer.
+buffer boundaryUse[1025];
+buffer pureCount[1];

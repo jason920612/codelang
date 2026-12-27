@@ -655,19 +655,20 @@ unverified proc parseExpr(p,depth,level) uses [error,issue,primary,operandFloor,
 }
 
 // Common function index. Parameters and local slots are scoped per function.
-buffer nf[1];
-buffer fnName[1025];
-buffer fnLine[1025];
-buffer arity[1025];
-buffer uses[1025];
-buffer local[65600];
+// The second cell is enabled only while reading the raw suffix.
+buffer nf[2];
+buffer fnName[1409];
+buffer fnLine[1409];
+buffer arity[1409];
+buffer uses[1409];
+buffer local[90176];
 // The three namespaces have independent tables indexed by interned text.
 // Zero denotes absence and cannot be registered as a symbol.
 buffer fnIndex[65536];
 // Read the identifier once, before publishing any part of its row.
 // Intent and implementation names are allowed to coincide.
 unverified proc readDeclaration(isIntent) uses [realCast,nextIndex,nf,ns,error,row,currentToken,readWord,registerSymbol,intentIndex,intentName,intentLine,fnIndex,fnName,fnLine,issue] {
-    [nextIndex,isIntent,ns,nf] var id = nextIndex(isIntent ? ns[0] : nf[0],1025);
+    [nextIndex,isIntent,ns,nf] var id = nextIndex(isIntent ? ns[0] : nf[0],nf[1] && !isIntent ? nf[1]+1 : 1025);
     [id] if (!id) { [error] error("limit"); }
     [row,currentToken] var at = row(currentToken);
     [readWord] var name = readWord(-2);
@@ -677,14 +678,14 @@ unverified proc readDeclaration(isIntent) uses [realCast,nextIndex,nf,ns,error,r
             registerSymbol(intentIndex[name,1],intentName[id,1],ns,intentLine[id,1],name,id,at);
     } else {
         [registerSymbol,fnIndex,name,fnName,id,nf,fnLine,at] id =
-            registerSymbol(fnIndex[name,1],fnName[id,1],nf,fnLine[id,1],name,id,at);
+            registerSymbol(fnIndex[name,1],fnName[id,1],nf[0,1],fnLine[id,1],name,id,at);
     }
     [id] if (!id) { [issue,at,name] issue(at,"duplicate",name); }
     [id] return id;
 }
 // Intent parameters use spec indices, raw procedure parameters use the
 // disjoint tail of the function table. Keep locations after parsing ends.
-buffer argLine[8200];
+buffer argLine[11272];
 // Per-name slot hints are shared across functions. A hit must still match
 // the name and the active prefix of the current function's local row.
 buffer nameSlots[32768];
@@ -695,7 +696,7 @@ buffer nb[1];
 buffer bufName[513];
 buffer bufLine[513];
 buffer size[513];
-buffer body[1025];
+buffer body[1409];
 buffer stTop[1];
 buffer action[16384];
 buffer stLine[16384];
@@ -1105,3 +1106,19 @@ unverified proc procBlock(safe,json) uses [mRecords,varUnit,need,storeRow,stTop,
     }
     [i] return i;
 }
+
+// Storage for procedures.cl. Table sizes follow this frontend's declaration limits.
+// Eight origins and their signed displacements. Binding all arguments
+// precedes planning. No recursive expression walk can intervene.
+buffer loanTerms[16];
+buffer guardPairs[16384];
+buffer lastGuard[1409];
+// Count temporary slots in the existing binding walk. Eager calls and
+// binary operators save earlier operands. Lazy branches reuse the same slots.
+buffer scratch[1409];
+buffer literalCount[1409];
+// A checked callee needs an ordinary boundary (1), a direct writer (2),
+// both (3), or neither (0). Call slots start at zero. Only the producer
+// immediately under a stream statement is marked as a direct writer.
+buffer boundaryUse[1025];
+buffer pureCount[1];

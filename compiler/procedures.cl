@@ -28,11 +28,6 @@ unverified proc readProcs(json) uses [issue,local,nameSlots,field,need,readWord,
 // A stateful call occupies the root of one statement. Its 8 arguments
 // have at most 28 unordered pairs. Bit order is (0,1), (0,2), (1,2), ...
 // Both the C emitter and the cache key consume this same set of guards.
-// Eight origins and their signed displacements. Binding all arguments
-// precedes planning. No recursive expression walk can intervene.
-buffer loanTerms[16];
-buffer guardPairs[16384];
-buffer lastGuard[1025];
 unverified proc planGuards(e,f,s) uses [parameterRow,count,child,extent,updateCount,target,op,literalOffset,loanGuard,relativeGuard,loanTerms,appendGuard,publishGuards,size,issue,loc,val,writeRoot,writeSite,guardPairs,lastGuard] {
     [] var mask = 0;
     // Pack in reverse, including a zero for every pair with a scalar.
@@ -111,14 +106,6 @@ unverified proc bindBuffers(e,f,d,s) uses [parameterRow,writeContext,writeCount,
     [site] if (site) { [planGuards,e,f,s] planGuards(e,f,s); }
     [] return 0;
 }
-// Count temporary slots in the existing binding walk. Eager calls and
-// binary operators save earlier operands. Lazy branches reuse the same slots.
-buffer scratch[1025];
-buffer literalCount[1025];
-// A checked callee needs an ordinary boundary (1), a direct writer (2),
-// both (3), or neither (0). Call slots start at zero. Only the producer
-// immediately under a stream statement is marked as a direct writer.
-buffer boundaryUse[1025];
 unverified proc checkProcExpr(e,f,n,d,writing) uses [local,nameSlots,bindBuffers,saveOperands,advanceTemp,boundaryUse,spec,viewCells,mergeUse,edgeMode,op,val,has,loc,slot,localIndex,uses,target,bufIndex,issue,fnIndex,builtin,len,builtinNames,arity,count,checkProcExpr,child,peak,tempUse,literalSlot,literalCount] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
@@ -230,7 +217,6 @@ unverified proc checkBlock(f,i,n) uses [has,uses,count,child,pureCount,exempt,mu
     }
     [exits] return exits;
 }
-buffer pureCount[1];
 unverified proc checkProcs() uses [indexLocal,nameSlots,argLine,nodeIdLine,spec,currentFn,bufIndex,fnName,builtin,len,builtinNames,issue,fnLine,nf,arity,local,globalName,fnIndex,nodeCount,checkBlock,body,has,uses,bodyStop,stTop,variable,varLine] {
     [] var f = 1;
     [f,nf] while (f<=nf[0]) {

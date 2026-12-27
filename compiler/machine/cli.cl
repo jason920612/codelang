@@ -140,7 +140,7 @@ fn mRecordMapEntry implements RecordMapEntry {
 // Cursor zero starts the query. A single-function request is rejected
 // before output if no binding exists. A batch visits each ID exactly
 // once in declaration order without walking any callee recursively.
-intent MachineQueryNext(mode:1..2, ownerId:0..1024, total:0..1024, prior:0..1024) -> -1..1024 {
+intent MachineQueryNext(mode:1..2, ownerId:0..1408, total:0..1408, prior:0..1408) -> -1..1408 {
     uses [];
     requires prior<=total;
     ensures result==(mode==1 ? (ownerId==0 || ownerId>total ? -1 : prior==0 ? ownerId : 0) :

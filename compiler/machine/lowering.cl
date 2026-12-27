@@ -340,7 +340,8 @@ unverified proc mExpr(f,e) uses [mSingleKey,arity,mLinkId,mLinkSlot,realOperator
         }
         // Only raw-to-checked boundaries translate text handles. A direct
         // stream producer bypasses interning and writes its text once.
-        [mRip,s,spec,g,idx,mLinkId,mLinkSlot] mRip("call",s || !spec[g] ? 65536+mLinkId(g,mLinkSlot[g]) : (idx ? 69000 : 67000)+g);
+        [mRip,s,spec,g,idx,mLinkId,mLinkSlot] mRip("call",s || !spec[g] ?
+            65536+mLinkId(g,spec[g] ? mLinkSlot[g] : 0) : (idx ? 69000 : 67000)+g);
         [n] if (n) {
             [mRaw] mRaw("48 83 c4");
             [mEmit,mOctetPacket,n] mEmit(mOctetPacket(n*8));
@@ -835,7 +836,9 @@ unverified proc mBlock(f,i,n) uses [mFlags,mHistory,mPos,mBias,mSourcePoint,stLi
 buffer mHistory[1048576];
 
 unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mLive,mCacheStride,mCatalog,mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheRow,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,mOctetPacket,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
-    [mLinkId,mLinkSlot,f] var objectId = mLinkId(f,mLinkSlot[f]);
+    // Raw procedures are local to a single unit. They have no module
+    // slot and must never index the checked link table, even on a miss.
+    [mLinkId,f,spec,mLinkSlot] var objectId = mLinkId(f,spec[f] ? mLinkSlot[f] : 0);
     [mMark,objectId] mMark(65536+objectId);
     [mPos] var start = mPos[0];
     [mRefCount] var refs = mRefCount[0];

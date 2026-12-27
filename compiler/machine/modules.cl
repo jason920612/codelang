@@ -250,7 +250,7 @@ proc mAssignSlot implements ModuleLinkSlot {
 }
 
 // Single-pass and raw compilations keep the original identity mapping.
-intent ModuleLinkId(localId:1..1024, assigned:0..4096) -> 1..4096 {
+intent ModuleLinkId(localId:1..1408, assigned:0..4096) -> 1..4096 {
     uses [];
     ensures result==(assigned==0 ? localId : assigned);
 }

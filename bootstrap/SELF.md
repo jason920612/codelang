@@ -61,7 +61,9 @@ sha256sum clself next third
 2. 從 1.248 升級時，先用 [1.262 的來源](https://github.com/jason920612/codelang/releases/tag/v1.262)執行上方兩次建置。第一代仍有 1 MiB 限制。第二代可讀取 2 MiB，摘要應符合 `bootstrap/amd64-stage1.sha256`。
 3. 將第二代作為種子，切換到本版來源並使用新的輸出檔名再建置兩次，核對 `bootstrap/rebuilt.sha256`。
 
-AMD64 `clself` 的單檔與 JSON 程式圖各以 2 MiB 為限。一般專案和模組專案每輪最多選取 1,024 份來源，預設合計最多 2 MiB 和 1,024 個實作。`--separate` 的限制見下方分批建置說明。每份輸入最多 1,048,576 個 LF。詞元表、運算式表和文字池仍有各自的上限。Linux 可用 `sh tests/amd64_input.sh ./clself` 核對讀入大小、行號與記憶體共用規則，用 `sh tests/amd64_capacity.sh ./clself` 核對運算式容量。
+AMD64 `clself` 的單檔與 JSON 程式圖各以 2 MiB 為限。一般專案和模組專案每輪最多選取 1,024 份來源，預設合計最多 2 MiB 和 1,024 個有契約的實作。`--separate` 的限制見下方分批建置說明。每份輸入最多 1,048,576 個 LF。詞元表、運算式表和文字池仍有各自的上限。Linux 可用 `sh tests/amd64_input.sh ./clself` 核對讀入大小、行號與記憶體共用規則，用 `sh tests/amd64_capacity.sh ./clself` 核對運算式容量。
+
+一般專案、單檔和第 2 版程式圖可在有契約的實作之後加上最多 1,024 個 `unverified proc`，兩類合計最多 1,408 個。`--strict` 仍會拒絕所有豁免。建置超過 1,024 個實作的混合專案前，請先用上述步驟取得 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)，可用 `bootstrap/amd64-stage2.sha256` 核對。Linux 可執行 `sh tests/amd64_procedures.sh ./clself` 核對數量限制、增量建置、自舉及豁免基準。
 
 - `-o` 只建立新檔。重跑時請指定新名稱。編譯失敗不會先截斷舊檔。輸出階段若磁碟發生錯誤，請捨棄未完成的新檔。`-o -` 會把二進位資料寫到標準輸出，只適合能保留原始位元組的接收端。
 - 在 AMD64 版 `build` 後面的選項加上 `--target windows-amd64` 或 `--target linux-amd64` 就能交叉編譯。從 Windows 複製到 Linux 後可能要補執行權限。
