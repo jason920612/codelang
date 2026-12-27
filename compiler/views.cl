@@ -85,7 +85,7 @@ buffer readHead[1024];
 // A cell is a window of width one. Whole dynamic locals must have
 // exactly the promised width. In all other cases prove the relative
 // start before exposing it to the caller or shifting a borrowed read.
-unverified proc proveWindow(e,frame) uses [op,target,val,child,symbolic,inRange,refine,copyVal,exactCapacity,localLimit,extent,issue,loc,lengthName,env,lengthSlot,add,interval,compareValues,orderCount,opaque,formRow,formKind,formA,formB,windowPrefix,lo,hi,windowNeed,windowRoom,arithmeticTerm,windowCapacity,narrow] {
+unverified proc proveWindow(e,frame) uses [op,target,val,child,symbolic,inRange,refine,copyVal,exactCapacity,localLimit,extent,issue,loc,lengthName,env,lengthSlot,add,interval,compareValues,orderCount,opaque,formRow,formKind,formA,formB,windowPrefix,lo,hi,windowNeed,windowRoom,arithmeticTerm,windowSource,narrow] {
     [target,e] var d = target[e];
     [op,e] if (op[e]=="id") {
         [lengthName,d] if (lengthName[d]) {
@@ -113,8 +113,8 @@ unverified proc proveWindow(e,frame) uses [op,target,val,child,symbolic,inRange,
     }
     // For non-affine starts the path may instead bound n-base. Try the
     // original row, then each side of one saved sum. Never split a path.
-    [orderCount,opaque,start,n,windowCapacity,lo,hi,extent,d,limit] if (orderCount[0] && (opaque[start] || opaque[n]) &&
-        windowCapacity(lo[start],hi[start],lo[n],hi[n],extent[d],limit)) {
+    [orderCount,opaque,start,n,windowSource,lo,hi,extent,d,limit] if (orderCount[0] && (opaque[start] || opaque[n]) &&
+        windowSource(lo[start],hi[start],lo[n],hi[n],extent[d],limit)) {
         [formRow,start] var root = formRow[start];
         [formKind,root] var tries = formKind[root]=="+" ? 3 : 1;
         [] var j = 0;
@@ -353,7 +353,7 @@ unverified proc bindWriteCall(e,s) uses [parameterRow,formalPosition,writeContex
 // Check the argument regions before taking any facts from the callee.
 // Offsets are saved once. Every pair involving a writer must be disjoint,
 // including pairs which do not involve the first formal parameter.
-unverified proc proveLoans(e,s,base) uses [parameterRow,writeCount,inputs,extent,env,updateCount,viewOwner,viewOffset,issue,loc,parameter,checked,add,localGap,lo,hi,inRange,compareReads,interval] {
+unverified proc proveLoans(e,s,base) uses [parameterRow,writeCount,inputs,extent,env,updateCount,viewOwner,viewOffset,issue,loc,parameter,checked,add,sliceGap,lo,hi,inRange,compareReads,interval] {
     [writeCount,s] if (!writeCount[s]) { [] return 0; }
     [loc,e] var at = loc[e];
     [] var j = 1;
@@ -370,7 +370,7 @@ unverified proc proveLoans(e,s,base) uses [parameterRow,writeCount,inputs,extent
                 [viewOffset,env,base,j] var y = viewOffset(env[base+j]);
                 [x,y] if (!x || !y) { [issue,at,parameter,p] issue(at,"update-alias",parameter[p]); }
                 [checked,add,y,x,at] var gap = checked(add(y,x,-1,at),at);
-                [localGap,lo,gap,hi,n,w] var apart = localGap(lo[gap],hi[gap],n,w);
+                [sliceGap,lo,gap,hi,n,w] var apart = sliceGap(lo[gap],hi[gap],n,w);
                 // Two directed premises may supply a separating bound
                 // through an intermediate value absent from either slice.
                 [apart] if (apart<0) {

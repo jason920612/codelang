@@ -29,6 +29,11 @@ reject() {
     fi
 }
 
+# Prove agreement with both capacity representations and with the
+# original disjointness predicate over the entire heap domain.
+cat compiler/checked.cl tests/window_equivalence.cl > "$work/windows.cl"
+native "$seed" check "$work/windows.cl" --strict > "$work/windows-proof"
+
 # Exercise binary64 declarations through the AMD64 heap range reader.
 cat > "$work/mixed.cl" <<'SOURCE'
 intent Pair<i64>(n: 2..1048576, x: -4.0..4.0) -> -8.0..8.0 {

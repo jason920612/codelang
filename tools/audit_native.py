@@ -1138,17 +1138,18 @@ def check_window_rules(functions):
          ["?:", ["&&", ["==", "lowEnd", "width"], ["==", "highEnd", "width"]], 1, 0], width="i64")
     apart = ["||", [">=", "lowGap", "widthA"], ["<=", "highGap", ["-", "widthB"]]]
     overlap = ["&&", [">", "lowGap", ["-", "widthB"]], ["<", "highGap", "widthA"]]
-    rule("sliceGap", [[k, [-1023, 1023]] for k in ("lowGap", "highGap")] +
+    rule("sliceGap", [[k, [-1048575, 1048575]] for k in ("lowGap", "highGap")] +
          [[k, [1, 1024]] for k in ("widthA", "widthB")], [-1, 1],
          ["?:", apart, 1, ["?:", overlap, 0, -1]], ["<=", "lowGap", "highGap"])
     valid = ["<=", "lowEnd", "highEnd"]
     rule("sliceLimit", [["available", [0, 1048576]], width], [-1, 1048575],
          ["?:", ["<", "available", "width"], -1, ["-", "available", "width"]])
+    magnitude = ["?:", ["<", "capacityLimit", 0], ["-", "capacityLimit"], "capacityLimit"]
     source = reduce(lambda a, b: ["&&", a, b], [
         [">=", "first", 0], ["<", "first", ["+", "limit", 1]], ["<=", "first", "last"],
-        [">=", "least", 0], ["<", "most", ["+", "capacityLimit", 1]], ["<=", "least", "most"]])
+        [">=", "least", 0], ["<", "most", ["+", magnitude, 1]], ["<=", "least", "most"]])
     rule("windowSource", [[k, full] for k in ("first", "last", "least", "most")] +
-         [["capacityLimit", [1, 1024]], ["limit", [-1, 1023]]], bit, ["?:", source, 1, 0], width="i64")
+         [["capacityLimit", [-1048576, 1048576]], ["limit", [-1, 1048575]]], bit, ["?:", source, 1, 0], width="i64")
     rule("windowPrefix", ends, [-1, 1024],
          ["?:", ["&&", ["&&", ["<=", 0, "lowEnd"], valid], ["<=", "highEnd", 1024]], "highEnd", -1], width="i64")
     rule("windowNeed", [width, ["prefix", [0, 1024]]], [1, 2048], ["+", "width", "prefix"])

@@ -79,6 +79,12 @@ break_body() {
     test ! -e "$work/invalid"
 }
 
+cat compiler/checked.cl tests/window_equivalence.cl > "$work/strict.cl"
+native "$third" check "$work/strict.cl" --strict > "$work/windows-proof"
+break_body windowSource 'first > -1' 'first >= -1' 'proof-required WindowSource'
+break_body windowSource '? -capacityLimit' '? 1-capacityLimit' 'proof-required WindowSource'
+break_body sliceGap 'lowGap >= widthA' 'lowGap > widthA' 'proof-required SliceGap'
+
 check_section machine/storage
 cat tests/arm_commit.cl >> "$work/strict.cl"
 native "$third" check "$work/strict.cl" --strict > "$work/commit-proof"

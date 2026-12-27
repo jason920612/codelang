@@ -82,7 +82,7 @@
 "proveBlock":{"statements":47,"expressions":307,"dependencySlots":200},
 "bindBranches":{"statements":17,"expressions":101,"dependencySlots":102},
 "bindName":{"statements":96,"expressions":670,"dependencySlots":470},
-"proveWindow":{"statements":55,"expressions":370,"dependencySlots":280},
+"proveWindow":{"statements":55,"expressions":357,"dependencySlots":277},
 "matchCell":{"statements":27,"expressions":148,"dependencySlots":114},
 "snapshotCell":{"statements":20,"expressions":141,"dependencySlots":132},
 "compareReads":{"statements":30,"expressions":247,"dependencySlots":191},

@@ -62,38 +62,6 @@ proc eachRecord implements EachRecord {
     [] return 0;
 }
 
-// Two legal starts may be at opposite ends of the largest heap.
-// Compare the full signed difference before requesting more path facts.
-intent LoanGap(lowGap: -1048575..1048575, highGap: -1048575..1048575,
-               leftWidth: 1..1024, rightWidth: 1..1024) -> -1..1 {
-    uses [];
-    requires lowGap<=highGap;
-    ensures result==(lowGap>=leftWidth || highGap<= -rightWidth ? 1 :
-        lowGap> -rightWidth && highGap<leftWidth ? 0 : -1);
-}
-proc loanGap implements LoanGap {
-    [lowGap,leftWidth] if (lowGap>=leftWidth) { [] return 1; }
-    [highGap,rightWidth] if (highGap<= -rightWidth) { [] return 1; }
-    [lowGap,rightWidth,highGap,leftWidth] return lowGap<= -rightWidth || highGap>=leftWidth ? -1 : 0;
-}
-
-// The same premises as a static window, for a capacity that only the
-// actual length can bound. The start must still fit below the capacity.
-intent HeapWindowSource<i64>(first: -9223372036854775808..9223372036854775807,
-                             last: -9223372036854775808..9223372036854775807,
-                             least: -9223372036854775808..9223372036854775807,
-                             most: -9223372036854775808..9223372036854775807,
-                             capacityLimit: 1..1048576, limit: -1..1048575) -> 0..1 {
-    uses [];
-    ensures result == (first >= 0 && first < limit+1 && first <= last &&
-                       least >= 0 && most < capacityLimit+1 && least <= most ? 1 : 0);
-}
-proc heapWindowSource implements HeapWindowSource {
-    [first,last,limit,least,most,capacityLimit] return
-        first >= 0 && first < limit+1 && first <= last &&
-        least >= 0 && most < capacityLimit+1 && least <= most ? 1 : 0;
-}
-
 // A fixed-length view is read-only unless its intent declares an update.
 // Parameter declarations use rows 16392..24583, disjoint from statement IDs.
 buffer viewCells[1025];
@@ -240,7 +208,7 @@ buffer readHead[1024];
 // A cell is a window of width one. Whole dynamic locals must have
 // exactly the promised width. In all other cases prove the relative
 // start before exposing it to the caller or shifting a borrowed read.
-unverified proc proveWindow(e,frame) uses [heapCells,heapWindowSource,op,target,val,child,symbolic,inRange,refine,copyVal,fullWindow,sliceLimit,extent,issue,loc,lengthName,env,lengthSlot,add,interval,compareValues,orderCount,opaque,formRow,formKind,formA,formB,windowPrefix,lo,hi,windowNeed,windowRoom,arithmeticTerm,windowSource,narrow] {
+unverified proc proveWindow(e,frame) uses [heapCells,op,target,val,child,symbolic,inRange,refine,copyVal,fullWindow,sliceLimit,extent,issue,loc,lengthName,env,lengthSlot,add,interval,compareValues,orderCount,opaque,formRow,formKind,formA,formB,windowPrefix,lo,hi,windowNeed,windowRoom,arithmeticTerm,windowSource,narrow] {
     [target,e] var d = target[e];
     // A builder always receives the fresh view starting at zero.
     [op,e] if (op[e]=="heap-output") { [interval] return interval(0,0,2); }
@@ -293,9 +261,8 @@ unverified proc proveWindow(e,frame) uses [heapCells,heapWindowSource,op,target,
     }
     // For non-affine starts the path may instead bound n-base. Try the
     // original row, then each side of one saved sum. Never split a path.
-    [orderCount,opaque,start,n,dynamic,heapWindowSource,windowSource,lo,hi,cells,limit] if (orderCount[0] && (opaque[start] || opaque[n]) &&
-        (dynamic ? heapWindowSource(lo[start],hi[start],lo[n],hi[n],cells,limit) :
-            windowSource(lo[start],hi[start],lo[n],hi[n],cells,limit))) {
+    [orderCount,opaque,start,n,windowSource,lo,hi,cells,limit] if (orderCount[0] && (opaque[start] || opaque[n]) &&
+        windowSource(lo[start],hi[start],lo[n],hi[n],cells,limit)) {
         [formRow,start] var root = formRow[start];
         [formKind,root] var tries = formKind[root]=="+" ? 3 : 1;
         [] var j = 0;
@@ -567,7 +534,7 @@ unverified proc bindWriteCall(e,s) uses [updateIndex,parameterRow,formalPosition
 // Check the argument regions before taking any facts from the callee.
 // Offsets are saved once. Every pair involving a writer must be disjoint,
 // including pairs which do not involve the first formal parameter.
-unverified proc proveLoans(e,s,base) uses [lengthName,lengthSlot,parameterRow,writeCount,inputs,extent,env,updateCount,viewOwner,viewOffset,issue,loc,parameter,checked,add,loanGap,lo,hi,inRange,compareReads,interval] {
+unverified proc proveLoans(e,s,base) uses [lengthName,lengthSlot,parameterRow,writeCount,inputs,extent,env,updateCount,viewOwner,viewOffset,issue,loc,parameter,checked,add,sliceGap,lo,hi,inRange,compareReads,interval] {
     [writeCount,s] if (!writeCount[s]) { [] return 0; }
     [loc,e] var at = loc[e];
     [] var j = 1;
@@ -594,7 +561,7 @@ unverified proc proveLoans(e,s,base) uses [lengthName,lengthSlot,parameterRow,wr
                     }
                 } else {
                     [checked,add,y,x,at] var gap = checked(add(y,x,-1,at),at);
-                    [loanGap,lo,gap,hi,n,w] var apart = loanGap(lo[gap],hi[gap],n,w);
+                    [sliceGap,lo,gap,hi,n,w] var apart = sliceGap(lo[gap],hi[gap],n,w);
                     // Two directed premises may supply a separating bound
                     // through an intermediate value absent from either slice.
                     [apart] if (apart<0) {

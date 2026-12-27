@@ -205,15 +205,13 @@ intent HeapExtent<i64>(maxCells[1]: 0..1048576, position[1]: -1..7, j: -1..7,
 }
 proc heapExtent implements HeapExtent {
     [position,j] position[0] = j;
-    [j] if (j < 0) { [maxCells] maxCells[0] = maxCells[0]; [] return "unknown-value"; }
+    [j] if (j == -1) { [maxCells] maxCells[0] = maxCells[0]; [] return "unknown-value"; }
     [descriptor,minimum,maximum,unit,index] var status: string =
         descriptor != 0 ? "array-length" :
-        minimum < 0 || maximum < 1 || maximum >= 1048577 ? "array-size" :
+        minimum <= -1 || maximum <= 0 || maximum >= 1048577 ? "array-size" :
         unit != 0 && unit != index ? "index-unit" : "";
     [maxCells,maximum,status] maxCells[0] = status == "" ? maximum : maxCells[0];
     [status] return status;
-    // An unresolved length name (j == -1) skips all descriptor checks.
-    proof { split j at 0; }
 }
 
 // Source and graph spell the marker before the length name. The element

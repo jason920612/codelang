@@ -85,19 +85,21 @@ fn fullWindow implements FullWindow {
 
 // Before subtracting an index from a length, both must be nonnegative
 // and their intervals nonempty. The length cannot exceed the allocation.
+// A negative capacity encodes the heap upper bound on Mac. AMD64 uses
+// the positive size. In both cases, the actual length still limits reads.
 intent WindowSource<i64>(first: -9223372036854775808..9223372036854775807,
                        last: -9223372036854775808..9223372036854775807,
                        least: -9223372036854775808..9223372036854775807,
                        most: -9223372036854775808..9223372036854775807,
-                       capacityLimit: 1..1024, limit: -1..1023) -> 0..1 {
+                       capacityLimit: -1048576..1048576, limit: -1..1048575) -> 0..1 {
     uses [];
     ensures result == (first >= 0 && first < limit+1 && first <= last &&
-                       least >= 0 && most < capacityLimit+1 && least <= most ? 1 : 0);
+                       least >= 0 && most < (capacityLimit<0 ? -capacityLimit : capacityLimit)+1 && least <= most ? 1 : 0);
 }
 proc windowSource implements WindowSource {
     [first,last,limit,least,most,capacityLimit] return
-        first >= 0 && first < limit+1 && first <= last &&
-        least >= 0 && most < capacityLimit+1 && least <= most ? 1 : 0;
+        first > -1 && first < limit+1 && first <= last &&
+        least > -1 && most < (capacityLimit<0 ? -capacityLimit : capacityLimit)+1 && least <= most ? 1 : 0;
 }
 
 // For start = base + offset use the greatest possible offset. A
@@ -136,6 +138,8 @@ proc windowRoom implements WindowRoom {
 // A missing length has position -1. Never use it to index any row.
 // Nonzero descriptors denote array parameters. A failed declaration
 // preserves the original width. Check shape before bounds and units.
+// Test the first rejected integer at each boundary. Equality can
+// then share the failure path instead of branching through later checks.
 intent SetExtent<i64>(width[1]: 0..1024, position[1]: -1..7, j: -1..7,
     descriptors[8]: 0..24583, minimum[8]: -9223372036854775808..9223372036854775807,
     maximum[8]: -9223372036854775808..9223372036854775807, units[8]: 0..65535, index: 0..65535) -> string {
@@ -149,10 +153,10 @@ intent SetExtent<i64>(width[1]: 0..1024, position[1]: -1..7, j: -1..7,
 }
 proc setExtent implements SetExtent {
     [position,j] position[0] = j;
-    [j] if (j < 0) { [width] width[0] = width[0]; [] return "unknown-value"; }
+    [j] if (j == -1) { [width] width[0] = width[0]; [] return "unknown-value"; }
     [descriptors,minimum,maximum,units,j,index] var status: string =
         descriptors[j] != 0 ? "array-length" :
-        minimum[j] < 0 || maximum[j] < 1 || maximum[j] >= 1025 ? "array-size" :
+        minimum[j] <= -1 || maximum[j] <= 0 || maximum[j] >= 1025 ? "array-size" :
         units[j] != 0 && units[j] != index ? "index-unit" : "";
     [width,maximum,status,j] width[0] = status == "" ? maximum[j] : width[0];
     [status] return status;
@@ -769,7 +773,7 @@ proc mergeUse implements MergeUse {
 // The gap is startB - startA for two already bounded, nonempty windows.
 // All possible gaps are disjoint (1), all overlap (0), or the interval
 // alone is insufficient (-1). Adjacent half-open ranges are disjoint.
-intent SliceGap(lowGap: -1023..1023, highGap: -1023..1023,
+intent SliceGap(lowGap: -1048575..1048575, highGap: -1048575..1048575,
                 widthA: 1..1024, widthB: 1..1024) -> -1..1 {
     uses [];
     requires lowGap <= highGap;

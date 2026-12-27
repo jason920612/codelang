@@ -863,11 +863,11 @@ reject("${broken}" "proof-required FullWindow")
 
 # A length proof must include the whole offset and width. Reject a
 # negative starting point and a claim based on the largest possible room.
-string(REPLACE "return\n        first >= 0 && first < limit+1 && first <= last"
+string(REPLACE "return\n        first > -1 && first < limit+1 && first <= last"
                "return\n        first >= -1 && first < limit+1 && first <= last" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) WindowSource")
-string(REPLACE "most < capacityLimit+1 && least <= most ? 1 : 0;"
-               "most < capacityLimit && least <= most ? 1 : 0;" broken "${original}")
+string(REPLACE "most < (capacityLimit<0 ? -capacityLimit : capacityLimit)+1 && least <= most ? 1 : 0;"
+               "most < (capacityLimit<0 ? -capacityLimit : capacityLimit) && least <= most ? 1 : 0;" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) WindowSource")
 string(REPLACE "[highEnd] return highEnd;"
   "[lowEnd] return lowEnd;" broken "${original}")

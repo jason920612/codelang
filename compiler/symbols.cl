@@ -486,10 +486,10 @@ intent ResolveExtent<i64>(width[1]: -1048576..1024, position[1]: -1..7, j: -1..7
 }
 proc resolveExtent implements ResolveExtent {
     [position,j] position[0] = j;
-    [j] if (j < 0) { [width] width[0] = width[0]; [] return "unknown-value"; }
+    [j] if (j == -1) { [width] width[0] = width[0]; [] return "unknown-value"; }
     [width,descriptors,minimum,maximum,units,j,index] var status: string =
         descriptors[j] != 0 ? "array-length" :
-        minimum[j] < 0 || maximum[j] < 1 || maximum[j] > (width[0]<0 ? 1048576 : 1024) ? "array-size" :
+        minimum[j] <= -1 || maximum[j] <= 0 || maximum[j] >= (width[0]<0 ? 1048576 : 1024)+1 ? "array-size" :
         units[j] != 0 && units[j] != index ? "index-unit" : "";
     [width,maximum,status,j] width[0] = status == "" ? (width[0]<0 ? -maximum[j] : maximum[j]) : width[0];
     [status] return status;
@@ -549,32 +549,4 @@ intent LocalLimit(available: -1048576..1024, width: 1..1024) -> -1..1048575 {
 }
 fn localLimit implements LocalLimit {
     return [sliceLimit,available,width] = sliceLimit(available<0 ? -available : available,width);
-}
-
-intent WindowCapacity<i64>(first: -9223372036854775808..9223372036854775807,
-                       last: -9223372036854775808..9223372036854775807,
-                       least: -9223372036854775808..9223372036854775807,
-                       most: -9223372036854775808..9223372036854775807,
-                       capacityLimit: -1048576..1024, limit: -1..1048575) -> 0..1 {
-    uses [];
-    ensures result == (first >= 0 && first < limit+1 && first <= last &&
-                       least >= 0 && least <= most && most <= (capacityLimit<0 ? -capacityLimit : capacityLimit) ? 1 : 0);
-}
-proc windowCapacity implements WindowCapacity {
-    [first,last,limit,least,most,capacityLimit] return
-        first >= 0 && first < limit+1 && first <= last &&
-        least >= 0 && least <= most && most <= (capacityLimit<0 ? -capacityLimit : capacityLimit) ? 1 : 0;
-}
-
-intent LocalGap(lowGap: -1048575..1048575, highGap: -1048575..1048575,
-                widthA: 1..1024, widthB: 1..1024) -> -1..1 {
-    uses [];
-    requires lowGap <= highGap;
-    ensures result == (lowGap >= widthA || highGap <= -widthB ? 1 :
-        lowGap > -widthB && highGap < widthA ? 0 : -1);
-}
-proc localGap implements LocalGap {
-    [lowGap,widthA] if (lowGap >= widthA) { [] return 1; }
-    [highGap,widthB] if (highGap <= -widthB) { [] return 1; }
-    [lowGap,widthB,highGap,widthA] return lowGap <= -widthB || highGap >= widthA ? -1 : 0;
 }
