@@ -21,7 +21,7 @@ native() { PATH='' "$@"; }
     ' compiler/machine/bookkeeping.cl compiler/machine/syntax.cl compiler/machine/lowering.cl \
       compiler/image_layout.cl compiler/machine/images.cl
 } > "$work/ops.cl"
-for entry in mIncoming mTracksDepth mReturn mOsExit mRR mPush mPop mBool mBranch mRipHead mMoveHead mMoveStart mMoveTail mPacketSize mPacketRoom mImageIndex mImageStep mLocal mSlotLoad mViewSetup mIndexGuard mPushParam mTextExit mViewEnd mMandatory mConsoleStart mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mRel8 mParseNumber mEscapeProbe mEscapeText; do
+for entry in mIncoming mTracksDepth mReturn mOsExit mRR mPush mPop mBool mBranch mRipHead mMoveHead mMoveStart mMoveTail mPacketSize mPacketRoom mImageIndex mImageStep mLocal mSlotLoad mHeapBind mHeapLeave mViewSetup mIndexGuard mPushParam mTextExit mViewEnd mMandatory mConsoleStart mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mRel8 mParseNumber mEscapeProbe mEscapeText; do
     native "$seed" build "$work/ops.cl" "$entry" --strict -o "$work/$entry"
 done
 
@@ -74,6 +74,8 @@ reject_encoding mPacketRoom 'position+width<=' 'position+width<' MachinePacketRo
 reject_encoding mMoveStart 'position+10' 'position+9' MachineMoveStart
 reject_encoding mMoveTail '8589934592' '8589934591' MachineMoveTail
 reject_encoding mIncoming '1+params-position' '2+params-position' MachineIncoming
+reject_encoding mSlotLoad '4\*(reg' '2*(reg' MachineSlotLoad
+reject_encoding mProbeOp '+247)' '+246)' MachineProbeOp
 reject_encoding mIndexGuard '+61)' '+60)' MachineIndexGuard
 reject_encoding mViewEnd '144+base' '143+base' MachineViewEnd
 reject_encoding mPushParam '+117)' '+118)' MachinePushParam
@@ -105,7 +107,7 @@ test "$(native "$work/real" 0 0 8387100 0)" = '! 0 0'
 test "$(native "$work/real" 1 0 0 7168)" = '! 1 0'
 test "$(native "$work/real" 0 8589934591 0 0)" = '! 0 8589934591'
 reject_binding() {
-    sed "/^proc mRealText /,/^}/$1" "$work/ops.cl" > "$work/broken.cl"
+    sed "/^proc ${3:-mRealText} /,/^}/$1" "$work/ops.cl" > "$work/broken.cl"
     status=0
     native "$seed" check "$work/broken.cl" --strict >"$work/out" 2>"$work/err" || status=$?
     if [ "$status" != 1 ] || ! grep -Fq "update-value $2" "$work/err"; then
@@ -119,6 +121,8 @@ reject_binding 's/8387099/8387098/' reader
 reject_binding 's/reader\[0\]=reader\[0\]/reader[0]=0/' reader
 reject_binding 's/+#common\/2/+#common\/2+1/' reader
 reject_binding 's/parseCode)\/2/parseCode)\/2-1/' writer
+reject_binding 's/mSlotLoad(capacity,1)/mSlotLoad(capacity,0)/' live mHeapBind
+reject_binding 's/owner>=first/owner>first/' live mHeapLeave
 
 # The allocator has three public entries. Reserve the final jump even
 # when the rest would fit exactly. Neither a collision nor a bad start
@@ -324,6 +328,21 @@ check 1c0758b48 mSlotLoad 7 6
 check 1804d8b48 mSlotLoad 15 1
 check 1ffffff78958b48 mSlotLoad 16 2
 check 1fffffe00b58b48 mSlotLoad 63 6
+check 1f8458b4c mSlotLoad 0 8
+check 1804d8b4c mSlotLoad 15 9
+check 1fffffe00bd8b4c mSlotLoad 63 15
+# Guarded and unconditional allocations use the same capacity argument.
+# A return must preserve parent descriptors for later sibling branches.
+layout=0
+while [ "$layout" -lt 16 ]; do
+    packet=$((4294967296+72+139*256+77*65536+(248-8*(layout/2))*16777216))
+    test "$(native "$work/mHeapBind" 0 0 "$layout")" = "0 $packet 1"
+    test "$(native "$work/mHeapLeave" "$packet" 0 0)" = "$packet 0"
+    test "$(native "$work/mHeapLeave" "$packet" 63 63)" = "$packet 0"
+    test "$(native "$work/mHeapLeave" "$packet" 63 64)" = "$packet $packet"
+    layout=$((layout+1))
+done
+test "$(native "$work/mHeapLeave" 0 0 1)" = '0 0'
 check 1000000003d48 mIndexGuard 1024 1024
 check 1000fffff3d48 mIndexGuard 1048576 1
 if native "$work/mIndexGuard" 3 4 >"$work/out" 2>"$work/err"; then exit 1; fi
@@ -732,6 +751,7 @@ packet 'sub r15 rcx jb' 5 1820fcf2949
 packet 'test eax je' 4 1840fc085
 packet 'test rax jne' 5 1850fc08548
 packet 'cmp rax rcx jl' 5 18c0fc83948
+packet 'cmp rdi rsi je' 5 1840ff73948
 packet 'cmp rdx rax jbe' 5 1860fc23948
 packet 'cmp r9 rax ja' 5 1870fc13949
 for entry in mControl mMemoryOp mProbeOp; do

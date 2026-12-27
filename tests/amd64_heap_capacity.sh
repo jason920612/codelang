@@ -100,4 +100,11 @@ proc churn implements Churn {
 EOF
 native "$seed" build "$work/churn.cl" churn -o "$work/churn"
 test "$(ulimit -v 12000; native "$work/churn" 1 1048576 128)" = 128
+# Fall-through cleanup owns the same full allocation as explicit release.
+sed '/release moved/d' "$work/churn.cl" > "$work/auto.cl"
+native "$seed" build "$work/auto.cl" churn -o "$work/auto"
+test "$(ulimit -v 12000; native "$work/auto" 1 1048576 128)" = 128
+# Only two 8 MiB arrays fit. Leaking either return path breaks the last call.
+native "$seed" build tests/heap_scope.cl repeat --strict -o "$work/scopes"
+test "$(ulimit -v 21000; native "$work/scopes" 1048576)" = 36
 echo 'AMD64 independent heap length and capacity passed'

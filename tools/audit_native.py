@@ -1751,7 +1751,8 @@ def check_order_search(procedures):
                     ["?:", "reverse", "leftLo", at("lo", "b")], ["?:", "reverse", "leftHi", at("hi", "b")])
     gap = ["set", "inclusive", call("mergeRange", "inclusive", inferred, "reverse")]
     affine = call("followAffine", "joined", at("origin", "dest"), at("origin", "goal"), "equalityOnly")
-    related = exact("dest", "goal", True, ["&&", ["==", "matchMode", -4], ["!", "atGoal"]])
+    link_goal = ["||", ["==", "matchMode", -4], at("orderCount", 3)]
+    related = exact("dest", "goal", True, ["&&", link_goal, ["!", "atGoal"]])
     answer = [["var", "atGoal", value_comparison("dest", "goal")],
               ["set", "inclusive", call("mergeOrder", "inclusive", seen, "side", "joined", "reverse", "atGoal")],
               ["if", related, [["set", "inclusive", call("mergeRange", "inclusive", affine, "reverse")]], []],
@@ -1764,7 +1765,7 @@ def check_order_search(procedures):
     # Probe both endpoints using the same nonrecursive direct test as
     # the walk. Distinct rows can hold exactly the same singleton.
     touch = ["||", endpoint("b", "x"), endpoint("b", "y")]
-    first = ["&&", ["&&", ["&&", "b", ["!", "head"]], ["!", "reverse"]], ["!", "fromB"]]
+    first = ["&&", ["&&", "b", ["!", "head"]], ["!", "fromB"]]
     visit = [["var", "y", at("orderRight", "j")], ["if", first, [["set", "fromB", touch]], []],
              ["var", "dest", call("orderEndpoint", cell("orderSide"), "x", "y", at("orderDir", "j"),
                                   endpoint("from", "x"), endpoint("from", "y"))],

@@ -414,6 +414,7 @@ intent MachineProbeOp<i64>(name:string) -> 0..2199023255551 {
         name=="cmp rax rcx jae" ? 1662417123656 :
         name=="cmp rax rcx jle" ? 1709661763912 :
         name=="cmp rax rcx jne" ? 1671007058248 :
+        name=="cmp rdi rsi je" ? 1666715171144 :
         name=="cmp rdx rax jbe" ? 1675301632328 :
         name=="cmp rdx rax jae" ? 1662416730440 :
         name=="cmp rdx rcx ja" ? 1679597123912 :
@@ -443,6 +444,7 @@ proc mProbeOp implements MachineProbeOp {
     [name] if (name=="cmp rax rcx jae") { [mBranch] return ((mBranch(3)*256+200)*256+57)*256+72; }
     [name] if (name=="cmp rax rcx jle") { [mBranch] return ((mBranch(14)*256+200)*256+57)*256+72; }
     [name] if (name=="cmp rax rcx jne") { [mBranch] return ((mBranch(5)*256+200)*256+57)*256+72; }
+    [name] if (name=="cmp rdi rsi je") { [mBranch] return ((mBranch(4)*256+247)*256+57)*256+72; }
     [name] if (name=="cmp rdx rax jbe") { [mBranch] return ((mBranch(6)*256+194)*256+57)*256+72; }
     [name] if (name=="cmp rdx rax jae") { [mBranch] return ((mBranch(3)*256+194)*256+57)*256+72; }
     [name] if (name=="cmp rdx rcx ja") { [mBranch] return ((mBranch(7)*256+202)*256+57)*256+72; }

@@ -203,6 +203,8 @@ Linux 和 macOS 可執行 `sh tests/match_rows.sh ./clself`，核對運算式的
 
 ## AMD64 堆積陣列
 
+用 `./clself build tests/heap_scope.cl repeat --strict -o scopes` 建置巢狀回傳範例。執行 `./scopes 1048576` 會得到 `36`。Linux 的 `sh tests/amd64_heap_capacity.sh ./clself` 會限制可用記憶體，檢查提前回傳和正常離開區塊時有沒有漏掉配置。
+
 `[n] var data[heap n]: 0..9 = 0;` 的長度來自唯讀參數，上限 1,048,576 個元素。空間在宣告時向作業系統取得，在 `release`、區塊結束和 `return` 歸還。Linux 可執行 `sh tests/amd64_heap.sh ./clself` 驗收。Mac 可用 `./clself build examples/heap.cl heapBack --strict -o back` 直接建置。`./back 1000000 999999 42` 會輸出 `42`。以下擴容、堆積回傳及變長檢視範例的原生產碼限於 AMD64。
 
 堆積驗收會將 `tests/heap_equivalence.cl` 與參考直譯器的容量規則合併驗證，並在同一個增量工作階段切換是否需要配置器。另可用 `sh tests/amd64_imports.sh ./clself` 核對 Windows 匯入表和系統呼叫位移。

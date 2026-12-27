@@ -96,19 +96,53 @@ fn mIndexGuard implements MachineIndexGuard {
     return [cells,width] = ((4294967296+cells-width)*256+61)*256+72;
 }
 
-// MOV reg,[RBP+disp8/32]. Only the three ModR/M register bits change.
-intent MachineSlotLoad<i64>(position:0..63, reg:0..7) -> 4294967296..144115188075855871 {
+// MOV reg,[RBP+disp8/32]. The low three bits select the ModR/M
+// register. REX.R adds eight for the high registers.
+intent MachineSlotLoad<i64>(position:0..63, reg:0..15) -> 4294967296..144115188075855871 {
     uses [MachineDisplacement];
     ensures result==(position<16 ?
-        (((256+248-8*position)*256+69+8*reg)*256+139)*256+72 :
-        (((8589934592-8*(position+1))*256+133+8*reg)*256+139)*256+72);
+        (((256+248-8*position)*256+69+8*(reg%8))*256+139)*256+72+4*(reg/8) :
+        (((8589934592-8*(position+1))*256+133+8*(reg%8))*256+139)*256+72+4*(reg/8));
 }
 proc mSlotLoad implements MachineSlotLoad {
     [mDisplacement,position] var offset=mDisplacement(position);
     [position] if (position<16) {
-        [offset,reg] return (((256+offset)*256+69+8*reg)*256+139)*256+72;
+        [offset,reg] return (((256+offset)*256+69+8*(reg%8))*256+139)*256+72+4*(reg/8);
     }
-    [offset,reg] return (((8589934592+offset)*256+133+8*reg)*256+139)*256+72;
+    [offset,reg] return (((8589934592+offset)*256+133+8*(reg%8))*256+139)*256+72+4*(reg/8);
+}
+
+// Capture the capacity register load at the declaration, independently
+// of the current view length. The low bit marks a guarded allocation.
+// Keep zero for non-owners, including scalars that reuse a former slot.
+intent MachineHeapBind<i64>(live[1]:0..8589934591, used[1]:0..1, layout:0..15) -> 0..0 {
+    uses [MachineSlotLoad];
+    updates live[0]=(((256+248-8*(layout/2))*256+77)*256+139)*256+72;
+    updates used[0]=1;
+    ensures result==0;
+}
+proc mHeapBind implements MachineHeapBind {
+    [layout] var capacity=layout/2;
+    [capacity] assert capacity<=7;
+    [mSlotLoad,capacity] var packet=mSlotLoad(capacity,1);
+    [packet] assert packet>=4294967296 && packet<=8589934591;
+    [live,packet] live[0]=packet;
+    [used] used[0]=1;
+    [] return 0;
+}
+
+// A return visits the entire frame but retires only this block's
+// descriptors. Enclosing scopes can still be used on a sibling path.
+// The caller emits the old capacity load before freeing the pointer.
+intent MachineHeapLeave<i64>(live[1]:0..8589934591, owner:0..63, first:0..64) -> 0..8589934591 {
+    uses [];
+    updates live[0]=owner<first ? live[0] : 0;
+    ensures result==live[0];
+}
+proc mHeapLeave implements MachineHeapLeave {
+    [live] var packet=live[0];
+    [owner,first,live,packet] live[0]=owner>=first ? 0 : packet;
+    [packet] return packet;
 }
 
 // LEA RDX,[RAX/RCX+disp32] computes the exclusive end of the loan.

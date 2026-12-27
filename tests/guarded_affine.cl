@@ -56,3 +56,16 @@ proc guardedDelta implements GuardedDelta {
     [x,y] if (x>y || x>60 || y>60) { [] return 0; }
     [x,y] return y-x;
 }
+
+// The edge x<=y can precede the recovery of y's linear representation.
+// A shifted endpoint must keep the same coefficients and sign.
+intent GuardedLast<i64>(x:1..1048576, y:0..9223372036854775807) -> 0..1048575 {
+    uses [];
+    ensures result==(x>y || y>1048576 ? 0 : x-1);
+}
+proc guardedLast implements GuardedLast {
+    [x,y] if (x>y || y>1048576) { [] return 0; }
+    [x,y] assert x-1<y;
+    [x,y] assert y>x-1;
+    [x] return x-1;
+}

@@ -91,7 +91,8 @@ unverified proc knownOrder(a,b,equalityOnly) uses [narrow,sameTermOperand,sameTe
                 }
                 [x,reverse,orderSeen,j] if (x && (reverse ? orderSeen[j]!=-2 : !orderSeen[j])) {
                     [orderRight,j] var y = orderRight[j];
-                    [head,reverse,fromB,b] if (b && !head && !reverse && !fromB) {
+                    // NextWalk starts a reverse walk only with fromB set.
+                    [head,fromB,b] if (b && !head && !fromB) {
                         [sameTermOperand,b,x,y,matchMode] fromB =
                             sameTermOperand(b,x,matchMode) || sameTermOperand(b,y,matchMode);
                     }
@@ -107,9 +108,11 @@ unverified proc knownOrder(a,b,equalityOnly) uses [narrow,sameTermOperand,sameTe
                                 [sameTermOperand,dest,goal] var atGoal = sameTermOperand(dest,goal,-1);
                                 [mergeOrder,inclusive,orderSeen,j,side,joined,reverse,atGoal] inclusive =
                                     mergeOrder(inclusive,orderSeen[j],side,joined,reverse,atGoal);
-                                // A repeated linear expression may have a different
-                                // row, operand order, grouping or constant term.
-                                [matchMode,atGoal,sameTerms,matchBases,opaque,dest,goal,delta] if (matchMode== -4 && !atGoal &&
+                                // After a scalar recovers its basis, an older
+                                // edge can still supply the sign for a shifted
+                                // endpoint (n <= m implies n-1 < m). Only the
+                                // final comparison can change the origin.
+                                [matchMode,orderCount,atGoal,sameTerms,matchBases,opaque,dest,goal,delta] if ((matchMode== -4 || orderCount[3]) && !atGoal &&
                                     matchBases(opaque[dest],opaque[goal],0,0) && sameTerms(delta[dest*16,16],delta[goal*16,16])) {
                                     [mergeRange,inclusive,followAffine,joined,origin,dest,goal,equalityOnly,reverse] inclusive =
                                         mergeRange(inclusive,followAffine(joined,origin[dest],origin[goal],equalityOnly),reverse);
