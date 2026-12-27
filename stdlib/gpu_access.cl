@@ -39,8 +39,8 @@ proc gpuHost implements GpuHost {
     [end] return end;
 }
 
-// RAW=1, WAR=2, WAW=4. The latest use subsumes earlier dependencies on
-// this single queue. Each transfer declares one predecessor per allocation.
+// RAW=1, WAR=2, WAW=4. Each transfer declares one predecessor per
+// allocation. For two queues gpuSchedule also joins outstanding readers.
 intent GpuTransfer<i64>(storage[4]:0..2147483647, mode:0..1 @BufferMode,
         offset:0..2147483647, bytes:1..2147483647, after:0..2147483647,
         submitted:0..2147483646) -> 0..6 {

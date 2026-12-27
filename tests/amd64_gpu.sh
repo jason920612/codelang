@@ -10,10 +10,13 @@ project=stdlib/gpu.clproj
 native "$seed" check "$project" --strict --separate
 native "$seed" context "$project" gpuStep vertex --links > "$work/links"
 grep -Fq '"kind":"requires"' "$work/links"
+native "$seed" context "$project" gpuSchedule written --links > "$work/links"
+grep -Fq '"variable":"written","unverified":false' "$work/links"
+grep -Fq '"kind":"requires"' "$work/links"
 native "$seed" context "$project" gpuTransfer after --links > "$work/links"
 grep -Fq '"variable":"after","unverified":false' "$work/links"
 grep -Fq '"kind":"requires"' "$work/links"
-for entry in gpuStep gpuCamera gpuAllocate gpuHost gpuTransfer gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuQuad gpuCurve gpuRevolve; do
+for entry in gpuStep gpuCamera gpuAllocate gpuHost gpuTransfer gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuQuad gpuCurve gpuRevolve; do
     for target in windows-amd64 linux-amd64; do
         native "$seed" build "$project" "$entry" --strict --library --separate --target "$target" -o "$work/$entry-$target"
     done
@@ -64,7 +67,7 @@ step 5 0 0 '4 4 0 0'
 echo 'GPU layout, exclusive submission, completion, resize, device loss and close passed'
 
 # Run the actual queue contracts without PowerShell, a loader or a GPU.
-for entry in gpuAllocate gpuHost gpuTransfer gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuQuad; do
+for entry in gpuAllocate gpuHost gpuTransfer gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuQuad; do
     native "$seed" build "$project" "$entry" --strict --separate -o "$work/$entry"
 done
 check_access() {
@@ -81,6 +84,26 @@ check_access() {
         echo "Expected $expected for $entry $*" >&2; exit 1
     fi
 }
+# source[odd,even], target[odd,even], source writer, submitted.
+# A fork, its hidden reader on the peer, and both possible maxima.
+check_access '0 1 0 1 0' gpuSchedule 0 0 0 0 0 0
+check_access '0 1 2 0 2' gpuSchedule 1 0 0 0 0 1
+check_access '1 3 4 0 4' gpuSchedule 3 0 1 2 0 3
+check_access '5 5 6 0 6' gpuSchedule 5 0 3 4 5 5
+check_access '5 3 6 0 6' gpuSchedule 3 4 5 0 3 5
+check_access '4 5 4 5 0' gpuSchedule 1 4 3 2 4 4
+check_access '4 5 2 5 0' gpuSchedule 1 2 3 4 1 4
+check_access '0 5 0 5 0' gpuSchedule 3 0 1 0 3 4
+check_access '2147483646 2147483647 2147483646 2147483647 0' gpuSchedule 0 2147483646 0 0 2147483646 2147483646
+check_access reject gpuSchedule 2 0 0 0 0 2
+check_access reject gpuSchedule 0 1 0 0 0 2
+check_access reject gpuSchedule 0 0 2 0 0 2
+check_access reject gpuSchedule 0 0 0 1 0 2
+check_access reject gpuSchedule 1 0 0 0 2 2
+check_access reject gpuSchedule 0 0 3 0 0 2
+check_access reject gpuSchedule 0 0 0 0 0 2147483647
+native "$seed" build "$project" gpuForkJoin --strict --separate -o "$work/gpuForkJoin"
+check_access 1 gpuForkJoin
 # Mac blits require aligned source, destination and byte count. The
 # fallback covers arbitrary byte regions. A dispatch instead binds lengths.
 check_access '7 4 8 64 1' gpuMetalPlan 0 0 0 0 68 72 4 8 64 0
@@ -190,7 +213,7 @@ check_access reject gpuPair 65 1
 check_access reject gpuPair 4194241 2
 
 # Reject broken callers during compilation, before any driver exists.
-cp "$project" stdlib/gpu.cl stdlib/gpu_camera.cl stdlib/gpu_access.cl stdlib/gpu_gl.cl stdlib/gpu_dx.cl stdlib/gpu_metal.cl stdlib/gpu_mesh.cl "$work/"
+cp "$project" stdlib/gpu.cl stdlib/gpu_camera.cl stdlib/gpu_access.cl stdlib/gpu_schedule.cl stdlib/gpu_gl.cl stdlib/gpu_dx.cl stdlib/gpu_metal.cl stdlib/gpu_mesh.cl "$work/"
 reject_sequence() {
     sed "$1" stdlib/gpu_sequence.cl > "$work/gpu_sequence.cl"
     status=0
@@ -207,4 +230,7 @@ reject_sequence 's/,0,completed)/,0,completed-1)/' 'precondition GpuAllocate'
 reject_sequence 's/Read,0,bytes,1,1)/Read,0,bytes,0,1)/' 'precondition GpuTransfer'
 reject_sequence 's/Write,0,bytes,1,1)/Write,0,bytes,0,1)/' 'precondition GpuTransfer'
 reject_sequence 's/Read,0,uploaded,completed)/Read,0,uploaded,completed-1)/' 'precondition GpuHost'
+reject_sequence 's/\[gpuSchedule,d,a\]/[gpuSchedule,d]/' 'missing-dependency a'
+reject_sequence 's/gpuSchedule(d,a,0,3)/gpuSchedule(d,a,0,1)/' 'precondition GpuSchedule'
+reject_sequence 's/\[join\] return join;/[join] return join-1;/' 'postcondition GpuForkJoin'
 echo 'GPU transfer replay, RAW/WAR/WAW, bounds, serial and ownership checks passed'

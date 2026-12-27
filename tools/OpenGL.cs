@@ -203,7 +203,7 @@ internal sealed partial class CodelangOpenGL : Buffers.Device {
         if (plan(1,6,frame)!=0) throw new InvalidOperationException("GPU contract rejected OpenGL command");
         if (frame[5]!=0) glMemoryBarrier(checked((uint)frame[5]));
     }
-    public void Submit(Buffers.Allocation src, int start, Buffers.Allocation dst, int offset, int bytes, int hazards, int groups) {
+    public void Submit(Buffers.Allocation src, int start, Buffers.Allocation dst, int offset, int bytes, int hazards, int groups, Buffers.Order order) {
         context.Check();
         var a=(ObjectBuffer)src;
         var b=(ObjectBuffer)dst;

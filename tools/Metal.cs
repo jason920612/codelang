@@ -33,20 +33,21 @@ internal sealed class CodelangMetal : Buffers.Device {
             catch (System.ComponentModel.Win32Exception) {}
         }
         // The request and reply are 12 and 4 little-endian 32-bit words.
+        // After operation 12 the three submit headers append a wait ticket.
         // Only open/upload carry input. Readback goes directly into the array
         // already checked by gpuHost. Never use an unchecked peer length.
         internal byte[] Request(int op,byte[] payload,byte[] data,params int[] args) {
             if (closed) throw new InvalidOperationException("Metal link closed");
-            if (args.Length>8) throw new ArgumentException("Metal header");
+            if (args.Length>9) throw new ArgumentException("Metal header");
             sequence=sequence==int.MaxValue ? 1 : sequence+1;
-            var header=new int[12];
+            var header=new int[args.Length==9 ? 13 : 12];
             header[0]=Magic; header[1]=sequence; header[2]=op; header[3]=payload?.Length ?? 0;
             Array.Copy(args,0,header,4,args.Length);
             try {
                 using var timer=new CancellationTokenSource(TimeSpan.FromMinutes(2));
                 using var timeout=timer.Token.Register(Stop);
-                var buffer=new byte[48];
-                Buffer.BlockCopy(header,0,buffer,0,48);
+                var buffer=new byte[header.Length*4];
+                Buffer.BlockCopy(header,0,buffer,0,buffer.Length);
                 input.Write(buffer);
                 if (payload!=null) input.Write(payload);
                 input.Flush();
@@ -94,11 +95,14 @@ internal sealed class CodelangMetal : Buffers.Device {
     int id,submitted,finished,reported;
     bool drained;
     public string Name { get; }
-    internal CodelangMetal(int device,byte[] shader,Buffers.Entry plan,string[] command) {
+    internal CodelangMetal(int device,byte[] shader,Buffers.Entry plan,string[] command,bool parallel) {
         if (device<0) throw new ArgumentOutOfRangeException(nameof(device));
         this.plan=plan;
         link=new Link(command);
-        try { Name=Encoding.UTF8.GetString(link.Request(2,shader,null,device)); }
+        try {
+            Name=Encoding.UTF8.GetString(link.Request(2,shader,null,device));
+            if (parallel) link.Request(12,null,null);
+        }
         catch { link.Dispose(); throw; }
     }
 
@@ -124,13 +128,19 @@ internal sealed class CodelangMetal : Buffers.Device {
         return buffer;
     }
     public void Submit(Buffers.Allocation src,int start,Buffers.Allocation dst,int offset,
-                       int bytes,int hazards,int groups) {
+                       int bytes,int hazards,int groups,Buffers.Order order) {
         var frame=new long[] {0,0,0,0,src.Size,dst.Size,start,offset,bytes,groups,0};
         int status=plan(1,(ulong)frame.Length,frame);
         if (status!=0) throw new ArgumentException("GPU contract rejected Metal command, ABI status "+status);
         int next=checked(submitted+1);
-        link.Request((int)frame[10],null,null,((Data)src).Id,((Data)dst).Id,
-            (int)frame[0],(int)frame[1],(int)frame[2],(int)frame[3],hazards,next);
+        var args=new int[]{((Data)src).Id,((Data)dst).Id,
+            (int)frame[0],(int)frame[1],(int)frame[2],(int)frame[3],hazards,next};
+        if (order.Ticket!=0) {
+            if (order.Ticket!=next) throw new InvalidOperationException("Metal schedule mismatch");
+            Array.Resize(ref args,9);
+            args[8]=order.Wait;
+        }
+        link.Request((int)frame[10],null,null,args);
         submitted=next;
     }
     public bool FinishFirst(bool wait) {

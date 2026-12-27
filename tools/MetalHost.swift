@@ -72,6 +72,7 @@ private final class Region {
     let buffer: MTLBuffer
     let storage: Bool
     var initialized = 0, lastUse = 0, lastWrite = 0
+    var uses = [0, 0]
     init(_ buffer: MTLBuffer, _ role: Int) {
         self.buffer = buffer
         storage = role & 32 != 0
@@ -87,6 +88,8 @@ private final class Region {
 private final class MetalQueue {
     private let devices = MTLCopyAllDevices()
     private var queue: MTLCommandQueue?
+    private var second: MTLCommandQueue?
+    private var events = [MTLEvent]()
     private var kernel: MTLComputePipelineState?
     private var copyBytes: MTLComputePipelineState?
     private var regions = [Int: Region]()
@@ -128,6 +131,14 @@ private final class MetalQueue {
                       (target.lastWrite > 0 ? 4 : 0)
         guard source !== target, tick == submitted + 1, hazards == p[6],
               (1...65535).contains(groups) else { throw Failure("Metal dependency mismatch") }
+        let lane = second == nil ? 0 : submitted % 2
+        let peer = 1 - lane
+        var waitFor = 0
+        if second != nil {
+            let writer = source.lastWrite
+            waitFor = max(writer % 2 == submitted % 2 ? writer : 0, target.uses[peer])
+            guard p.count == 9, p[8] == waitFor else { throw Failure("Metal wait mismatch") }
+        }
         let src = source.buffer, dst = target.buffer
         let start = op == 9 ? 0 : p[2], offset = op == 9 ? 0 : p[3]
         let bytes = op == 9 ? p[2] * 4 : p[4]
@@ -136,7 +147,9 @@ private final class MetalQueue {
         // Drop finished command objects during long bursts. This never waits
         // or advances the public AMD64 completion counter.
         if pending.count >= 64 { try advance(to: 0) }
-        guard let command = queue.makeCommandBuffer() else { throw Failure("No Metal command buffer") }
+        let selected = lane == 0 ? queue : second
+        guard let command = selected?.makeCommandBuffer() else { throw Failure("No Metal command buffer") }
+        if waitFor > 0 { command.encodeWaitForEvent(events[peer], value: UInt64(waitFor)) }
         if op == 9 {
             guard source.storage, target.storage, let kernel,
                   p[3] == src.length, p[4] == dst.length, groups == (p[2] + 63) / 64,
@@ -162,7 +175,11 @@ private final class MetalQueue {
                 encoder.endEncoding()
             }
         }
+        if second != nil { command.encodeSignalEvent(events[lane], value: UInt64(tick)) }
         command.commit()
+        source.uses[lane] = tick
+        target.uses[lane] = tick
+        target.uses[peer] = 0
         pending[tick] = command
         submitted = tick
         source.lastUse = tick
@@ -213,6 +230,13 @@ private final class MetalQueue {
         guard let queue else { throw Failure("No selected Metal device") }
         let id = p[0]
         switch op {
+        case 12:
+            guard second == nil, submitted == 0, regions.isEmpty,
+                  let other = queue.device.makeCommandQueue(),
+                  let firstEvent = queue.device.makeEvent(), let secondEvent = queue.device.makeEvent()
+            else { throw Failure("Metal parallel queues unavailable") }
+            second = other
+            events = [firstEvent, secondEvent]
         case 3:
             guard id > 0, regions[id] == nil, p[1] > 0, p[1] <= queue.device.maxBufferLength,
                   p[2] & ~240 == 0,
@@ -273,7 +297,13 @@ private final class MetalQueue {
             let op = values[2]
             do {
                 try autoreleasepool {
-                    let data = try execute(op, Array(values[4...]), values[3])
+                    var arguments = Array(values[4...])
+                    if second != nil && (7...9).contains(op) {
+                        let extra = try receive(4)
+                        let wait = extra.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) }
+                        arguments.append(Int(wait))
+                    }
+                    let data = try execute(op, arguments, values[3])
                     try reply(sequence, 0, data)
                 }
             } catch {

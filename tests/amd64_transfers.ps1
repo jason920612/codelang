@@ -1,8 +1,8 @@
 param([Parameter(Mandatory)][string]$Compiler,
     [ValidateSet('Replay','Vulkan','OpenGL','DirectX12','Metal')][string]$Backend='Replay',[int]$Device=0,
-    [string[]]$MetalCommand)
+    [string[]]$MetalCommand,[switch]$Parallel)
 $ErrorActionPreference='Stop'
-& (Join-Path $PSScriptRoot '../tools/Buffers.ps1') -Compiler $Compiler -Backend $Backend -Device $Device -MetalCommand $MetalCommand -Run {
+& (Join-Path $PSScriptRoot '../tools/Buffers.ps1') -Compiler $Compiler -Backend $Backend -Device $Device -Parallel:$Parallel -MetalCommand $MetalCommand -Run {
     param($gpu)
     function Assert-Rejected([scriptblock]$Action,[string]$Reason='GPU contract rejected') {
         try { $null=& $Action }

@@ -138,9 +138,10 @@ internal sealed class CodelangDirectX12 : Buffers.Device {
         } finally { Release(ref factory); }
     }
     readonly Buffers.Entry plan;
-    IntPtr device,queue,fence,root,pipeline;
+    IntPtr device,queue,fence,root,pipeline,second;
+    readonly IntPtr[] timelines=new IntPtr[2];
     public string Name { get; }
-    internal CodelangDirectX12(int index,byte[] shader,Buffers.Entry plan) {
+    internal CodelangDirectX12(int index,byte[] shader,Buffers.Entry plan,bool parallel) {
         if (index<0) throw new ArgumentOutOfRangeException(nameof(index));
         this.plan=plan;
         var factory=Factory();
@@ -153,6 +154,11 @@ internal sealed class CodelangDirectX12 : Buffers.Device {
             Check(D3D12CreateDevice(adapter,0xb000,DeviceId,out device),"CreateDevice");
             Check(Slot<CreateQueue>(device,8)(device,new QueueDesc(),QueueId,out queue),"CreateCommandQueue");
             Check(Slot<CreateFence>(device,36)(device,0,0,FenceId,out fence),"CreateFence");
+            if (parallel) {
+                Check(Slot<CreateQueue>(device,8)(device,new QueueDesc(),QueueId,out second),"CreateCommandQueue");
+                for (int i=0;i<2;i++)
+                    Check(Slot<CreateFence>(device,36)(device,0,0,FenceId,out timelines[i]),"CreateFence");
+            }
             if (shader!=null) Compute(shader);
         } catch { Dispose(); throw; }
         finally { Release(ref adapter); Release(ref factory); }
@@ -208,26 +214,28 @@ internal sealed class CodelangDirectX12 : Buffers.Device {
     // synchronous host copies, so public submission numbers have their own FIFO.
     sealed class Commands {
         internal IntPtr allocator,list;
-        internal ulong tick;
+        internal (IntPtr fence,ulong tick) signal;
+        internal bool Ready => Progress(signal.fence)>=signal.tick;
         internal void Free() { Release(ref list); Release(ref allocator); }
     }
     readonly Queue<Commands> commands=new Queue<Commands>();
-    readonly Queue<ulong> tickets=new Queue<ulong>();
+    readonly Queue<(IntPtr fence,ulong tick)> tickets=new();
     IntPtr staging;
     ulong serial;
-    ulong Progress() {
+    static ulong Progress(IntPtr fence) {
         ulong done=Slot<Completed>(fence,8)(fence);
         if (done==ulong.MaxValue) throw new InvalidOperationException("DirectX12 device removed");
         return done;
     }
-    void Wait(ulong value) {
-        if (Progress()>=value) return;
+    static void Wait((IntPtr fence,ulong tick) signal) {
+        var (fence,value)=signal;
+        if (Progress(fence)>=value) return;
         Check(Slot<WaitFor>(fence,9)(fence,value,default),"SetEventOnCompletion");
-        if (Progress()<value) throw new InvalidOperationException("DirectX12 incomplete fence");
+        if (Progress(fence)<value) throw new InvalidOperationException("DirectX12 incomplete fence");
     }
     Commands Begin(bool compute) {
         IntPtr state=compute ? pipeline : default;
-        if (commands.Count!=0 && commands.Peek().tick<=Progress()) {
+        if (commands.Count!=0 && commands.Peek().Ready) {
             var prior=commands.Dequeue();
             commands.Enqueue(prior);
             Check(Slot<Status>(prior.allocator,8)(prior.allocator),"Reset allocator");
@@ -241,15 +249,17 @@ internal sealed class CodelangDirectX12 : Buffers.Device {
             "CreateCommandList");
         return item;
     }
-    ulong Send(Commands item) {
+    (IntPtr,ulong) Send(Commands item,Buffers.Order order=default) {
         Check(Slot<Status>(item.list,9)(item.list),"Close command list");
-        // One call per operation on a single DIRECT queue. D3D12 orders
-        // successive executions and buffer states decay at their boundary.
-        // Combining these lists into one call would violate this invariant.
-        item.tick=checked(++serial);
-        Slot<Execute>(queue,10)(queue,1,item.list);
-        Check(Slot<Signal>(queue,14)(queue,fence,item.tick),"Signal");
-        return item.tick;
+        // Keep one Execute per operation for promotion and decay. A GPU
+        // wait joins the other queue without blocking the submitting thread.
+        var selected=order.Lane==0 ? queue : second;
+        if (order.Wait!=0)
+            Check(Slot<Signal>(selected,15)(selected,timelines[1-order.Lane],(ulong)order.Wait),"Queue Wait");
+        item.signal=order.Ticket==0 ? (fence,checked(++serial)) : (timelines[order.Lane],(ulong)order.Ticket);
+        Slot<Execute>(selected,10)(selected,1,item.list);
+        Check(Slot<Signal>(selected,14)(selected,item.signal.fence,item.signal.tick),"Signal");
+        return item.signal;
     }
     void MapStaging(byte[] data,bool write) {
         var full=new Range{end=(nuint)data.Length};
@@ -272,7 +282,7 @@ internal sealed class CodelangDirectX12 : Buffers.Device {
         Release(ref staging);
     }
     public void Submit(Buffers.Allocation src,int start,Buffers.Allocation dst,int offset,
-                       int bytes,int hazards,int groups) {
+                       int bytes,int hazards,int groups,Buffers.Order order) {
         var frame=new long[] {0,0,0,0,src.Size,dst.Size,start,offset,bytes,groups,0};
         int status=plan(1,(ulong)frame.Length,frame);
         if (status!=0) throw new ArgumentException("GPU contract rejected DirectX12 command, ABI status "+status);
@@ -290,16 +300,16 @@ internal sealed class CodelangDirectX12 : Buffers.Device {
             Slot<SetConstants>(list,35)(list,2,4,bounds,0);
             Slot<Dispatch>(list,14)(list,(uint)frame[10],1,1);
         }
-        tickets.Enqueue(Send(item));
+        tickets.Enqueue(Send(item,order));
     }
     public bool FinishFirst(bool wait) {
-        ulong wanted=tickets.Peek();
+        var wanted=tickets.Peek();
         if (wait) Wait(wanted);
-        else if (Progress()<wanted) return false;
+        else if (Progress(wanted.fence)<wanted.tick) return false;
         tickets.Dequeue();
         // Keep two pairs ready for ordinary ping-pong use. A temporary burst
         // must not pin every allocator until the queue is destroyed.
-        while (commands.Count>2 && commands.Peek().tick<=wanted)
+        while (commands.Count>2 && commands.Peek().Ready)
             commands.Dequeue().Free();
         return true;
     }
@@ -308,7 +318,13 @@ internal sealed class CodelangDirectX12 : Buffers.Device {
             // Signal again even if an earlier Signal failed after execution.
             ulong last=checked(++serial);
             Check(Slot<Signal>(queue,14)(queue,fence,last),"Drain");
-            Wait(last);
+            Wait((fence,last));
+            // Reuse the private host fence only after the first signal retired.
+            if (second!=0) {
+                last=checked(++serial);
+                Check(Slot<Signal>(second,14)(second,fence,last),"Drain second queue");
+                Wait((fence,last));
+            }
             return true;
         } catch (InvalidOperationException) {
             if (Slot<Status>(device,37)(device)<0) return false;
@@ -322,6 +338,9 @@ internal sealed class CodelangDirectX12 : Buffers.Device {
         Release(ref staging);
         Release(ref pipeline);
         Release(ref root);
+        Release(ref timelines[0]);
+        Release(ref timelines[1]);
+        Release(ref second);
         Release(ref fence);
         Release(ref queue);
         Release(ref device);

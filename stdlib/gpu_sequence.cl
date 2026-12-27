@@ -43,3 +43,24 @@ proc gpuPair implements GpuPair {
     [readB,readA,bytes] assert readB==bytes+256 && readA==bytes+256;
     [groups] return groups;
 }
+
+// A is read on both queues. Ticket 3 is unrelated. Ticket 4 sees the
+// latest reader (2) on its own queue, but must also wait for reader 1.
+intent GpuForkJoin<i64>() -> 0..2147483646 {
+    uses [GpuSchedule];
+    ensures result==1;
+}
+proc gpuForkJoin implements GpuForkJoin {
+    [] var a[2]:0..2147483647=0;
+    [] var b[2]:0..2147483647=0;
+    [] var c[2]:0..2147483647=0;
+    [] var d[2]:0..2147483647=0;
+    [gpuSchedule,a,b] var first=gpuSchedule(a,b,0,0);
+    [gpuSchedule,a,c] var second=gpuSchedule(a,c,0,1);
+    [first,second,a] assert first==0 && second==0 && a[0]==1 && a[1]==2;
+    [gpuSchedule,d,b] var third=gpuSchedule(d,b,0,2);
+    [third] assert third==0;
+    [gpuSchedule,d,a] var join=gpuSchedule(d,a,0,3);
+    [a] assert a[0]==0 && a[1]==4;
+    [join] return join;
+}

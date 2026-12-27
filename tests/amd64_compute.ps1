@@ -1,11 +1,11 @@
 param([Parameter(Mandatory)][string]$Compiler,
     [ValidateSet('Replay','Vulkan','OpenGL','DirectX12','Metal')][string]$Backend='Replay',[int]$Device=0,
-    [string[]]$MetalCommand)
+    [string[]]$MetalCommand,[switch]$Parallel)
 $ErrorActionPreference='Stop'
 $run=Join-Path $PSScriptRoot '../tools/Buffers.ps1'
 $file=Join-Path $PSScriptRoot '../examples/compute.cl'
 foreach ($fn in 'luminance','swapRB','invertWord') {
-    & $run -Compiler $Compiler -Backend $Backend -Device $Device -MetalCommand $MetalCommand -Source $file -Kernel $fn -Run {
+    & $run -Compiler $Compiler -Backend $Backend -Device $Device -Parallel:$Parallel -MetalCommand $MetalCommand -Source $file -Kernel $fn -Run {
         param($q)
         function Assert-Rejected([scriptblock]$Action,[string]$Reason='GPU contract rejected') {
             try { $null=& $Action }
@@ -81,8 +81,8 @@ foreach ($fn in 'luminance','swapRB','invertWord') {
             $total+=2*$n
         }
         "$($q.Name) $fn checked=$total maxUnsignedError=0"
-        if ($Backend -in 'DirectX12','Metal' -and $fn -eq 'invertWord') {
-            # Swap root descriptors on a long run with no host access between
+        if (($Parallel -or $Backend -in 'DirectX12','Metal') -and $fn -eq 'invertWord') {
+            # Swap storage buffers on a long run with no host access between
             # dispatches. Non-word tails differ, so byte and word counts matter.
             $a=$q.Create(261,'Storage')
             $b=$q.Create(263,'Storage')

@@ -188,6 +188,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build examples/compute.cl luminance --target metal-compute -o luminance.metal` 在 AMD64 產生 [Metal 原始碼](stdlib/METAL.md)。在 Mac 使用隨附的 `tools/MetalHost.swift` 執行。若要讓 AMD64 程式控制 Mac 上的配置、傳輸與派送，參照[共用佇列](stdlib/METAL.md#從-amd64-使用同一套佇列)設定 `-MetalCommand`。詳見[各平台實測](stdlib/GPU.md#相容性實測)。
 
+用 `pwsh -File tests/amd64_gpu_parallel.ps1 -Compiler ./clself` 在 CPU 上重播[雙佇列排程](stdlib/TRANSFERS.md#雙佇列排程)，Windows 使用 `./clself.exe`。透過 `tools/Buffers.ps1` 送出複製和運算時可加上 `-Parallel`。支援具備時間軸信號量及同族雙佇列的 Vulkan 1.2、DirectX 12 和使用本版 Mac 宿主的 Metal。預設為單佇列。
+
 [動態網格場景](stdlib/SCENE.md)使用桌面 OpenGL 4.3。執行 `pwsh -File tools/Scene.ps1 -Compiler ./clself -Png scene.png` 可輸出一張圖。加上 `-Million` 可量測百萬頂點。執行 `pwsh -File tests/amd64_mesh.ps1 -Compiler ./clself` 可驗收修改、遮蔽與三個畫格的生命週期。
 
 Windows AMD64 可用 `pwsh -File tools/Inspector.ps1 -Compiler .\clself.exe` 開啟[場景與屬性欄](tools/INSPECTOR.md)。兩平台可用 `examples/inspector_replay.clproj` 重播相同的事件。

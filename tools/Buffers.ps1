@@ -6,6 +6,7 @@ param(
     [ValidateSet('Replay','Vulkan','OpenGL','DirectX12','Metal')][string]$Backend='Vulkan',
     [Parameter(ParameterSetName='Run')][int]$Device=0,
     [Parameter(ParameterSetName='Run')][switch]$Graphics,
+    [Parameter(ParameterSetName='Run')][switch]$Parallel,
     [Parameter(ParameterSetName='Run')][ValidateNotNullOrEmpty()][string]$Source,
     [Parameter(ParameterSetName='Run')][ValidateNotNullOrEmpty()][string]$Kernel,
     [Parameter(Mandatory,ParameterSetName='Run')][scriptblock]$Run,
@@ -23,6 +24,7 @@ if ($List) {
     foreach ($description in [CodelangBuffers]::ListDevices($Backend,$MetalCommand)) { "[$index] $description"; $index++ }
     return
 }
+if ($Parallel -and $Backend -eq 'OpenGL') { throw 'OpenGL requires one queue' }
 if ([bool]$Source -ne [bool]$Kernel) { throw 'Specify both -Source and -Kernel' }
 if ($Graphics -and ($Backend -ne 'OpenGL' -or $Source)) { throw 'Use -Graphics with -Backend OpenGL and no compute kernel' }
 $work=Join-Path ([IO.Path]::GetTempPath()) ('codelang-buffers-'+[guid]::NewGuid().ToString('N'))
@@ -31,6 +33,7 @@ $target=if ($Backend -eq 'DirectX12') { 'hlsl-compute' } elseif ($Backend -eq 'M
 $shader=Join-Path $work 'kernel.shader'
 $project=Join-Path (Split-Path -Parent $PSScriptRoot) 'stdlib/gpu.clproj'
 $names='gpuAllocate','gpuHost','gpuTransfer'
+if ($Parallel) { $names+='gpuSchedule' }
 if ($Source) { $names+='gpuDispatch','reference' }
 if ($Backend -eq 'OpenGL') { $names+='gpuGlPlan' }
 if ($Backend -eq 'DirectX12') { $names+='gpuDxPlan' }
@@ -38,7 +41,7 @@ if ($Backend -eq 'Metal') { $names+='gpuMetalPlan' }
 if ($Graphics) { $names+='gpuMeshRange','gpuSurface','gpuCamera','gpuQuad','gpuCurve','gpuRevolve' }
 $ext=if ($IsWindows) { '.dll' } else { '.so' }
 $libs=@{}
-$entry=@{gpuDispatch=[IntPtr]::Zero;reference=[IntPtr]::Zero;gpuGlPlan=[IntPtr]::Zero;gpuDxPlan=[IntPtr]::Zero;gpuMetalPlan=[IntPtr]::Zero}
+$entry=@{gpuSchedule=[IntPtr]::Zero;gpuDispatch=[IntPtr]::Zero;reference=[IntPtr]::Zero;gpuGlPlan=[IntPtr]::Zero;gpuDxPlan=[IntPtr]::Zero;gpuMetalPlan=[IntPtr]::Zero}
 $queue=$null
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
@@ -64,7 +67,7 @@ try {
     $binary=$null
     if ($Source) { $binary=[IO.File]::ReadAllBytes($shader) }
     $queue=[CodelangBuffers]::new($entry.gpuAllocate,$entry.gpuHost,$entry.gpuTransfer,$Backend,$Device,
-        $entry.gpuDispatch,$entry.reference,$binary,$entry.gpuGlPlan,$entry.gpuDxPlan,$entry.gpuMetalPlan,$MetalCommand)
+        $entry.gpuDispatch,$entry.reference,$binary,$entry.gpuGlPlan,$entry.gpuDxPlan,$entry.gpuMetalPlan,$MetalCommand,$entry.gpuSchedule)
     if ($Graphics) {
         $queue.EnableGraphics($entry.gpuMeshRange,$entry.gpuSurface,$entry.gpuCamera,$entry.gpuQuad,$entry.gpuCurve,$entry.gpuRevolve,
             (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mesh.vert') -Raw),

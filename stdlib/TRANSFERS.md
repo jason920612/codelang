@@ -34,7 +34,7 @@ sh tests/amd64_gpu.sh ./clself
 }
 ```
 
-輸出 `10,20,30,40`。Vulkan 裝置清單列出本次列舉的索引、名稱、供應商與裝置編號、裝置類型、API 與驅動版本、傳輸和運算佇列及記憶體能力。重新列舉時順序可能變動。預設選第 0 個裝置。選不到指定裝置、找不到可用記憶體類型或配置失敗時回報錯誤。每個區塊在建立它的執行緒上使用一條佇列。離開時等待尚在執行的工作並清理所有資源。只使用傳輸時，Vulkan 和 CPU 重播建置三個臨時函式庫，OpenGL、DirectX 12 和 Metal 各額外建置一個後端契約。離開區塊後清理。
+輸出 `10,20,30,40`。Vulkan 裝置清單列出本次列舉的索引、名稱、供應商與裝置編號、裝置類型、API 與驅動版本、傳輸和運算佇列及記憶體能力。重新列舉時順序可能變動。預設選第 0 個裝置。選不到指定裝置、找不到可用記憶體類型或配置失敗時回報錯誤。每個區塊在建立它的執行緒上提交，預設使用一條佇列。離開時等待尚在執行的工作並清理所有資源。只使用傳輸時，Vulkan 和 CPU 重播建置三個臨時函式庫，OpenGL、DirectX 12 和 Metal 各額外建置一個後端契約。雙佇列再載入一個排程契約。離開區塊後清理。
 
 | 呼叫 | 規則 |
 | --- | --- |
@@ -52,7 +52,7 @@ sh tests/amd64_gpu.sh ./clself
 
 - `gpuAllocate` 接收動作、位元組數與完成序號。建立、替換、釋放的動作編號分別為 0、1、2。回傳新容量。
 - `gpuHost` 接收模式、偏移、位元組數與完成序號。讀為 0，寫為 1，回傳範圍尾端的下一個位置。
-- `gpuTransfer` 接收模式、偏移、位元組數、直接前序與已提交序號。依單一佇列順序，寫入要求上次使用，讀取只要求上次寫入。即使先前的操作已完成，仍須給出同一前序。每次複製以相同的已提交序號檢查兩端，上限為第 2,147,483,647 筆。用完後須建立新佇列。
+- `gpuTransfer` 接收模式、偏移、位元組數、直接前序與已提交序號。依公開提交順序，寫入要求上次使用，讀取只要求上次寫入。即使先前的操作已完成，仍須給出同一前序。每次複製以相同的已提交序號檢查兩端，上限為第 2,147,483,647 筆。用完後須建立新佇列。
 
 [宿主](../tools/Buffers.cs)先檢查兩份私有狀態，兩者通過且驅動接受提交後才發布。可查詢各緩衝區的 `Capacity`、`Initialized`、`LastUse`、`LastWrite`，以及佇列的 `Submitted`、`Completed`、`PendingReleases`、`AllocatedBytes`、`LastHazards`。最後一項合併兩端的位元遮罩。
 
@@ -66,11 +66,49 @@ sh tests/amd64_gpu.sh ./clself
 
 [OpenGL 介面](../tools/OpenGL.cs)由 [gpuGlPlan](gpu_gl.cl)選擇後續存取使用的屏障。無衝突時遮罩為 0。衝突後的儲存緩衝區運算使用 `GL_SHADER_STORAGE_BARRIER_BIT`，複製和主機讀寫使用 `GL_BUFFER_UPDATE_BARRIER_BIT`。有著色器存取紀錄時，主機存取前也會保守地加入屏障。每筆命令排入圍欄並送出，輪詢採零逾時，關閉才呼叫 `glFinish`。裝置可自行決定實際排程。參照 Khronos 的 [glMemoryBarrier](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glMemoryBarrier.xml) 和 [glClientWaitSync](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glClientWaitSync.xml)。
 
-[DirectX 12 介面](../tools/DirectX12.cs)每筆複製或運算都在同一條 DIRECT 佇列單獨呼叫一次 [ExecuteCommandLists](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandqueue-executecommandlists)。因此上一筆完成後才執行下一筆。預設堆積的緩衝區依賴[狀態自動提升與回復](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12#implicit-state-transitions)。若改成一次送出多份命令清單，必須重新判定屏障。此策略允許 CPU 連續提交，但相互獨立的 GPU 工作仍依序執行。
+[DirectX 12 介面](../tools/DirectX12.cs)預設每筆複製或運算都在同一條 DIRECT 佇列單獨呼叫一次 [ExecuteCommandLists](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandqueue-executecommandlists)。因此上一筆完成後才執行下一筆。預設堆積的緩衝區依賴[狀態自動提升與回復](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12#implicit-state-transitions)。若改成一次送出多份命令清單，必須重新判定屏障。單佇列策略允許 CPU 連續提交，但相互獨立的 GPU 工作仍依序執行。
 
-每次提交以同一個圍欄的遞增值記錄進度。上傳及讀回透過臨時 UPLOAD 或 READBACK 緩衝區完成，會[同步等待](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-seteventoncompletion)，可能連帶等到同佇列較早的操作。這些內部複製不增加公開序號。`Poll` 與 `Wait` 依提交順序對應實際完成值，只有[確認完成](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandallocator-reset)才重用命令配置器，突發工作結束後保留至多兩對已回收的命令清單及配置器。驅動回傳[裝置已移除](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-getcompletedvalue)時會報錯。
+單佇列以同一個圍欄的遞增值記錄進度。上傳及讀回透過臨時 UPLOAD 或 READBACK 緩衝區完成，會[同步等待](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-seteventoncompletion)，可能連帶等到同佇列較早的操作。這些內部複製不增加公開序號。`Poll` 與 `Wait` 依提交順序對應實際完成值，只有[確認完成](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandallocator-reset)才重用命令配置器，突發工作結束後保留至多兩對已回收的命令清單及配置器。驅動回傳[裝置已移除](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12fence-getcompletedvalue)時會報錯。
 
-[Metal 介面](../tools/Metal.cs)透過明確指定的子程序送出工作。Mac 使用一條受追蹤的 Metal 佇列。`Upload`、`Read` 會傳送資料，`Copy` 與 `Dispatch` 只送出命令並等待提交回覆。結果會留在 Mac，直到讀回。通用契約和 [gpuMetalPlan](gpu_metal.cl) 在 AMD64 執行，實際命令完成與資源持有由 [Mac 宿主](../tools/MetalHost.swift)檢查。
+[Metal 介面](../tools/Metal.cs)透過明確指定的子程序送出工作。Mac 預設使用一條受追蹤的 Metal 佇列。`Upload`、`Read` 會傳送資料，`Copy` 與 `Dispatch` 只送出命令並等待提交回覆。結果會留在 Mac，直到讀回。通用契約和 [gpuMetalPlan](gpu_metal.cl) 在 AMD64 執行，實際命令完成與資源持有由 [Mac 宿主](../tools/MetalHost.swift)檢查。
+
+## 雙佇列排程
+
+在 `tools/Buffers.ps1` 的執行指令加上 `-Parallel`，原有的 `Copy`、`Dispatch`、前序參數和 `Wait` 不變。仍從建立佇列的同一個執行緒提交。可查 `QueueCount`、`LastQueue` 和 `LastWait`，最後一項是剛才那筆命令須等待的另一條佇列的序號。零表示無跨佇列等待。
+
+```powershell
+./tools/Buffers.ps1 -Compiler ./clself -Backend Replay -Parallel -Run {
+    param($gpu)
+    $a,$b,$c,$d=1..4 | ForEach-Object { $gpu.Create(4,'Storage') }
+    $gpu.Upload($a,0,[byte[]](1,2,3,4))
+    $gpu.Upload($d,0,[byte[]](5,6,7,8))
+    $one=$gpu.Copy($a,0,0,$b,0,0,4)
+    $two=$gpu.Copy($a,0,0,$c,0,0,4)
+    $three=$gpu.Copy($d,0,0,$b,0,$one,4)
+    $four=$gpu.Copy($d,0,0,$a,0,$two,4)
+    $gpu.LastWait
+    $null=$gpu.Wait($four)
+    $gpu.Read($c,0,4) -join ','
+}
+```
+
+輸出 `1` 和 `1,2,3,4`。第 1、2 筆可同時讀取 A。第 4 筆覆寫 A，和第 2 筆在同一條佇列，仍須等另一條佇列上的第 1 筆。第 3 筆對 A 沒有影響。[gpuForkJoin](gpu_sequence.cl) 在編譯時證明這組等待關係。
+
+[排程契約](gpu_schedule.cl)按提交序號奇偶輪流選擇佇列 0、1。每份配置保存兩個序號，初始都是 0。讀取更新本佇列的使用紀錄並保留另一邊。寫入必須涵蓋兩邊的使用者，成功後以新寫入取代原有紀錄。對另一條佇列，需要等到來源最後寫入和目的地最後使用兩者中較晚的一筆，只納入位於該佇列的前序。等待序號永遠小於本次序號。宿主在驅動接受提交後才發布紀錄。確認完成和延遲釋放仍按照公開序號連續推進。
+
+- Vulkan 需要 1.2、同一個佇列族的兩條可用佇列及[時間軸信號量](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceTimelineSemaphoreFeatures.html)。每條佇列各有一個信號量。[提交](https://docs.vulkan.org/refpages/latest/refpages/source/VkTimelineSemaphoreSubmitInfo.html)保留原有的緩衝區屏障與完成圍欄。
+- DirectX 12 使用兩條 DIRECT 佇列，每條各有一個圍欄。依[多佇列同步規則](https://learn.microsoft.com/en-us/windows/win32/direct3d12/user-mode-heap-synchronization)插入 [GPU 端等待](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandqueue-wait)。內部同步傳輸另用獨立圍欄。
+- [Metal](METAL.md#佇列如何檢查操作) 需要本版 Mac 宿主。每條佇列各有一個 [MTLEvent](https://developer.apple.com/documentation/metal/mtlevent)，Mac 端會再次核對等待序號。
+- Replay 在 CPU 上優先執行佇列 1 中可執行的工作，用來檢查相依次序。OpenGL、繪圖和缺少必要能力的裝置拒絕雙佇列。
+
+```powershell
+./tests/amd64_gpu_parallel.ps1 -Compiler ./clself -Backend Replay
+./tests/amd64_gpu_parallel.ps1 -Compiler ./clself -Backend Vulkan
+./tests/amd64_transfers.ps1 -Compiler ./clself -Backend Vulkan -Parallel
+./tests/amd64_compute.ps1 -Compiler ./clself -Backend Vulkan -Parallel
+```
+
+可替換為 Windows 的 `-Backend DirectX12` 或 [Mac 命令](METAL.md#從-amd64-使用同一套佇列)搭配 `-Backend Metal`。[驗收](../tests/amd64_gpu_parallel.ps1)包含多讀者、兩種前序的最大值、拒絕過期前序、延遲釋放和重新配置。資源依賴按整份配置追蹤，沒有按位元組切分。兩條佇列允許工作重疊，實際同時執行與效能取決於裝置和工作負載。
 
 ## 驗收與限制
 
@@ -101,4 +139,4 @@ sh tests/amd64_gpu.sh ./clself
 
 另以 Windows AMD64 透過內網 SSH 連至 macOS 27.2 的 Apple A18 Pro，測得相同網格的 **遠端往返中位數 3,034.86 毫秒**。每輪包含上傳 24 MiB、Mac 上兩次各 24 MiB 的複製、等待、讀回 24 MiB 及通訊開銷。四位元組的局部修改亦通過。此數據高度依賴連線，無法從中分離出 GPU 執行時間。
 
-緩衝區傳輸可和[運算著色器](COMPUTE.md)共用單一佇列。Vulkan 的 Staging 優先使用主機快取，其他角色優先使用裝置本地記憶體，兩者皆須可映射且一致。Vulkan 每個緩衝區使用一份獨立配置。OpenGL 使用緩衝區物件，DirectX 12 使用獨立的預設堆積緩衝區。兩者的 `AllocatedBytes` 回報要求的容量，不含 DirectX 12 的臨時上傳與讀回空間，驅動的實際佔用量可能不同。此處量測僅涵蓋傳輸。[動態網格](SCENE.md#百萬頂點量測)另列 OpenGL 的離屏繪圖 FPS。既有的 [OpenGL 繪圖宿主](GPU.md)使用獨立介面。其他實體 GPU 廠牌及圖形後端尚待驗收。
+緩衝區傳輸可和[運算著色器](COMPUTE.md)共用同一套排程。Vulkan 的 Staging 優先使用主機快取，其他角色優先使用裝置本地記憶體，兩者皆須可映射且一致。Vulkan 每個緩衝區使用一份獨立配置。OpenGL 使用緩衝區物件，DirectX 12 使用獨立的預設堆積緩衝區。兩者的 `AllocatedBytes` 回報要求的容量，不含 DirectX 12 的臨時上傳與讀回空間，驅動的實際佔用量可能不同。此處量測僅涵蓋傳輸。[動態網格](SCENE.md#百萬頂點量測)另列 OpenGL 的離屏繪圖 FPS。既有的 [OpenGL 繪圖宿主](GPU.md)使用獨立介面。其他實體 GPU 廠牌及圖形後端尚待驗收。

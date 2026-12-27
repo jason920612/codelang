@@ -1,5 +1,5 @@
-// Optional Vulkan 1.0 AMD64 driver. The replay path never loads Vulkan.
-// ABI definitions follow vulkan_core.h. Use one exclusive queue and one
+// Vulkan 1.0 by default, 1.2 with timeline semaphores for two queues.
+// ABI definitions follow vulkan_core.h. Use one queue family and one
 // persistently mapped HOST_VISIBLE | HOST_COHERENT allocation per buffer.
 using System;
 using System.Collections.Generic;
@@ -18,7 +18,26 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
             NativeLibrary.Load("libvulkan.so.1");
         NativeLibrary.SetDllImportResolver(module,(name,assembly,path) => name==Lib ? lib : IntPtr.Zero);
     }
-    // Only sType is set for instance, command begin and unsignaled fence.
+    const uint Version12=(1u<<22)|(2u<<12);
+    [StructLayout(LayoutKind.Sequential)] struct Application {
+        public uint type; public IntPtr next,name; public uint version; public IntPtr engine;
+        public uint engineVersion,apiVersion;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct InstanceInfo {
+        public uint type; public IntPtr next; public uint flags; public IntPtr application;
+        public uint layers; public IntPtr layerNames; public uint extensions; public IntPtr extensionNames;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct TimelineFeature {
+        public uint type; public IntPtr next; public uint enabled;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct SemaphoreType {
+        public uint type; public IntPtr next; public uint kind; public ulong initial;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct TimelineSubmit {
+        public uint type; public IntPtr next; public uint waits; public IntPtr waitValues;
+        public uint signals; public IntPtr signalValues;
+    }
+    // Only sType is set for command begin and unsignaled fence.
     [StructLayout(LayoutKind.Sequential,Size=64)]
     struct EmptyInfo { public uint type; }
     [StructLayout(LayoutKind.Sequential)] struct QueueInfo {
@@ -58,13 +77,18 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
         public uint type; public IntPtr next; public uint waits; public IntPtr semaphores, stages;
         public uint count; public IntPtr commands; public uint signals; public IntPtr signalSemaphores;
     }
-    [DllImport(Lib)] static extern int vkCreateInstance(in EmptyInfo info, IntPtr alloc, out IntPtr instance);
+    [DllImport(Lib)] static extern int vkCreateInstance(in InstanceInfo info, IntPtr alloc, out IntPtr instance);
     [DllImport(Lib)] static extern void vkDestroyInstance(IntPtr instance, IntPtr alloc);
     [DllImport(Lib)] static extern int vkEnumeratePhysicalDevices(IntPtr instance, ref uint count, [Out] IntPtr[] devices);
     [DllImport(Lib)] static extern void vkGetPhysicalDeviceProperties(IntPtr device, [Out] byte[] properties);
     [DllImport(Lib)] static extern void vkGetPhysicalDeviceMemoryProperties(IntPtr device, [Out] uint[] properties);
     [DllImport(Lib)] static extern void vkGetPhysicalDeviceQueueFamilyProperties(IntPtr device, ref uint count, [Out] QueueFamily[] families);
     [DllImport(Lib)] static extern int vkCreateDevice(IntPtr physical, in DeviceInfo info, IntPtr alloc, out IntPtr device);
+    [DllImport(Lib)] static extern int vkCreateSemaphore(IntPtr device,in SemaphoreInfo info,IntPtr alloc,out IntPtr semaphore);
+    [DllImport(Lib)] static extern void vkDestroySemaphore(IntPtr device,IntPtr semaphore,IntPtr alloc);
+    [StructLayout(LayoutKind.Sequential)] struct SemaphoreInfo {
+        public uint type; public IntPtr next; public uint flags;
+    }
     [DllImport(Lib)] static extern void vkDestroyDevice(IntPtr device, IntPtr alloc);
     [DllImport(Lib)] static extern void vkGetDeviceQueue(IntPtr device, uint family, uint index, out IntPtr queue);
     [DllImport(Lib)] static extern int vkCreateCommandPool(IntPtr device, in PoolInfo info, IntPtr alloc, out IntPtr pool);
@@ -96,8 +120,13 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
     sealed class Instance : IDisposable {
         readonly IntPtr handle;
         internal readonly IntPtr[] devices;
-        internal Instance() {
-            Check(vkCreateInstance(new EmptyInfo{type=1},0,out handle),"vkCreateInstance");
+        internal Instance(bool parallel=false) {
+            var application=new Application{apiVersion=parallel ? Version12 : 1u<<22};
+            var pin=GCHandle.Alloc(application,GCHandleType.Pinned);
+            try {
+                var info=new InstanceInfo{type=1,application=pin.AddrOfPinnedObject()};
+                Check(vkCreateInstance(info,0,out handle),"vkCreateInstance");
+            } finally { pin.Free(); }
             try {
                 uint count=0;
                 Check(vkEnumeratePhysicalDevices(handle,ref count,null),"vkEnumeratePhysicalDevices");
@@ -122,13 +151,13 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
             $"type={BitConverter.ToUInt32(info,16)} Vulkan={(api>>22)&127}.{(api>>12)&1023}.{api&4095} "+
             $"driver={BitConverter.ToUInt32(info,4)}";
     }
-    static uint Family(IntPtr physical, bool compute=false) {
+    static uint Family(IntPtr physical, bool compute=false, uint queues=1) {
         uint count=0;
         vkGetPhysicalDeviceQueueFamilyProperties(physical,ref count,null);
         var families=new QueueFamily[count];
         vkGetPhysicalDeviceQueueFamilyProperties(physical,ref count,families);
         for (uint i=0;i<count;i++)
-            if (families[i].count>0 && (families[i].flags & (compute ? 2u : 7u))!=0) return i;
+            if (families[i].count>=queues && (families[i].flags & (compute ? 2u : 7u))!=0) return i;
         return uint.MaxValue;
     }
     static (uint coherent,uint cached,uint local) MemoryTypes(IntPtr physical) {
@@ -153,30 +182,58 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
     }
 
     readonly Instance instance;
-    readonly IntPtr device, queue, pool;
+    readonly IntPtr device, queue, second, pool;
+    readonly IntPtr[] timelines=new IntPtr[2];
     readonly (uint coherent,uint cached,uint local) memoryTypes;
     public string Name { get; }
-    internal CodelangVulkan(int index, byte[] shader) {
-        instance=new Instance();
+    internal CodelangVulkan(int index, byte[] shader,bool parallel) {
+        instance=new Instance(parallel);
         try {
             if ((uint)index>=instance.devices.Length) throw new ArgumentOutOfRangeException(nameof(index));
             var physical=instance.devices[index];
             Name=Describe(physical);
             memoryTypes=MemoryTypes(physical);
-            uint family=Family(physical,shader!=null);
+            uint count=parallel ? 2u : 1u;
+            uint family=Family(physical,shader!=null,count);
+            if (parallel) {
+                var info=new byte[4096];
+                vkGetPhysicalDeviceProperties(physical,info);
+                if (BitConverter.ToUInt32(info,0)<Version12 || family==uint.MaxValue)
+                    throw new NotSupportedException("Need Vulkan 1.2 and two suitable queues in one family");
+            }
             if (family==uint.MaxValue) throw new NotSupportedException(shader==null ? "Need transfer queue" : "Need compute queue");
             if (memoryTypes.coherent==0) throw new NotSupportedException("Need host coherent memory");
-            var priority=GCHandle.Alloc(1.0f,GCHandleType.Pinned);
+            var priority=GCHandle.Alloc(new float[]{1,1},GCHandleType.Pinned);
             try {
-                var info=new QueueInfo{type=2,family=family,count=1,priority=priority.AddrOfPinnedObject()};
+                var info=new QueueInfo{type=2,family=family,count=count,priority=priority.AddrOfPinnedObject()};
                 var pin=GCHandle.Alloc(info,GCHandleType.Pinned);
                 try {
                     var create=new DeviceInfo{type=3,count=1,queues=pin.AddrOfPinnedObject()};
-                    Check(vkCreateDevice(physical,create,0,out var d),"vkCreateDevice");
-                    device=d;
+                    GCHandle feature=default;
+                    try {
+                        if (parallel) {
+                            feature=GCHandle.Alloc(new TimelineFeature{type=1000207000,enabled=1},GCHandleType.Pinned);
+                            create.next=feature.AddrOfPinnedObject();
+                        }
+                        int result=vkCreateDevice(physical,create,0,out var d);
+                        if (parallel && result==-8) throw new NotSupportedException("Need Vulkan timeline semaphores");
+                        Check(result,"vkCreateDevice");
+                        device=d;
+                    } finally { if (feature.IsAllocated) feature.Free(); }
                 } finally { pin.Free(); }
             } finally { priority.Free(); }
             vkGetDeviceQueue(device,family,0,out queue);
+            if (parallel) {
+                vkGetDeviceQueue(device,family,1,out second);
+                var type=GCHandle.Alloc(new SemaphoreType{type=1000207002,kind=1},GCHandleType.Pinned);
+                try {
+                    var sem=new SemaphoreInfo{type=9,next=type.AddrOfPinnedObject()};
+                    for (int i=0;i<2;i++) {
+                        Check(vkCreateSemaphore(device,sem,0,out var handle),"vkCreateSemaphore");
+                        timelines[i]=handle;
+                    }
+                } finally { type.Free(); }
+            }
             Check(vkCreateCommandPool(device,new PoolInfo{type=39,family=family},0,out var p),"vkCreateCommandPool");
             pool=p;
             if (shader!=null) CreatePipeline(shader);
@@ -228,7 +285,7 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
     }
     const int DeviceLost=-4;
     readonly Queue<(IntPtr cmd,IntPtr fence,IntPtr descriptors)> pending=new Queue<(IntPtr,IntPtr,IntPtr)>();
-    public void Submit(Buffers.Allocation src, int start, Buffers.Allocation dst, int offset, int bytes, int hazards, int groups) {
+    public void Submit(Buffers.Allocation src, int start, Buffers.Allocation dst, int offset, int bytes, int hazards, int groups, Buffers.Order order) {
         var source=((Mapped)src).buffer;
         var destination=((Mapped)dst).buffer;
         pending.EnsureCapacity(pending.Count+1);
@@ -262,7 +319,7 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
             var pin=GCHandle.Alloc(cmd,GCHandleType.Pinned);
             try {
                 var submit=new SubmitInfo{type=4,count=1,commands=pin.AddrOfPinnedObject()};
-                int result=vkQueueSubmit(queue,1,submit,fence);
+                int result=order.Ticket==0 ? vkQueueSubmit(queue,1,submit,fence) : SubmitParallel(submit,fence,order);
                 // VK_ERROR_DEVICE_LOST counts as success for in-use tracking.
                 queued=result==0 || result==DeviceLost;
                 if (queued) pending.Enqueue((cmd,fence,descriptors));
@@ -275,6 +332,32 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
                 if (descriptors!=0) vkDestroyDescriptorPool(device,descriptors,0);
             }
         }
+    }
+    int SubmitParallel(SubmitInfo submit,IntPtr fence,Buffers.Order order) {
+        // AMD64 non-dispatchable handles and timeline values are 64 bits.
+        // A timeline signal covers all earlier commands on the same queue.
+        const ulong AllCommands=0x10000;
+        int lane=order.Lane;
+        var fields=new ulong[]{(ulong)timelines[1-lane],(ulong)timelines[lane],
+            (ulong)order.Wait,(ulong)order.Ticket,AllCommands};
+        var data=GCHandle.Alloc(fields,GCHandleType.Pinned);
+        try {
+            IntPtr start=data.AddrOfPinnedObject();
+            submit.signals=1;
+            submit.signalSemaphores=start+8;
+            if (order.Wait!=0) {
+                submit.waits=1;
+                submit.semaphores=start;
+                submit.stages=start+32;
+            }
+            var timeline=new TimelineSubmit{type=1000207003,waits=submit.waits,waitValues=start+16,
+                signals=1,signalValues=start+24};
+            var pin=GCHandle.Alloc(timeline,GCHandleType.Pinned);
+            try {
+                submit.next=pin.AddrOfPinnedObject();
+                return vkQueueSubmit(lane==0 ? queue : second,1,submit,fence);
+            } finally { pin.Free(); }
+        } finally { data.Free(); }
     }
     void ReleaseFirst() {
         var job=pending.Dequeue();
@@ -297,6 +380,8 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
         return result==0;
     }
     public void Dispose() {
+        foreach (var semaphore in timelines)
+            if (semaphore!=0) vkDestroySemaphore(device,semaphore,0);
         if (pool!=0) vkDestroyCommandPool(device,pool,0);
         DestroyPipeline();
         if (device!=0) vkDestroyDevice(device,0);

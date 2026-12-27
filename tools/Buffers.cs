@@ -1,4 +1,4 @@
-// Optional ABI host for stdlib/gpu_access.cl. Keep one queue per instance.
+// Optional ABI host for stdlib/gpu_access.cl. One ordered public ticket stream.
 // Only the verified entries may authorize access or update a buffer's state.
 using System;
 using System.Collections.Generic;
@@ -8,6 +8,7 @@ public sealed partial class CodelangBuffers : IDisposable {
     [Flags] public enum Usage : uint { Staging=0, Uniform=16, Storage=32, Index=64, Vertex=128 }
     public sealed class Buffer {
         internal long[] State = new long[4];
+        internal long Odd,Even;
         internal Allocation Data;
         internal bool Retired;
         public Usage Role { get; }
@@ -22,10 +23,21 @@ public sealed partial class CodelangBuffers : IDisposable {
         internal abstract void Access(int offset, byte[] data, bool write);
         public abstract void Dispose();
     }
+    // A zero ticket preserves the original single-queue path.
+    internal readonly struct Order {
+        internal readonly int Ticket, Wait;
+        internal int Lane => Ticket==0 ? 0 : (Ticket-1)%2;
+        internal Order(int ticket,int wait) {
+            if (wait<0 || wait>=ticket || (wait!=0 && wait%2==ticket%2))
+                throw new InvalidOperationException("Invalid cross-queue dependency");
+            Ticket=ticket;
+            Wait=wait;
+        }
+    }
     internal interface Device : IDisposable {
         string Name { get; }
         Allocation Allocate(int size, Usage role);
-        void Submit(Allocation src, int start, Allocation dst, int offset, int bytes, int hazards, int groups);
+        void Submit(Allocation src, int start, Allocation dst, int offset, int bytes, int hazards, int groups, Order order);
         bool FinishFirst(bool wait);
         bool Drain();
     }
@@ -42,21 +54,47 @@ public sealed partial class CodelangBuffers : IDisposable {
     sealed class Replay : Device {
         public string Name => "CPU replay";
         public Allocation Allocate(int size, Usage role) => new Ram(size);
+        // Execute ready work on queue 1 first, even if queue 0 was submitted
+        // earlier. This exercises joins without threads or concurrent ABI calls.
+        readonly Queue<(Order order,Action run)>[] lanes={new(),new()};
+        readonly int[] done=new int[2];
+        int retired,issued;
         readonly Entry kernel;
         internal Replay(Entry kernel) { this.kernel=kernel; }
-        public void Submit(Allocation src, int start, Allocation dst, int offset, int bytes, int hazards, int groups) {
+        public void Submit(Allocation src, int start, Allocation dst, int offset, int bytes, int hazards, int groups, Order order) {
+            if (order.Ticket==0) { Run(src,start,dst,offset,bytes,groups); return; }
+            lanes[order.Lane].Enqueue((order,()=>Run(src,start,dst,offset,bytes,groups)));
+            issued=order.Ticket;
+        }
+        void Run(Allocation src,int start,Allocation dst,int offset,int bytes,int groups) {
             var input=((Ram)src).Slice(start,bytes);
             var output=((Ram)dst).Slice(offset,bytes);
             if (groups==0) input.CopyTo(output);
             else Apply(kernel,MemoryMarshal.Cast<byte,uint>(input),MemoryMarshal.Cast<byte,uint>(output));
         }
-        public bool FinishFirst(bool wait) => true;
-        public bool Drain() => true;
+        bool Step(int lane) {
+            if (!lanes[lane].TryPeek(out var job) || job.order.Wait>done[1-lane]) return false;
+            job.run();
+            lanes[lane].Dequeue();
+            done[lane]=job.order.Ticket;
+            return true;
+        }
+        public bool FinishFirst(bool wait) {
+            if (issued==0) return true;
+            while (done[retired%2]<=retired)
+                if (!Step(1) && !Step(0)) throw new InvalidOperationException("Replay dependency cycle");
+            retired++;
+            return true;
+        }
+        public bool Drain() {
+            while (retired<issued) FinishFirst(true);
+            return true;
+        }
         public void Dispose() {}
     }
 
     internal delegate int Entry(ulong version, ulong slots, [In, Out] long[] frame);
-    readonly Entry allocate, host, transfer, dispatch, kernel;
+    readonly Entry allocate, host, transfer, dispatch, kernel, schedule;
     readonly Device driver;
     readonly HashSet<Buffer> live = new HashSet<Buffer>();
     readonly List<Buffer> deferred = new List<Buffer>();
@@ -65,6 +103,9 @@ public sealed partial class CodelangBuffers : IDisposable {
     public string Name => driver.Name;
     public int Submitted { get; private set; }
     public int Completed { get; private set; }
+    public int QueueCount => schedule==null ? 1 : 2;
+    public int LastQueue { get; private set; }
+    public int LastWait { get; private set; }
     public int LastHazards { get; private set; }
     public long AllocatedBytes { get; private set; }
     public int PendingReleases => deferred.Count;
@@ -94,7 +135,15 @@ public sealed partial class CodelangBuffers : IDisposable {
         : this(allocation,cpu,gpu,backend,device,geometry,reference,shader,glPlan,dxPlan,0,null) {}
     public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, Backend backend, int device,
             IntPtr geometry, IntPtr reference, byte[] shader, IntPtr glPlan, IntPtr dxPlan,
-            IntPtr metalPlan, string[] metalCommand) {
+            IntPtr metalPlan, string[] metalCommand)
+        : this(allocation,cpu,gpu,backend,device,geometry,reference,shader,glPlan,dxPlan,metalPlan,metalCommand,0) {}
+    public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, Backend backend, int device,
+            IntPtr geometry, IntPtr reference, byte[] shader, IntPtr glPlan, IntPtr dxPlan,
+            IntPtr metalPlan, string[] metalCommand, IntPtr scheduling) {
+        if (scheduling!=0) {
+            if (backend==Backend.OpenGL) throw new NotSupportedException("OpenGL requires one queue");
+            schedule=Marshal.GetDelegateForFunctionPointer<Entry>(scheduling);
+        }
         allocate=Marshal.GetDelegateForFunctionPointer<Entry>(allocation);
         host=Marshal.GetDelegateForFunctionPointer<Entry>(cpu);
         transfer=Marshal.GetDelegateForFunctionPointer<Entry>(gpu);
@@ -104,10 +153,10 @@ public sealed partial class CodelangBuffers : IDisposable {
             kernel=Marshal.GetDelegateForFunctionPointer<Entry>(reference);
         }
         driver=backend switch {
-            Backend.Vulkan => new CodelangVulkan(device,shader),
+            Backend.Vulkan => new CodelangVulkan(device,shader,schedule!=null),
             Backend.OpenGL => new CodelangOpenGL(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(glPlan)),
-            Backend.DirectX12 => new CodelangDirectX12(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(dxPlan)),
-            Backend.Metal => new CodelangMetal(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(metalPlan),metalCommand),
+            Backend.DirectX12 => new CodelangDirectX12(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(dxPlan),schedule!=null),
+            Backend.Metal => new CodelangMetal(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(metalPlan),metalCommand,schedule!=null),
             Backend.Replay => new Replay(kernel),
             _ => throw new ArgumentOutOfRangeException(nameof(backend))
         };
@@ -145,6 +194,7 @@ public sealed partial class CodelangBuffers : IDisposable {
         catch (InvalidOperationException) { failed=true; throw; }
         var old=b.Data;
         b.Data=fresh;
+        b.Odd=b.Even=0;
         b.State=next;
         AllocatedBytes+=(fresh?.Size ?? 0)-(old?.Size ?? 0);
         try { old?.Dispose(); }
@@ -208,8 +258,22 @@ public sealed partial class CodelangBuffers : IDisposable {
         var read=Plan(src,transfer,0,start,bytes,readAfter,Submitted);
         var write=Plan(dst,transfer,1,offset,bytes,writeAfter,Submitted);
         int hazards=(int)(read[9]|write[9]);
-        try { driver.Submit(src.Data,start,dst.Data,offset,bytes,hazards,groups); }
+        long[] uses=null;
+        Order order=default;
+        if (schedule!=null) {
+            uses=new long[]{src.Odd,src.Even,dst.Odd,dst.Even,src.LastWrite,Submitted,0};
+            int status=schedule(1,(ulong)uses.Length,uses);
+            if (status!=0) throw new ArgumentException("GPU contract rejected schedule, ABI status "+status);
+            order=new Order(Submitted+1,checked((int)uses[6]));
+        }
+        try { driver.Submit(src.Data,start,dst.Data,offset,bytes,hazards,groups,order); }
         catch { failed=true; throw; }
+        if (uses!=null) {
+            src.Odd=uses[0]; src.Even=uses[1];
+            dst.Odd=uses[2]; dst.Even=uses[3];
+            LastQueue=order.Lane;
+            LastWait=order.Wait;
+        }
         src.State=read;
         dst.State=write;
         LastHazards=hazards;
