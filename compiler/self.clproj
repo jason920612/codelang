@@ -18,7 +18,7 @@ project [
     "division.cl",
     "radix.cl",
     "addresses.cl",
-    "machine/edge_rules.cl",
+    "edge_rules.cl",
     "machine/trace_bindings.cl",
     "machine/binding_limits.cl",
     "unit_rules.cl",

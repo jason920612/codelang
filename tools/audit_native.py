@@ -3908,7 +3908,7 @@ BINDING_FUNCTIONS = ("viewFault", "loanFault", "mentionsResult", "setExtent", "r
                      "parameterRow", "formalPosition", "viewSlot", "traceSiteId", "operatorClass", "graphTag", "saveDirect", "readyTag", "attachOperand",
                      "operandShape", "operatorType", "referenceScope", "referenceMark",
                      "referenceView", "prec", "operandFloor", "retSlot", "markResult", "recordDependency", "finishEdges",
-                     "scanEdge", "indexEdge", "declareEdge", "indexedEdge", "edgeFault")
+                     "scanEdge", "edgeStart", "indexEdge", "declareEdge", "indexedEdge", "edgeFault")
 
 
 def check_binding_rules(functions):
@@ -4248,22 +4248,31 @@ def check_binding_rules(functions):
     hit = either(both(["==", "requested", 0], ["==", "binding", 0]), ["==", "requested", "declared"])
     indexed = both(["!=", "requested", 0], [">=", "position", ["+", "first", 8]])
     cached = both(["!=", "requested", 0], ["==", "cached", "first"])
+    scan = cases([(cached, -65536), (empty, 0), (indexed, -65535), (hit, ["-", "position"])], successor)
     rule("scanEdge", [first, position, declared, ["requested", field], ["binding", mark], ["cached", field]], [-65536, 65535],
-         cases([(cached, -65536), (empty, 0), (indexed, -65535), (hit, ["-", "position"])], successor),
-         both(["<", "first", successor], ["?:", empty, ["==", "binding", 0], ["<", "position", 65535]]))
+         both(["==", "result", scan], either(["!=", "result", -65535], ["<=", "first", 65526])),
+         both(["<", "first", successor], ["?:", empty, ["==", "binding", 0], ["<", "position", 65535]]),
+         full_post=True)
+    rule("edgeStart", [["probe", [-65536, 0]], ["first", field]], [0, 65526],
+         ["?:", ["==", "probe", -65535], "first", 0],
+         either(["!=", "probe", -65535], both([">", "first", 0], ["<=", "first", 65526])))
     bound = at("binding")
-    same, fresh = ["==", "declared", "requested"], ["==", bound, 0]
     closing, lookup = ["==", "requested", 0], [">", "requested", 0]
-    accepted = both(same, either(fresh, ["==", bound, "reference"]))
-    reading = ["==", "reference", -1]
-    rule("recordDependency", [["binding", mark, [1]], declared, ["requested", field], ["reference", [-1, 1024]]], bit,
-         cases([(closing, ["?:", both(empty, fresh), 1, 0]), (reading, ["?:", either(empty, same), 1, 0]),
-                (accepted, 1)], 0),
+    sentinel = ["==", "position", 0]
+    absent, before = ["==", "first", 0], ["<", "position", "first"]
+    wrong = ["!=", "declared", "requested"]
+    preserve = either(sentinel, absent, before, empty, wrong, ["<=", "reference", 0], ["!=", bound, 0])
+    miss = cases([(either(["!=", "declared", 0], ["!=", bound, 0]), -3), ([">", "reference", 0], -1)], 0)
+    accepted = either(["==", "reference", -1], ["==", bound, 0], ["==", bound, "reference"])
+    rule("recordDependency", [["binding", mark, [1]], declared, ["requested", field], ["reference", [-1, 1024]],
+                              ["position", [0, 65534]], ["first", field]], [-3, 65534],
+         cases([(sentinel, miss), (either(absent, before, empty), -3), (closing, -2), (wrong, -3),
+                (accepted, "position")], -1),
          either(both(closing, ["==", "reference", 0]), both(lookup, ["!=", "reference", 0])),
-         writes=["binding", 0, ["?:", both([">", "reference", 0], same, fresh), "reference", bound]])
-    rule("edgeFault", [["requested", field], declared], ["string"],
-         cases([(closing, ["text", "unused-dependency"]), (either(empty, same), ["text", "missing-dependency"])],
-               ["text", "internal-edge"]))
+         writes=["binding", 0, ["?:", preserve, bound, "reference"]])
+    rule("edgeFault", [["status", [-3, -1]]], ["string"],
+         cases([(["==", "status", -1], ["text", "missing-dependency"]),
+                (["==", "status", -2], ["text", "unused-dependency"])], ["text", "internal-edge"]))
     packed, owner = [0, (1 << 32) - 1], ["owner", bit]
     positions = ["positions", packed, [1]]
     low, high = ["%", at("positions"), 65536], ["/", at("positions"), 65536]
@@ -9778,13 +9787,12 @@ def check_edge_index(procedures):
         ["var", "d", "list"],
         ["while", [">", "d", 0], [
             ["set", "d", call("scanEdge", "list", "d", at("edge", "d"), "name", at("seen", "d"), at("edgeWindow", "owner"))]]],
-        ["var", "stop", ["?:", ["==", "d", -65535], "list", 0]],
+        ["var", "stop", call("edgeStart", "d", "list")],
         ["while", key, [["set", "stop", call("indexEdge", cell("edgeIndex", key), "owner", "stop")]]],
         ["var", "k", call("indexedEdge", at("edgeIndex", "name"), "owner", "list", "edgeWindow", "d", "stop")],
-        ["var", "ok", call("recordDependency", cell("seen", "k"), at("edge", "k"), "name", "reference")],
-        guard(["!", "ok"], ["do", call("issue", "at", call("edgeFault", "name", at("edge", "k")),
-              ["?:", "name", "name", at("edge", "k")])]),
-        ["return", "k"]], "has: incorrect dependency window or marker")
+        ["var", "hit", call("recordDependency", cell("seen", "k"), at("edge", "k"), "name", "reference", "k", "list")],
+        ["return", ["?:", ["<", "hit", 0], call("issue", "at", call("edgeFault", "hit"),
+              ["?:", "name", "name", at("edge", "k")]), "hit"]]], "has: incorrect dependency window or marker")
     # Only the two reverse lookups may search without recording a marker.
     direct = ["?:", at("spec", "i"),
               ["&&", "ruleId", call("has", at("uses", at("spec", "i")), at("contract", "f"), 1, -1, 1)],

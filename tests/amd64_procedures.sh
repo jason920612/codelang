@@ -44,7 +44,11 @@ compare_definitions() {
         }
     }' side=1 "$d/legacy-shared" side=2 "$d/amd-shared"
 }
-for unit in bookkeeping edge_rules format format_source trace_bindings binding_limits; do
+# All five front ends now read the very same dependency contracts.
+for project in compiler/compiler.cl compiler/self.clproj compiler/macos.clproj compiler/reference.clproj compiler/arm64.clproj; do
+    grep -Eq '^    "edge_rules\.cl",?$' "$project"
+done
+for unit in bookkeeping format format_source trace_bindings binding_limits; do
     legacy=$unit
     if [ "$unit" = binding_limits ]; then legacy=symbols; fi
     sed -e 's/\<1408\>/1024/g' -e 's/\<1407\>/1023/g' -e 's/\<11271\>/8199/g' \

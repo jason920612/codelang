@@ -82,21 +82,6 @@ unverified proc lex(src,start,file) uses [sourcePosition,byte,len,issue,tokens,e
     [n] return n;
 }
 unverified proc error(code) uses [issue,row,tokenText,currentToken] { [issue,row,code,tokenText,currentToken] return issue(row(currentToken),code,tokenText(currentToken[0])); }
-unverified proc need(s) uses [readWord,issue,row,currentToken] {
-    [readWord,s,issue,row,currentToken] return readWord(s) ? 0 : issue(row(currentToken),"expected",s);
-}
-// A positive spelling probes a delimiter. Zero consumes any token,
-// -1 reads quoted text, -2 reads a source or graph identifier.
-// Only a quoted identifier requires scanning before advancing.
-unverified proc readWord(request) uses [wordMode,wire,tokenKind,currentToken,nameStep,byte,tokenText,pop,cursor,tokens,nextToken,error,wordError] {
-    [wordMode,request,wire,tokenKind,currentToken] var used = wordMode(request,wire[0],tokenKind(currentToken[0]));
-    [used] while (used>=0) {
-        [nameStep,used,byte,tokenText,currentToken] used = nameStep(used,byte(tokenText(currentToken[0]),used),1);
-    }
-    [pop,cursor,currentToken,tokens,nextToken,request,used] var value =
-        pop(cursor,currentToken,tokens[nextToken(cursor,currentToken)],request,used);
-    [value,error,wordError] return value<0 ? error(wordError(value)) : value;
-}
 // Each edge declaration is checked for exact set equality.
 buffer edge[65536];
 // Seen entries carry the resolved spec on a contract's uses list.
@@ -107,46 +92,6 @@ buffer edgeTop[1];
 // Keep both indexes live without changing the original declaration order.
 buffer edgeIndex[65536];
 buffer edgeWindow[4];
-// A positive reference binds a name. Zero checks the entire list for
-// unused declarations. Only a context query may pass -1 to read a name.
-unverified proc has(list,name,at,reference,owner) uses [edgeWindow,edge,seen,scanEdge,indexEdge,edgeIndex,indexedEdge,recordDependency,edgeFault,issue] {
-    [list] var d = list;
-    [d] while (d>0) {
-        [scanEdge,list,d,edge,name,seen,edgeWindow,owner] d = scanEdge(list,d,edge[d],name,seen[d],edgeWindow[owner]);
-    }
-    // Slot zero is empty. Only a failed short scan builds the index.
-    [d,list] var stop = d==-65535 ? list : 0;
-    [edge,stop] while (edge[stop]) {
-        [indexEdge,edgeIndex,edge,stop,owner] stop = indexEdge(edgeIndex[edge[stop],1],owner,stop);
-    }
-    [indexedEdge,edgeIndex,name,owner,list,edgeWindow,d,stop] var k = indexedEdge(edgeIndex[name],owner,list,edgeWindow,d,stop);
-    [recordDependency,seen,k,edge,name,reference] var ok = recordDependency(seen[k,1],edge[k],name,reference);
-    [ok] if (!ok) {
-        [issue,at,edgeFault,name,edge,k] issue(at,edgeFault(name,edge[k]),name?name:edge[k]);
-    }
-    [k] return k;
-}
-unverified proc edges() uses [nextIndex,error,need,edgeTop,readWord,declareEdge,edgeIndex,edgeWindow,issue,row,edge,currentToken,finishEdges,seen] {
-    [need] need("[");
-    [edgeTop,nextIndex] var base = nextIndex(edgeTop[0],65536);
-    [base] if (!base) { [error] error("limit"); }
-    [base] var i = base;
-    [readWord] if (!readWord("]")) {
-        // Parsing can resume after the contracted functions were bound.
-        // Only the statement half of each name is reused by the parser.
-        [edgeWindow] edgeWindow[0] = 0;
-        [] var more = 1;
-        [more] while (more) {
-            [readWord] var name = readWord(-2);
-            [declareEdge,edgeIndex,name,edge,i,base] i = declareEdge(edgeIndex[name,1],edge[i,1],base,i,name);
-            [i] if (i<0) { [issue,row,name,currentToken] issue(row(currentToken),"duplicate",name); }
-            [i] if (!i) { [error] error("limit"); }
-            [readWord] more = readWord(",");
-        }
-        [need] need("]");
-    }
-    [finishEdges,edgeTop,base,i,edge,seen] return finishEdges(edgeTop,base,i,edge[i],seen[i]);
-}
 // Shared expression graph. Nodes have up to eight ordered operand edges.
 buffer eTop[1];
 buffer op[131072];

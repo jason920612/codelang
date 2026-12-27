@@ -51,7 +51,7 @@
     "graphFn": {"statements": 77, "expressions": 246, "dependencySlots": 240},
     "graphProcs": {"statements": 44, "expressions": 130, "dependencySlots": 129},
     "guardedFactor": {"statements": 22, "expressions": 171, "dependencySlots": 114},
-    "has": {"statements": 11, "expressions": 61, "dependencySlots": 63},
+    "has": {"statements": 9, "expressions": 60, "dependencySlots": 63},
     "havocBlock": {"statements": 35, "expressions": 258, "dependencySlots": 188},
     "identical": {"statements": 6, "expressions": 58, "dependencySlots": 32},
     "importBounds": {"statements": 52, "expressions": 315, "dependencySlots": 240},

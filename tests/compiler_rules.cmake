@@ -1982,27 +1982,30 @@ reject("${broken}" "update-value cursorCell")
 string(REPLACE "return -65536; }\n    [declared] if (declared == 0) { [] return 0; }"
                "return -65536; }\n    [declared] if (declared == 0) { [] return 1; }" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ScanEdge")
-string(REPLACE "if (position - first >= 8) { [] return -65535; }"
-               "if (position - first >= 7) { [] return -65535; }" broken "${original}")
+string(REPLACE "if (first <= position - 8) { [] return -65535; }"
+               "if (first <= position - 7) { [] return -65535; }" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ScanEdge")
-string(REPLACE "if (position - first >= 8) { [] return -65535; }"
-               "if (position - first >= 8) { [] return -65534; }" broken "${original}")
+string(REPLACE "if (first <= position - 8) { [] return -65535; }"
+               "if (first <= position - 8) { [] return -65534; }" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ScanEdge")
+string(REPLACE "return [probe,first] = probe != -65535 ? 0 : first;"
+               "return [probe,first] = probe == -65536 ? 0 : first;" broken "${original}")
+reject("${broken}" "(output-range edgeStart|proof-required EdgeStart|postcondition EdgeStart)")
 string(REPLACE "binding != 0 ? position + 1 : -position"
                "binding == 0 ? position + 1 : -position" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ScanEdge")
 string(REPLACE "declared != requested ? position + 1 : -position"
                "declared != requested ? position : -position" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ScanEdge")
-string(REPLACE "binding[0] = reference > 0 && declared == requested && prior == 0 ? reference : prior;"
-               "binding[0] = requested == 0 ? 1 : reference > 0 && declared == requested && prior == 0 ? reference : prior;" broken "${original}")
+string(REPLACE "[requested,declared] if (declared != requested) {\n        [binding] binding[0] = binding[0];"
+               "[requested,declared] if (declared != requested) {\n        [binding,requested] binding[0] = requested == 0 ? 1 : binding[0];" broken "${original}")
 reject("${broken}" "update-value binding")
-string(REPLACE "[declared,requested] if (declared != requested) { [] return 0; }"
-               "[declared,requested] if (declared != requested) { [requested] return requested == 0 ? 1 : 0; }" broken "${original}")
-reject("${broken}" "proof-required RecordDependency")
-string(REPLACE "[binding,reference] return binding[0] == reference ? 1 : 0;"
-               "[binding,reference] return binding[0] == reference || reference == 0 ? 1 : 0;" broken "${original}")
-reject("${broken}" "proof-required RecordDependency")
+string(REPLACE "[requested] return requested == 0 ? -2 : -3;"
+               "[requested] return requested == 0 ? 0 : -3;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) RecordDependency")
+string(REPLACE "return reference == -1 || binding[0] == reference ? position : -1;"
+               "return reference == -1 || binding[0] == reference || reference == 1 ? position : -1;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) RecordDependency")
 # Keep both positions independent and the list's exclusive upper bound intact.
 string(REPLACE "owner == 0 ? ownerPos * 65536 + position"
                "owner == 1 ? ownerPos * 65536 + position" broken "${original}")
@@ -2025,11 +2028,14 @@ reject("${broken}" "update-index active")
 string(REPLACE "[requested,cached,first] if (requested != 0 && cached == first)"
                "[requested,cached,first] if (requested == 0 && cached == first)" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) ScanEdge")
-string(REPLACE "binding[0] = reference > 0 && declared == requested && prior == 0 ? reference : prior;"
-               "binding[0] = reference == -1 ? 1 : reference > 0 && declared == requested && prior == 0 ? reference : prior;" broken "${original}")
+string(REPLACE "[binding,reference] binding[0] = reference > 0 && binding[0] == 0 ? reference : binding[0];"
+               "[binding,reference] binding[0] = reference == -1 ? 1 : reference > 0 && binding[0] == 0 ? reference : binding[0];" broken "${original}")
 reject("${broken}" "update-value binding")
-string(REPLACE "[declared,requested] return declared == 0 || declared == requested ? 1 : 0;"
-               "[declared,requested] return declared == 0 || declared != requested ? 1 : 0;" broken "${original}")
+string(REPLACE "[reference] return reference > 0 ? -1 : 0;"
+               "[reference] return reference >= -1 ? -1 : 0;" broken "${original}")
+reject("${broken}" "(proof-required|postcondition) RecordDependency")
+string(REPLACE "if (first == 0 || position < first || declared == 0)"
+               "if (first == 0 || position < first-1 || declared == 0)" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) RecordDependency")
 string(REPLACE "[active,owner,probe,first] active[owner] = probe == -65535 ? first : active[owner];"
                "[active,owner,probe,first] active[owner] = probe == -65536 ? first : active[owner];" broken "${original}")
@@ -2037,8 +2043,8 @@ reject("${broken}" "update-value active")
 string(REPLACE "[probe] return -probe;"
                "[probe] return 0-probe-1;" broken "${original}")
 reject("${broken}" "(output-range indexedEdge|overflow|proof-required IndexedEdge|postcondition IndexedEdge)")
-string(REPLACE "return [requested,declared] = requested == 0 ?"
-               "return [requested,declared] = requested == 1 ?" broken "${original}")
+string(REPLACE "return [status] = status == -3 ? \"internal-edge\" :"
+               "return [status] = status == -2 ? \"internal-edge\" :" broken "${original}")
 reject("${broken}" "(proof-required|postcondition) EdgeFault")
 string(REPLACE "ownerSpec > 0 ? bound : named" "ownerSpec > 0 ? named : bound" broken "${original}")
 reject("${broken}" "proof-required CalledFunction")

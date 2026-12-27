@@ -2139,14 +2139,14 @@ def check_symbol_writes(procedures, specs, buffers):
         if caller == "has":
             # The name checked against the declaration and the updated
             # marker must come from the same position in the same list.
-            base, name, _, target, owner = definitions[caller]["args"]
-            require(len(call) == 6 and call[2][:2] == ["slice", "seen"]
+            base, name, loc, target, owner = definitions[caller]["args"]
+            require(len(call) == 8 and call[2][:2] == ["slice", "seen"]
                     and translation.identifier(call[2][2]), "wrong marker slice")
             slot = call[2][2]
             origins = {slot: ["call", "indexedEdge", ["at", "edgeIndex", name], owner, base, "edgeWindow", "d", "stop"]}
             expected = ["call", "recordDependency", ["slice", "seen", slot, 1],
-                        ["at", "edge", slot], name, target]
-            error_code = ["call", "edgeFault", name, ["at", "edge", slot]]
+                        ["at", "edge", slot], name, target, slot, base]
+            error_code = ["call", "edgeFault", success]
         else:  # link
             require(len(body) >= 2 and len(call) == 8, "link must pair each function with its intent")
             fn, spec = call[4:6]
@@ -2172,6 +2172,12 @@ def check_symbol_writes(procedures, specs, buffers):
         require(all(bindings.get(k) == v for k, v in origins.items())
                 and not any(s[1] == "return" or (s[1] == "set" and isinstance(s[2], str) and s[2] not in cursors)
                             for s in graph_statements(before)), f"{caller}: wrong symbol row source")
+        if caller == "has":
+            diagnostic = ["call", "issue", loc, error_code, ["?:", name, name, ["at", "edge", slot]]]
+            require(pos + 2 == len(body) and body[-1][1:] == [
+                "return", ["?:", ["<", success, 0], diagnostic, success]],
+                "has: unchecked dependency result")
+            continue
         require(pos + 1 < len(body) and body[pos + 1][1:3] == ["if", ["!", success]]
                 and any(s[1] == "do" and s[2][:2] == ["call", "issue"]
                         and s[2][3] == error_code for s in body[pos + 1][3]),
@@ -2397,7 +2403,8 @@ def check(source, graph, effects):
                             ("operandShape", "inputs"), ("operandShape", "ensures"), ("operatorType", "ensures"),
                             ("operatorType", "uses"), ("referenceScope", "ensures"), ("retSlot", "ensures"),
                             ("referenceMark", "ensures"), ("referenceView", "ensures"), ("markResult", "ensures"),
-                            ("scanEdge", "requires"), ("scanEdge", "ensures"), ("finishEdges", "requires"),
+                            ("scanEdge", "requires"), ("scanEdge", "ensures"), ("edgeStart", "requires"),
+                            ("edgeStart", "ensures"), ("finishEdges", "requires"),
                             ("finishEdges", "updates"), ("finishEdges", "ensures"), ("recordDependency", "requires"),
                             ("recordDependency", "updates"),
                             ("recordDependency", "ensures"), ("indexEdge", "inputs"), ("indexEdge", "ensures"),
@@ -3322,8 +3329,9 @@ def check(source, graph, effects):
             ("has", ["call", "scanEdge", "list", "d", ["at", "edge", "d"], "name", ["at", "seen", "d"], ["at", "edgeWindow", "owner"]],
                     ["call", "scanEdge", "list", "d", ["at", "edge", "d"], 0, ["at", "seen", "d"], ["at", "edgeWindow", "owner"]]),
             ("has", ["at", "seen", "d"], ["at", "seen", 0]),
-            ("has", ["==", "d", -65535], ["==", "d", -65534]),
-            ("has", ["call", "edgeFault", "name", ["at", "edge", "k"]], ["text", "missing-dependency"]),
+            ("has", ["call", "edgeStart", "d", "list"], ["call", "edgeStart", "d", 1]),
+            ("has", ["<", "hit", 0], ["<=", "hit", 0]),
+            ("has", ["call", "edgeFault", "hit"], ["text", "missing-dependency"]),
             ("has", ["?:", "name", "name", ["at", "edge", "k"]], "name"),
             ("context", ["call", "has", ["at", "uses", "i"], "name", 1, -1, 1],
                         ["call", "has", ["at", "uses", "i"], "name", 1, 1, 1]),
@@ -4504,6 +4512,16 @@ def check(source, graph, effects):
         marker = next(s[3] for s in body if s[1] == "var" and s[3][:2] == ["call", "recordDependency"])
         marker[3][2] = 0
         rejects(lambda: check_symbol_writes(procedures, specs, buffers), "mismatched edge and marker")
+        for index, replacement in ((-2, "list"), (-1, "k")):
+            procedures = json.loads(json.dumps(graph["procedures"]))
+            body = next(p["body"] for p in procedures if p["proc"] == "has")
+            marker = next(s[3] for s in body if s[1] == "var" and s[3][:2] == ["call", "recordDependency"])
+            marker[index] = replacement
+            rejects(lambda: check_symbol_writes(procedures, specs, buffers), "wrong dependency interval")
+        procedures = json.loads(json.dumps(graph["procedures"]))
+        body = next(p["body"] for p in procedures if p["proc"] == "has")
+        body[-1][2][-1] = "k"
+        rejects(lambda: check_symbol_writes(procedures, specs, buffers), "bypassed dependency validation")
         main.body.block_items[-1].expr.iftrue.value = "0"
         rejects(lambda: entry(main), "ignored output failure")
         # A modified helper must fail even if its contract and output agree.

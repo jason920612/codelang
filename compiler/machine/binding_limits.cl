@@ -1,3 +1,26 @@
+// Interned names are nonzero, stable handles for one compilation.
+// Borrow just the forward cell selected by the name and the next row
+// of the reverse and location tables. Duplicate keys leave all four cells intact.
+intent RegisterSymbol(forward[1]: 0..1408, reverse[1]: 0..65535, total[1]: 0..1408,
+                      location[1]: 0..129048577, key: 1..65535, id: 1..1408, at: 1..129048577) -> 0..1408 {
+    uses [];
+    requires id == total[0] + 1 && forward[0] <= total[0] && reverse[0] == 0 && location[0] == 0;
+    updates forward[0] = forward[0] == 0 ? id : forward[0];
+    updates reverse[0] = forward[0] == 0 ? key : reverse[0];
+    updates total[0] = forward[0] == 0 ? id : total[0];
+    updates location[0] = forward[0] == 0 ? at : location[0];
+    ensures result == (forward[0] == 0 ? id : 0);
+}
+proc registerSymbol implements RegisterSymbol {
+    [forward] var prior: 0..1408 = forward[0];
+    [forward,prior,id] forward[0] = prior == 0 ? id : prior;
+    [reverse,prior,key] reverse[0] = prior == 0 ? key : 0;
+    [total,prior,id] total[0] = prior == 0 ? id : total[0];
+    [location,prior,at] location[0] = prior == 0 ? at : 0;
+    [prior,forward,total,reverse,key,location,at] assert prior != 0 || (forward[0] == total[0] && reverse[0] == key && location[0] == at);
+    [prior,id] return prior == 0 ? id : 0;
+}
+
 // Every edge has an ordered position and a strictly earlier child.
 // The caller borrows just the eight cells belonging to the parent.
 intent TraceOperand(operands[8]: 0..131071, parentId: 1..131071,

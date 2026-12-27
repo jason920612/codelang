@@ -30,11 +30,4 @@ buffer preLine[1025];
 buffer postLine[1025];
 buffer nodeIdLine[32800];
 
-// The caller supplies an opening brace, a comma or zero when the
-// separator has already been consumed to inspect an optional key.
-unverified proc field(key,lead) uses [readWord,issue,row,need,currentToken] {
-    [lead] if (lead) { [need,lead] need(lead); }
-    [readWord,key,need,issue,row,currentToken] return readWord(-1)==key ?
-        need(":") : issue(row(currentToken),"expected-field",key);
-}
 buffer intentIndex[65536];

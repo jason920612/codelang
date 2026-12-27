@@ -34,13 +34,6 @@ buffer preLine[1025];
 buffer postLine[1025];
 buffer nodeIdLine[32800];
 
-// The caller supplies an opening brace, a comma or zero when the
-// separator has already been consumed to inspect an optional key.
-unverified proc field(key,lead) uses [readWord,issue,row,need,currentToken] {
-    [lead] if (lead) { [need,lead] need(lead); }
-    [readWord,key,need,issue,row,currentToken] return readWord(-1)==key ?
-        need(":") : issue(row(currentToken),"expected-field",key);
-}
 // Depth zero selects the source parser. Graph roots start at one.
 unverified proc graphExpr(depth) uses [realCast,realUnchecked,realLiteral,readOperands,parseExpr,graphTag,issue,row,tokenKind,make,readWord,tokenText,alpha,need,byte,currentToken] {
     [depth] if (!depth) { [parseExpr] return parseExpr(1,0,0); }

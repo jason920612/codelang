@@ -142,29 +142,6 @@ fn referenceView implements ReferenceView {
     return [ctx,position,params,descriptor] = position < params || ctx < -1 ? descriptor : 0;
 }
 
-// Interned names are nonzero, stable handles for one compilation.
-// Borrow just the forward cell selected by the name and the next row
-// of the reverse and location tables. Duplicate keys leave all four cells intact.
-intent RegisterSymbol(forward[1]: 0..1024, reverse[1]: 0..65535, total[1]: 0..1024,
-                      location[1]: 0..129048577, key: 1..65535, id: 1..1024, at: 1..129048577) -> 0..1024 {
-    uses [];
-    requires id == total[0] + 1 && forward[0] <= total[0] && reverse[0] == 0 && location[0] == 0;
-    updates forward[0] = forward[0] == 0 ? id : forward[0];
-    updates reverse[0] = forward[0] == 0 ? key : reverse[0];
-    updates total[0] = forward[0] == 0 ? id : total[0];
-    updates location[0] = forward[0] == 0 ? at : location[0];
-    ensures result == (forward[0] == 0 ? id : 0);
-}
-proc registerSymbol implements RegisterSymbol {
-    [forward] var prior: 0..1024 = forward[0];
-    [forward,prior,id] forward[0] = prior == 0 ? id : prior;
-    [reverse,prior,key] reverse[0] = prior == 0 ? key : 0;
-    [total,prior,id] total[0] = prior == 0 ? id : total[0];
-    [location,prior,at] location[0] = prior == 0 ? at : 0;
-    [prior,forward,total,reverse,key,location,at] assert prior != 0 || (forward[0] == total[0] && reverse[0] == key && location[0] == at);
-    [prior,id] return prior == 0 ? id : 0;
-}
-
 // The selected contract must have the requested name. No implementation
 // may replace a previously linked one, even if both use the same intent.
 intent LinkDefinition(implementation[1]: 0..1024, declaration[1]: 0..1024,
@@ -183,23 +160,40 @@ proc linkDefinition implements LinkDefinition {
     [prior] return prior == 0 ? 1 : 0;
 }
 
-// Positive references bind a name. Zero closes a list. A query (-1)
-// may inspect a name but must leave the binding untouched, even on a hit.
+// A lookup returns the validated list position. Zero is the empty
+// sentinel, allowed only for a read-only miss or a completed list.
+// Negative results reject missing (-1), unused (-2) and inconsistent
+// (-3) dependencies. No failure or query can change the binding.
 intent RecordDependency(binding[1]: 0..1024, declared: 0..65535,
-                        requested: 0..65535, reference: -1..1024) -> 0..1 {
+        requested: 0..65535, reference: -1..1024, position: 0..65534,
+        first: 0..65535) -> -3..65534 {
     uses [];
     requires requested == 0 && reference == 0 || requested > 0 && reference != 0;
-    updates binding[0] = reference > 0 && declared == requested && binding[0] == 0 ? reference : binding[0];
-    ensures result == (requested == 0 ? (declared == 0 && binding[0] == 0 ? 1 : 0) :
-        reference == -1 ? (declared == 0 || declared == requested ? 1 : 0) :
-        declared == requested && (binding[0] == 0 || binding[0] == reference) ? 1 : 0);
+    updates binding[0] = position == 0 || first == 0 || position < first || declared == 0 ||
+        declared != requested || reference <= 0 || binding[0] != 0 ? binding[0] : reference;
+    ensures result == (position == 0 ?
+        (declared != 0 || binding[0] != 0 ? -3 : reference > 0 ? -1 : 0) :
+        first == 0 || position < first || declared == 0 ? -3 :
+        requested == 0 ? -2 : declared != requested ? -3 :
+        reference == -1 || binding[0] == 0 || binding[0] == reference ? position : -1);
 }
 proc recordDependency implements RecordDependency {
-    [binding] var prior: 0..1024 = binding[0];
-    [binding,declared,requested,prior,reference] binding[0] = reference > 0 && declared == requested && prior == 0 ? reference : prior;
-    [reference] if (reference == -1) { [declared,requested] return declared == 0 || declared == requested ? 1 : 0; }
-    [declared,requested] if (declared != requested) { [] return 0; }
-    [binding,reference] return binding[0] == reference ? 1 : 0;
+    [position] if (position == 0) {
+        [binding] binding[0] = binding[0];
+        [declared,binding] if (declared != 0 || binding[0] != 0) { [] return -3; }
+        [reference] return reference > 0 ? -1 : 0;
+    }
+    [first,position,declared] if (first == 0 || position < first || declared == 0) {
+        [binding] binding[0] = binding[0];
+        [] return -3;
+    }
+    [requested,declared] if (declared != requested) {
+        [binding] binding[0] = binding[0];
+        [requested] return requested == 0 ? -2 : -3;
+    }
+    [binding,reference] binding[0] = reference > 0 && binding[0] == 0 ? reference : binding[0];
+    [reference,binding,position] return reference == -1 || binding[0] == reference ? position : -1;
+    proof { split requested at 1; }
 }
 
 intent WordError(code: -5..-1) -> string {
@@ -212,14 +206,14 @@ fn wordError implements WordError {
         code == -5 ? "graph-string" : "identifier";
 }
 
-intent EdgeFault(requested: 0..65535, declared: 0..65535) -> string {
+intent EdgeFault(status: -3..-1) -> string {
     uses [];
-    ensures result == (requested == 0 ? "unused-dependency" :
-        declared == 0 || declared == requested ? "missing-dependency" : "internal-edge");
+    ensures result == (status == -1 ? "missing-dependency" :
+        status == -2 ? "unused-dependency" : "internal-edge");
 }
 fn edgeFault implements EdgeFault {
-    return [requested,declared] = requested == 0 ? "unused-dependency" :
-        declared == 0 || declared == requested ? "missing-dependency" : "internal-edge";
+    return [status] = status == -3 ? "internal-edge" :
+        status == -2 ? "unused-dependency" : "missing-dependency";
 }
 
 // Publish a disjoint list only when its sentinel is still clean. The
@@ -245,7 +239,8 @@ intent ScanEdge(first: 1..65535, position: 1..65535, declared: 0..65535,
     uses [];
     requires first < position + 1 && (declared == 0 ? binding == 0 : position < 65535);
     ensures result == (requested != 0 && cached == first ? -65536 : declared == 0 ? 0 : requested != 0 && position >= first + 8 ? -65535 :
-        (requested == 0 && binding == 0 || requested == declared) ? -position : position + 1);
+        (requested == 0 && binding == 0 || requested == declared) ? -position : position + 1) &&
+        (result != -65535 || first <= 65526);
 }
 proc scanEdge implements ScanEdge {
     [requested,cached,first] if (requested != 0 && cached == first) { [] return -65536; }
@@ -253,8 +248,19 @@ proc scanEdge implements ScanEdge {
     [requested] if (requested == 0) {
         [binding,position] return binding != 0 ? position + 1 : -position;
     }
-    [position,first] if (position - first >= 8) { [] return -65535; }
+    [position,first] if (first <= position - 8) { [] return -65535; }
     [declared,requested,position] return declared != requested ? position + 1 : -position;
+}
+
+// Nine live entries must precede the sentinel. Only the index
+// request from scanEdge can start a second pass over this list.
+intent EdgeStart(probe: -65536..0, first: 0..65535) -> 0..65526 {
+    uses [];
+    requires probe != -65535 || first > 0 && first <= 65526;
+    ensures result == (probe == -65535 ? first : 0);
+}
+fn edgeStart implements EdgeStart {
+    return [probe,first] = probe != -65535 ? 0 : first;
 }
 
 // One word per interned name. The low half tracks the current statement
