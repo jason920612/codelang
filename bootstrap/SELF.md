@@ -259,6 +259,15 @@ printf 'enter\nenter\nenter\n' | ./admit 1 3
 printf 'apple\n\n' | ./inputs
 ```
 
+若只想驗證並執行單檔的整數分支，可用同一個種子建置參考前端。下例會輸出 `partial`。Windows 請為執行檔加上 `.exe`。
+
+```sh
+./clself build compiler/reference.clproj main --allow-procedures -o clref
+./clref run examples/input_result.cl inputResult data 2 --strict
+```
+
+Linux 可用 `sh tests/amd64_reference_match.sh ./clself ./clref` 比對原始分支、程式圖與展開來源。
+
 若曾在 1.259 的同一次增量建置中把帶字串的 `match` 與展開的程序互換，請啟動新版編譯器重新建置該專案。舊產物可能取錯字串。
 
 可在專案清單宣告列舉並鎖定成員順序。下例檢查三個階段的名稱及依賴圖，再將狀態 1 推進至 2。Linux 可用 `sh tests/amd64_enums.sh ./clself` 核對名稱、增量快取與基準。

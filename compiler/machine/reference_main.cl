@@ -119,7 +119,7 @@ proc refCWrite implements RefCWrite {
 // Requested flags in OptionMode order. Strict uses the nonzero spelling
 // of --strict. The three paired options keep the original path handles.
 buffer cliFlags[4];
-unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode,len,cliFlags,commandMode,diagnostics,loadProgram,enforce,showEffects,contracts,reportProcs,put,contextMode,context,nf,localGraph,fnIndex,issue,emitModule,refFeatures,refCImports,refCExport,refCBody,runPure,eTop,op,realOperator,realCast,target,val,refCOperation,realText,strings,emitJoin,ownedText,emitSpan,pureCount,emitUnit,schedule,spec,arity,parameterRow,extent,paramUnit,textInput,refCText,refCCommand,refCView,refCRead,realVar,showNumber,lower,upper,pre,showExpr,refCCall,fnName,outUnit,realOutLow,updateCount,refCWrite,writeCount,realResultKind,capture,finish,refCArithmetic,refABIStart,refABIField,lengthName,lengthSlot,refViewField,refViewRead,heapResult,refViewOpen,refViewWrite,refViewScope,refABIHeader,showC,resultDeclaration,refABIRead,refABICall,refABIWrite] {
+unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode,len,cliFlags,commandMode,diagnostics,files,read,mSourceAdvance,mSourceWindow,byte,lex,setToken,cursor,currentToken,tokens,readWord,error,field,wire,integer,need,readPure,loadProgram,backendScope,enforce,showEffects,contracts,reportProcs,put,contextMode,context,nf,localGraph,fnIndex,issue,emitModule,refFeatures,refCImports,refCExport,refCBody,runPure,eTop,op,realOperator,realCast,target,val,refCOperation,realText,strings,emitJoin,ownedText,emitSpan,pureCount,emitUnit,schedule,spec,arity,parameterRow,extent,paramUnit,textInput,refCText,refCCommand,refCView,refCRead,realVar,showNumber,lower,upper,pre,showExpr,refCCall,fnName,outUnit,realOutLow,updateCount,refCWrite,writeCount,realResultKind,capture,finish,refCArithmetic,refABIStart,refABIField,lengthName,lengthSlot,refViewField,refViewRead,heapResult,refViewOpen,refViewWrite,refViewScope,refABIHeader,showC,resultDeclaration,refABIRead,refABICall,refABIWrite] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -152,53 +152,60 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
     [commandMode,argc,len,command,links] var mode = commandMode(argc!=3 && len(command)>4096 ? "" : command,argc,links);
     [mode] if (mode<0) { [] return 2; }
     [diagnostics,mode] diagnostics[0] = mode==5;
-    [loadProgram,arg] loadProgram(arg(2));
+    [files,arg] files[0] = arg(2);
+    [read,files] var src = read(files[0]);
+    [len,src] var bytes = len(src);
+    [mSourceAdvance,mSourceWindow,bytes] var scan = mSourceAdvance(mSourceWindow,bytes,-1);
+    [scan] while (scan>0) {
+        [mSourceAdvance,mSourceWindow,bytes,byte,src,scan] scan = mSourceAdvance(mSourceWindow,bytes,byte(src,scan-1));
+    }
+    [scan] if (scan<0) { [issue] issue(1,"limit","source lines"); }
+    [lex,src] var end=lex(src,0,0,0);
+    [setToken,cursor,currentToken,tokens] setToken(cursor,currentToken,0,tokens[0]);
+    [readWord] if (readWord("project")) { [error] error("reference-single-file"); }
+    [readWord] if (readWord("{")) {
+        [field] field("version",0);
+        [wire,integer] wire[0] = integer(3);
+        [wire] if (wire[0]!=1) { [error] error("graph-version"); }
+        [need] need(",");
+        [readPure] readPure();
+    }
+    [loadProgram,end,backendScope,mode] var entryId=loadProgram(end,backendScope(mode));
     [enforce,cliFlags,preview] enforce(cliFlags[0]!=0,cliFlags[2],cliFlags[3],preview);
     [preview] if (preview) { [warn] warn("candidate only: project baselines not compared\n"); }
+    [mode] if (mode<5) {
+        [mode] if (mode==4) { [contracts] contracts(); }
+        else { [reportProcs,mode] reportProcs(mode); }
+        [mode,put] return mode>=3 ? put("\n") : 0;
+    }
+    [mode] if (mode==5) { [showEffects] return showEffects(-1); }
+    [mode] if (mode==6) {
+        [arg] var ownerId=arg(3);
+        [argc,arg] var variableName=argc==5 ? arg(4) : 0;
+        [contextMode,argc,links,ownerId,variableName] var query=contextMode(argc,links,ownerId,variableName,"--locals","--links");
+        [query] if (query<0) { [] return 2; }
+        [query] if (!query) { [context,ownerId] return context(ownerId); }
+        [query] if (query==2) {
+            [put,links] put(links ? "{\"version\":2,\"functions\":[" : "{\"version\":1,\"functions\":[");
+            [] var i=1;
+            [i,nf] while (i<=nf[0]) {
+                [i] if (i>1) { [put] put(","); }
+                [localGraph,i,links] localGraph(i,"--locals",links);
+                [i] i=i+1;
+            }
+            [put] return put("]}\n");
+        }
+        [fnIndex,ownerId] var f=fnIndex[ownerId];
+        [f] if (!f) { [issue,ownerId] issue(1,"unknown-symbol",ownerId); }
+        [localGraph,f,argc,variableName,links] localGraph(f,argc==5 ? variableName : "--locals",links);
+        [put] return put("\n");
+    }
+    [mode] if (mode==7) { [runPure,entryId,argc] return runPure(entryId,argc); }
     [put,refCImports,refFeatures] stream put(refCImports(refFeatures[1],
         "#ifndef CL_HEAP_API_V1\n#define CL_HEAP_API_V1\n/* Supply disjoint writable cells or return null. Never return from\n   cl_heap_failure. A failed reserve is handled by the checked caller. */\nlong long *cl_heap_acquire(unsigned long long cells);\nvoid cl_heap_release(long long *data);\n_Noreturn void cl_heap_failure(void);\n#endif\n"));
-    [] var status = 0;
-    [diagnostics] if (diagnostics[0]) { [showEffects] status = showEffects(-1); }
-    else {
-        [mode] if (mode<5) {
-            [mode] if (mode==4) { [contracts] contracts(); }
-            else { [reportProcs,mode] reportProcs(mode); }
-            [mode] if (mode>=3) { [put] status = put("\n"); }
-        } else {
-            [arg] var ownerId = arg(3);
-            // The original argv[3] also exists for a batch --links query.
-            // Mode 3 here means an executable entry, outside the context cases.
-            [mode,contextMode,argc,links,arg,ownerId] var query = mode==6 ?
-                contextMode(argc,links,ownerId,argc==5 ? arg(4) : 0,"--locals","--links") : 3;
-            [query] if (query<0) { [] return 2; }
-            [query] if (!query) { [context,ownerId] status = context(ownerId); }
-            else {
-                [query] if (query==2) {
-                    [put,links] put(links ? "{\"version\":2,\"functions\":[" : "{\"version\":1,\"functions\":[");
-                    [] var i = 1;
-                    [i,nf] while (i<=nf[0]) {
-                        [i] if (i>1) { [put] put(","); }
-                        [localGraph,i,links] localGraph(i,"--locals",links);
-                        [i] i = i+1;
-                    }
-                    [put] status = put("]}\n");
-                } else {
-                    [fnIndex,ownerId] var f = fnIndex[ownerId];
-                    [f] if (!f) { [issue,mode,ownerId] issue(1,mode==6 ? "unknown-symbol" : "unknown-entry",ownerId); }
-                    [mode] if (mode==6) {
-                        [localGraph,f,argc,arg,links] localGraph(f,argc==5 ? arg(4) : "--locals",links);
-                        [put] status = put("\n");
-                    } else {
-                        [mode,emitModule,f,refFeatures,runPure,argc,refCExport,refCBody] status = mode==7 ? runPure(f,argc) :
-                            refFeatures[0] || refFeatures[3] ? 0 : emitModule(f,refCExport(mode,refCBody[f]));
-                    }
-                }
-            }
-        }
+    [refFeatures] if (!refFeatures[0] && !refFeatures[3]) {
+        [emitModule,entryId,refCExport,mode,refCBody] return emitModule(entryId,refCExport(mode,refCBody[entryId]));
     }
-    [refFeatures] if (!refFeatures[0] && !refFeatures[3]) { [status] return status; }
-
-    [fnIndex,arg] var entryId=fnIndex[arg(3)];
     [spec,entryId] var s=spec[entryId];
     [arity,entryId] var args=arity[entryId];
     [mode] var module=mode>=9;
@@ -271,32 +278,16 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
         // AMD64 hosts use flat, 64-bit addresses. Compare byte ranges,
         // including partial overlaps between different element sizes.
         [refFeatures] if (refFeatures[3]) {
-            [put] put("#ifndef CL_REF_LOANS\n#define CL_REF_LOANS\n_Static_assert(sizeof(void*)==8, \"unsupported pointer layout\");\nstruct cl_loan { unsigned long long base,bytes; int writes; };\nstatic inline int cl_in_range(cl_key x, cl_key low, cl_key high) { return low<=x && x<=high; }\nstatic inline int cl_view_check(struct cl_loan *loans, int *used, const void *data,\n        cl_key n, unsigned long long length, unsigned long long width, int writes) {\n    if (n<0 || n>1048576 || (unsigned long long)n!=length || *used>=8) return 0;\n    if (!n) return 1;\n    if (!data || (width!=4 && width!=8)) return 0;\n");
-            [put] put("    const unsigned long long base=(unsigned long long)data, bytes=length*width;\n    if (bytes-1>~base) return 0;\n    for (int i=0; i<*used; ++i) {\n        const struct cl_loan old=loans[i];\n        if (!writes && !old.writes) continue;\n        if (base>=old.base ? base-old.base<old.bytes : old.base-base<bytes) return 0;\n    }\n    loans[(*used)++]=(struct cl_loan){base,bytes,writes};\n    return 1;\n}\n#endif\n");
+            [put] put("#ifndef CL_REF_LOANS\n#define CL_REF_LOANS\n_Static_assert(sizeof(void*)==8, \"unsupported pointer layout\");\nstruct cl_loan { unsigned long long base,bytes; int writes; };\nstatic inline int cl_in_range(cl_key x, cl_key low, cl_key high) { return low<=x && x<=high; }\nstatic inline int cl_view_check(struct cl_loan *loans, int *used, const void *data,\n        cl_key n, unsigned long long length, unsigned long long width, int writes) {\n    if (n<0 || n>1048576 || (unsigned long long)n!=length || *used>=8) return 0;\n    if (!n) return 1;\n    if (!data || (width!=4 && width!=8)) return 0;\n    const unsigned long long base=(unsigned long long)data, bytes=length*width;\n    if (bytes-1>~base) return 0;\n    for (int i=0; i<*used; ++i) {\n        const struct cl_loan old=loans[i];\n        if (!writes && !old.writes) continue;\n        if (base>=old.base ? base-old.base<old.bytes : old.base-base<bytes) return 0;\n    }\n    loans[(*used)++]=(struct cl_loan){base,bytes,writes};\n    return 1;\n}\n#endif\n");
         }
     }
     [refFeatures,module] if (module && refFeatures[0]) {
         // No standard headers, decimal I/O or process termination in a
         // linked module. The integer root mirrors RealRootDigit/RealRootRound.
-        [put] put("#ifndef CL_REF_ARITHMETIC\n#define CL_REF_ARITHMETIC\n#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) || (defined(__FLT_EVAL_METHOD__) && __FLT_EVAL_METHOD__ != 0)\n#error Codelang requires strict floating-point evaluation\n#endif\n_Static_assert(sizeof(double)==8 && sizeof(float)==4 && sizeof(long long)==8 && sizeof(unsigned)==4 && (unsigned char)-1==255, \"unsupported numeric layout\");\nstatic inline void cl_copy_bits(void *dest, const void *src, int n) {\n    unsigned char *d = dest;\n    const unsigned char *s = src;\n    for (int i=0; i<n; ++i) d[i]=s[i];\n}\n");
-        [put] put("static inline double cl_value(cl_key key) {\n    unsigned long long bits = key<0 ? (unsigned long long)(-key) | (1ULL<<63) : (unsigned long long)key;\n    double x;\n    cl_copy_bits(&x,&bits,8);\n    return x;\n}\nstatic inline cl_key cl_encode(double x) {\n    volatile double rounded = x;\n    double y = rounded;\n    unsigned long long bits;\n    cl_copy_bits(&bits,&y,8);\n    cl_key mag = (cl_key)(bits & 0x7fffffffffffffffULL);\n    return bits>>63 ? -mag : mag;\n}\n");
-        [put] put("static inline int cl_rounding(void) {\n    volatile double one=1.0, half=0x1p-53, sub=0x1p-1022;\n    volatile float fone=1.0f, fhalf=0x1p-24f, fsub=0x1p-126f;\n    return one+half==1.0 && one+3*half==0x1.0000000000002p0 &&\n        fone+fhalf==1.0f && fone+3*fhalf==0x1.000004p0f &&\n        cl_encode(sub*0.5)==0x8000000000000LL && fsub*0.5f>0.0f;\n}\n");
-        [put] put("static inline cl_key cl_single(double x) {\n    if (x > 0x1.fffffep127) x=0x1.fffffep127;\n    if (x < -0x1.fffffep127) x=-0x1.fffffep127;\n    volatile float y=(float)x;\n    return cl_encode(y);\n}\n");
-        [put] put("static inline cl_key f_0r7(cl_key x) { return (cl_key)cl_value(x); }\nstatic inline cl_key f_0r17(cl_key x) {\n    if (!x) return 0;\n    const cl_key unit=1LL<<52;\n    int power=(int)(x/unit);\n    cl_key mant=x%unit;\n    if (power) mant+=unit;\n    else {\n        power=1;\n        while (mant<unit) { mant*=2; --power; }\n    }\n    if (power%2==0) mant*=2;\n    cl_key q=0, r=0, w=unit;\n    for (int i=0; i<53; ++i) {\n        r=r*4+(w ? mant/w : 0);\n        if (w) { mant%=w; w/=4; }\n        int take=(r>4*q);\n        if (take) r-=4*q+1;\n        q=q*2+take;\n    }\n    return ((power+1023)/2-1)*unit+q+(r>q);\n}\nstatic inline cl_key f_0r18(cl_key x) { return cl_single(cl_value(f_0r17(x))); }\n");
-        [put] put("static inline cl_key f_0r19(cl_key x) {\n    float y=(float)cl_value(x);\n    unsigned bits;\n    cl_copy_bits(&bits,&y,4);\n    return bits;\n}\nstatic inline cl_key f_0r20(cl_key x) {\n    unsigned bits=(unsigned)x;\n    float y;\n    cl_copy_bits(&y,&bits,4);\n    return cl_encode(y);\n}\n");
+        [put] put("#ifndef CL_REF_ARITHMETIC\n#define CL_REF_ARITHMETIC\n#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) || (defined(__FLT_EVAL_METHOD__) && __FLT_EVAL_METHOD__ != 0)\n#error Codelang requires strict floating-point evaluation\n#endif\n_Static_assert(sizeof(double)==8 && sizeof(float)==4 && sizeof(long long)==8 && sizeof(unsigned)==4 && (unsigned char)-1==255, \"unsupported numeric layout\");\nstatic inline void cl_copy_bits(void *dest, const void *src, int n) {\n    unsigned char *d = dest;\n    const unsigned char *s = src;\n    for (int i=0; i<n; ++i) d[i]=s[i];\n}\nstatic inline double cl_value(cl_key key) {\n    unsigned long long bits = key<0 ? (unsigned long long)(-key) | (1ULL<<63) : (unsigned long long)key;\n    double x;\n    cl_copy_bits(&x,&bits,8);\n    return x;\n}\nstatic inline cl_key cl_encode(double x) {\n    volatile double rounded = x;\n    double y = rounded;\n    unsigned long long bits;\n    cl_copy_bits(&bits,&y,8);\n    cl_key mag = (cl_key)(bits & 0x7fffffffffffffffULL);\n    return bits>>63 ? -mag : mag;\n}\nstatic inline int cl_rounding(void) {\n    volatile double one=1.0, half=0x1p-53, sub=0x1p-1022;\n    volatile float fone=1.0f, fhalf=0x1p-24f, fsub=0x1p-126f;\n    return one+half==1.0 && one+3*half==0x1.0000000000002p0 &&\n        fone+fhalf==1.0f && fone+3*fhalf==0x1.000004p0f &&\n        cl_encode(sub*0.5)==0x8000000000000LL && fsub*0.5f>0.0f;\n}\nstatic inline cl_key cl_single(double x) {\n    if (x > 0x1.fffffep127) x=0x1.fffffep127;\n    if (x < -0x1.fffffep127) x=-0x1.fffffep127;\n    volatile float y=(float)x;\n    return cl_encode(y);\n}\nstatic inline cl_key f_0r7(cl_key x) { return (cl_key)cl_value(x); }\nstatic inline cl_key f_0r17(cl_key x) {\n    if (!x) return 0;\n    const cl_key unit=1LL<<52;\n    int power=(int)(x/unit);\n    cl_key mant=x%unit;\n    if (power) mant+=unit;\n    else {\n        power=1;\n        while (mant<unit) { mant*=2; --power; }\n    }\n    if (power%2==0) mant*=2;\n    cl_key q=0, r=0, w=unit;\n    for (int i=0; i<53; ++i) {\n        r=r*4+(w ? mant/w : 0);\n        if (w) { mant%=w; w/=4; }\n        int take=(r>4*q);\n        if (take) r-=4*q+1;\n        q=q*2+take;\n    }\n    return ((power+1023)/2-1)*unit+q+(r>q);\n}\nstatic inline cl_key f_0r18(cl_key x) { return cl_single(cl_value(f_0r17(x))); }\nstatic inline cl_key f_0r19(cl_key x) {\n    float y=(float)cl_value(x);\n    unsigned bits;\n    cl_copy_bits(&bits,&y,4);\n    return bits;\n}\nstatic inline cl_key f_0r20(cl_key x) {\n    unsigned bits=(unsigned)x;\n    float y;\n    cl_copy_bits(&y,&bits,4);\n    return cl_encode(y);\n}\n");
     }
     [module] if (!module) {
-        [put] put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n#include <stdint.h>\n#include <string.h>\n#include <float.h>\n#include <math.h>\n#ifdef _WIN32\n#include <io.h>\n#include <fcntl.h>\n#endif\n#if defined(__FAST_MATH__) || FLT_EVAL_METHOD != 0 || FLT_RADIX != 2 || DBL_MANT_DIG != 53 || FLT_MANT_DIG != 24 || DBL_MAX_EXP != 1024 || FLT_MAX_EXP != 128\n");
-        [put] put("#error Codelang requires binary32 and binary64 with round-to-nearest\n#endif\n_Static_assert(sizeof(double)==8 && sizeof(float)==4 && sizeof(long long)==8, \"unsupported numeric layout\");\n\ntypedef long long cl_key;\n");
-        [put] put("static inline double cl_value(cl_key key) {\n    uint64_t bits = key<0 ? (uint64_t)(-key) | (UINT64_C(1)<<63) : (uint64_t)key;\n    double x;\n    memcpy(&x,&bits,8);\n    return x;\n}\n");
-        [put] put("static inline cl_key cl_encode(double x) {\n    volatile double rounded = x;\n    double y = rounded;\n    uint64_t bits;\n    memcpy(&bits,&y,8);\n    cl_key mag = (cl_key)(bits & INT64_MAX);\n    if (mag >= INT64_C(9218868437227405312)) exit(2);\n");
-        [put] put("    return bits>>63 ? -mag : mag;\n}\n");
-        [put] put("static inline cl_key cl_single(double x) {\n    if (!(x<0x1.ffffffp127 && x> -0x1.ffffffp127)) exit(2);\n    if (x > FLT_MAX) return cl_encode(FLT_MAX);\n    if (x < -FLT_MAX) return cl_encode(-FLT_MAX);\n    volatile float y = (float)x;\n    return cl_encode(y);\n}\n");
-        [put] put("static inline cl_key f_0r7(cl_key x) {\n    double y = cl_value(x);\n    if (y >= 0x1p63 || y < -0x1p63) exit(2);\n    return (cl_key)y;\n}\n");
-        [put] put("static inline cl_key f_0r17(cl_key x) { return cl_encode(sqrt(cl_value(x))); }\n");
-        [put] put("static inline cl_key f_0r18(cl_key x) { return cl_single(sqrt(cl_value(x))); }\n");
-        [put] put("static inline cl_key f_0r19(cl_key x) {\n    float y = (float)cl_value(x);\n    uint32_t bits;\n    memcpy(&bits,&y,4);\n    return bits;\n}\n");
-        [put] put("static inline cl_key f_0r20(cl_key x) {\n    uint32_t bits = (uint32_t)x;\n    float y;\n    memcpy(&y,&bits,4);\n    return cl_encode(y);\n}\n");
+        [put] put("#include <stdio.h>\n#include <stdlib.h>\n#include <errno.h>\n#include <stdint.h>\n#include <string.h>\n#include <float.h>\n#include <math.h>\n#ifdef _WIN32\n#include <io.h>\n#include <fcntl.h>\n#endif\n#if defined(__FAST_MATH__) || FLT_EVAL_METHOD != 0 || FLT_RADIX != 2 || DBL_MANT_DIG != 53 || FLT_MANT_DIG != 24 || DBL_MAX_EXP != 1024 || FLT_MAX_EXP != 128\n#error Codelang requires binary32 and binary64 with round-to-nearest\n#endif\n_Static_assert(sizeof(double)==8 && sizeof(float)==4 && sizeof(long long)==8, \"unsupported numeric layout\");\n\ntypedef long long cl_key;\nstatic inline double cl_value(cl_key key) {\n    uint64_t bits = key<0 ? (uint64_t)(-key) | (UINT64_C(1)<<63) : (uint64_t)key;\n    double x;\n    memcpy(&x,&bits,8);\n    return x;\n}\nstatic inline cl_key cl_encode(double x) {\n    volatile double rounded = x;\n    double y = rounded;\n    uint64_t bits;\n    memcpy(&bits,&y,8);\n    cl_key mag = (cl_key)(bits & INT64_MAX);\n    if (mag >= INT64_C(9218868437227405312)) exit(2);\n    return bits>>63 ? -mag : mag;\n}\nstatic inline cl_key cl_single(double x) {\n    if (!(x<0x1.ffffffp127 && x> -0x1.ffffffp127)) exit(2);\n    if (x > FLT_MAX) return cl_encode(FLT_MAX);\n    if (x < -FLT_MAX) return cl_encode(-FLT_MAX);\n    volatile float y = (float)x;\n    return cl_encode(y);\n}\nstatic inline cl_key f_0r7(cl_key x) {\n    double y = cl_value(x);\n    if (y >= 0x1p63 || y < -0x1p63) exit(2);\n    return (cl_key)y;\n}\nstatic inline cl_key f_0r17(cl_key x) { return cl_encode(sqrt(cl_value(x))); }\nstatic inline cl_key f_0r18(cl_key x) { return cl_single(sqrt(cl_value(x))); }\nstatic inline cl_key f_0r19(cl_key x) {\n    float y = (float)cl_value(x);\n    uint32_t bits;\n    memcpy(&bits,&y,4);\n    return bits;\n}\nstatic inline cl_key f_0r20(cl_key x) {\n    uint32_t bits = (uint32_t)x;\n    float y;\n    memcpy(&y,&bits,4);\n    return cl_encode(y);\n}\n");
     }
     [refFeatures] var opcode=refFeatures[0] ? 1 : 16;
     [opcode] while (opcode<=15) {
@@ -310,28 +301,9 @@ unverified proc main() uses [installNames,builtinNames,nargs,warn,arg,optionMode
         }
     } else {
         // Enforce the source decimal grammar before calling strtod.
-        [put] put("static int cl_read_real(const char *arg, int single, cl_key *out) {\n    const unsigned char *p=(const unsigned char *)arg;\n    while (*p==' ' || (*p>=9 && *p<=13)) ++p;\n    if (*p=='-' || *p=='+') ++p;\n");
-        [put] put("    int significant=0;\n    for (int pass=0; pass<2; ++pass) {\n        if (*p<'0' || *p>'9') return 0;\n        do {\n            if (significant>=18) { if (*p!='0') return 0; }\n            else if (significant || *p!='0') ++significant;\n");
-        [put] put("            ++p;\n        } while (*p>='0' && *p<='9');\n        if (pass || *p!='.') break;\n        ++p;\n    }\n    if (*p=='e' || *p=='E') {\n        ++p;\n        if (*p=='-' || *p=='+') ++p;\n        if (*p<'0' || *p>'9') return 0;\n");
-        [put] put("        do { ++p; } while (*p>='0' && *p<='9');\n    }\n    if (*p) return 0;\n    char *end;\n    double x=strtod(arg,&end);\n    if (*end || !isfinite(x) || (x==0 && significant) || (single && !(x<0x1.ffffffp127 && x> -0x1.ffffffp127))) return 0;\n    *out=single ? cl_single(x) : cl_encode(x);\n");
-        [put] put("    return 1;\n}\n");
-        [put] put("static int cl_number(const char *text, cl_key *out, int type, cl_key low, cl_key high) {\n    if (type) {\n        if (!cl_read_real(text,type==2,out)) return 0;\n    } else {\n        char *end;\n");
-        [put] put("        errno=0;\n        *out=strtoll(text,&end,10);\n        if (errno || end==text || *end) return 0;\n    }\n    return *out>=low && *out<=high;\n}\n");
+        [put] put("static int cl_read_real(const char *arg, int single, cl_key *out) {\n    const unsigned char *p=(const unsigned char *)arg;\n    while (*p==' ' || (*p>=9 && *p<=13)) ++p;\n    if (*p=='-' || *p=='+') ++p;\n    int significant=0;\n    for (int pass=0; pass<2; ++pass) {\n        if (*p<'0' || *p>'9') return 0;\n        do {\n            if (significant>=18) { if (*p!='0') return 0; }\n            else if (significant || *p!='0') ++significant;\n            ++p;\n        } while (*p>='0' && *p<='9');\n        if (pass || *p!='.') break;\n        ++p;\n    }\n    if (*p=='e' || *p=='E') {\n        ++p;\n        if (*p=='-' || *p=='+') ++p;\n        if (*p<'0' || *p>'9') return 0;\n        do { ++p; } while (*p>='0' && *p<='9');\n    }\n    if (*p) return 0;\n    char *end;\n    double x=strtod(arg,&end);\n    if (*end || !isfinite(x) || (x==0 && significant) || (single && !(x<0x1.ffffffp127 && x> -0x1.ffffffp127))) return 0;\n    *out=single ? cl_single(x) : cl_encode(x);\n    return 1;\n}\nstatic int cl_number(const char *text, cl_key *out, int type, cl_key low, cl_key high) {\n    if (type) {\n        if (!cl_read_real(text,type==2,out)) return 0;\n    } else {\n        char *end;\n        errno=0;\n        *out=strtoll(text,&end,10);\n        if (errno || end==text || *end) return 0;\n    }\n    return *out>=low && *out<=high;\n}\n");
         // Match refWrite's two integer endpoints and lower middle selection.
-        [put] put("/* Midpoints in units of 2^(biased exponent - 1077). Keep the first\n   17 decimal digits and whether the discarded tail is nonzero. */\n");
-        [put] put("static cl_key cl_edge(cl_key mag, int right, int *order) {\n    int biased=(int)(mag>>52);\n    cl_key hidden=INT64_C(1)<<52;\n    cl_key m=mag%hidden+(biased ? hidden : 0);\n    cl_key n=4*m+(right ? 2 : biased>1 && m==hidden ? -1 : -2);\n");
-        [put] put("    int power=(biased ? biased : 1)-1077;\n    int scale=power<0 ? power : 0;\n    cl_key a[86]={n%1000000000,n/1000000000};\n    int used=1+(a[1]!=0);\n    while (power) {\n        int factor;\n        if (power>=29) { factor=536870912; power-=29; }\n");
-        [put] put("        else if (power<=-12) { factor=244140625; power+=12; }\n        else if (power>0) { factor=2; --power; }\n        else { factor=5; ++power; }\n        cl_key carry=0;\n        for (int j=0; j<used; ++j) {\n");
-        [put] put("            cl_key t=a[j]*factor+carry;\n            a[j]=t%1000000000;\n            carry=t/1000000000;\n        }\n        if (carry) {\n            if (used==86) exit(2);\n            a[used++]=carry;\n");
-        [put] put("        }\n    }\n    char digits[780];\n    int len=snprintf(digits,sizeof digits,\"%lld\",a[--used]);\n    if (len<1 || len>9) exit(2);\n    while (used) {\n        if (snprintf(digits+len,sizeof digits-(size_t)len,\"%09lld\",a[--used])!=9) exit(2);\n");
-        [put] put("        len+=9;\n    }\n    *order=len-1+scale;\n    cl_key head=0;\n    int tail=0;\n    for (int i=0;i<17;++i) head=10*head+(i<len ? digits[i]-'0' : 0);\n    for (int i=17;i<len;++i) tail |= digits[i]!='0';\n");
-        [put] put("    return right ? head-(!tail && (mag&1)) : head+(tail || (mag&1));\n}\n");
-        [put] put("static int cl_write_real(cl_key key) {\n    if (!key) return fputs(\"0.0\",stdout)==EOF;\n    if (key<0) {\n        if (putchar('-')==EOF) return 1;\n        key=-key;\n    }\n    int low_order, order;\n");
-        [put] put("    cl_key low=cl_edge(key,0,&low_order);\n    cl_key high=cl_edge(key,1,&order);\n    if (high<INT64_C(10000000000000000)) {\n        high=INT64_C(99999999999999999);\n        --order;\n    } else if (low_order<order) low=INT64_C(10000000000000000);\n");
-        [put] put("    while ((low+9)/10<=high/10) {\n        low=(low+9)/10;\n        high/=10;\n    }\n    char digits[20];\n    int len=snprintf(digits,sizeof digits,\"%lld\",(low+high)/2);\n    if (len<1 || len>17) exit(2);\n");
-        [put] put("    int scientific=order < -5 || order>15, point=scientific ? 1 : order+1;\n    if (point<=0) {\n        if (fputs(\"0.\",stdout)==EOF) return 1;\n        for (int i=point;i<0;++i) if (putchar('0')==EOF) return 1;\n");
-        [put] put("    }\n    for (int i=0;i<len;++i) {\n        if (i==point && i && putchar('.')==EOF) return 1;\n        if (putchar(digits[i])==EOF) return 1;\n    }\n    if (point>=len) {\n        for (int i=len;i<point;++i) if (putchar('0')==EOF) return 1;\n");
-        [put] put("        if (fputs(\".0\",stdout)==EOF) return 1;\n    }\n    return scientific && printf(\"e%d\",order)<0;\n}\n");
+        [put] put("/* Midpoints in units of 2^(biased exponent - 1077). Keep the first\n   17 decimal digits and whether the discarded tail is nonzero. */\nstatic cl_key cl_edge(cl_key mag, int right, int *order) {\n    int biased=(int)(mag>>52);\n    cl_key hidden=INT64_C(1)<<52;\n    cl_key m=mag%hidden+(biased ? hidden : 0);\n    cl_key n=4*m+(right ? 2 : biased>1 && m==hidden ? -1 : -2);\n    int power=(biased ? biased : 1)-1077;\n    int scale=power<0 ? power : 0;\n    cl_key a[86]={n%1000000000,n/1000000000};\n    int used=1+(a[1]!=0);\n    while (power) {\n        int factor;\n        if (power>=29) { factor=536870912; power-=29; }\n        else if (power<=-12) { factor=244140625; power+=12; }\n        else if (power>0) { factor=2; --power; }\n        else { factor=5; ++power; }\n        cl_key carry=0;\n        for (int j=0; j<used; ++j) {\n            cl_key t=a[j]*factor+carry;\n            a[j]=t%1000000000;\n            carry=t/1000000000;\n        }\n        if (carry) {\n            if (used==86) exit(2);\n            a[used++]=carry;\n        }\n    }\n    char digits[780];\n    int len=snprintf(digits,sizeof digits,\"%lld\",a[--used]);\n    if (len<1 || len>9) exit(2);\n    while (used) {\n        if (snprintf(digits+len,sizeof digits-(size_t)len,\"%09lld\",a[--used])!=9) exit(2);\n        len+=9;\n    }\n    *order=len-1+scale;\n    cl_key head=0;\n    int tail=0;\n    for (int i=0;i<17;++i) head=10*head+(i<len ? digits[i]-'0' : 0);\n    for (int i=17;i<len;++i) tail |= digits[i]!='0';\n    return right ? head-(!tail && (mag&1)) : head+(tail || (mag&1));\n}\nstatic int cl_write_real(cl_key key) {\n    if (!key) return fputs(\"0.0\",stdout)==EOF;\n    if (key<0) {\n        if (putchar('-')==EOF) return 1;\n        key=-key;\n    }\n    int low_order, order;\n    cl_key low=cl_edge(key,0,&low_order);\n    cl_key high=cl_edge(key,1,&order);\n    if (high<INT64_C(10000000000000000)) {\n        high=INT64_C(99999999999999999);\n        --order;\n    } else if (low_order<order) low=INT64_C(10000000000000000);\n    while ((low+9)/10<=high/10) {\n        low=(low+9)/10;\n        high/=10;\n    }\n    char digits[20];\n    int len=snprintf(digits,sizeof digits,\"%lld\",(low+high)/2);\n    if (len<1 || len>17) exit(2);\n    int scientific=order < -5 || order>15, point=scientific ? 1 : order+1;\n    if (point<=0) {\n        if (fputs(\"0.\",stdout)==EOF) return 1;\n        for (int i=point;i<0;++i) if (putchar('0')==EOF) return 1;\n    }\n    for (int i=0;i<len;++i) {\n        if (i==point && i && putchar('.')==EOF) return 1;\n        if (putchar(digits[i])==EOF) return 1;\n    }\n    if (point>=len) {\n        for (int i=len;i<point;++i) if (putchar('0')==EOF) return 1;\n        if (fputs(\".0\",stdout)==EOF) return 1;\n    }\n    return scientific && printf(\"e%d\",order)<0;\n}\n");
         [strings] if (strings[0]) {
             [put] put("#include <string.h>\n#define cl_text_different strcmp\n#define cl_text_length strlen\n#ifdef _WIN32\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n#include <shellapi.h>\n#ifdef _MSC_VER\n#pragma comment(lib,\"shell32.lib\")\n#endif\nstatic inline const char *cl_text_arg(int n, int i, char *out) {\n    int count = 0;\n    LPWSTR *args = CommandLineToArgvW(GetCommandLineW(), &count);\n    if (!args) return NULL;\n    int ok = count == n && i > 0 && i < count && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, args[i], -1, out, 4097, NULL, NULL);\n    LocalFree(args);\n    return ok ? out : NULL;\n}\n#endif\n");
         }

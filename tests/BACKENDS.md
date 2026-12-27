@@ -2,9 +2,10 @@
 
 下表的參考欄使用 [AMD64 原生參考前端](../compiler/reference.clproj)，共用 [clself](../compiler/self.clproj) 的單檔解析、驗證和向量展開，接到既有 C 產生器與直譯器。macOS 欄以[交叉編譯器](../compiler/macos.clproj)驗收。
 
-參考前端的單檔解析器無法直接讀取 `match`。可先用 `clself` 匯出程式圖，或從程式圖還原含有分支斷言的 `proc`。下列兩次執行都會輸出 `partial`。
+參考前端可以直接檢查和執行單檔整數 `match`，也可讀取 `clself` 的程式圖與展開後的 `proc`。三種輸入共用分支斷言與依賴檢查，以下三次執行都會輸出 `partial`。
 
 ```sh
+./clref run examples/input_result.cl inputResult data 2 --strict
 ./clself graph examples/input_result.cl > input.graph
 ./clref run input.graph inputResult data 2 --strict
 ./clself source input.graph > expanded.cl
@@ -264,6 +265,7 @@ int main(void) {
 | --- | --- |
 | `sh tests/backend_parity.sh native ./clself` | 在目前平台建置並執行原始語法，含零長度、最後一格、反覆配置、同值取偶、重疊寫入及左折疊。拒絕釋放後讀取、除數可能為零、切片寬度不符。 |
 | `sh tests/backend_parity.sh reference ./clself` | 自行建置 `clref`，核對豁免清單、單檔驗證結果、堆積陣列與浮點的直譯和原生結果、浮點、向量及堆積陣列的 C 輸出、相依函數和不支援的功能診斷。 |
+| `sh tests/amd64_reference_match.sh ./clself ./clref` | 比對原始 `match`、程式圖及展開來源的直譯結果，核對明確依賴、覆蓋、分支斷言、前向宣告、堆積配置及四種 C 輸出。 |
 | `sh tests/backend_parity.sh portable ./clself` | 從 AMD64 產生整數程式圖，核對參考版讀回的圖、直譯結果和 C 輸出。刪除依賴、錯置契約或效果時必須拒絕。 |
 | `sh tests/backend_parity.sh cross ./clself` | 在上述程式圖驗收外，使用現有交叉編譯器產生兩個 ARM64 Mach-O，核對格式和處理器標記。 |
 | `sh tests/backend_parity.sh run ./clref` | 直接直譯原始語法，與 native 共用堆積陣列、浮點及向量的結果和拒絕案例。換成原版 `./clc` 時仍會在整數切片賦值停止。 |
