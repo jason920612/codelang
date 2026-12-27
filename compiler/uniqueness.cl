@@ -77,6 +77,7 @@ fn zeroMultiple implements ZeroMultiple {
          (fact[13] % scale - 72057594037927936) % 72057594037927936 +
          (fact[14] % scale - 72057594037927936) % 72057594037927936 ==
          (fact[15] % scale + 72057594037927936) % 72057594037927936) ? 1 : 0;
+    proof { split scale at 0; }
 }
 
 // Only + and * permit reordering a pair of symbolic operands. Numeric
@@ -143,6 +144,7 @@ proc guardExcludesZero implements GuardExcludesZero {
     [literalFirst,orderSign,threshold] var side: -1..1 =
         literalFirst == 1 ? orderSign(threshold,0) : orderSign(0,threshold);
     [relation,predicate,side] return relation(predicate,side) == 0 ? 1 : 0;
+    proof { split predicate at 4; }
 }
 
 // The guard walker consumes only typed Boolean nodes. Codes 1..4
@@ -305,6 +307,7 @@ proc choicePeer implements ChoicePeer {
         anchor == left ? right : anchor == right ? left : 0;
     [peer,other] peer[0] = other;
     [anchor,other] return other == 0 ? 0 : anchor;
+    proof { split left at 33; }
 }
 
 // A choice row follows its inputs in symbolic order. On a tie keep
@@ -564,6 +567,7 @@ fn squareSide implements SquareSide {
         kind == "num" ? (loR >= 0 && value >= 0 || hiR <= 0 && value <= 0 ? 1 : -1) :
         (kind == "id" || kind == "at") && position < total &&
         (loR >= 0 && lowInput[position] >= 0 || hiR <= 0 && highInput[position] <= 0) ? 1 : -1);
+    proof { split loR at 0; }
 }
 
 // The shortcut is for a solved equality on the entry state. Even when

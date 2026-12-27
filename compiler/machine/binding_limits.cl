@@ -475,6 +475,7 @@ proc sourceAction implements SourceAction {
     [safe,k] if (safe == 1 && k == "assert") { [destination] return 1-destination; }
     [following] if (following != 1) { [] return 0; }
     [safe,k] return safe == 1 ? (k == "seal" || k == "release" ? 1 : 0) : k == "stream" ? 1 : 0;
+    proof { split safe at 1; }
 }
 
 intent ActionError(k: string, safe: 0..1, json: 0..1, invoked: 0..1) -> string {

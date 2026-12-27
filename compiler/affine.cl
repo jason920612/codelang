@@ -57,6 +57,7 @@ proc initInterval implements InitInterval {
     [smallBox,a,endValue] var small = smallBox(a,endValue);
     [flags,a,endValue,small] flags[0] = a != endValue || small == 0 ? 1 : 0;
     [mode,small,b,a] return mode == 1 && small == 1 ? b-a : 0;
+    proof { split a at -9007199254740992; }
 }
 
 // Intervals start with all coefficients cleared. Only a positive
@@ -281,4 +282,5 @@ proc scaleTerms implements ScaleTerms {
     [dest,src,scale] dest[2] = src[2]*scale;
     [dest,src,scale] dest[3] = src[3]*scale;
     [] return 0;
+    proof { split scale at 0; }
 }

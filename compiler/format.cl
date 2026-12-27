@@ -64,6 +64,7 @@ proc optionMode implements OptionMode {
     [flag] if (flag == "--require-contracts") { [value,flags] return value != 0 && flags[2] == 0 ? 3 : -2; }
     [flag] if (flag == "--require-effects") { [value,flags] return value != 0 && flags[3] == 0 ? 4 : -2; }
     [] return 0;
+    proof { split argc at 5; }
 }
 
 // Layouts 0 through 3 go directly to reportProcs, followed by contracts

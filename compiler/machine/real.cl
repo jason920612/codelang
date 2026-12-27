@@ -619,6 +619,7 @@ fn singleImage implements SingleImage {
                     (word%2147483648<4194304 ? 894*4503599627370496+word%2147483648*2147483648 :
                         895*4503599627370496+word%2147483648*1073741824))) :
             word%2147483648*536870912+4035225266123964416)));
+    proof { split word at 0; }
 }
 
 // Trial keys between two binary32 values may round to an excluded
@@ -888,6 +889,7 @@ proc realWord implements RealWord {
     [acc,head] if (acc>0 || head==0) { [] return -1; }
     [json,quoteInteger,acc,quoted] if (json==1 && quoteInteger(acc)!=quoted) { [] return -1; }
     [neg,acc] return neg==0 && acc== -9223372036854775808 ? -1 : 0;
+    proof { split acc at 1; }
 }
 // -1 marks a missing exponent digit. After reaching 10^7, retain
 // the prefix as real_read does. Input length is less than 10^7 so no

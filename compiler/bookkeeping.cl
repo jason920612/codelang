@@ -293,6 +293,7 @@ proc restoreProof implements RestoreProof {
     [published,eligible,accepted,own] published[0] = eligible == 1 && accepted == 0 ? 0 : own;
     [savedPaths,cost,packed,accepted] assert accepted == 0 || savedPaths[0] * 1000001 + cost == packed;
     [eligible,accepted] return eligible == 0 ? 0 : accepted == 1 ? 1 : -1;
+    proof { split packed at 1000001; }
 }
 
 intent SourceFile(position: 0..129048577) -> 0..64 {
@@ -688,6 +689,7 @@ proc markStatement implements MarkStatement {
     [skip,here] assert skip == -1 || -1 - skip > here;
     [flowLink,ghost,skip] flowLink[0] = ghost == 0 ? 0 : skip;
     [] return 0;
+    proof { split following at 1; }
 }
 
 // The interpreter, C emitter and incremental key use exactly the same

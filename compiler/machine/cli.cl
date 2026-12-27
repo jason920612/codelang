@@ -107,6 +107,7 @@ fn mShaderMode implements MachineShaderMode {
     return [platform,mode,raw,separate,events,symbols,library] = platform<0 ? -1 : platform<2 ? mode :
         mode<0 || raw==1 || separate==1 ||
         events==1 || symbols==1 || library==1 ? -1 : 1;
+    proof { split platform at 2; }
 }
 
 // Context requests carry at most a function and a binding before the

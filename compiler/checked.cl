@@ -251,6 +251,7 @@ proc transition implements Transition {
     }
     [changeAccess,access,j,sealing] var next: 0..3 @Access = changeAccess(access[j,1],sealing);
     [prior,next] return next != 0 ? 0 : prior == 3 ? 4 : 5;
+    proof { split j at 0; }
 }
 
 // Convert only the selected error to a string after checking dependencies.

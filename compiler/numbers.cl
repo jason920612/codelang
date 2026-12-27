@@ -145,6 +145,7 @@ proc showNumber implements ShowNumber {
               2*(x/10%100)+200]) +
         d[2*(x%10)+199:2*(x%10)+199+1] +
         (mode == 2 ? "LL" : (mode == 1 && (x < -9007199254740991 || x > 9007199254740991) ? "\"" : ""));
+    proof { split x at 1; }
 }
 
 // The bounds below use truncation towards zero. Each guarded subtraction
@@ -287,6 +288,7 @@ proc witnessOffset implements WitnessOffset {
     [numerator,divisor] var candidate = numerator / divisor;
     [candidate] if (candidate < 0 || candidate > 18014398509481984) { [] return -1; }
     [candidate] return candidate;
+    proof { split numerator at 0; }
 }
 
 // Commit only a checked offset to the candidate box, never to a
@@ -354,6 +356,7 @@ proc tryArithmetic implements TryArithmetic {
     }
     [out,code,a,b] out[0] = code == 4 ? a / b : a % b;
     [] return 1;
+    proof { split code at 4; }
 }
 
 intent ArithmeticError(code: 1..5) -> string {

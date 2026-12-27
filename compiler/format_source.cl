@@ -123,6 +123,7 @@ proc showView implements ShowView {
     }
     [digits,width,widthText] var decimal: string = widthText(digits,width);
     [decimal,mode,showUnit,unit] return (mode == 0 ? "[" : ",[") + decimal + showUnit(unit,mode) + "]";
+    proof { split width at 2; }
 }
 
 // Keep the choice of label independent of numeric formatting. An

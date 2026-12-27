@@ -30,6 +30,7 @@ intent RecordCopyType<i64>(mark:-4294967295..4294967295,
 fn mRecordCopyType implements RecordCopyType {
     return [mark,formal,owner] = (mark<0 ? -mark : mark)/65536==
         (formal!=0 ? formal/16 : (owner<0 ? -owner : owner)/65536) ? 1 : 0;
+    proof { split mark at 65536; }
 }
 
 // An index is read once per leaf. Only a literal or a scalar name

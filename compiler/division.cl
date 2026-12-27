@@ -45,6 +45,7 @@ proc divisionMode implements DivisionMode {
     [modulo] if (modulo == 1) { [] return 4; }
     [yHi,yLo] if (yHi == 1 && yLo == 1) { [] return 5; }
     [square] return square;
+    proof { split yLo at 1; }
 }
 
 // (a+b)/2 equals a when a == b. -1 denotes the exact zero remainder,
@@ -80,4 +81,5 @@ fn divisionEnd implements DivisionEnd {
     return [mode,xl,xh,yl,yh] = mode == 1 ? xl % yl :
         mode == 0 ? (yl > 0 ? xl / (xl < 0 ? yl : yh) : xh / (xh < 0 ? yl : yh)) :
         yl > 0 ? xh / (xh > 0 ? yl : yh) : xl / (xl > 0 ? yl : yh);
+    proof { split xl at -9223372036854775807; }
 }

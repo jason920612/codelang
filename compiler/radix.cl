@@ -81,6 +81,7 @@ proc partialProduct implements PartialProduct {
         dLo > 0 && mLo >= 0 && (mHi <= dLo || side <= 0) ||
         dHi < 0 && mHi <= 0 && (mLo >= dHi || side >= 0 && side <= 2)
         ? source : 0;
+    proof { split mHi at 1; }
 }
 
 // With a nonzero divisor interval the greatest possible |d|-1
@@ -371,6 +372,7 @@ proc multipleRange implements MultipleRange {
         [endpoints,wholeEdge,maximum,limit] endpoints[1] = wholeEdge(maximum,limit,1);
     }
     [] return 0;
+    proof { split maximum at 0; }
 }
 
 // A bit per eligible inner operand. Probe the second before the first

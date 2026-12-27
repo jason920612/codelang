@@ -72,6 +72,7 @@ fn sumShape implements SumShape {
         leftOpaque == 1 && bl == 0 && bh == 0 ? 2 :
         (mode+1)*rightOpaque > 0 && al == 0 && ah == 0 ? 3 :
         (1-leftOpaque)*(1-rightOpaque);
+    proof { split leftOpaque at 1; }
 }
 
 // The two squares require k and side to be signed units. After the
@@ -172,6 +173,7 @@ proc inverseEnd implements InverseEnd {
     }
     [totalLo,totalHi,peerLo,peerHi,highEnd,sumEnd,unused] return
         sumEnd(unused,highEnd == 1 ? totalHi : totalLo,highEnd == 1 ? peerLo : peerHi,-1,1,0);
+    proof { split highEnd at 1; }
 }
 
 // Visit only completed rows. In addition to the arithmetic table,

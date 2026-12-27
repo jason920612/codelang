@@ -268,6 +268,7 @@ proc orderAnswer implements OrderAnswer {
     [known] if (known == -2) { [decideRelation,predicate] return decideRelation(predicate,-1,0); }
     [known] if (known == 2) { [decideRelation,predicate] return decideRelation(predicate,0,1); }
     [relation,predicate,known] return relation(predicate,known);
+    proof { split known at 2; }
 }
 
 // Only these five comparisons supply a single directed premise.

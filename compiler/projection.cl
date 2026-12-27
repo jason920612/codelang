@@ -139,6 +139,7 @@ proc carryDigit implements CarryDigit {
     [chainCode] var code = chainCode[0];
     [chainCode,carry,parent,code] chainCode[0] = carry == 1 ? code : parent;
     [code] return (code > 0 ? code : -code) - 2;
+    proof { split d at 0; }
 }
 
 // Keep the observed digit when permitted, otherwise choose the first
@@ -382,6 +383,7 @@ proc basisWidth implements BasisWidth {
         (c[10] + 36028797018963968) % 36028797018963968 + (c[11] + 36028797018963968) % 36028797018963968 +
         (c[12] + 36028797018963968) % 36028797018963968 + (c[13] + 36028797018963968) % 36028797018963968 +
         (c[14] + 36028797018963968) % 36028797018963968 + (c[15] + 36028797018963968) % 36028797018963968 == pivot ? pivot : 0;
+    proof { split rowId at 33; }
 }
 
 // Save the axis and both exact integer slopes in a scratch record.

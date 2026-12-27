@@ -93,6 +93,7 @@ proc projectRegion implements ProjectRegion {
     [first,startHigh,startLow,pastIndex,firstIndex] var limit:1..1048576 =
         first+((startHigh-startLow)+(pastIndex-firstIndex));
     [first,limit] return first*2097152+limit;
+    proof { split startLow at 0; }
 }
 
 // Loop records have their own bank. Keep the previous version above

@@ -323,4 +323,5 @@ proc indexedEdge implements IndexedEdge {
     [owner,packed] var position: 0..65535 = owner == 1 ? packed / 65536 : packed % 65536;
     [position,first,active,owner] if (position < first || position >= active[owner+2]) { [] return 0; }
     [position] return position;
+    proof { split stop at 1; }
 }

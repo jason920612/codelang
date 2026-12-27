@@ -242,6 +242,7 @@ fn scaledBound implements ScaledBound {
             54043195528445953 : v - multiplier*base + multiplier*side) :
         (base < 18014398509481984 / multiplier || base > -18014398509481984 / multiplier ?
             54043195528445953 : v - multiplier*base + multiplier*side));
+    proof { split inverse at 1; }
 }
 
 // An equality can constrain both endpoints. The out-of-range marker
