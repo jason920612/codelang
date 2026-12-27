@@ -11082,10 +11082,10 @@ def exemption_size(proc):
     return count, nodes, slots
 
 
-def check_exemptions(graph):
+def check_exemptions(graph, ledger=EXEMPTIONS):
     """Pin each bootstrap waiver independently of regenerable contract and effect locks."""
     from prove_runtime import require
-    limits, totals = read_limits(EXEMPTIONS.read_bytes())
+    limits, totals = read_limits(ledger.read_bytes())
     for f in graph["functions"]:
         require(f["unverified"] is False and "allows" not in f, f["fn"] + ": new compiler exemption")
     seen = set()

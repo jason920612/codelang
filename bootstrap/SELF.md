@@ -19,6 +19,8 @@ cmp clself next && cmp next third
 
 `checkout` 應印出 `50`。三代 SHA-256 應一致。執行 `sh tests/macos_arm64.sh ./clself` 可另行驗證簽章、重建、基準拒絕、增量會話和執行期。
 
+若使用 1.245.1 的 Mac 種子搭配新版來源，請先用舊套件的摘要驗證種子。照上方指令建置 `next` 和 `third` 後，改用 `shasum -a 256 third` 比對新版的 `bootstrap/macos-arm64.sha256`。新舊產碼方式不同，從 `third` 起再自舉才會得到逐位元組相同的結果。
+
 ### 從 AMD64 產生第一顆 Mac 種子
 
 若已有 Mac 種子，請直接使用上一節。首次移植可從 1.244.1 的 Linux AMD64 種子開始，在本版儲存庫根目錄執行下列指令。先核對儲存庫中 `bootstrap/self.sha256` 的 Linux 摘要。第一步產生在 Linux 執行的交叉編譯器，第二步直接產生已簽章的 ARM64 Mach-O。
