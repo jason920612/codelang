@@ -72,9 +72,21 @@ check_pe "$work/file" 1 SetFilePointerEx
 
 # Exercise the actual checked constructors at the call site bounds.
 sed '/^buffer mWords/,$d' compiler/machine/images.cl > "$work/imports.cl"
-for entry in mApiSlot mApiCall; do
+for entry in mApiSlot mApiCall mTakeWord; do
     native "$seed" build "$work/imports.cl" "$entry" --strict -o "$work/$entry"
 done
+# The four-byte marker survives even a zero DWORD. Return the old value
+# and clear only the borrowed cell, including at the unsigned limit.
+test "$(native "$work/mTakeWord" 0)" = '4294967296 0'
+test "$(native "$work/mTakeWord" 4294967295)" = '8589934591 0'
+reject_word() {
+    sed "/^proc mTakeWord /,/^}/$1" "$work/imports.cl" > "$work/word.cl"
+    if native "$seed" check "$work/word.cl" --strict > /dev/null 2>"$work/log"; then exit 1; fi
+    grep -Fq "$2" "$work/log" || { cat "$work/log" >&2; exit 1; }
+}
+reject_word 's/word\[0\] = 0;/word[0] = 1;/' 'update-value word'
+reject_word 's/\[packet\] return packet;/[word] return 4294967296+word[0];/' 'proof-required MachineTakeWord'
+
 for source in 0 1; do
     test "$(native "$work/mApiSlot" GetLastError 0 "$source")" = -1
     test "$(native "$work/mApiSlot" GetLastError 1 "$source")" = 9

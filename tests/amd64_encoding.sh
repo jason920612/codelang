@@ -13,7 +13,7 @@ native() { PATH='' "$@"; }
     sed '/^buffer mHost/,$d' compiler/machine/entry.cl
     sed '/^unverified proc mTransfer/,$d' compiler/machine/runtime.cl
 } > "$work/ops.cl"
-for entry in mIncoming mTracksDepth mReturn mOsExit mRR mPush mPop mBool mBranch mRipHead mMoveHead mLocal mParamLoad mViewSetup mMandatory mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
+for entry in mIncoming mTracksDepth mReturn mOsExit mRR mPush mPop mBool mBranch mRipHead mMoveHead mMoveStart mMoveTail mPacketSize mPacketRoom mImageIndex mImageStep mLocal mParamLoad mViewSetup mMandatory mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
     native "$seed" build "$work/ops.cl" "$entry" --strict -o "$work/$entry"
 done
 
@@ -51,8 +51,8 @@ test "$(native "$work/mOsExit" 1 1)" = '4889c1 4883e4f0 4883ec20'
 
 # Mutate implementations only. No instruction with a changed register,
 # offset or return opcode may pass the original contract.
-reject_frame() {
-    sed "/^fn $1 /,/^}/s/$2/$3/" "$work/ops.cl" > "$work/broken.cl"
+reject_encoding() {
+    sed "/^[a-z]* $1 /,/^}/s/$2/$3/" "$work/ops.cl" > "$work/broken.cl"
     status=0
     native "$seed" check "$work/broken.cl" --strict >"$work/out" 2>"$work/err" || status=$?
     if [ "$status" != 1 ] || ! grep -Eq "(postcondition|proof-required) $4$" "$work/err"; then
@@ -60,12 +60,17 @@ reject_frame() {
         exit 1
     fi
 }
-reject_frame mIncoming '1+params-position' '2+params-position' MachineIncoming
-reject_frame mTracksDepth 'signature>0' 'signature>1' MachineTracksDepth
-reject_frame mReturn '256+195' '256+194' MachineReturn
-reject_frame mOsExit '4889c1' '4889c7' MachineOsExit
-reject_frame mIoReturn '4889d0' '4889f8' MachineIoReturn
-reject_frame mWideArgs 'c744242801100000' 'c744242800100000' MachineWideArgs
+reject_encoding mImageIndex '1048576' '1048575' MachineImageIndex
+reject_encoding mPacketSize 'packet>=512' 'packet>=511' MachinePacketSize
+reject_encoding mPacketRoom 'position+width<=' 'position+width<' MachinePacketRoom
+reject_encoding mMoveStart 'position+10' 'position+9' MachineMoveStart
+reject_encoding mMoveTail '8589934592' '8589934591' MachineMoveTail
+reject_encoding mIncoming '1+params-position' '2+params-position' MachineIncoming
+reject_encoding mTracksDepth 'signature>0' 'signature>1' MachineTracksDepth
+reject_encoding mReturn '256+195' '256+194' MachineReturn
+reject_encoding mOsExit '4889c1' '4889c7' MachineOsExit
+reject_encoding mIoReturn '4889d0' '4889f8' MachineIoReturn
+reject_encoding mWideArgs 'c744242801100000' 'c744242800100000' MachineWideArgs
 
 # A leading 1 marks the end after the high byte. Read pairs from right
 # to left. Exercise REX.R and REX.B together and on opposite sides of R7.
@@ -181,6 +186,46 @@ test "$(native "$work/mUpperWord" -9223372036854775808)" = -2147483648
 test "$(native "$work/mUpperWord" -4294967297)" = -2
 test "$(native "$work/mUpperWord" -4294967296)" = -1
 test "$(native "$work/mUpperWord" 9223372036854775807)" = 2147483647
+# The high byte must be exactly one. Check both ends of every valid
+# width and the gaps on either side, even when every payload byte is 0.
+test "$(native "$work/mPacketSize" -9223372036854775808)" = -1
+test "$(native "$work/mPacketSize" 9223372036854775807)" = -1
+test "$(native "$work/mPacketSize" 0)" = -1
+check 0 mPacketSize 1
+check 1 mPacketRoom 8388608 0
+check 0 mPacketRoom 0 -1
+check 0 mPacketRoom -9223372036854775808 0
+check 0 mPacketRoom 9223372036854775807 7
+marker=1
+for width in 1 2 3 4 5 6 7; do
+    marker=$((marker*256))
+    check "$width" mPacketSize "$marker"
+    check "$width" mPacketSize "$((marker*2-1))"
+    test "$(native "$work/mPacketSize" "$((marker-1))")" = -1
+    test "$(native "$work/mPacketSize" "$((marker*2))")" = -1
+    check 1 mPacketRoom "$((8388608-width))" "$width"
+    check 0 mPacketRoom "$((8388609-width))" "$width"
+    check 0 mImageIndex "$((width*1048576))"
+    check fffff mImageIndex "$((width*1048576-1))"
+done
+# MOV to the low and high register banks, with both signed immediate
+# limits. A MOVABS must reserve its four tail bytes before either write.
+check 180000000c0c749 mMoveStart 8 -2147483648 8388601
+check 17fffffffc7c748 mMoveStart 7 2147483647 8388601
+check 0 mMoveStart 7 2147483647 8388602
+check 100000000b848 mMoveStart 0 -9223372036854775808 8388598
+check 1ffffffffbf49 mMoveStart 15 9223372036854775807 8388598
+check 180000000b849 mMoveStart 8 2147483648 8388598
+check 17fffffffb848 mMoveStart 0 -2147483649 8388598
+check 0 mMoveStart 8 2147483648 8388599
+check 0 mMoveStart 0 -2147483649 8388599
+check 1 mMoveTail 2147483647
+check 1 mMoveTail -2147483648
+check 100000000 mMoveTail 2147483648
+check 1ffffffff mMoveTail -2147483649
+check 180000000 mMoveTail -9223372036854775808
+check 17fffffff mMoveTail 9223372036854775807
+
 # Both data and code pass through the same packet writer. Leading
 # zero bytes need the marker even when the low word is entirely zero.
 check 100 mOctetPacket 0
@@ -206,6 +251,7 @@ for plane in 1 2 3 4 5 6 7; do
     at=$(((plane+1)*1048576-1))
     expected=$((word-(255-plane)*scale))
     test "$(native "$work/mWritePlane" "$word" "$at" "$((256+plane))" "$plane")" = "1 $expected $((at+1))"
+    test "$(native "$work/mImageStep" 221 "$word" "$at" "$((256+plane))")" = "1 221 $expected $((at+1))"
     word=$expected
     scale=$((scale*256))
 done
@@ -214,6 +260,46 @@ for plane in 1 2 3 4 5 6 7; do
 done
 if native "$work/mWritePlane" 0 8388608 256 7 > "$work/out" 2> "$work/err"; then exit 1; fi
 if native "$work/mWritePlane" 0 1048576 256 2 > "$work/out" 2> "$work/err"; then exit 1; fi
+
+test "$(native "$work/mImageStep" 3 511 1048575 65604)" = '256 68 511 1048576'
+if native "$work/mImageStep" 0 0 8388608 256 > "$work/out" 2> "$work/err"; then exit 1; fi
+sed '/^proc mImageStep /,/^}/s/packed\[0\]=packed\[0\]/packed[0]=0/' "$work/ops.cl" > "$work/broken.cl"
+if native "$seed" check "$work/broken.cl" --strict > "$work/out" 2> "$work/err"; then exit 1; fi
+grep -Fq 'update-value packed' "$work/err"
+
+# Use the real writer with a returning error handler so we can inspect
+# the buffers at failure. The compiler normally exits on this path.
+sed '/^unverified proc mRip(/,$d' compiler/machine/assembler.cl > "$work/replay.cl"
+cat >> "$work/replay.cl" <<'EOF'
+unverified proc mError(message) uses [] { [] return 1; }
+unverified proc replay() uses [mEmit,mImm,mPos,mImage,mImage2] {
+    [mPos] mPos[0]=1048575;
+    [mImage] mImage[0]=123;
+    [mImage2] mImage2[0]=511;
+    [mImage2] mImage2[1048575]=77;
+    [mEmit] if (mEmit(65794)) { [] return 1; }
+    [mPos,mImage,mImage2] if (mPos[0]!=1048577 || mImage[1048575]!=2 || mImage2[0]!=257 ||
+        mImage[0]!=123 || mImage2[1048575]!=77) { [] return 1; }
+
+    [mImage2] mImage2[1]=17;
+    [mEmit] if (!mEmit(512)) { [] return 1; }
+    [mImage2,mPos] if (mImage2[1]!=17 || mPos[0]!=1048577) { [] return 1; }
+
+    [mPos] mPos[0]=8388599;
+    [mImm] if (!mImm(0,2147483648)) { [] return 1; }
+    [mPos,mImage2] if (mPos[0]!=8388599 || mImage2[1048567]!=0 || mImage2[1048575]!=77) { [] return 1; }
+    [mPos] mPos[0]=8388607;
+    [mEmit] if (!mEmit(65536)) { [] return 1; }
+    [mPos,mImage2] if (mPos[0]!=8388607 || mImage2[1048575]!=77) { [] return 1; }
+
+    [mPos] mPos[0]=8388601;
+    [mImm] if (mImm(0,-1)) { [] return 1; }
+    [mEmit] if (mEmit(1) || !mEmit(256)) { [] return 1; }
+    [mPos,mImage2] return mPos[0]!=8388608 || mImage2[1048575]!=77+255*281474976710656;
+}
+EOF
+native "$seed" build "$work/replay.cl" replay --allow-procedures -o "$work/replay"
+native "$work/replay"
 
 # Read the same mnemonic through all three tables. Branches and memory
 # instructions must never overlap, even when their first verb is "cmp".

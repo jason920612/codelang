@@ -1,7 +1,7 @@
 // A leading 1 above the last octet preserves zero bytes at either end.
 // In memory the least significant byte comes first. At most seven bytes
 // fit together with this marker in a positive signed 64-bit integer.
-intent MachineWriteOctet<i64>(cell[1]:0..255, cursorCell[1]:0..2097152,
+intent MachineWriteOctet<i64>(cell[1]:0..255, cursorCell[1]:0..8388608,
                                packet:256..144115188075855871) -> 1..562949953421311 {
     uses [];
     requires cursorCell[0]<2097152;
@@ -25,10 +25,10 @@ proc mWriteOctet implements MachineWriteOctet {
 // The first MiB contains the headers and uses a byte per cell. Each
 // following MiB selects one of seven bytes in a positive 56-bit word.
 // Preserve all higher and lower planes, including on relocation writes.
-intent MachineWritePlane<i64>(cell[1]:0..72057594037927935, cursorCell[1]:1048576..8388608,
+intent MachineWritePlane<i64>(cell[1]:0..72057594037927935, cursorCell[1]:0..8388608,
         packet:256..144115188075855871, plane:1..7) -> 1..562949953421311 {
     uses [];
-    requires cursorCell[0]<8388608 && cursorCell[0]/1048576==plane;
+    requires cursorCell[0]>=1048576 && cursorCell[0]<8388608 && cursorCell[0]/1048576==plane;
     updates cell[0] = plane==1 ? cell[0]/256*256 + packet%256 :
         plane==2 ? cell[0]/65536*65536 + cell[0]%256 + packet%256*256 :
         plane==3 ? cell[0]/16777216*16777216 + cell[0]%65536 + packet%256*65536 :
@@ -49,6 +49,109 @@ proc mWritePlane implements MachineWritePlane {
         cell[0]%281474976710656 + packet%256*281474976710656;
     [cursorCell] cursorCell[0] = cursorCell[0]+1;
     [packet] return packet/256;
+}
+
+// The high three bits of the file offset choose the byte plane.
+// Recombining them with the common index must recover the same byte.
+intent MachineImageIndex(position:0..8388607) -> 0..1048575 {
+    uses [];
+    ensures result==position%1048576 && position/1048576*1048576+result==position;
+}
+fn mImageIndex implements MachineImageIndex {
+    return [position] = position%1048576;
+}
+
+// The two borrowed cells are at the same offset in their banks.
+// Write only the selected byte. All other bits of both banks survive a
+// relocation, even when the image has reached the seventh plane.
+intent MachineImageStep<i64>(head[1]:0..255, packed[1]:0..72057594037927935,
+        at[1]:0..8388608, packet:256..144115188075855871) -> 1..562949953421311 {
+    uses [MachineWriteOctet,MachineWritePlane];
+    requires at[0]<8388608;
+    updates head[0] = at[0]<1048576 ? packet%256 : head[0];
+    updates packed[0] = at[0]<1048576 ? packed[0] :
+        at[0]/1048576==1 ? packed[0]/256*256 + packet%256 :
+        at[0]/1048576==2 ? packed[0]/65536*65536 + packed[0]%256 + packet%256*256 :
+        at[0]/1048576==3 ? packed[0]/16777216*16777216 + packed[0]%65536 + packet%256*65536 :
+        at[0]/1048576==4 ? packed[0]/4294967296*4294967296 + packed[0]%16777216 + packet%256*16777216 :
+        at[0]/1048576==5 ? packed[0]/1099511627776*1099511627776 + packed[0]%4294967296 + packet%256*4294967296 :
+        at[0]/1048576==6 ? packed[0]/281474976710656*281474976710656 + packed[0]%1099511627776 + packet%256*1099511627776 :
+        packed[0]%281474976710656 + packet%256*281474976710656;
+    updates at[0] = at[0]+1;
+    ensures result==packet/256 && result*256+packet%256==packet;
+}
+proc mImageStep implements MachineImageStep {
+    [at] if (at[0]<1048576) {
+        [packed] packed[0]=packed[0];
+        [mWriteOctet,head,at,packet] return mWriteOctet(head,at,packet);
+    }
+    [head] head[0]=head[0];
+    [mWritePlane,packed,at,packet] return mWritePlane(packed,at,packet,at[0]/1048576);
+}
+
+// A marker by itself is the empty packet. A larger packet must have a
+// high byte of one, even when its payload is all zeros. For every valid
+// nonempty size, division by 256 leaves the next shorter marker intact.
+intent MachinePacketSize<i64>(packet:-9223372036854775808..9223372036854775807) -> -1..7 {
+    uses [];
+    ensures result==(packet==1 ? 0 :
+        packet>=256 && packet<=511 ? 1 :
+        packet>=65536 && packet<=131071 ? 2 :
+        packet>=16777216 && packet<=33554431 ? 3 :
+        packet>=4294967296 && packet<=8589934591 ? 4 :
+        packet>=1099511627776 && packet<=2199023255551 ? 5 :
+        packet>=281474976710656 && packet<=562949953421311 ? 6 :
+        packet>=72057594037927936 && packet<=144115188075855871 ? 7 : -1);
+}
+proc mPacketSize implements MachinePacketSize {
+    [packet] if (packet<256) { [packet] return packet==1 ? 0 : -1; }
+    [packet] if (packet<65536) {
+        [packet] if (packet>=512) { [] return -1; }
+        [packet] assert packet/256==1;
+        [] return 1;
+    }
+    [packet] if (packet<16777216) {
+        [packet] if (packet>=131072) { [] return -1; }
+        [packet] assert packet/256/256==1;
+        [] return 2;
+    }
+    [packet] if (packet<4294967296) {
+        [packet] if (packet>=33554432) { [] return -1; }
+        [packet] assert packet/256/65536==1;
+        [] return 3;
+    }
+    [packet] if (packet<1099511627776) {
+        [packet] if (packet>=8589934592) { [] return -1; }
+        [packet] assert packet/256/16777216==1;
+        [] return 4;
+    }
+    [packet] if (packet<281474976710656) {
+        [packet] if (packet>=2199023255552) { [] return -1; }
+        [packet] assert packet/256/4294967296==1;
+        [] return 5;
+    }
+    [packet] if (packet<72057594037927936) {
+        [packet] if (packet>=562949953421312) { [] return -1; }
+        [packet] assert packet/256/1099511627776==1;
+        [] return 6;
+    }
+    [packet] if (packet>=144115188075855872) { [] return -1; }
+    [packet] assert packet/256/281474976710656==1;
+    [] return 7;
+    proof { split packet at 4294967296; }
+}
+
+// Subtraction on the bounded width keeps even a malformed cursor out
+// of the address calculation. A full image only admits an empty packet.
+intent MachinePacketRoom<i64>(position:-9223372036854775808..9223372036854775807,
+        width:-1..7) -> 0..1 {
+    uses [];
+    ensures result==(width>=0 && position>=0 && position<=8388608-width ? 1 : 0) &&
+        (result==0 || position+width<=8388608 && (width==0 || position<8388608));
+}
+proc mPacketRoom implements MachinePacketRoom {
+    [position,width] if (width<0 || position<0 || position>8388608) { [] return 0; }
+    [position,width] return position+width<=8388608 ? 1 : 0;
 }
 
 intent MachineReadPlane<i64>(word:0..72057594037927935, plane:1..7) -> 0..255 {
@@ -416,6 +519,45 @@ proc mWordPacket implements MachineWordPacket {
     [bits] return 4294967296+bits;
 }
 
+// Combine the move opcode and the low four bytes. A sign-extended
+// immediate occupies seven bytes in total. MOVABS writes six bytes here
+// and four more in the tail. Reserve the entire instruction up front.
+intent MachineMoveStart<i64>(reg:0..15, value:-9223372036854775808..9223372036854775807,
+        position:0..8388608) -> 0..144115188075855871 {
+    uses [MachineMoveHead,MachineWordPacket];
+    ensures result==(value>= -2147483648 && value<=2147483647 ?
+        (position>8388601 ? 0 : ((256+(192+reg%8))*256+199)*256+(72+reg/8)+
+            (4294967295+(value%4294967296+4294967296)%4294967296)*16777216) :
+        (position>8388598 ? 0 : (256+(184+reg%8))*256+(72+reg/8)+
+            (4294967295+(value%4294967296+4294967296)%4294967296)*65536)) &&
+        (result==0 || (value< -2147483648 || value>2147483647 ?
+            result/281474976710656==1 : result/72057594037927936==1));
+}
+proc mMoveStart implements MachineMoveStart {
+    [mMoveHead,reg,value] var head=mMoveHead(reg,value);
+    [mWordPacket,value] var lowWord=mWordPacket(value);
+    [head] if (head>=16777216) {
+        [position] if (position+7>8388608) { [] return 0; }
+        [head,lowWord] return head+(lowWord-1)*16777216;
+    }
+    [position] if (position+10>8388608) { [] return 0; }
+    [head,lowWord] return head+(lowWord-1)*65536;
+}
+
+// MOV r/m64,imm32 sign extends the low word, so its tail is empty.
+// For MOVABS convert the signed high word to four little-endian bytes.
+intent MachineMoveTail<i64>(value:-9223372036854775808..9223372036854775807) -> 1..8589934591 {
+    uses [MachineUpperWord];
+    ensures result==(value>= -2147483648 && value<=2147483647 ? 1 :
+        value<0 ? 8589934591-(-1-value)/4294967296 : 4294967296+value/4294967296) &&
+        (result==1 || result/4294967296==1);
+}
+proc mMoveTail implements MachineMoveTail {
+    [value] if (value>= -2147483648 && value<=2147483647) { [] return 1; }
+    [mUpperWord,value] var highWord=mUpperWord(value);
+    [highWord] return highWord<0 ? 8589934592+highWord : 4294967296+highWord;
+}
+
 // Whitespace preserves the pending high nibble. -1 is empty, -2 is
 // invalid. A value above 255 is a complete one-byte packet.
 intent MachineHexStep(half:-1..15, c:0..255) -> -2..511 {
@@ -449,19 +591,16 @@ buffer mValueCount[1];
 buffer mDataBytes[1];
 buffer mPage[1];
 
-// The checked constructors limit output to seven bytes. Only the
-// selection of the backing bank and the replay loop remain here.
-unverified proc mEmit(packet) uses [mWriteOctet,mWritePlane,mPos,mImage,mImage2,mError] {
+// Check the complete packet once. Splitting a packet across a bank or
+// plane boundary is legal. The same index selects both borrowed cells.
+unverified proc mEmit(packet) uses [mPacketRoom,mPacketSize,mImageStep,mImageIndex,mPos,mImage,mImage2,mError] {
+    [mPacketRoom,mPacketSize,mPos,packet] if (!mPacketRoom(mPos[0],mPacketSize(packet))) {
+        [mError] return mError("invalid instruction or image too large");
+    }
     [packet] while (packet!=1) {
-        [mPos] var p = mPos[0];
-        [packet,p] if (packet<256 || packet>144115188075855871 || p<0 || p>=8388608) {
-            [mError] return mError("invalid instruction or image too large");
-        }
-        [p] if (p<1048576) {
-            [p,mWriteOctet,mImage,mPos,packet] packet = mWriteOctet(mImage[p,1],mPos,packet);
-        } else {
-            [p,mWritePlane,mImage2,mPos,packet] packet = mWritePlane(mImage2[p%1048576,1],mPos,packet,p/1048576);
-        }
+        [mImageIndex,mPos] var index=mImageIndex(mPos[0]);
+        [mImageStep,mImage,mImage2,mPos,packet,index] packet =
+            mImageStep(mImage[index,1],mImage2[index,1],mPos,packet);
     }
     [] return 0;
 }
@@ -480,11 +619,9 @@ unverified proc mRaw(hex) uses [byte,len,mHexStep,mEmit,mError] {
     [] return 0;
 }
 
-unverified proc mImm(reg,value) uses [mMoveHead,mEmit,mUpperWord,mWordPacket] {
-    [mMoveHead,reg,value] var head = mMoveHead(reg,value);
-    [mEmit,head] mEmit(head);
-    [mEmit,mWordPacket,value] mEmit(mWordPacket(value));
-    [mEmit,head,mWordPacket,value,mUpperWord] return head>=16777216 ? 0 : mEmit(mWordPacket(mUpperWord(value)));
+unverified proc mImm(reg,value) uses [mMoveStart,mMoveTail,mEmit,mPos] {
+    [mEmit,mMoveStart,reg,value,mPos] var status=mEmit(mMoveStart(reg,value,mPos[0]));
+    [mEmit,mMoveTail,value,status] return status ? status : mEmit(mMoveTail(value));
 }
 
 // The caller supplies the same name to all three independent tables.

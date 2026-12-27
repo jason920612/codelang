@@ -204,8 +204,52 @@ proc mDelta implements MachineDelta {
     [displacement] return displacement>2147483647 ? 2147483648 : displacement;
 }
 
-unverified proc mMark(label) uses [mDefine,mPos,mBias,mSymbols] {
-    [mDefine,label,mPos,mBias,mSymbols] return mDefine(mSymbols[label,1],4*(mPos[0]+mBias[0])+1);
+// Code labels use virtual addresses. Unlike data and BSS their
+// bindings already include the target-specific text bias.
+intent MachineBindCode<i64>(cell[1]:0..8589934591, position:0..8388608, bias:0..7168) -> 0..0 {
+    uses [MachineDefine,MachineDestination];
+    requires cell[0]==0;
+    updates cell[0] = 4*(position+bias)+1;
+    ensures result==0;
+}
+proc mBindCode implements MachineBindCode {
+    [position,bias] var address = position+bias;
+    [mDefine,cell,address] var status = mDefine(cell,address*4+1);
+    [cell,mDestination,address] assert cell[0]%4==1 && mDestination(cell[0],0,0)==address;
+    [status] return status;
+}
+
+// Keep the file cursor separate from the biased virtual address.
+// A four-byte patch must fit completely in the emitted code. Both a
+// truncated site and a distant target leave the write cursor unchanged.
+intent MachinePatchSite<i64>(position[1]:0..8388608, site:0..8388607,
+        end:0..8388608, address:0..2164269055, bias:0..7168) -> -8395776..2147483649 {
+    uses [MachineDelta];
+    updates position[0] = site+4>end || address>2147483647+site+bias+4 ? position[0] : site;
+    ensures result==(site+4>end ? 2147483649 :
+        address>2147483647+site+bias+4 ? 2147483648 : address-(site+bias+4));
+}
+proc mPatchSite implements MachinePatchSite {
+    [site,end] if (site+4>end) { [position] position[0]=position[0]; [] return 2147483649; }
+    [site] assert site<=8388604;
+    [mDelta,address,site,bias] var disp = mDelta(address,site,bias);
+    [disp] if (disp==2147483648) { [position] position[0]=position[0]; [] return 2147483648; }
+    [position,site] position[0]=site;
+    [position,end] assert position[0]+4<=end;
+    [position,bias,disp,address] assert position[0]+bias+4+disp==address;
+    [disp] return disp;
+}
+
+intent MachinePatchError<i64>(failure:2147483648..2147483649) -> string {
+    uses [];
+    ensures result==(failure==2147483648 ? "displacement out of range" : "invalid relocation site");
+}
+fn mPatchError implements MachinePatchError {
+    return [failure] = failure==2147483649 ? "invalid relocation site" : "displacement out of range";
+}
+
+unverified proc mMark(label) uses [mBindCode,mPos,mBias,mSymbols] {
+    [mBindCode,label,mPos,mBias,mSymbols] return mBindCode(mSymbols[label,1],mPos[0],mBias[0]);
 }
 
 unverified proc mBss(request) uses [mReserve,mBssSlot,mNext,mSymbols,mError] {
@@ -222,18 +266,16 @@ unverified proc mLit(text) uses [mLiteral,mValues,mValueCount,mDataBytes,mInsert
         mLiteral[text,1],mValues[mValueCount[0],1],mValueCount,mDataBytes,mNext,mSymbols[mNext[0],1],text,n);
 }
 
-unverified proc mPatch() uses [mRefPlace,mRefs,mRefCount,mSymbols,mPage,mDataBytes,mBias,mDelta,mDestination,mEmit,mWordPacket,mPos,mError] {
+unverified proc mPatch() uses [mRefPlace,mRefs,mRefCount,mSymbols,mPage,mDataBytes,mBias,mPatchSite,mPatchError,mDestination,mEmit,mWordPacket,mPos,mError] {
     [mPos] var saved = mPos[0];
     [] var i = 0;
     [i,mRefCount] while (i<mRefCount[0]) {
         [mRefs,i] var ref = mRefs[i];
-        [mRefPlace,ref] var p = mRefPlace(ref);
         [mSymbols,ref] var sym = mSymbols[ref%262144];
         [sym] if (!sym) { [mError] return mError("unresolved label"); }
-        [mDelta,mDestination,sym,mPage,mDataBytes,p,mBias] var deltaBytes =
-            mDelta(mDestination(sym,mPage[0],mDataBytes[0]),p,mBias[0]);
-        [deltaBytes] if (deltaBytes==2147483648) { [mError] return mError("displacement out of range"); }
-        [mPos,p] mPos[0] = p;
+        [mPatchSite,mPos,mRefPlace,ref,saved,mDestination,sym,mPage,mDataBytes,mBias] var deltaBytes =
+            mPatchSite(mPos,mRefPlace(ref),saved,mDestination(sym,mPage[0],mDataBytes[0]),mBias[0]);
+        [deltaBytes] if (deltaBytes>2147483647) { [mError,mPatchError,deltaBytes] return mError(mPatchError(deltaBytes)); }
         [mEmit,mWordPacket,deltaBytes] mEmit(mWordPacket(deltaBytes));
         [i] i = i+1;
     }

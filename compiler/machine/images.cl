@@ -284,17 +284,30 @@ proc mElfExport implements MachineElfExport {
     [] return 0;
 }
 
+// Take one little-endian DWORD, preserving all four payload bytes, then
+// clear the borrowed header cell for the next record.
+intent MachineTakeWord<i64>(word[1]:0..4294967295) -> 4294967296..8589934591 {
+    uses [];
+    updates word[0] = 0;
+    ensures result==4294967296+word[0] && result/4294967296==1;
+}
+proc mTakeWord implements MachineTakeWord {
+    [word] var packet = 4294967296+word[0];
+    [word] word[0] = 0;
+    [packet] return packet;
+}
+
 // One output image per round. Padding, unused fields and BSS start at
 // zero. Each verified header writer receives a cleared array of DWORDs.
 buffer mWords[16];
 buffer mSizes[7];
 buffer mImportSizes[5];
 
-unverified proc mRecord(n) uses [mEmit,mWords,mWordPacket] {
+unverified proc mRecord(n) uses [mEmit,mWords,mTakeWord] {
     [] var i = 0;
     [i,n] while (i<n) {
-        [mEmit,mWordPacket,mWords,i] mEmit(mWordPacket(mWords[i]));
-        [mWords,i] mWords[i] = 0;
+        [mTakeWord,mWords,i] var packet = mTakeWord(mWords[i,1]);
+        [mEmit,packet] mEmit(packet);
         [i] i = i+1;
     }
     [] return 0;

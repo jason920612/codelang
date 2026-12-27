@@ -226,6 +226,23 @@ test "$(native "$work/text" 0 0 65535 8384511 262143 2147483647 0 65535 4097)" =
 # must all survive packing. Check both extreme signed text offsets.
 native "$seed" build "$work/slots.cl" mRel --strict -o "$work/relative"
 test "$(native "$work/relative" 8388604 524287 0 34359738367)" = '0 8388608 524288 288230376150925311'
+# Code labels store RVAs. The patch cursor stays at the file offset.
+native "$seed" build "$work/slots.cl" mBindCode --strict -o "$work/bind"
+native "$seed" build "$work/slots.cl" mPatchSite --strict -o "$work/site"
+test "$(native "$work/bind" 0 4096 0)" = '0 16385'
+test "$(native "$work/bind" 0 8388608 7168)" = '0 33583105'
+test "$(native "$work/site" 37 1048574 1048578 1048578 0)" = '0 1048574'
+test "$(native "$work/site" 8388608 8388604 8388608 0 7168)" = '-8395776 8388604'
+# INT32_MAX fits. An extra byte of distance or a truncated field leaves
+# the previous cursor untouched, with a distinct reason for each failure.
+limit=$((1024+7168+4+2147483647))
+test "$(native "$work/site" 37 1024 1028 "$limit" 7168)" = '2147483647 1024'
+test "$(native "$work/site" 37 1024 1028 "$((limit+1))" 7168)" = '2147483648 37'
+test "$(native "$work/site" 37 1024 1027 8192 7168)" = '2147483649 37'
+test "$(native "$work/site" 37 8388605 8388608 0 0)" = '2147483649 37'
+reject_change '/^proc mBindCode /,/^}/s/address\*4+1/address*4+2/' 'assertion proof required'
+reject_change '/^proc mPatchSite /,/^}/s/mDelta(address,site,bias)/mDelta(address,site,bias*0)/' 'assertion proof required'
+reject_change '/^proc mPatchSite /,/^}/s/position\[0\]=position\[0\]/position[0]=0/' 'update-value position'
 sed -n '/^intent MachineCacheStart/,/^intent MachineCondition/{ /^intent MachineCondition/!p; }' \
     compiler/machine/lowering.cl > "$work/markers.cl"
 # Each of these boundary errors must fail its contract, even when the
