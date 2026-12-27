@@ -235,6 +235,15 @@ reject_change '/^fn mCacheSpan /,/^}/s/+3+n/+2+n/' 'proof-required MachineCacheS
 reject_change '/^fn mCacheSize /,/^}/s/7\*n/8*n/' 'proof-required MachineCacheSize' markers
 reject_change '/^proc mReuseLabels /,/^}/s/packets>0/packets>=0/' 'update-value nextLabel' markers
 reject_change '/^proc mMarker /,/^}/s/label<first/label<=first/' 'proof-required MachineMarker' markers
+# The key value, directory, cursor and header must describe one decision.
+reject_change '/^proc mCacheRoom /,/^}/s/slotCell\[0\]=0/slotCell[0]=slotCell[0]/' 'update-value slotCell' markers
+reject_change '/^proc mCachePublish /,/^}/s/sizeBytes<=7\*nPackets/sizeBytes<=8*nPackets/' 'assertion proof required' markers
+reject_change '/^proc mCachePublish /,/^}/s/524288-bank,1,1/524288-bank,0,1/' 'assertion proof required' markers
+reject_change '/^proc mCachePublish /,/^}/s/slotCell\[0\]=0/slotCell[0]=slotCell[0]/' 'update-value slotCell' markers
+reject_change '/^proc mCachePublish /,/^}/s/return ""/return "1"/' 'proof-required MachineCachePublish' markers
+reject_change '/^proc mCachePublish /,/^}/s/\[writeAt\] writeAt\[0\]=writeAt\[0\];/[writeAt] writeAt[0]=4098;/' 'update-value writeAt' markers
+reject_change '/^proc mCachePublish /,/^}/s/\[header\] header\[0\]=header\[0\];/[header] header[0]=0;/' 'update-value header' markers
+reject_change '/^proc mCachePublish /,/^}/s/bankBit==1/bankBit==0/' 'update-value slotCell' markers
 native "$seed" build "$work/markers.cl" mReuseLabels --strict -o "$work/reuse"
 # A rejected header cannot consume a label. A hit returns the entire
 # packet count and preserves the second cursor (the BSS byte count).
@@ -277,13 +286,23 @@ test "$(native "$work/Size" 8388602 1 7)" = 0
 test "$(native "$work/Size" 0 5 4)" = 0
 test "$(native "$work/Size" 0 1 8)" = 0
 test "$(native "$work/Size" 0 0 0)" = 0
-test "$(native "$work/Room" 4098)" = 16382
-test "$(native "$work/Room" 507903)" = 16382
-test "$(native "$work/Room" 507904)" = 16381
-test "$(native "$work/Room" 524284)" = 1
-test "$(native "$work/Room" 524285)" = 0
-test "$(native "$work/Room" 524288)" = 0
-test "$(native "$work/Publish" 524284 0 -2114674 0 0 524288 1 4 3)" = '0 524288 1048572 4 3 1'
+# Opening a slot always retires its previous value, even for a full bank.
+test "$(native "$work/Room" 1048572 4098)" = '16382 0'
+test "$(native "$work/Room" 4098 507903)" = '16382 0'
+test "$(native "$work/Room" 0 507904)" = '16381 0'
+test "$(native "$work/Room" 4098 524284)" = '1 0'
+test "$(native "$work/Room" 1048572 524285)" = '0 0'
+test "$(native "$work/Room" 4098 524288)" = '0 0'
+# The final packet, including a seven-byte packet, may end exactly at
+# the last cell of a bank and the last byte of the image.
+test "$(native "$work/Publish" 524284 2049 -2114674 0 0 1 1 4 3 8388604)" = '1 524288 1048572 4 3 1'
+test "$(native "$work/Publish" 507903 2049 17 9 7 0 16382 114674 182144 8273934)" = '1 524288 507903 114674 182144 16382'
+# An empty result precedes the first space. Only the directory slot
+# changes. A later, smaller fragment can still claim this same cursor.
+test "$(native "$work/Publish" 524284 2049 -2114674 9 7 1 2 4 3 0)" = ' 524284 0 -2114674 9 7'
+test "$(native "$work/Publish" 4098 2049 17 9 7 0 1 8 3 0)" = ' 4098 0 17 9 7'
+test "$(native "$work/Publish" 4098 2049 17 9 7 1 5 4 3 0)" = ' 4098 0 17 9 7'
+test "$(native "$work/Publish" 4098 2049 17 9 7 1 1 7 3 8388602)" = ' 4098 0 17 9 7'
 test "$(native "$work/Byte" 1 0)" = 256
 test "$(native "$work/Byte" 562949953421311 255)" = 144115188075855871
 test "$(native "$work/Step" 1 10 10)" = 7

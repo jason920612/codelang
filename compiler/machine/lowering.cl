@@ -63,6 +63,8 @@ intent MachineCacheStart(cacheState[2]:0..524288) -> 0..0 {
 }
 proc mCacheStart implements MachineCacheStart {
     [cacheState] cacheState[0]=524288-cacheState[0];
+    // The publisher uses a single bit to select its bank.
+    [cacheState] assert cacheState[0]/524288*524288==cacheState[0];
     [cacheState] cacheState[1]=4098;
     [] return 0;
 }
@@ -78,40 +80,20 @@ fn mCacheSlot implements MachineCacheSlot {
     return [bank,id,previous] = (previous==1 ? 524288-bank : bank)+1+id;
 }
 
+// Clear any stale directory entry before writing to this bank.
 // Allow one three-cell header per fragment. Do not subtract it
 // until checking that even a single packet would fit. The same
 // allowance applies to fresh packets and copies from the last bank.
-intent MachineCacheRoom(writeAt:4098..524288) -> 0..16382 {
+intent MachineCacheRoom(slotCell[1]:0..1048575, writeAt:4098..524288) -> 0..16382 {
     uses [];
+    updates slotCell[0]=0;
     ensures result==(writeAt>=524285 ? 0 : writeAt+16385<=524288 ? 16382 : 524285-writeAt) &&
         (result==0 || writeAt+3+result<=524288);
 }
 proc mCacheRoom implements MachineCacheRoom {
+    [slotCell] slotCell[0]=0;
     [writeAt] if (writeAt>=524285) { [] return 0; }
     [writeAt] return writeAt<=507903 ? 16382 : 524285-writeAt;
-}
-
-// Publish the byte length, label budget and packet count together.
-// Unused storage can contain packet words from an earlier generation.
-intent MachineCachePublish<i64>(writeAt[1]:4098..524288, slotCell[1]:0..1048575,
-        header[3]:-2114674..144115188075855871, bank:0..524288,
-        nPackets:1..16382, sizeBytes:1..114674, labels:0..182144) -> 0..0 {
-    uses [];
-    requires (bank==0 || bank==524288) && writeAt[0]+3+nPackets<=524288;
-    updates header[0]=sizeBytes;
-    updates header[1]=labels;
-    updates header[2]=nPackets;
-    updates slotCell[0]=bank+writeAt[0];
-    updates writeAt[0]=writeAt[0]+3+nPackets;
-    ensures result==0 && bank+writeAt[0]+2+nPackets<=1048575;
-}
-proc mCachePublish implements MachineCachePublish {
-    [header,sizeBytes] header[0]=sizeBytes;
-    [header,labels] header[1]=labels;
-    [header,nPackets] header[2]=nPackets;
-    [slotCell,bank,writeAt] slotCell[0]=bank+writeAt[0];
-    [writeAt,nPackets] writeAt[0]=writeAt[0]+3+nPackets;
-    [] return 0;
 }
 
 // Read the bytes in reverse address order. The leading 1 survives
@@ -270,11 +252,12 @@ fn mCacheBase implements MachineCacheBase {
 intent MachineCacheSpan<i64>(base:4098..1048572,
         n:-2114674..144115188075855871) -> 0..16382 {
     uses [];
-    ensures result==(n<1 || n>16382 || base%524288+3+n>524288 ? 0 : n) &&
-        (result==0 || base%524288+3+result<=524288);
+    ensures result==(n<1 || n>16382 || base+3+n>(base<524288 ? 524288 : 1048576) ? 0 : n) &&
+        (result==0 || base+3+result<=(base<524288 ? 524288 : 1048576));
 }
 fn mCacheSpan implements MachineCacheSpan {
-    return [n,base] = n<1 || n>16382 || base%524288+3+n>524288 ? 0 : n;
+    return [n,base] = n<1 || n>16382 || base+3+n>(base<524288 ? 524288 : 1048576) ? 0 : n;
+    proof { split base at 524288; }
 }
 
 // A stored packet represents one to seven bytes of the image.
@@ -285,6 +268,51 @@ intent MachineCacheSize<i64>(start:0..8388608,
 }
 fn mCacheSize implements MachineCacheSize {
     return [n,sizeBytes,start] = sizeBytes<n || sizeBytes>7*n || start+sizeBytes>8388608 ? 0 : n;
+}
+
+// Publish the byte length, label budget and packet count together.
+// Prove that the next reader will accept this header on a key hit.
+// A failed publication leaves the cursor and header intact, clears the
+// directory entry and supplies an empty value for the paired cache key.
+intent MachineCachePublish<i64>(writeAt[1]:4098..524288, slotCell[1]:0..1048575,
+        header[3]:-2114674..144115188075855871, bankBit:0..1,
+        nPackets:1..16382, sizeBytes:1..114674, labels:0..182144, start:0..8388608) -> string {
+    uses [MachineCacheBase,MachineCacheSpan,MachineCacheSize];
+    updates header[0]=writeAt[0]+3+nPackets<=524288 && sizeBytes>=nPackets &&
+        sizeBytes<=7*nPackets && start+sizeBytes<=8388608 ? sizeBytes : header[0];
+    updates header[1]=writeAt[0]+3+nPackets<=524288 && sizeBytes>=nPackets &&
+        sizeBytes<=7*nPackets && start+sizeBytes<=8388608 ? labels : header[1];
+    updates header[2]=writeAt[0]+3+nPackets<=524288 && sizeBytes>=nPackets &&
+        sizeBytes<=7*nPackets && start+sizeBytes<=8388608 ? nPackets : header[2];
+    updates slotCell[0]=writeAt[0]+3+nPackets<=524288 && sizeBytes>=nPackets &&
+        sizeBytes<=7*nPackets && start+sizeBytes<=8388608 ? bankBit*524288+writeAt[0] : 0;
+    updates writeAt[0]=writeAt[0]+3+nPackets<=524288 && sizeBytes>=nPackets &&
+        sizeBytes<=7*nPackets && start+sizeBytes<=8388608 ? writeAt[0]+3+nPackets : writeAt[0];
+    ensures result==(writeAt[0]+3+nPackets<=524288 && sizeBytes>=nPackets &&
+        sizeBytes<=7*nPackets && start+sizeBytes<=8388608 ? "1" : "") &&
+        (result=="" || bankBit*524288+writeAt[0]+2+nPackets<=1048575);
+}
+proc mCachePublish implements MachineCachePublish {
+    [writeAt,nPackets,sizeBytes,start] if (writeAt[0]+3+nPackets<=524288 && sizeBytes>=nPackets &&
+        sizeBytes<=7*nPackets && start+sizeBytes<=8388608) {
+        [bankBit] var bank=bankBit==1 ? 524288 : 0;
+        [bank,writeAt] var base=bank+writeAt[0];
+        [mCacheBase,bank,base] assert mCacheBase(524288-bank,1,1,base)==base;
+        [mCacheSpan,base,nPackets] assert mCacheSpan(base,nPackets)==nPackets;
+        [mCacheSize,start,nPackets,sizeBytes] assert mCacheSize(start,nPackets,sizeBytes)==nPackets;
+        [header,sizeBytes] header[0]=sizeBytes;
+        [header,labels] header[1]=labels;
+        [header,nPackets] header[2]=nPackets;
+        [slotCell,base] slotCell[0]=base;
+        [writeAt,nPackets] writeAt[0]=writeAt[0]+3+nPackets;
+        [] return "1";
+    }
+    [header] header[0]=header[0];
+    [header] header[1]=header[1];
+    [header] header[2]=header[2];
+    [slotCell] slotCell[0]=0;
+    [writeAt] writeAt[0]=writeAt[0];
+    [] return "";
 }
 
 // Only a hit with enough anonymous labels advances the cursor.
@@ -955,10 +983,11 @@ unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mL
     [saving,mHistory] var bank=saving ? mHistory[0] : 0;
     [saving,mCacheSlot,bank,objectId] var place=saving ? mCacheSlot(bank,objectId,0) : 0;
     [saving,mHistory,bank] var dest=saving ? bank+mHistory[1] : 0;
-    [saving,mCacheRoom,mHistory] var room=saving ? mCacheRoom(mHistory[1]) : 0;
+    [] var room=0;
+    [] var total=0;
     [] var i = 0;
     [saving] if (saving) {
-        [mHistory,place] mHistory[place]=0;
+        [mCacheRoom,mHistory,place] room=mCacheRoom(mHistory[place,1],mHistory[1]);
         [capture] capture();
         // A match and its expanded proc share a proof. Their comparison
         // nodes are allocated in different orders, so relative literal
@@ -1007,7 +1036,6 @@ unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mL
         // leaves both the label cursor and the output position untouched.
         [mCacheBase,bank,cacheGet,objectId,same,mHistory,mCacheSlot] var base =
             mCacheBase(bank,cacheGet(3,objectId,0),same,mHistory[mCacheSlot(bank,objectId,1)]);
-        [] var total=0;
         [base] if (base) {
             [mReuseLabels,mNext,mHistory,base,mCacheSize,start,mCacheSpan] total =
                 mReuseLabels(mNext,mHistory[base+1],
@@ -1041,49 +1069,47 @@ unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mL
             [mPos,start,mHistory,base] if (mPos[0]-start!=mHistory[base]) { [mError] return mError("invalid cached length"); }
             [codeHits] codeHits[0] = codeHits[0]+1;
             [retain] if (!retain) { [cachePut,objectId] return cachePut(3,objectId,0,""); }
-            [mCachePublish,mHistory,place,dest,bank,total,base] mCachePublish(
-                mHistory[1,1],mHistory[place,1],mHistory[dest,3],bank,total,mHistory[base],mHistory[base+1]);
-            [cachePut,objectId] return cachePut(3,objectId,0,"1");
+            [mHistory,dest,base] mHistory[dest+1]=mHistory[base+1];
         }
     }
-    [emitted] emitted[0] = emitted[0]+1;
-    [mFlags] if (mFlags[20]) {
-        [mSourcePoint,mFlags,mHistory,mPos,mBias,fnLine,f,fnName] mSourcePoint(
-            mFlags[20,1],mHistory[mFlags[20]-1,2],mPos[0],mBias[0],fnLine[f],fnName[f]);
-    }
-    [mPrologue,f] mPrologue(f);
-    [body,f] if (body[f]) {
-        [mBlock,f,body,arity] mBlock(f,body[f],arity[f]);
-        [mRip] mRip("jmp","bad");
-    } else {
-        [] var j = 0;
-        [j,nodeCount,f] while (j<nodeCount[f]) {
-            [order,f,j] var rowId = order[f*32+j];
-            [mFlags] if (mFlags[20]) {
-                [mSourcePoint,mFlags,mHistory,mPos,mBias,nodeLine,rowId] mSourcePoint(
-                    mFlags[20,1],mHistory[mFlags[20]-1,2],mPos[0],mBias[0],nodeLine[rowId],0);
-            }
-            [mExpr,f,nodeExpr,rowId] mExpr(f,nodeExpr[rowId]);
-            [j] j = j+1;
-            [j,nodeCount,f] if (j<nodeCount[f]) {
-                [mEmit,mLocal,dataSlot,arity,f,rowId,nodeCount] mEmit(mLocal(dataSlot(0,arity[f],f,rowId,nodeCount[f]),1));
-            }
+    [total] if (!total) {
+        [emitted] emitted[0] = emitted[0]+1;
+        [mFlags] if (mFlags[20]) {
+            [mSourcePoint,mFlags,mHistory,mPos,mBias,fnLine,f,fnName] mSourcePoint(
+                mFlags[20,1],mHistory[mFlags[20]-1,2],mPos[0],mBias[0],fnLine[f],fnName[f]);
         }
-        [mReturn,f] mReturn(f);
-    }
-    [mFlags] if (mFlags[20]) {
-        [mSourcePoint,mFlags,mHistory,mPos,mBias] mSourcePoint(
-            mFlags[20,1],mHistory[mFlags[20]-1,2],mPos[0],mBias[0],0,65536);
-    }
-    [saving] if (saving) {
+        [mPrologue,f] mPrologue(f);
+        [body,f] if (body[f]) {
+            [mBlock,f,body,arity] mBlock(f,body[f],arity[f]);
+            [mRip] mRip("jmp","bad");
+        } else {
+            [] var j = 0;
+            [j,nodeCount,f] while (j<nodeCount[f]) {
+                [order,f,j] var rowId = order[f*32+j];
+                [mFlags] if (mFlags[20]) {
+                    [mSourcePoint,mFlags,mHistory,mPos,mBias,nodeLine,rowId] mSourcePoint(
+                        mFlags[20,1],mHistory[mFlags[20]-1,2],mPos[0],mBias[0],nodeLine[rowId],0);
+                }
+                [mExpr,f,nodeExpr,rowId] mExpr(f,nodeExpr[rowId]);
+                [j] j = j+1;
+                [j,nodeCount,f] if (j<nodeCount[f]) {
+                    [mEmit,mLocal,dataSlot,arity,f,rowId,nodeCount] mEmit(mLocal(dataSlot(0,arity[f],f,rowId,nodeCount[f]),1));
+                }
+            }
+            [mReturn,f] mReturn(f);
+        }
+        [mFlags] if (mFlags[20]) {
+            [mSourcePoint,mFlags,mHistory,mPos,mBias] mSourcePoint(
+                mFlags[20,1],mHistory[mFlags[20]-1,2],mPos[0],mBias[0],0,65536);
+        }
+        [saving] if (!saving) { [] return 0; }
         [mPos,start] var n=mPos[0]-start;
         [n,room] if (n>7*room) { [cachePut,objectId] return cachePut(3,objectId,0,""); }
         // Emit whole packets between references. A failed attempt
         // leaves the next free offset unchanged for smaller bodies.
-        [] var used=0;
         [] i=0;
         [i,n] while (i<n) {
-            [room,used] if (used>=room) {
+            [room,total] if (total>=room) {
                 [cachePut,objectId] return cachePut(3,objectId,0,"");
             }
             [refs,mRefCount,mRefs] var record=refs<mRefCount[0] ? mRefs[refs] : 0;
@@ -1106,18 +1132,20 @@ unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mL
                         j<1048576 ? mImage[j] : mReadPlane(mImage2[j%1048576],j/1048576));
                 }
             }
-            [mHistory,dest,used,packet] mHistory[dest+3+used]=packet;
-            [used] used=used+1;
+            [mHistory,dest,total,packet] mHistory[dest+3+total]=packet;
+            [total] total=total+1;
             [i,step] i=i+step;
         }
-        [refs,mRefCount,used] if (!used || refs!=mRefCount[0]) { [cachePut,objectId] return cachePut(3,objectId,0,""); }
+        [refs,mRefCount,total] if (!total || refs!=mRefCount[0]) { [cachePut,objectId] return cachePut(3,objectId,0,""); }
         [mHistory,dest] mHistory[dest+1]=0;
         [labels,mNext] while (labels<mNext[0]) {
             [mCountCode,mHistory,dest,labels,mSymbols] labels=mCountCode(mHistory[dest+1,1],labels,mSymbols[labels]%4);
         }
-        [mCachePublish,mHistory,place,dest,bank,used,n] mCachePublish(
-            mHistory[1,1],mHistory[place,1],mHistory[dest,3],bank,used,n,mHistory[dest+1]);
-        [cachePut,objectId] return cachePut(3,objectId,0,"1");
     }
-    [] return 0;
+    // Both paths have filled the label count and the packet stream.
+    // Only the checked publisher may make the directory entry visible.
+    [mCachePublish,mHistory,place,dest,bank,total,mPos,start] var saved=mCachePublish(
+        mHistory[1,1],mHistory[place,1],mHistory[dest,3],
+        bank/524288,total,mPos[0]-start,mHistory[dest+1],start);
+    [cachePut,objectId,saved] return cachePut(3,objectId,0,saved);
 }
