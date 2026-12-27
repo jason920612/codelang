@@ -75,7 +75,7 @@
     "memberPath": {"statements": 12, "expressions": 34, "dependencySlots": 45},
     "moduleHeader": {"statements": 59, "expressions": 185, "dependencySlots": 188},
     "moduleSignature": {"statements": 11, "expressions": 58, "dependencySlots": 57},
-    "multiply": {"statements": 57, "expressions": 316, "dependencySlots": 258},
+    "multiply": {"statements": 55, "expressions": 311, "dependencySlots": 254},
     "need": {"statements": 1, "expressions": 9, "dependencySlots": 11},
     "nextRoot": {"statements": 17, "expressions": 107, "dependencySlots": 102},
     "offsetEvidence": {"statements": 27, "expressions": 166, "dependencySlots": 151},

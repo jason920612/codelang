@@ -97,7 +97,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.359/codelang-1.359-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.359/codelang-1.359-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.360/codelang-1.360-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.360/codelang-1.360-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
 
 Windows PowerShell
 
@@ -954,9 +954,9 @@ python -B tools/audit_native.py --compiler .\build\clc.exe
 python -B tools/audit_native.py --cc gcc
 ```
 
-第一條命令要求 121 個純函數和 405 個有契約的程序全部通過證明。第二條會另外列出全專案的豁免數量。第三條可以定位快取重用判斷的宣告與直接呼叫者。第四條檢查指定的呼叫與資料傳遞，並列出嚴格實作、允許多解的實作、豁免實作和豁免本體中的敘述數。最後一條檢查手寫 C 的依賴和數學防護，需要 Python 3.9 以上、`pycparser` 和 GCC 或 Clang。
+第一條命令要求 123 個純函數和 407 個有契約的程序全部通過證明。第二條會另外列出全專案的豁免數量。第三條可以定位快取重用判斷的宣告與直接呼叫者。第四條檢查指定的呼叫與資料傳遞，並列出嚴格實作、允許多解的實作、豁免實作和豁免本體中的敘述數。最後一條檢查手寫 C 的依賴和數學防護，需要 Python 3.9 以上、`pycparser` 和 GCC 或 Clang。
 
-自舉稽核依[豁免清單](bootstrap/exemptions.json)逐一核對 141 個程序，合計 5,027 條敘述、24,899 個運算式節點與 21,199 個依賴位置。每個程序的三項上限都不得增加。刪減時須同步縮小清單。新增豁免、在程序間轉移額度或把嚴格契約改成 `allows` 都會遭拒。這項檢查適用於啟用稽核的 CMake 建置與 `tools/build.py` 編譯本專案的自舉來源，C 後端按應用程式宣告和 `--strict` 設定檢查。原生後端預設要求全圖無豁免，程序入口另須明列 `--allow-procedures`。
+自舉稽核依[豁免清單](bootstrap/exemptions.json)逐一核對 141 個程序，合計 5,025 條敘述、24,894 個運算式節點與 21,195 個依賴位置。每個程序的三項上限都不得增加。刪減時須同步縮小清單。新增豁免、在程序間轉移額度或把嚴格契約改成 `allows` 都會遭拒。這項檢查適用於啟用稽核的 CMake 建置與 `tools/build.py` 編譯本專案的自舉來源，C 後端按應用程式宣告和 `--strict` 設定檢查。原生後端預設要求全圖無豁免，程序入口另須明列 `--allow-procedures`。
 
 直接讀取清單的工具請改讀 `procedures` 內每個名稱下的 `statements`、`expressions` 和 `dependencySlots`，將各欄加總即可取得全體數量。兩種舊格式只供[歷史比對](AUDIT.md#跨版本豁免比對)。
 
@@ -968,10 +968,10 @@ python -B tools/audit_native.py --cc gcc
 | [核心程序](compiler/checked.cl) | `nextIndex` 限定表格分配範圍。`declareWidth` 證明參數陣列的總容量和失敗時不改寫的條件。`windowSource`、`windowPrefix`、`windowNeed` 和 `windowRoom` 檢查動態陣列的長度與起點、位移上界、需要的格數及剩餘空間。`cellAddress` 與 `viewAddress` 驗證直譯器的區域陣列與借入陣列位址，防止跨越呼叫框或輸入區。`setExtent` 驗證長度參數的位置、類別、界限和索引單位，查無名稱時不讀取參數表。`prepareLocal` 驗證預設整數範圍、宣告界限、保留名稱與可用位置的處理順序。`accessRow`、`saveAccess`、`changeAccess` 和 `mergeAccess` 驗證分支狀態的儲存位置、保存、還原、封存、釋放與合流，並核對逐格前進的範圍和衝突時的名稱位置。`beginBinding` 與 `writeGate` 檢查可見範圍、執行順序及可寫呼叫的位置。`transition` 與 `bindingFault` 檢查賦值、封存、釋放的目標、權限與診斷代碼。`publishLocal` 與 `reserveCells` 檢查位置重用、空間分配與用量峰值。`pushFrame` 與 `nextOperand` 分別驗證呼叫框位置與運算元的求值次序，包含 `&&`、`||` 的短路及條件式的分支選擇。`choiceSite`、`recordChoice` 和 `advance` 證明呼叫位置與運算式的編碼、重播條件、可繼續的最右分支與下一個選項。重播不完整時，`advance` 回報失敗並保留原狀態。`resetPath` 清空每條路徑獨有的計數。`affineFact` 排除不能作為仿射前提的分支編號。`requireWrite` 驗證寫入權限並記下外借陣列的寫入次數，`classifyOffset` 判斷索引差值。`fullWindow` 證明動態陣列的長度符合形參。`symbolicView`、`viewOwner` 和 `viewOffset` 證明借用的陣列來源與切片起點可以完整還原。`sliceLimit` 驗證切片起點的上限。`sliceGap` 依兩個起點的差值範圍判斷區段是否相交。`storeRow` 為每次寫入與每次迴圈歸納分配新版本，容量已滿時保留原有紀錄。`moveCoordinate` 和 `sameSnapshot` 檢查候選值調整與陣列版本。`sampleAddress`、`firstSample`、`sampleAxis` 和 `sampleCell` 驗證前提重播時的位址、有效座標和同一格的讀值一致性。`mergeUse` 證明合併記錄時，回傳值和寫回的欄位都保留各自的讀、寫權限資訊 |
 | [數值核心](compiler/numbers.cl) | 二十一項契約涵蓋極值、呼叫時的輸入範圍檢查、比較、符號、絕對值、餘數界、仿射區間、JSON 精確整數範圍、原始碼與程式圖和 C 的整數格式選擇、加減乘的可表示條件、整數詞元與前置零檢查、十進位數字的逐位累積與正負號還原、消元時的乘積與差、整數偏移和候選座標寫入 |
 | [比較核心](compiler/order.cl) 與 [區間收窄](compiler/projection.cl) | 73 項契約涵蓋不同字串的嚴格順序、前提的短路條件與比較端點選擇、線性算式的常數差、運算元與結果的大小關係、整數單位步長、搜尋起點與端點比對、方向選擇、區間相接、反向搜尋條件、相等比較的分支合併、不等值的成對登記、比對次序與短路條件、固定端點選擇與排除、入口的非嚴格比較、空區間判斷、候選座標的推導與調整、整數步進的方向、移動後的仿射殘差、單變數下界、除數配對、有號進位方向、回填時的位置遞減、商的起點、乘積與拆位、餘數選取與試算位移重設、排除衝突位置、等式篩選、有效座標計數、整數係數、固定值與索引比對，以及比較真值、共用運算元與方向、運算元的選擇與替換時的遞減限制、常數位移的選取與符號、位移合計、探查扣費和嚴格上界、帶符號的基底選擇與不同位移的排除、跨呼叫的嚴格及非嚴格大小關係、雙向走訪的結果合併及佇列寫入、區間收窄、算式登記與共用、加倍判斷及額外查詢的步數預算 |
-| [仿射運算](compiler/affine.cl) | 九項契約涵蓋係數歸零、常數與區間初始化、獨立座標配置、入口座標登記、精確表示與常數項篩選、16 個係數的逐項比對、加減與超限判斷，以及倍率限制和逐項安全縮放 |
+| [仿射運算](compiler/affine.cl) | 十一項契約涵蓋係數歸零、常數與區間初始化、獨立座標配置、入口座標登記、精確表示與常數項篩選、16 個係數的逐項比對、倍率限制、超限計數、常數項縮放和每組四個係數的安全寫入 |
 | [驗證器的資料傳遞](compiler/transfers.cl) | 七個程序證明如何預留複製位置、初始化新值的識別碼、清除舊運算資料、複製 16 個係數、區間與原點、識別碼與標記，以及取區間交集 |
 | [仿射殘差](compiler/residuals.cl) | 十六項契約涵蓋單一係數及整列的範圍檢查、前提方向、常數及 16 個座標的殘差、負值貢獻與上下界推導、區間判斷、首個非零係數、整數倍數的方向與反向取整、兩個前提的權重順序及端點更新 |
-| [整數端點](compiler/extrema.cl) | 二十項契約涵蓋加減法的零值簡化與仿射表示選擇、四個端點的極值、從和差反推輸入界限、加減法的比較移項與資料列選取、和差與乘積的界限初始化、上下界合併與溢位、除法比較方向、最大餘數、平方下界、固定和差的絕對值、整數乘積極值、餘數等於被除數的條件、餘數上下界及整數係數的連續取負 |
+| [整數端點](compiler/extrema.cl) | 二十二項契約涵蓋乘積證明方式的選擇、加減法的零值簡化與仿射表示選擇、四個端點的極值、從和差反推輸入界限、加減法的比較移項與資料列選取、和差與乘積的界限初始化、上下界合併與溢位、除法比較方向、最大餘數、平方下界、固定和差的絕對值、整數乘積極值、餘數等於被除數的條件、餘數上下界及整數係數的連續取負 |
 | [唯一性與消項](compiler/uniqueness.cl) | 三十二項契約涵蓋回傳式選取、整數倍數的逐項核對、運算元交換與消去、乘數為零時的比較、分支選取與子節點順序、輸入範圍與非零條件、合取條件、平方符號、直接等式、乘數方向、可採用的呼叫結果、候選集合的展開、儲存、共同運算元選擇與有效範圍內的寫回、共同運算元的保留與淘汰、成員比對、極值證據的初始化、索引轉換及唯一性判定 |
 | [寫入紀錄](compiler/history.cl) | 十四項契約核對首個缺寫參數的位置、更新宣告的檢查順序、寫入紀錄的列號、查找步驟與命中值、所屬形參、切片轉交時的陣列與索引、每條路徑的寫入配額、版本分配及寫入失敗時的狀態、版本與兩個欄位的編碼和還原，以及入口狀態的還原 |
 | [迴圈寫入](compiler/loops.cl) | 八項契約驗證迴圈入口的比較方式與運算元、迴圈證明方式、結束條件、索引上下界的合併、可能寫入的範圍、區段表已滿或範圍未知時的陣列版本，以及讀寫範圍不相交的判斷 |

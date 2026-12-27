@@ -175,3 +175,64 @@ proc scaleLimit implements ScaleLimit {
     [abs,scale] var cap: 0..18014398509481984 = 18014398509481984 / abs(scale);
     [abs,base,cap] return abs(base) > cap ? -1 : cap;
 }
+
+// M=2^54. For -2M <= x <= M, (2M+x)/(2M+1) is one exactly when
+// x>0. Only the proof needs division. The machine code compares to zero.
+intent PositiveExcess<i64>(x: -36028797018963968..18014398509481984) -> 0..1 {
+    uses [];
+    ensures result == (36028797018963968+x)/36028797018963969;
+}
+fn positiveExcess implements PositiveExcess {
+    return [x] = x>0 ? 1 : 0;
+}
+
+// Each axis contributes one exactly when it falls outside [-cap,cap].
+// No terms can cancel. Both halves must pass before scaling the row.
+intent ScaleExcess<i64>(terms[8]: -18014398509481984..18014398509481984, cap: 0..18014398509481984) -> 0..16 {
+    uses [PositiveExcess];
+    ensures result ==
+        ((36028797018963968+(terms[0]-cap))/36028797018963969 + (36028797018963968+(-terms[0]-cap))/36028797018963969) +
+        ((36028797018963968+(terms[1]-cap))/36028797018963969 + (36028797018963968+(-terms[1]-cap))/36028797018963969) +
+        ((36028797018963968+(terms[2]-cap))/36028797018963969 + (36028797018963968+(-terms[2]-cap))/36028797018963969) +
+        ((36028797018963968+(terms[3]-cap))/36028797018963969 + (36028797018963968+(-terms[3]-cap))/36028797018963969) +
+        ((36028797018963968+(terms[4]-cap))/36028797018963969 + (36028797018963968+(-terms[4]-cap))/36028797018963969) +
+        ((36028797018963968+(terms[5]-cap))/36028797018963969 + (36028797018963968+(-terms[5]-cap))/36028797018963969) +
+        ((36028797018963968+(terms[6]-cap))/36028797018963969 + (36028797018963968+(-terms[6]-cap))/36028797018963969) +
+        ((36028797018963968+(terms[7]-cap))/36028797018963969 + (36028797018963968+(-terms[7]-cap))/36028797018963969);
+}
+fn scaleExcess implements ScaleExcess {
+    return [positiveExcess,terms,cap] =
+        (positiveExcess(terms[0]-cap) + positiveExcess(-terms[0]-cap)) +
+        (positiveExcess(terms[1]-cap) + positiveExcess(-terms[1]-cap)) +
+        (positiveExcess(terms[2]-cap) + positiveExcess(-terms[2]-cap)) +
+        (positiveExcess(terms[3]-cap) + positiveExcess(-terms[3]-cap)) +
+        (positiveExcess(terms[4]-cap) + positiveExcess(-terms[4]-cap)) +
+        (positiveExcess(terms[5]-cap) + positiveExcess(-terms[5]-cap)) +
+        (positiveExcess(terms[6]-cap) + positiveExcess(-terms[6]-cap)) +
+        (positiveExcess(terms[7]-cap) + positiveExcess(-terms[7]-cap));
+}
+
+// Check the common limits for the entire group before writing any cell.
+intent ScaleTerms<i64>(dest[4]: -9223372036854775808..9223372036854775807,
+    src[4]: -18014398509481984..18014398509481984, scale: -9223372036854775808..9223372036854775807,
+    lowLimit: -18014398509481984..0, highLimit: 0..18014398509481984) -> 0..0 {
+    uses [];
+    requires (scale > 0 && lowLimit >= -18014398509481984/scale && highLimit <= 18014398509481984/scale ||
+        scale < 0 && lowLimit >= 18014398509481984/scale && highLimit <= -18014398509481984/scale) &&
+        src[0] >= lowLimit && src[0] <= highLimit &&
+        src[1] >= lowLimit && src[1] <= highLimit &&
+        src[2] >= lowLimit && src[2] <= highLimit &&
+        src[3] >= lowLimit && src[3] <= highLimit;
+    updates dest[0] = src[0]*scale;
+    updates dest[1] = src[1]*scale;
+    updates dest[2] = src[2]*scale;
+    updates dest[3] = src[3]*scale;
+    ensures result == 0;
+}
+proc scaleTerms implements ScaleTerms {
+    [dest,src,scale] dest[0] = src[0]*scale;
+    [dest,src,scale] dest[1] = src[1]*scale;
+    [dest,src,scale] dest[2] = src[2]*scale;
+    [dest,src,scale] dest[3] = src[3]*scale;
+    [] return 0;
+}

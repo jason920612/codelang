@@ -159,7 +159,7 @@ unverified proc add(a,b,mode,at) uses [sumShape,arithmeticTerm,residualTerm,resi
 // Products and reconstructed division results share these two cells.
 // Publish both bounds after any nested product and consume them before reuse.
 buffer cornerRange[2];
-unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCount,termOp,termA,termB,termValue,knownOrder,productSense,mergeLower,mergeUpper,guardDirection,productRadius,narrow,issue,cornerRange,lo,hi,opaque,sameTerms,zeroMultiple,productPeak,productSpan,interval,hull,productEnd,productFloor,sameTermOperand,origin,scaleLimit,scaleCoordinate,clearTerms,delta,refine] {
+unverified proc multiply(a,b,at,partial) uses [productMode,beginProduct,productLimits,termCount,termOp,termA,termB,termValue,knownOrder,productSense,mergeLower,mergeUpper,guardDirection,productRadius,narrow,issue,cornerRange,lo,hi,opaque,sameTerms,zeroMultiple,productPeak,productSpan,interval,hull,productEnd,productFloor,sameTermOperand,origin,scaleLimit,scaleCoordinate,scaleExcess,scaleTerms,delta,refine] {
     [lo,a,hi] if (lo[a]==hi[a]) { [a] var swap = a; [b] a = b; [swap] b = swap; }
     [lo,b] var k = lo[b];
     [hi,b,k] if (k==1 && hi[b]==1) { [a] return a; }
@@ -169,7 +169,8 @@ unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCo
     // A proved partial multiple covers both overflowing corners.
     [partial] var covered = partial ? 2 : 0;
     [] var bound = -1;
-    [partial,k,hi,b,lo,a,opaque] if (!partial && k!=hi[b] && lo[a]!=hi[a] && !opaque[a] && !opaque[b]) {
+    [productMode,partial,lo,a,hi,k,b,opaque] var mode = productMode(partial,lo[a],hi[a],k,hi[b],opaque[a],opaque[b]);
+    [mode] if (mode<0) {
         [sameTerms,a,b,delta] if (sameTerms(delta[a*16,16],delta[b*16,16])) {
             [] covered = -1;
         } else {
@@ -209,25 +210,16 @@ unverified proc multiply(a,b,at,partial) uses [beginProduct,productLimits,termCo
     [interval,cornerRange] var v = interval(cornerRange[0],cornerRange[1],0);
     [narrow,lo,v,hi,productLimits] narrow(lo[v,1],hi[v,1],productLimits[0],productLimits[1]);
     [lo,v,productFloor,sameTermOperand,a,b] lo[v] = productFloor(lo[v],sameTermOperand(a,b,-1));
-    [k,hi,b,opaque,a] if (k!=hi[b] || opaque[a] || opaque[b]) { [v] return v; }
+    [mode] if (mode!=1) { [v] return v; }
     [scaleLimit,k,origin,a] var cap = scaleLimit(k,origin[a]);
-    [cap] if (cap<0) { [v] return v; }
-    // Only publish an affine row once every coordinate fits. If a
-    // later axis fails, restore the zero vector of the original interval.
+    // Reject the entire row before writing any coefficient.
+    [cap,scaleExcess,delta,a] if (cap<0 || scaleExcess(delta[a*16,8],cap) || scaleExcess(delta[a*16+8,8],cap)) { [v] return v; }
+    [scaleCoordinate,origin,v,a,k,cap] var scaled = scaleCoordinate(origin[v,1],origin[a],k,-cap,cap);
+    [scaled] if (!scaled) { [v] return v; }
     [] var j = 0;
-    [] var scaled = 1;
-    [scaled,j] while (scaled && j<16) {
-        [scaleCoordinate,delta,v,j,a,k,cap] scaled =
-            scaleCoordinate(delta[v*16+j,1],delta[a*16+j],k,-cap,cap);
-        [j] j = j+1;
-    }
-    [scaled] if (scaled) {
-        [scaleCoordinate,origin,v,a,k,cap] scaled =
-            scaleCoordinate(origin[v,1],origin[a],k,-cap,cap);
-    }
-    [scaled] if (!scaled) {
-        [clearTerms,delta,v] clearTerms(delta[v*16,16]);
-        [v] return v;
+    [j] while (j<16) {
+        [scaleTerms,delta,v,j,a,k,cap] scaleTerms(delta[v*16+j,4],delta[a*16+j,4],k,-cap,cap);
+        [j] j = j+4;
     }
     [opaque,v] opaque[v] = 0;
     [refine,v,at] return refine(v,at);

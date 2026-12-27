@@ -8410,6 +8410,32 @@ def check_product_evidence(procedures, functions):
              updates=["dest", 0, ["?:", outside, at("dest"), scaled]],
              extra=["||", ["==", "result", 0], fit])
 
+    contract("productMode", [["partial", [0, 32767]], *[[n, full] for n in ("lowA", "highA", "lowB", "highB")],
+                             ["unknownA", [0, 1]], ["unknownB", [0, 1]]], [-1, 1],
+             ["?:", ["||", ["!=", "unknownA", 0], ["!=", "unknownB", 0]], 0,
+              ["?:", ["==", "lowB", "highB"], 1,
+               ["?:", ["&&", ["==", "partial", 0], ["!=", "lowA", "highA"]], -1, 0]]])
+
+    # The two distances x-cap and -x-cap are in [-2M,M]. Each positive
+    # distance contributes one, so even opposite overflow signs cannot cancel.
+    def excess(x):
+        return ["/", ["+", str(1 << 55), x], str((1 << 55) + 1)]
+
+    contract("positiveExcess", [["x", [str(-(1 << 55)), axis[1]]]], [0, 1], excess("x"))
+    total = None
+    for i in range(8):
+        term = at("terms", i)
+        pair = ["+", excess(["-", term, "cap"]), excess(["-", ["-", term], "cap"])]
+        total = pair if total is None else ["+", total, pair]
+    contract("scaleExcess", [["terms", axis, [8]], ["cap", [0, axis[1]]]], [0, 16], total)
+
+    within = ["||", interval_for(">", *axis), interval_for("<", *axis[::-1])]
+    for i in range(4):
+        within = ["&&", ["&&", within, [">=", at("src", i), "lowLimit"]], ["<=", at("src", i), "highLimit"]]
+    contract("scaleTerms", [["dest", full, [4]], ["src", axis, [4]], ["scale", full],
+                            ["lowLimit", [axis[0], 0]], ["highLimit", [0, axis[1]]]], [0, 0], 0,
+             pre=within, updates=[["dest", i, ["*", at("src", i), "scale"]] for i in range(4)])
+
     def stop(condition, value):
         return ["if", condition, [["return", value]], []]
 
@@ -8498,17 +8524,19 @@ def check_product_evidence(procedures, functions):
                for name, x, y in (("ll", "lo", "lo"), ("lh", "lo", "hi"), ("hl", "hi", "lo"), ("hh", "hi", "hi"))]
     terms = [["slice", "delta", ["*", row, 16], 16] for row in ("a", "b")]
     left, right = at("opaque", "a"), at("opaque", "b")
-    variable = ["!=", "k", at("hi", "b")]
-    varies = ["!=", at("lo", "a"), at("hi", "a")]
-    source = at("delta", ["+", ["*", "a", 16], "j"])
-    target = cell("delta", ["+", ["*", "v", 16], "j"])
-    advance = ["set", "j", ["+", "j", 1]]
+    mode = call("productMode", "partial", at("lo", "a"), at("hi", "a"), "k", at("hi", "b"), left, right)
+    def block(row, offset, width):
+        start = ["*", row, 16]
+        return ["slice", "delta", ["+", start, offset] if offset else start, width]
+    first = call("scaleExcess", block("a", 0, 8), "cap")
+    second = call("scaleExcess", block("a", 8, 8), "cap")
+    scale_block = call("scaleTerms", block("v", "j", 4), block("a", "j", 4), "k", ["-", "cap"], "cap")
     require(bodies["multiply"] == [
         ["if", ["==", at("lo", "a"), at("hi", "a")],
          [["var", "swap", "a"], ["set", "a", "b"], ["set", "b", "swap"]], []],
         ["var", "k", at("lo", "b")], stop(["&&", ["==", "k", 1], ["==", at("hi", "b"), 1]], "a"),
         ["var", "covered", ["?:", "partial", 2, 0]], ["var", "bound", -1],
-        ["if", ["&&", ["&&", ["&&", ["&&", ["!", "partial"], variable], varies], ["!", left]], ["!", right]], [
+        ["var", "mode", mode], ["if", ["<", "mode", 0], [
             ["if", call("sameTerms", *terms), [["set", "covered", -1]],
              [["if", call("zeroMultiple", -1, *terms), [["set", "covered", 1]], []]]],
             ["if", "covered", [
@@ -8524,15 +8552,13 @@ def check_product_evidence(procedures, functions):
         ["var", "v", call("interval", at("cornerRange"), at("cornerRange", 1), 0)],
         ["do", call("narrow", cell("lo", "v"), cell("hi", "v"), at("productLimits"), at("productLimits", 1))],
         ["set", at("lo", "v"), call("productFloor", at("lo", "v"), value_comparison("a", "b"))],
-        stop(["||", ["||", variable, left], right], "v"),
-        ["var", "cap", call("scaleLimit", "k", at("origin", "a"))], stop(["<", "cap", 0], "v"),
-        ["var", "j", 0], ["var", "scaled", 1],
-        ["while", ["&&", "scaled", ["<", "j", 16]], [
-            ["set", "scaled", call("scaleCoordinate", target, source, "k", ["-", "cap"], "cap")], advance]],
-        ["if", "scaled", [["set", "scaled", call("scaleCoordinate", cell("origin", "v"),
-                                                at("origin", "a"), "k", ["-", "cap"], "cap")]], []],
-        ["if", ["!", "scaled"], [["do", call("clearTerms", ["slice", "delta", ["*", "v", 16], 16])],
-                                 ["return", "v"]], []], ["set", at("opaque", "v"), 0],
+        stop(["!=", "mode", 1], "v"),
+        ["var", "cap", call("scaleLimit", "k", at("origin", "a"))],
+        stop(["||", ["||", ["<", "cap", 0], first], second], "v"),
+        ["var", "scaled", call("scaleCoordinate", cell("origin", "v"), at("origin", "a"), "k", ["-", "cap"], "cap")],
+        stop(["!", "scaled"], "v"), ["var", "j", 0],
+        ["while", ["<", "j", 16], [["do", scale_block], ["set", "j", ["+", "j", 4]]]],
+        ["set", at("opaque", "v"), 0],
         ["return", call("refine", "v", "at")]],
         "multiply: incorrect product evidence")
 

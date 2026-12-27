@@ -1,3 +1,19 @@
+// An exact product by a known constant can retain affine coordinates.
+// Only two varying exact factors without partial-product evidence are
+// candidates for the fixed-sum or fixed-difference bound.
+intent ProductMode<i64>(partial: 0..32767, lowA: -9223372036854775808..9223372036854775807,
+    highA: -9223372036854775808..9223372036854775807, lowB: -9223372036854775808..9223372036854775807,
+    highB: -9223372036854775808..9223372036854775807, unknownA: 0..1, unknownB: 0..1) -> -1..1 {
+    uses [];
+    ensures result == (unknownA != 0 || unknownB != 0 ? 0 : lowB == highB ? 1 :
+        partial == 0 && lowA != highA ? -1 : 0);
+}
+proc productMode implements ProductMode {
+    [unknownA,unknownB] if (unknownA != 0 || unknownB != 0) { [] return 0; }
+    [lowB,highB] if (lowB == highB) { [] return 1; }
+    [partial,lowA,highA] return partial != 0 || lowA == highA ? 0 : -1;
+}
+
 // Equal symbolic operands make a square. Clamp the lower bound only
 // after checking all endpoint products for signed overflow.
 intent ProductFloor<i64>(prior: -9223372036854775808..9223372036854775807, same: 0..1)

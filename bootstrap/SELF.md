@@ -98,6 +98,8 @@ AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數�
 
 Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件碼、區域變數位移、指令寫入、64 位元立即數、十進位讀入與跳脫字元的編碼。腳本使用套件內的自舉編譯器與來源，無須外部組譯器。
 
+執行 `sh tests/amd64_scale.sh ./clself` 可核對整數乘法證明。這個腳本會直接編譯共用的縮放契約，檢查正負倍率、整列十六個係數、超限時保留完整數值，以及編譯器能否拒絕錯誤的寫入。
+
 ## AMD64 帶資料的列舉
 
 直接回傳可用 `./clself build examples/handle.clproj handle --strict --separate --require-records examples/handle.records.json -o handle`。執行 `./handle 8 1 42` 輸出 `42`，執行 `./handle 7 1 42` 輸出 `-8`。Linux 可用 `sh tests/amd64_variant_return.sh ./clself` 驗收。
