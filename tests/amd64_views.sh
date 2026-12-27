@@ -48,7 +48,32 @@ change read-only '/var done = reflect/i\    [data] seal data;'
 change update-element 's/updates data\[each\] = 100 - data\[each\]/updates data[each] = data[0]/'
 change update-index 's/updates dest\[n-1\]/updates dest[n]/'
 change update-value 's/100 - data\[each\]/101 - data[each]/'
-reject 'dynamic view requires a checked caller' build "$src" reflect -o "$work/rejected"
+# An ordinary command consumes each cell and writes back the whole array.
+native "$seed" build "$src" reflect --strict -o "$work/reflect"
+test "$(native "$work/reflect" 0)" = 0
+test "$(native "$work/reflect" 3 0 27 100)" = '3 100 73 0'
+native "$seed" build "$src" mark --strict -o "$work/mark"
+test "$(native "$work/mark" 2 17 18 42 43)" = '0 17 42'
+native "$seed" build examples/heap_return.cl create --strict -o "$work/create"
+test "$(native "$work/create" 4 73)" = '4 0 0 0 73'
+# Only the returned mapping and the bounded write window need to fit.
+(ulimit -v 12000; native "$work/create" 1048576 93) > "$work/maximum"
+awk 'NR!=1 || NF!=1048577 || $1!=1048576 || $NF!=93 {exit 1}
+     {for (i=2;i<NF;i++) if ($i!="0") exit 1} END {if (NR!=1) exit 1}' "$work/maximum"
+bad_args() {
+    status=0
+    native "$@" > "$work/out" || status=$?
+    test "$status" = 2 && test ! -s "$work/out" || { echo "unexpected output or status from $1" >&2; exit 1; }
+}
+bad_args "$work/reflect" 3 1 2
+bad_args "$work/reflect" 0 1
+bad_args "$work/reflect" 2 1 101
+bad_args "$work/mark" 2 17 18 42
+bad_args "$work/create" 4 73 0
+bad_args "$work/create" 1048577 93
+(ulimit -v 7000; bad_args "$work/create" 1048576 93) 2> "$work/oom"
+grep -Fq 'runtime: out of memory' "$work/oom"
+reject 'library requires fixed numeric arguments' build "$src" reflect --library -o "$work/rejected"
 
 sed '/^intent Window/,$d' "$src" > "$work/provider.cl"
 # Index units, distinct concrete witness cells and a repeated address.
@@ -56,7 +81,9 @@ sed 's/100000, data\[n\]/100000 @Slot, data[n @Slot]/; s/100000 {/100000 @Slot {
     "$work/provider.cl" > "$work/unit.cl"
 native "$seed" check "$work/unit.cl" > /dev/null
 sed '/^    updates/i\    requires n>1 \&\& data[0]!=data[n-1];' "$work/provider.cl" > "$work/guard.cl"
-native "$seed" check "$work/guard.cl" > /dev/null
+native "$seed" build "$work/guard.cl" reflect --strict -o "$work/guard"
+test "$(native "$work/guard" 2 0 100)" = '2 100 0'
+bad_args "$work/guard" 2 42 42
 sed 's/data\[0\]!=/data[n-1]!=/' "$work/guard.cl" > "$work/bad.cl"
 reject empty-domain check "$work/bad.cl"
 

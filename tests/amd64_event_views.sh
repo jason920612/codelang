@@ -6,18 +6,6 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 native() { PATH='' "$@"; }
-reject() {
-    diagnostic=$1
-    shift
-    status=0
-    native "$seed" "$@" > "$work/out" 2> "$work/errors" || status=$?
-    if [ "$status" != 1 ] || ! grep -Fq "$diagnostic" "$work/errors"; then
-        cat "$work/errors" >&2
-        echo "Expected $diagnostic, got status $status" >&2
-        exit 1
-    fi
-    test ! -e "$work/rejected"
-}
 bad_start() {
     status=0
     native "$@" </dev/null > "$work/out" || status=$?
@@ -82,5 +70,11 @@ printf '%s\n' -2.5 7.75 | cmp - "$work/out"
 printf '0\n1\n' | native "$work/history" 0 -2.5 7.75 > "$work/out"
 printf '0.0\n0.0\n' | cmp - "$work/out"
 bad_start "$work/history" 0 -15.0 7.75
-reject 'dynamic view requires a checked caller' build "$work/history.cl" history -o "$work/rejected"
+# The same source without --events takes all cells, then one scalar.
+native "$seed" build "$work/history.cl" history --strict -o "$work/ordinary"
+test "$(native "$work/ordinary" 2 5 -2.5 7.75 -6 0)" = -2.5
+test "$(native "$work/ordinary" 2 5 -2.5 7.75 -6 1)" = 7.75
+test "$(native "$work/ordinary" 0 0)" = 0.0
+bad_start "$work/ordinary" 2 -2.5 7.75 1
+bad_start "$work/ordinary" 0 0 0
 echo 'AMD64 persistent event views passed'

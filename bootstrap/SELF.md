@@ -128,6 +128,8 @@ Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件�
 
 動態切片可用 `./clself build examples/dynamic_views.cl window --strict -o window` 建置。`./window 100000 100002` 應回傳 `73`。Linux 可用 `sh tests/amd64_views.sh ./clself` 驗收整段更新、借用權限、區間外保留及修改匯入契約後的增量驗證。
 
+也可以直接建置變長陣列入口。執行 `./clself build examples/dynamic_views.cl reflect --strict -o reflect` 後，`./reflect 3 0 27 100` 會輸出 `3 100 73 0`。具名回傳的輸出陣列由程式自行配置。執行 `./clself build examples/heap_return.cl create --strict -o create` 後，`./create 4 73` 會輸出 `4 0 0 0 73`。Windows 請使用 `.exe` 副檔名。
+
 `./clself build examples/scene.clproj scene --separate -o scene` 建置可跨事件保存資料的範例。執行 `./scene 3 0 0` 後逐行輸入 `42`、`16`、`-1`，會依序收到 `1`、`2`、`42`。Linux 可用 `sh tests/amd64_event_views.sh ./clself` 驗收。
 
 用 `./clself build examples/grow_scene.clproj scene --strict --separate -o growing` 建置可擴容的場景。執行 `./growing 1 0 0` 後依序輸入 `-42`、`2`、`-71`、`-1000001`，輸出應為 `1`、`2`、`2`、`42`。Linux 可用 `sh tests/amd64_event_reserve.sh ./clself` 驗收多次擴容、配置失敗與資料保存。

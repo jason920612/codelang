@@ -42,6 +42,12 @@ for target in linux-amd64 windows-amd64; do
     cmp "$out" "$out.warm"
 done
 test "$(ulimit -v 12000; native "$work/linux-amd64" 1048576 93)" = 93
+# The provider itself can be the command. Its output takes no argv cells.
+printf '%s\n' "$work/reused" | native "$seed" build "$work/module.clproj" create --module Provider \
+    --strict --separate --incremental -o "$work/direct" 2> "$work/direct.log" || { cat "$work/direct.log" >&2; exit 1; }
+grep -Fq 'native compiled=0' "$work/direct.log"
+cmp "$work/direct" "$work/reused"
+test "$(native "$work/reused" 4 73)" = '4 0 0 0 73'
 native "$seed" build "$work/tree.json" tryTake --strict -o "$work/tryTake"
 test "$(ulimit -v 12000; native "$work/tryTake" 1048576 1048576 83)" = 83
 # Use a distinct failure result so the protected arm cannot mask failure.

@@ -244,6 +244,10 @@ command_case() {
     command_entry=$2
     command_want=$3
     shift 3
+    if [ ! -f "$work/direct-$command_entry" ]; then
+        native "$seed" build "$command_src" "$command_entry" --strict -o "$work/direct-$command_entry"
+    fi
+    expect "$command_want" "$work/direct-$command_entry" "$@"
     expect "$command_want" "$ref" run "$command_src" "$command_entry" "$@" --strict
     hosted_case "$command_src" "$command_entry" "$command_want" --strict "$@"
 }
@@ -251,6 +255,9 @@ command_reject() {
     invalid_src=$1
     invalid_entry=$2
     shift 2
+    status=0
+    native "$work/direct-$invalid_entry" "$@" > "$work/out" 2> "$work/log" || status=$?
+    test "$status" = 2 && test ! -s "$work/out" || { echo "Native command accepted invalid $invalid_entry" >&2; exit 1; }
     status=0
     native "$ref" run "$invalid_src" "$invalid_entry" "$@" --strict > "$work/out" 2> "$work/log" || status=$?
     case "$status" in 1|2) ;; *) echo "Interpreter accepted invalid $invalid_entry" >&2; exit 1 ;; esac
@@ -274,6 +281,7 @@ reference_command_views() {
     command_case tests/amd64_module_storage.cl snapshot '2 0.0 3.5' 2 3.5 0.0
     command_case tests/amd64_module_storage.cl paint '3 0.0 0.0 1.25' 3 1.25
     command_case tests/amd64_module_storage.cl init 0 0
+    command_case tests/amd64_module_storage.cl init '4 100 100 100 100' 4
     command_case tests/amd64_command_views.cl tagged 'ok' 0 ok
     command_case tests/amd64_command_views.cl tagged 'tag 73 0' 2 27 100 tag
     command_case tests/amd64_command_views.cl seven '21 21' 1 1 2 3 4 5 6 7
@@ -297,6 +305,9 @@ reference_command_views() {
     while [ "$#" -le 1025 ]; do set -- "$@" 71; done
     command_case tests/amd64_module_views.cl ends 100 "$@" 1 29
     native "$ref" run examples/heap_return.cl create 1048576 93 --strict > "$work/large"
+    native "$work/direct-create" 1048576 93 | cmp - "$work/large"
+    native "$ref" run tests/amd64_module_storage.cl paint 44000 -1.75 --strict > "$work/float-line"
+    native "$work/direct-paint" 44000 -1.75 | cmp - "$work/float-line"
     awk 'NR!=1 || NF!=1048577 || $1!=1048576 || $NF!=93 {exit 1}
          {for (i=2;i<NF;i++) if ($i!="0") exit 1} END {if (NR!=1) exit 1}' "$work/large"
     if [ -n "$cc" ]; then

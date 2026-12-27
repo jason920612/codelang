@@ -12,7 +12,7 @@ native() { PATH='' "$@"; }
     sed '/^buffer mBuiltin/,$d' compiler/machine/entry.cl
     sed '/^unverified proc mOsExit/,$d' compiler/machine/runtime.cl
 } > "$work/ops.cl"
-for entry in mRR mPush mPop mBool mBranch mRipHead mMoveHead mLocal mInputProbe mOutputSize mOutputRoom mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
+for entry in mRR mPush mPop mBool mBranch mRipHead mMoveHead mLocal mParamLoad mViewSetup mMandatory mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
     native "$seed" build "$work/ops.cl" "$entry" --strict -o "$work/$entry"
 done
 
@@ -70,6 +70,19 @@ grep -Eq '(postcondition|proof-required) MachineBoolean$' "$work/error"
 
 check 13d8d4c mRipHead 141 15
 check 180458b48 mLocal 15 0
+check 1f84d8b48 mParamLoad 0 1
+check 1c0758b48 mParamLoad 7 6
+check 1c68949f86d8b4c mViewSetup 0
+check 1c68949c06d8b4c mViewSetup 7
+test "$(native "$work/mMandatory" 0 1 1)" = 0
+test "$(native "$work/mMandatory" 1 1 1)" = 1
+test "$(native "$work/mMandatory" 0 0 1024)" = 1024
+test "$(native "$work/mMandatory" 0 0 0)" = 1
+i=1
+for label in abi_version abi_size abi_frame abi_range abi_pre bad abi_missing abi_inactive abi_reply abi_external; do
+    test "$(native "$work/mAbiTarget" "$i")" = "$label"
+    i=$((i+1))
+done
 check 1ffffff78858948 mLocal 16 1
 check 1fffffe00858b48 mLocal 63 0
 check 1f0558948 mLocal 1 2
@@ -113,6 +126,10 @@ test "$(native "$work/mOutputSize" 0 0)" = 20
 test "$(native "$work/mOutputRoom" 1 0 8192 8192)" = 208896
 test "$(native "$work/mOutputRoom" 0 1 0 0)" = 24
 test "$(native "$work/mOutputRoom" 0 0 4 2)" = 112
+test "$(native "$work/mOutputWindow" 1 0 0 0)" = 4120
+test "$(native "$work/mOutputWindow" 0 1 1 7)" = 24
+test "$(native "$work/mOutputWindow" 1 0 0 8)" = 65536
+test "$(native "$work/mOutputWindow" 0 1 0 1)" = 65536
 test "$(native "$work/mCharacterWidth" 0 1)" = 2
 test "$(native "$work/mCharacterWidth" 1 1)" = 1
 test "$(native "$work/mCharacterWidth" 0 0)" = 1

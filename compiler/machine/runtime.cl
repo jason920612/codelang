@@ -763,7 +763,9 @@ unverified proc mConsoleStart(expectedArgs) uses [mRaw,mWindows,mApi,mRip,mImm] 
     } else {
         [mRaw] mRaw("488b0424 4c8d642410");
     }
-    [mImm,expectedArgs] mImm(1,expectedArgs); [mRip] return mRip("cmp rax rcx jne","bad");
+    // R15 counts argv cells in excess of the fixed mandatory prefix.
+    // The caller checks the subtraction carry before loading any cell.
+    [mImm,expectedArgs] mImm(1,expectedArgs); [mRaw] return mRaw("4989c7 4929cf");
 }
 // A line already has a byte pointer. A command-line argument comes
 // from the next slot and uses two-byte characters only on Windows.
@@ -798,7 +800,7 @@ unverified proc mAppend(asText,cell,asReal) uses [mReal,mRip,mFresh,mRaw,mMark,m
     }
     // Each changed cell starts with one space, for either number type.
     [asText,cell] if (asText || cell) {
-        [mRaw] mRaw("4c39ff"); [mRip] mRip("jae","bad");
+        [mRip] mRip("call","io_room");
         [mRaw,mOutputByte,cell] mRaw(mOutputByte(cell));
     }
     [asText] if (asText) {
@@ -814,19 +816,8 @@ unverified proc mAppend(asText,cell,asReal) uses [mReal,mRip,mFresh,mRaw,mMark,m
 }
 unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mEmit,mLocal,mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mOsExit,mFrameCode,mParseNumber,mStrings,mFlags] {
     // The newline has its own reserved slot.
-    [mRaw] mRaw("c6070a 48ffc7"); [mRip] mRip("lea rsi","io_buffer"); [mRaw] mRaw("4829f7");
-    [mWindows] if (mWindows[0]) {
-        [mRaw] mRaw("4883e4f0 4883ec30"); [mImm] mImm(1,-11);
-        [mApi] mApi("GetStdHandle"); [mRaw] mRaw("4889c3");
-    } else {
-        [mImm] mImm(3,1);
-    }
-    [mMark] mMark("io_write"); [mTransfer] mTransfer(0);
-    [mRip] mRip("test rax jle","bad");
-    [mRaw] mRaw("4801c6 4829c7"); [mRip] mRip("jne","io_write");
+    [mRaw] mRaw("c6070a 48ffc7"); [mRip] mRip("call","io_flush");
     [mFlags] if (mFlags[9]) {
-        // Discard Windows call space. RBP still names the startup frame.
-        [mWindows] if (mWindows[0]) { [mRaw] mRaw("488da500feffff"); }
         // A status slot always follows a payload, so zero means the
         // legacy interface. The handler cannot change scalar arguments.
         [terminalSlot] if (terminalSlot) {
@@ -853,17 +844,36 @@ unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mEmit,m
     [mMark] mMark("bad"); [mImm,statusReg] mImm(statusReg,2);
     [mMark] mMark("io_exit"); [mOsExit] mOsExit();
 
+    // Reserve one separator and the longest signed binary64 spelling.
+    // Preserve the pending value, string cursor and outer call frame.
+    // A full chunk ends between cells. Only the final flush adds LF.
+    [mMark] mMark("io_room");
+    [mRaw] mRaw("488d4f19 4c39f9 7701 c3");
+    [mMark] mMark("io_flush");
+    [mRaw] mRaw("50 56 55 4889e5 4883e4f0 4883ec30");
+    [mRip] mRip("lea rsi","io_buffer");
+    [mRaw] mRaw("4829f7");
+    [mWindows] if (mWindows[0]) {
+        [mImm] mImm(1,-11);
+        [mApi] mApi("GetStdHandle"); [mRaw] mRaw("4889c3");
+    } else { [mImm] mImm(3,1); }
+    [mMark] mMark("io_write"); [mTransfer] mTransfer(0);
+    [mRip] mRip("test rax jle","bad");
+    [mRaw] mRaw("4801c6 4829c7"); [mRip] mRip("jne","io_write");
+    [mRip] mRip("lea rdi","io_buffer");
+    [mRaw] mRaw("c9 5e 58 c3");
+
     // Keep each decoded argument independent. Include the terminator
     // in the conversion limit on both operating systems.
     [mMark] mMark("io_string");
     [mWindows] if (mWindows[0]) {
-        [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0)); [mRaw] mRaw("4889c7"); [mImm] mImm(1,65001); [mImm] mImm(2,128);
-        [mRaw] mRaw("4989f0 49c7c1ffffffff 4889442420 c744242801100000");
-        [mRaw] mRaw("31c0 4889442430 4889442438");
+        [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
+        // UTF-8 (65001), reject malformed UTF-16 (128), capacity 4097.
+        [mRaw] mRaw("4889c7 b9e9fd0000 ba80000000 4989f0 49c7c1ffffffff 4889442420 c744242801100000 31c0 4889442430 4889442438");
         [mApi] mApi("WideCharToMultiByte"); [mRip] mRip("test eax je","bad");
         [mRaw] mRaw("4889f8");
     } else {
-        [mRaw] mRaw("4889c2 4889c7"); [mImm] mImm(1,4097);
+        [mRaw] mRaw("4889c2 4889c7 b901100000");
         [mMark] mMark("io_more"); [mRaw] mRaw("ac aa 84c0"); [mRip] mRip("je","io_copied");
         [mRaw] mRaw("ffc9"); [mRip] mRip("jne","io_more"); [mRip] mRip("jmp","bad");
         [mMark] mMark("io_copied"); [mRaw] mRaw("4889d0");
@@ -875,7 +885,7 @@ unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mEmit,m
     }
 
     // Print signed results from 24 bytes of temporary stack space.
-    [mMark] mMark("io_decimal"); [mRaw] mRaw("4889e6 4883ec18 4989c0"); [mImm] mImm(1,10);
+    [mMark] mMark("io_decimal"); [mRaw] mRaw("4889e6 4883ec18 4989c0 b90a000000");
     [mRip] mRip("test rax jns","io_print"); [mRaw] mRaw("48f7d8");
     [mMark] mMark("io_print"); [mRaw] mRaw("31d2 48f7f1 80c230 48ffce 8816 4885c0"); [mRip] mRip("jne","io_print");
     [mRaw] mRaw("4d85c0"); [mRip] mRip("jns","io_copy"); [mRaw] mRaw("48ffce c6062d");
