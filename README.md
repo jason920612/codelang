@@ -93,7 +93,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.336/codelang-1.336-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.336/codelang-1.336-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.337/codelang-1.337-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.337/codelang-1.337-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
 
 Windows PowerShell
 
@@ -1530,7 +1530,7 @@ ensures result == (day * 24 + hour) * 60 + minute &&
 
 ## 浮點數與向量運算
 
-在 Windows 和 Linux AMD64 上，用 `clself build compiler/reference.clproj main --allow-procedures -o clref` 建置參考前端，即可用 `./clref run examples/integer_lanes.cl prefixSum 5 --strict` 直接執行[有重疊寫入的整數向量](examples/integer_lanes.cl)，結果為 `26`。Windows 請加上 `.exe`。直譯器也能執行 `f64` 和 `f32`，例如 `./clref run examples/f64.cl tenths --strict` 會輸出 `0.30000000000000004`。用 `./clref run examples/heap_return.cl take 1048576 93 --strict` 可執行堆積陣列的建立、移動與釋放，結果為 `93`。`./clref emit-c examples/vectors.cl dot --strict > dot.c` 可輸出浮點向量內積的 C11 原始碼，支援逐次捨入與陣列寫回。`./clref emit-module examples/dynamic_views.cl reflectLocal --strict` 可匯出有固定入口、內部借用變長整數切片的獨立 C 模組。[浮點模組](tests/BACKENDS.md#在獨立-c-模組使用浮點數)直接用 C 的 `double` 和 `float` 傳入與寫回資料。[堆積陣列模組](tests/BACKENDS.md#在獨立-c-模組配置堆積陣列)由宿主提供配置、釋放及失敗處理函數。詳見[後端功能對照與 C 輸出](tests/BACKENDS.md)。
+在 Windows 和 Linux AMD64 上，用 `clself build compiler/reference.clproj main --allow-procedures -o clref` 建置參考前端，即可用 `./clref run examples/integer_lanes.cl prefixSum 5 --strict` 直接執行[有重疊寫入的整數向量](examples/integer_lanes.cl)，結果為 `26`。Windows 請加上 `.exe`。直譯器也能執行 `f64` 和 `f32`，例如 `./clref run examples/f64.cl tenths --strict` 會輸出 `0.30000000000000004`。用 `./clref run examples/heap_return.cl take 1048576 93 --strict` 可執行堆積陣列的建立、移動與釋放，結果為 `93`。`./clref emit-c examples/vectors.cl dot --strict > dot.c` 可輸出浮點向量內積的 C11 原始碼，支援逐次捨入與陣列寫回。`./clref emit-module examples/dynamic_views.cl reflect --strict` 可讓 C 呼叫端[直接借出變長整數陣列](tests/BACKENDS.md#直接借用-c-呼叫端的整數陣列)。模組在寫入前檢查長度、值域與借用重疊。[浮點模組](tests/BACKENDS.md#在獨立-c-模組使用浮點數)直接用 C 的 `double` 和 `float` 傳入與寫回資料。[堆積陣列模組](tests/BACKENDS.md#在獨立-c-模組配置堆積陣列)由宿主提供配置、釋放及失敗處理函數。詳見[後端功能對照與 C 輸出](tests/BACKENDS.md)。
 
 Windows 和 Linux AMD64 的 `clself` 支援 IEEE 754 binary64 和[單精度 binary32](#用-f32-計算頂點位置)。範圍的兩個端點都寫成帶小數點的數字時，這個值就是 binary64。`f64` 代表全部有限值。[浮點範例](examples/f64.cl)在兩個數之間線性內插。
 

@@ -85,6 +85,46 @@ proc refABIHeader implements RefABIHeader {
         "\n#define CL_LAYOUT_"+key+"\n#define cl_api_"+name+" cl_entry_"+key+"\n";
 }
 
+// V marks a borrowed integer view. The next digits identify access
+// and the earlier length argument. Writable loans update caller storage
+// directly, so only fixed arrays need fields in the result.
+intent RefViewField(digits:string, name:string, pos:1..7, sizeArg:0..6,
+        writable:0..1, phase:0..3) -> string {
+    uses [ArgType];
+    requires digits=="0123456789" && #name>0 && #name<=63 && sizeArg<pos;
+    ensures result==(phase==0 ? "_V"+digits[writable:writable+1]+digits[sizeArg:sizeArg+1] :
+        phase==1 ? ("struct cl_arg_"+name+"_"+digits[pos:pos+1])+" { "+
+            (writable==1 ? "" : "const ")+"long long *data; unsigned long long length; };\n" :
+        phase==2 ? "" : ("struct cl_arg_"+name+"_"+digits[pos:pos+1])+" input"+digits[pos:pos+1]);
+}
+proc refViewField implements RefViewField {
+    [phase] if (phase==0) { [digits,writable,sizeArg] return "_V"+digits[writable:writable+1]+digits[sizeArg:sizeArg+1]; }
+    [phase] if (phase==2) { [] return ""; }
+    [argType,name,pos,digits] var typeName:string=argType(name,pos,digits);
+    [phase] if (phase==3) { [typeName,digits,pos] return typeName+" input"+digits[pos:pos+1]; }
+    [typeName,writable] return typeName+" { "+(writable==0 ? "const " : "")+
+        "long long *data; unsigned long long length; };\n";
+}
+
+// Form the loan only after its scalar length passed the range check.
+// Give each empty view its own valid pointer for zero-offset slices.
+intent RefViewRead(digits:string, pos:1..7, sizeArg:0..6, writable:0..1) -> string {
+    uses [];
+    requires digits=="0123456789" && sizeArg<pos;
+    ensures result=="    cl_key empty"+digits[pos:pos+1]+"=0;\n    "+(writable==0 ? "const " : "")+
+        "cl_key *v"+digits[pos:pos+1]+"=v"+digits[sizeArg:sizeArg+1]+" ? input"+digits[pos:pos+1]+
+        ".data : &empty"+digits[pos:pos+1]+";\n    if (!cl_view_check(loans,&used,v"+digits[pos:pos+1]+
+        ",v"+digits[sizeArg:sizeArg+1]+",input"+digits[pos:pos+1]+".length,"+digits[writable:writable+1]+",";
+}
+proc refViewRead implements RefViewRead {
+    [digits,pos] var index:string=digits[pos:pos+1];
+    [digits,sizeArg] var n:string=digits[sizeArg:sizeArg+1];
+    [index,writable,n,digits] return "    cl_key empty"+index+"=0;\n    "+(writable==1 ? "" : "const ")+
+        "cl_key *v"+index+"=v"+n+" ? input"+index+".data : &empty"+index+
+        ";\n    if (!cl_view_check(loans,&used,v"+index+",v"+n+",input"+index+
+        ".length,"+digits[writable:writable+1]+",";
+}
+
 // No operand crosses into a checked function until all public arguments
 // pass their exact key bounds. Both signs of zero encode as key zero.
 intent RefABIRead(digits:string, pos:0..7, width:0..1024, precision:0..2) -> string {

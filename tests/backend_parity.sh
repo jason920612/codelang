@@ -272,6 +272,37 @@ reference_heap_modules() {
     echo 'Freestanding heap modules and host declarations passed'
 }
 
+reference_view_modules() {
+    for op in emit-header emit-module emit-parallel; do
+        output="$work/views_impl.c"
+        if [ "$op" = emit-header ]; then output="$work/views_api.h"; fi
+        : > "$output"
+        for symbol in reflect mark ends assign; do
+            case "$symbol" in
+                reflect|mark) src=examples/dynamic_views.cl ;;
+                *) src=tests/amd64_module_views.cl ;;
+            esac
+            native "$ref" "$op" "$src" "$symbol" --strict > "$work/unit.c"
+            if [ "$symbol" = reflect ] || [ "$symbol" = mark ]; then
+                native "$ref" "$op" "$work/views.json" "$symbol" --strict | cmp - "$work/unit.c"
+                if grep -Eq 'cl_rounding|cl_encode|double' "$work/unit.c"; then exit 1; fi
+            fi
+            if grep -Eq 'cl_heap_|cl_zero|#include|calloc|free\(' "$work/unit.c"; then exit 1; fi
+            cat "$work/unit.c" >> "$output"
+        done
+        grep -Fq 'struct cl_arg_mark_2 { const long long *data; unsigned long long length; };' "$output"
+        grep -Fq 'struct cl_arg_mark_1 { long long *data; unsigned long long length; };' "$output"
+        grep -Fq '_V10_V00_mark' "$output"
+        if [ -n "$cc" ] && [ "$op" != emit-header ]; then
+            "$cc" -std=c11 -O2 -ffreestanding -nostdinc -fno-builtin -pedantic-errors \
+                -c "$output" -o "$work/views.o"
+            "$cc" -std=c11 -O2 -I"$work" tests/amd64_module_views.c "$work/views.o" -o "$work/views-call"
+            native "$work/views-call"
+        fi
+    done
+    echo 'Freestanding public integer views and checked borrowing passed'
+}
+
 # The C caller supplies and receives typed numbers, never internal keys.
 # Compare headers separately from definitions to cover the link layout.
 reference_modules() {
@@ -699,6 +730,10 @@ SOURCE
         for op in run emit-c emit-header emit-module emit-parallel; do
             reject 'reference-view create' "$ref" "$op" examples/heap_return.cl create --strict
             test ! -s "$work/out"
+            reject 'reference-view shift' "$ref" "$op" examples/simd_slice.cl shift --strict
+            test ! -s "$work/out"
+        done
+        for op in run emit-c; do
             reject reference-view "$ref" "$op" "$work/view.cl" reflect --strict
             test ! -s "$work/out"
         done
@@ -733,10 +768,10 @@ SOURCE
             reject 'contract-mismatch' "$ref" "$op" "$work/mixed.cl" entry --strict --require-contracts "$work/wrong-contracts.json"
             test ! -s "$work/out"
         done
-        # Public arguments stay fixed. The internal call borrows a
-        # subrange of a local array without pulling in an allocator.
         views=examples/dynamic_views.cl
         native "$ref" graph "$views" --strict > "$work/views.json"
+        reference_view_modules
+        # A fixed entry may also lend a subrange without an allocator.
         for op in emit-header emit-module emit-parallel; do
             native "$ref" "$op" "$views" reflectLocal --strict > "$work/loan-$op.c"
             native "$ref" "$op" "$work/views.json" reflectLocal --strict | cmp - "$work/loan-$op.c"

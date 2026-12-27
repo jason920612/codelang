@@ -148,7 +148,7 @@
 "refArray":{"statements":69,"expressions":307,"dependencySlots":265},
 "nextRoot":{"statements":73,"expressions":360,"dependencySlots":317},
 "emitUnit":{"statements":108,"expressions":454,"dependencySlots":404},
-"loadProgram":{"statements":58,"expressions":243,"dependencySlots":231},
+"loadProgram":{"statements":59,"expressions":252,"dependencySlots":240},
 "refWrite":{"statements":54,"expressions":203,"dependencySlots":169},
-"main":{"statements":215,"expressions":802,"dependencySlots":688}
+"main":{"statements":231,"expressions":871,"dependencySlots":746}
 }}

@@ -35,22 +35,36 @@ proc backendRoute implements BackendRoute {
     [scope,selected] return scope!=1 && selected==0 ? 0 : scope;
 }
 
-// Both entry ABIs require fixed-width arguments. All freestanding
-// exports require a checked closure even without file-wide --strict.
-intent BackendUse(scope:0..3, atEntry:0..1, dynamic:0..1, skipped:0..1,
-        heap:0..1, guarded:0..1, flags[2]:0..3) -> string {
+// 0 fixed, 1 borrowed integer cells, 2 requires a checked caller.
+// A later integer loan cannot erase an earlier incompatible argument.
+intent RefViewKind(prior:0..2, loan:0..1, real:0..2, owned:0..1) -> 0..2 {
+    uses [];
+    ensures result==(owned==1 || prior==2 || loan==1 && real!=0 ? 2 :
+        loan==1 || prior==1 ? 1 : 0);
+}
+fn refViewKind implements RefViewKind {
+    return [owned,loan,real,prior] = owned==1 || loan!=0 && real>0 ? 2 :
+        prior>0 ? prior : loan;
+}
+
+// Only libraries may accept a loan at the public boundary. They
+// require a checked closure even without file-wide --strict.
+intent BackendUse(scope:0..3, atEntry:0..1, dynamic:0..2, skipped:0..1,
+        heap:0..1, guarded:0..1, flags[3]:0..3) -> string {
     uses [];
     updates flags[0]=scope>=2 && heap==1 ? scope : flags[0];
     updates flags[1]=scope>=2 && guarded==1 ? 1 : flags[1];
+    updates flags[2]=scope==2 && atEntry==1 && dynamic==1 ? 1 : flags[2];
     ensures result==(scope==0 ? "" : scope==2 && skipped==1 ? "unverified-forbidden" :
-        atEntry==1 && dynamic==1 ? "reference-view" : "");
+        atEntry==1 && dynamic!=0 && (scope!=2 || dynamic==2) ? "reference-view" : "");
 }
 proc backendUse implements BackendUse {
     [flags,scope,heap] flags[0]=scope>1 && heap==1 ? scope : flags[0];
     [flags,scope,guarded] flags[1]=scope>1 && guarded==1 ? 1 : flags[1];
+    [flags,scope,atEntry,dynamic] flags[2]=scope==2 && atEntry==1 && dynamic==1 ? 1 : flags[2];
     [scope] if (scope==0) { [] return ""; }
     [scope,skipped] if (scope==2 && skipped==1) { [] return "unverified-forbidden"; }
-    [atEntry,dynamic] return dynamic==1 && atEntry==1 ? "reference-view" : "";
+    [atEntry,dynamic,scope] return atEntry==1 && (dynamic==2 || dynamic==1 && scope!=2) ? "reference-view" : "";
 }
 
 // The shared parallel printer schedules dataflow nodes only. An entry
@@ -63,10 +77,10 @@ fn refCExport implements RefCExport {
     return [mode,printer] = printer>0 && mode==11 ? 0 : mode-9;
 }
 
-// Real arithmetic, allocation provider and fallible reservation.
-buffer refFeatures[3];
+// Real arithmetic, allocation provider, fallible reservation and public loans.
+buffer refFeatures[4];
 buffer mFlags[22];
-unverified proc loadProgram(root) uses [files,read,len,mSourceAdvance,mSourceWindow,byte,issue,lex,setToken,cursor,currentToken,tokens,readWord,error,field,wire,integer,need,readPure,peek,ns,pureCount,nf,link,resolve,mProofRange,scheduled,mProofProgress,backendScope,arg,fnIndex,summarize,stTop,spec,body,heapCells,memOffset,arity,lengthName,parameterRow,realUse,realOutLow,backendRoute,reached,pending,refFeatures,refCBody,backendUse,exempt,fnLine,fnName] {
+unverified proc loadProgram(root) uses [files,read,len,mSourceAdvance,mSourceWindow,byte,issue,lex,setToken,cursor,currentToken,tokens,readWord,error,field,wire,integer,need,readPure,peek,ns,pureCount,nf,link,resolve,mProofRange,scheduled,mProofProgress,backendScope,arg,fnIndex,summarize,stTop,spec,body,heapCells,memOffset,arity,lengthName,parameterRow,refViewKind,realVar,heapResult,realUse,realOutLow,backendRoute,reached,pending,refFeatures,refCBody,backendUse,exempt,fnLine,fnName] {
     [files,root] files[0] = root;
     [read,root] var src = read(root);
     [len,src] var bytes = len(src);
@@ -116,14 +130,16 @@ unverified proc loadProgram(root) uses [files,read,len,mSourceAdvance,mSourceWin
         [arity,f] var j = arity[f];
         [j] while (j) {
             [j] j = j-1;
-            [dynamic,lengthName,parameterRow,s,j] dynamic = dynamic || lengthName[parameterRow(s*8+j)];
+            [parameterRow,s,j] var formal=parameterRow(s*8+j);
+            [refViewKind,dynamic,lengthName,formal,realVar,heapResult,s] dynamic =
+                refViewKind(dynamic,lengthName[formal]!=0,realVar[formal],heapResult[s]!=0);
         }
         [realUse,f,realOutLow,s] var floating = realUse[f] || realOutLow[s];
         [backendRoute,scope,reached,f,pending,body,heap,dynamic,guarded,floating,refFeatures,refCBody] var route =
             backendRoute(scope,reached[f,1],pending[f-1,1],body[f] && (heap || dynamic),
                 guarded,floating,refFeatures[0,1],refCBody[f,1]);
         [backendUse,route,entryId,f,dynamic,exempt,heap,guarded,refFeatures] var fault =
-            backendUse(route,entryId==f,dynamic,exempt[f],heap,guarded,refFeatures[1,2]);
+            backendUse(route,entryId==f,dynamic,exempt[f],heap,guarded,refFeatures[1,3]);
         [fault] if (fault) { [issue,fnLine,f,fnName,fault] issue(fnLine[f],fault,fnName[f]); }
         [scope,f] f = scope==1 ? 0 : f-1;
     }

@@ -91,7 +91,32 @@ C 呼叫端可用 `struct cl_arg_halve_0 input = {{9, -7, 1000, -1000}};` 建立
 
 在 C 端引入 `reflect.h` 後呼叫 `cl_api_reflectLocal(0,27)`，結果的 `status` 為 0，`value` 為 27。把長度改成 4，`value` 為 73。長度 5 超出契約範圍，`status` 為 1，`value` 為 0。相同的標頭也能搭配 `emit-parallel`。這個範例不需要堆積配置器。
 
-`run`、`emit-c` 和三個模組輸出命令都要求固定長度的公開參數。直接匯出 `reflect` 或帶具名堆積回傳的 `create` 會在輸出前報 `reference-view`。可改用 [take](../examples/heap_return.cl) 這類固定入口，在受檢程式內建立、使用及釋放陣列。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
+### 直接借用 C 呼叫端的整數陣列
+
+`emit-header`、`emit-module` 和 `emit-parallel` 也可直接匯出 [reflect](../examples/dynamic_views.cl)。在 C 端用 `data` 指向第一個借出的元素，用 `length` 傳入元素個數。下面的程式只更新中間兩格。
+
+```sh
+./clref emit-header examples/dynamic_views.cl reflect --strict > reflect.h
+./clref emit-module examples/dynamic_views.cl reflect --strict > reflect.c
+```
+
+```c
+#include "reflect.h"
+
+int main(void) {
+    long long data[] = {-1, 27, 90, -2};
+    struct cl_arg_reflect_1 span = {data + 1, 2};
+    struct cl_result_reflect r = cl_api_reflect(2, span);
+    return r.status || r.value != 2 || data[0] != -1 || data[1] != 73 ||
+           data[2] != 10 || data[3] != -2;
+}
+```
+
+- `length` 的型別是 `unsigned long long`，須與契約指定的整數參數相等。長度為零可用空指標。其他情況須提供整段有效且對齊的 `long long` 陣列，在呼叫期間保持存活，並避免其他執行緒同時修改。C 模組無法從指標判斷實際容量。
+- 唯讀借用使用 `const long long *`。兩段唯讀借用可重疊。若任一段可寫，非空範圍須分離，相鄰範圍可以共用同一個底層陣列。模組不持有借用的記憶體，也不會為借用呼叫配置器。
+- 長度、空指標、元素範圍或重疊檢查失敗時，`status` 為 1。前置條件不成立時為 2。上述拒絕都發生在第一筆寫入之前。`status` 為 0 時，變長陣列直接原地更新，固定長度陣列的更新仍放在結果結構中。可寫參數有多個時，固定陣列欄位按原參數位置編號。參見[混合參數範例](amd64_module_views.cl)和 [C 呼叫端](amd64_module_views.c)。
+
+`run` 和 `emit-c` 的命令列入口仍要求固定長度。三個模組命令尚不接受直接公開的浮點變長參數及具名堆積回傳，會在輸出前報 `reference-view`。可改用 [probe](../examples/simd_slice.cl) 或 [take](../examples/heap_return.cl) 這類固定入口，在受檢程式內建立、使用及釋放陣列。進度見 [#27](https://github.com/jason920612/codelang/issues/27)。
 
 ## 在獨立 C 模組配置堆積陣列
 
@@ -183,4 +208,4 @@ sh tests/backend_parity.sh reference ./clself.exe '/c/Program Files/LLVM/bin/cla
 
 兩端均核對浮點切片重疊寫入，要求每一格讀到前一格更新後的數值，並拒絕不等寬切片。Windows 和 Linux 原生自舉與直譯均不需要 C 編譯器。
 
-如要另外執行輸出的 C，可在 `reference`、`portable` 或 `cross` 指令末尾加上本機 C 編譯器路徑。未指定時不呼叫外部編譯器。`reference` 指定 C 編譯器時另會核對十進位讀寫、平方根、單精度轉換與向量運算，計算配置次數、同時存活份數和回收餘額，並讓指定配置失敗以驗收回復行為。也會從獨立的 C 呼叫端核對固定入口的範圍檢查，以及模組內部借用空切片和非空切片的結果。浮點模組另核對跨型別寫回、平方根、標頭不相容、快速數學選項與範圍拒絕。原生記憶體回收另見 [AMD64 堆積驗收](amd64_heap.sh)。
+如要另外執行輸出的 C，可在 `reference`、`portable` 或 `cross` 指令末尾加上本機 C 編譯器路徑。未指定時不呼叫外部編譯器。`reference` 指定 C 編譯器時另會核對十進位讀寫、平方根、單精度轉換與向量運算，計算配置次數、同時存活份數和回收餘額，並讓指定配置失敗以驗收回復行為。也會從獨立的 C 呼叫端核對固定入口的範圍檢查，以及模組內部借用空切片和非空切片的結果。直接公開的變長整數參數另核對長度、值域、寫入前拒絕、重疊、相鄰與最大長度。浮點模組另核對跨型別寫回、平方根、標頭不相容、快速數學選項與範圍拒絕。原生記憶體回收另見 [AMD64 堆積驗收](amd64_heap.sh)。
