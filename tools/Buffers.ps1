@@ -28,7 +28,7 @@ if (-not ('CodelangBuffers' -as [type])) {
     $files='GpuBuild.cs','Buffers.cs','Vulkan.cs','VulkanCompute.cs','DirectX12.cs','Metal.cs','GlContext.cs','OpenGL.cs','Mesh.cs','OpenGLDraw.cs'
     Add-Type -Path ($files | ForEach-Object { Join-Path $PSScriptRoot $_ })
 }
-if (-not ('CodelangGpuBuild' -as [type]) -or ![CodelangBuffers].GetProperty('BufferBudgetBytes')) {
+if (-not ('CodelangGpuBuild' -as [type]) -or ![CodelangBuffers].GetProperty('BufferBudgetBytes') -or ($Graphics -and ![CodelangBuffers].GetMethod('EditTexture'))) {
     throw 'Start a new PowerShell process to use the updated GPU host'
 }
 if ($List) {
@@ -49,7 +49,7 @@ if ($Source) { $names+='gpuDispatch' }
 if ($Backend -eq 'OpenGL') { $names+='gpuGlPlan' }
 if ($Backend -eq 'DirectX12') { $names+='gpuDxPlan' }
 if ($Backend -eq 'Metal') { $names+='gpuMetalPlan' }
-if ($Graphics) { $names+='gpuMeshRange','gpuSurface','gpuCamera','gpuQuad','gpuCurve','gpuRevolve' }
+if ($Graphics) { $names+='gpuMeshRange','gpuImageBytes','gpuTexelRegion','gpuSampler','gpuCamera','gpuQuad','gpuCurve','gpuRevolve' }
 $kernelPath=if ($Source) { (Resolve-Path -LiteralPath $Source).ProviderPath } else { '' }
 $compilerPath=if ([IO.Path]::GetDirectoryName($Compiler)) {
     (Resolve-Path -LiteralPath $Compiler).ProviderPath
@@ -83,7 +83,8 @@ try {
         $entry.gpuDispatch,$entry.reference,$binary,$entry.gpuGlPlan,$entry.gpuDxPlan,$entry.gpuMetalPlan,$MetalCommand,$entry.gpuSchedule,
         $entry.gpuQueuePlan,$PreferParallel.IsPresent,$entry.gpuBudget,$BufferBudgetBytes)
     if ($Graphics) {
-        $queue.EnableGraphics($entry.gpuMeshRange,$entry.gpuSurface,$entry.gpuCamera,$entry.gpuQuad,$entry.gpuCurve,$entry.gpuRevolve,
+        $queue.EnableGraphics($entry.gpuMeshRange,$entry.gpuImageBytes,$entry.gpuTexelRegion,$entry.gpuSampler,
+            $entry.gpuCamera,$entry.gpuQuad,$entry.gpuCurve,$entry.gpuRevolve,
             (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mesh.vert') -Raw),
             (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mesh.frag') -Raw))
     }

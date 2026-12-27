@@ -5,7 +5,7 @@ project modules [
     OpenGL "gpu_gl.cl" uses [] exports [gpuGlPlan],
     DirectX "gpu_dx.cl" uses [] exports [gpuDxPlan],
     Metal "gpu_metal.cl" uses [] exports [gpuMetalPlan],
-    Mesh "gpu_mesh.cl" uses [] exports [gpuMeshRange,gpuSurface,gpuQuad,gpuCurve,gpuRevolve],
+    Mesh "gpu_mesh.cl" uses [] exports [gpuMeshRange,gpuSurface,gpuImageBytes,gpuTexelRegion,gpuSampler,gpuQuad,gpuCurve,gpuRevolve],
     Scheduling "gpu_schedule.cl" uses [] exports [gpuQueuePlan,gpuSchedule],
     Sequence "gpu_sequence.cl" uses [Transfers,Scheduling] exports [gpuSequence,gpuPair,gpuForkJoin,gpuStaging]
 ];
@@ -14,4 +14,6 @@ enum GpuOp [Upload, Resize, Draw, Finish, Lose, Close];
 enum BufferOp [Create, Resize, Release];
 enum BufferMode [Read, Write];
 enum MeshStream [Vertex, Index];
+enum TextureFilter [Nearest, Linear];
+enum TextureWrap [Repeat, Clamp, Mirror];
 strict;

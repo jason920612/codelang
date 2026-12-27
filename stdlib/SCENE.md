@@ -13,6 +13,7 @@
 ./tools/Scene.ps1 -Compiler ./clself -Yaw 0.08 -Pitch 0.21 -Png still.png
 ./tools/Scene.ps1 -Compiler ./clself -Million -Frames 36 -Png dense.png
 ./tests/amd64_mesh.ps1 -Compiler ./clself
+./tests/amd64_texture.ps1 -Compiler ./clself
 ```
 
 `-Million` 提高中央花瓶的取樣密度。每一個輪廓段分成 128 份，每個圓環有 1,024 個頂點，包含 UV 接縫的兩端。其餘物件保持原密度。可另指定 `-Width` 和 `-Height`，各為 1 至 4,096。
@@ -49,19 +50,51 @@
 | `GridIndices(columns,rows,alternate)` | 依列生成索引，至少 2 × 2。`alternate` 切換對角線。 |
 | `Revolve(profile,segments,steps)` | 輪廓先給起點的半徑和高度，之後每段給控制點和終點，各值介於 −4 和 4。圓周至少三段，輪廓每段至少一次細分。 |
 | `EditVertices(mesh,first,after,data)`、`EditIndices(mesh,first,after,data)` | `first` 為從零開始的頂點或索引編號。修改整個元素，不會改變數量。需要變更數量時可建立新網格並延遲釋放舊網格。 |
-| `CreateTexture(w,h,rgba)` | 大小為 `4*w*h` 位元組。RGB 為表面顏色，範例著色器以 A 控制光澤。紋理使用線性取樣和重複環繞。 |
-| `Place(mesh,texture,x,y,z,scale,r,g,b)` | 以平移、正的等比縮放、0 至 1 的材質色建立物件。同一網格可被多個物件引用。 |
+| `CreateTexture(w,h,rgba)` | 寬與高各為 1 至 4,096。大小為 `4*w*h` 位元組。RGB 為表面顏色，範例著色器以 A 控制光澤。預設使用線性取樣和重複環繞。 |
+| `EditTexture(texture,x,y,w,h,after,rgba)` | 更新一個非空矩形。起點從左下角算起。每列緊密排列，總長必須是 `4*w*h` 位元組。 |
+| `ReadTexture(texture,after)` | 讀回整張 RGBA8 貼圖。第一列對應 y = 0。 |
+| `CreateSampler(filter,u,v)` | 濾波方式為 `Nearest` 或 `Linear`，U 與 V 可分別選擇 `Repeat`、`Clamp` 或 `Mirror`。 |
+| `Place(mesh,texture,x,y,z,scale,r,g,b)` | 以平移、正的等比縮放、0 至 1 的材質色建立物件。可在貼圖後加上取樣器。不同物件可以共用網格、貼圖和取樣器。 |
 | `CreateFrame(w,h)`、`Draw(target,after,yaw,pitch,models)` | 每個目標有獨立的 RGBA8 和深度模板附件。指定上一次使用的序號，新目標填 0。一次提交可畫多個物件。 |
 | `ReadFrame(target)` | 必須已完成繪製。僅在明確要求時將畫面讀回 CPU。 |
 | `RetireMesh`、`RetireTexture`、`RetireFrame` | 立即停止接受新使用，等最後一次使用完成再回收。離開區塊時清理其餘資源。 |
+
+## 局部更新貼圖和選擇取樣器
+
+下例先設定取樣器，再畫一幀，最後更新貼圖中央的四個像素。貼圖未用於繪圖時，使用序號是 0。每次更新和讀回都要指明貼圖最後一次被繪圖讀取的序號。若尚未完成，先透過 `Wait` 或 `Poll` 確認。讀寫貼圖不會增加繪圖序號。
+
+```powershell
+./tools/Buffers.ps1 -Compiler ./clself -Backend OpenGL -Graphics -Run {
+    param($q)
+    $tex=$q.CreateTexture(4,4,[byte[]]::new(64))
+    $sample=$q.CreateSampler('Nearest','Clamp','Mirror')
+    [single[]]$v=-1,-1,0,0,0,1,0,0, 1,-1,0,0,0,1,1,0, -1,1,0,0,0,1,0,1
+    $mesh=$q.CreateMesh($v,[uint[]](0,1,2))
+    $model=$q.Place($mesh,$tex,$sample,0,0,0,1,1,1,1)
+    $target=$q.CreateFrame(32,32)
+    $after=$q.Draw($target,0,0,0,$model)
+    $null=$q.Wait($after)
+    [byte[]]$patch=255,0,0,255, 0,255,0,255, 0,0,255,255, 255,255,255,255
+    $q.EditTexture($tex,1,1,2,2,$after,$patch)
+    $rgba=$q.ReadTexture($tex,$after)
+    $rgba[20..23] -join ','
+    $rgba[36..39] -join ','
+    $q.RetireTexture($tex)
+}
+```
+
+矩形第一列的起始像素是紅色 `255,0,0,255`，第二列是藍色 `0,0,255,255`。來源每列 8 位元組，目的貼圖每列 16 位元組。只上傳這 16 位元組的新內容，保留矩形外的像素。
+
+`Nearest` 取最近的紋素，`Linear` 在相鄰紋素間插值。放大和縮小採用同一種濾波。超出單位區間時，`Repeat` 重複、`Clamp` 取最近邊緣、`Mirror` 鏡像重複。每個佇列按需建立最多 18 個不可變的取樣器，同一組參數會取得同一物件。取樣器由佇列管理，關閉時在所有繪圖完成後釋放。跨佇列使用會被拒絕。
 
 ## 同步與驗證
 
 場景使用三個畫格目標輪替。每幀會送出一個圍欄。重用目標前先看完成序號，需要時輪詢，仍未完成才等該目標的序號。不同畫格可同時讀取網格和貼圖。繪圖入口不呼叫 `glFinish`。三筆未確認完成的提交可並存，實際硬體排程由驅動決定。
 
 - [網格契約](gpu_mesh.cl)驗證位移、位元組上界、畫格尺寸與重用條件、方格索引、曲線及旋轉後的頂點公式。[相機矩陣](gpu_camera.cl)沿用既有契約。動態值在原生函式庫入口檢查。
-- [宿主](../tools/Mesh.cs)先複製修改資料，再從同一份快照取最大索引。底層緩衝區不對外暴露。頂點數不變，未修改的索引仍有效。每筆繪圖都對三類讀取和一個寫入套用[傳輸契約](gpu_access.cl)。驗證全部通過才送出。使用者不能在同一繪圖佇列指定運算核心。
-- [驗收](../tests/amd64_mesh.ps1)會讀回不同位置的像素，檢查修改索引和頂點、材質、深度遮蔽與相機角度。另涵蓋未初始化、缺少前序、錯誤長度、越界、非有限數、過早覆寫與延遲釋放。無 OpenGL 時可執行 `sh tests/amd64_gpu.sh ./clself` 驗收契約。
+- `gpuImageBytes` 根據附件數計算[容量預算](TRANSFERS.md#緩衝區容量預算)。`gpuTexelRegion` 驗證矩形、資料長度、起始位移和跨列範圍，`gpuHost` 再核對整段範圍與已配置容量。`gpuSampler` 決定取樣器位置和三個 OpenGL 設定值。宿主和驅動負責實際傳輸及繪圖。
+- [宿主](../tools/Mesh.cs)先複製網格修改資料，再從同一份快照取最大索引。底層緩衝區不對外暴露。頂點數不變，未修改的索引仍有效。每筆繪圖都對三類讀取和一個寫入套用[傳輸契約](gpu_access.cl)。驗證全部通過才送出。使用者不能在同一繪圖佇列指定運算核心。
+- [驗收](../tests/amd64_mesh.ps1)會讀回不同位置的像素，檢查修改索引和頂點、材質、深度遮蔽與相機角度。另涵蓋未初始化、缺少前序、錯誤長度、越界、非有限數、過早覆寫與延遲釋放。[貼圖驗收](../tests/amd64_texture.ps1)檢查跨列更新、取樣器切換、預算與回收。無 OpenGL 時可執行 `sh tests/amd64_gpu.sh ./clself` 驗收契約。
 - 幾何輸入快照、取最大值、浮點轉換、資源與物件的對應、[OpenGL 驅動呼叫](../tools/OpenGLDraw.cs)、[頂點](../tools/mesh.vert)和[片段](../tools/mesh.frag)著色器、實際成像和同步仍須信任。這兩個 GLSL 檔案由驅動載入。Codelang 編譯器本身沒有 OpenGL 或 PowerShell 依賴。可查閱 Khronos 的[索引繪製](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glDrawElements.xml)、[畫格完整性](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glCheckFramebufferStatus.xml)與[圍欄語義](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glFenceSync.xml)。
 
 ## 百萬頂點量測

@@ -97,7 +97,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.358/codelang-1.358-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.358/codelang-1.358-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.359/codelang-1.359-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.359/codelang-1.359-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
 
 Windows PowerShell
 
@@ -158,7 +158,7 @@ Windows AMD64 可用 PowerShell 7 執行 `pwsh -File tools/Window.ps1 -Compiler 
 
 [Vulkan 和 OpenGL 緩衝區](stdlib/TRANSFERS.md)支援 Windows 和 Linux AMD64。Windows 也能以 `-Backend DirectX12` 使用[同一套佇列](stdlib/COMPUTE.md#directx-12)。兩個平台都可以用 `-Backend Metal -MetalCommand $mac` 將運算送往[具統一記憶體的 Mac](stdlib/METAL.md#從-amd64-使用同一套佇列)。用 `./clself context stdlib/gpu.clproj gpuSequence ready --links` 追蹤寫入與讀取的依賴。用 `pwsh -File tools/Buffers.ps1 -List` 列出 Vulkan 裝置，或加上 `-Backend OpenGL` 查詢預設 OpenGL 裝置。沒有 GPU 時可執行 `pwsh -File tests/amd64_transfers.ps1 -Compiler ./clself -Backend Replay`。
 
-用 [`UploadAsync` 和 `ReadAsync`](stdlib/TRANSFERS.md#非同步上傳與讀回) 可連續排入上傳、運算和讀回。後續覆寫不會改變已排入的讀回快照。完成後用 `Receive` 取回，或用 `Discard` 放棄。用 `-BufferBudgetBytes` 設定[緩衝區容量預算](stdlib/TRANSFERS.md#緩衝區容量預算)，可限制同時存活的緩衝區和非同步暫存，並查詢峰值。
+用 [`UploadAsync` 和 `ReadAsync`](stdlib/TRANSFERS.md#非同步上傳與讀回) 可連續排入上傳、運算和讀回。後續覆寫不會改變已排入的讀回快照。完成後用 `Receive` 取回，或用 `Discard` 放棄。用 `-BufferBudgetBytes` 設定[緩衝區容量預算](stdlib/TRANSFERS.md#緩衝區容量預算)，可限制同時存活的緩衝區、非同步暫存、貼圖和畫格附件，並查詢峰值。
 
 `tools/Buffers.ps1` 預設在同一 PowerShell 程序內[快取著色器與契約函式庫](stdlib/COMPUTE.md#著色器快取)。變更原始碼、入口或編譯器會重新建置相關產物。用 `-NoCache` 略過，或用 `-ClearCache` 釋放快取。升級 GPU 宿主後請重新啟動 PowerShell。
 
@@ -166,7 +166,7 @@ Windows AMD64 可用 PowerShell 7 執行 `pwsh -File tools/Window.ps1 -Compiler 
 
 用 `./clself build examples/compute.cl luminance --target spirv-compute -o luminance.spv` 直接產生 [Vulkan 和 OpenGL 共用的 SPIR-V 運算著色器](stdlib/COMPUTE.md)。改用 `--target hlsl-compute -o luminance.hlsl` 可產生 DirectX 12 使用的 HLSL。用 `--target metal-compute -o luminance.metal` 可在 AMD64 主機產生 [Apple GPU 用的 Metal 原始碼](stdlib/METAL.md)。三個運算目標都強制嚴格驗證。同一個函數也能編譯為 CPU 程式。各平台支援程度見[相容性實測](stdlib/GPU.md#相容性實測)。
 
-用 `pwsh -File tools/Scene.ps1 -Compiler ./clself -Million -Png ceramics.png` 繪製[百萬頂點的陶器場景](stdlib/SCENE.md)。Windows 和 Linux AMD64 的 OpenGL 介面支援動態網格、紋理、多物件和多畫格。修改頂點或索引前必須明列最近的使用序號。
+用 `pwsh -File tools/Scene.ps1 -Compiler ./clself -Million -Png ceramics.png` 繪製[百萬頂點的陶器場景](stdlib/SCENE.md)。Windows 和 Linux AMD64 的 OpenGL 介面支援動態網格、[局部更新貼圖和選擇取樣器](stdlib/SCENE.md#局部更新貼圖和選擇取樣器)、多物件和多畫格。修改頂點、索引或貼圖前必須明列最近的使用序號。
 
 ### 選取物件與編輯屬性
 

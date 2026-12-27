@@ -18,7 +18,9 @@ public sealed partial class CodelangBuffers {
     }
     public sealed class Texture {
         internal readonly Buffer image;
-        internal Texture(Buffer image) { this.image=image; }
+        internal Texture(Buffer image, int width, int height) { this.image=image; Width=width; Height=height; }
+        public int Width { get; }
+        public int Height { get; }
         public int LastUse => image.LastUse;
     }
     public sealed class Frame {
@@ -28,24 +30,35 @@ public sealed partial class CodelangBuffers {
         public int Height { get; }
         public int LastUse => image.LastUse;
     }
+    public enum TextureFilter { Nearest, Linear }
+    public enum TextureWrap { Repeat, Clamp, Mirror }
+    public sealed class Sampler {
+        internal readonly int slot;
+        internal readonly uint id;
+        internal Sampler(int slot, uint id) { this.slot=slot; this.id=id; }
+    }
     public sealed class Model {
         internal readonly Mesh mesh;
         internal readonly Texture texture;
+        internal readonly Sampler sampler;
         internal readonly float[] transform, tint;
-        internal Model(Mesh mesh, Texture texture, float[] transform, float[] tint) {
-            this.mesh=mesh; this.texture=texture; this.transform=transform; this.tint=tint;
+        internal Model(Mesh mesh, Texture texture, Sampler sampler, float[] transform, float[] tint) {
+            this.mesh=mesh; this.texture=texture; this.sampler=sampler; this.transform=transform; this.tint=tint;
         }
     }
 
-    Entry meshRange, surface, camera, quad, curve, revolve;
+    Entry meshRange, imageBytes, texelRegion, samplerPlan, camera, quad, curve, revolve;
     CodelangOpenGL renderer;
-    public void EnableGraphics(IntPtr rangeEntry, IntPtr surfaceEntry, IntPtr cameraEntry, IntPtr quadEntry,
+    public void EnableGraphics(IntPtr rangeEntry, IntPtr imageBytesEntry, IntPtr regionEntry, IntPtr samplerEntry,
+            IntPtr cameraEntry, IntPtr quadEntry,
             IntPtr curveEntry, IntPtr revolveEntry, string vertex, string fragment) {
         Check();
         if (!(driver is CodelangOpenGL gl) || renderer!=null || kernel!=null)
             throw new InvalidOperationException("Need a dedicated OpenGL graphics queue");
         meshRange=Marshal.GetDelegateForFunctionPointer<Entry>(rangeEntry);
-        surface=Marshal.GetDelegateForFunctionPointer<Entry>(surfaceEntry);
+        imageBytes=Marshal.GetDelegateForFunctionPointer<Entry>(imageBytesEntry);
+        texelRegion=Marshal.GetDelegateForFunctionPointer<Entry>(regionEntry);
+        samplerPlan=Marshal.GetDelegateForFunctionPointer<Entry>(samplerEntry);
         camera=Marshal.GetDelegateForFunctionPointer<Entry>(cameraEntry);
         quad=Marshal.GetDelegateForFunctionPointer<Entry>(quadEntry);
         curve=Marshal.GetDelegateForFunctionPointer<Entry>(curveEntry);
@@ -178,21 +191,58 @@ public sealed partial class CodelangBuffers {
 
     Buffer Image(int width, int height, byte[] pixels) {
         Graphics();
-        int bytes=Invoke(surface,width,height,0,0,Completed,0);
+        bool target=pixels==null;
+        int bytes=Invoke(imageBytes,width,height,target ? 1 : 0,0,0,Completed,0);
         if (pixels!=null && pixels.Length!=bytes) throw new ArgumentException("Expected RGBA8 pixels");
-        var b=new Buffer(Usage.Staging);
-        live.Add(b);
-        try { Replace(b,bytes,0,()=>renderer.NewImage(width,height,pixels==null)); }
-        catch { live.Remove(b); throw; }
-        if (pixels!=null) Upload(b,0,pixels);
-        return b;
+        // Frames allocate and clear both RGBA8 and DEPTH24_STENCIL8.
+        // Only the first (color) plane is visible on readback.
+        var b=CreateBuffer(bytes,Usage.Staging,()=>renderer.NewImage(width,height,target));
+        try {
+            if (!target) Upload(b,0,pixels);
+            return b;
+        } catch {
+            if (!failed) Release(b);
+            throw;
+        }
     }
     public Frame CreateFrame(int width, int height) => new Frame(Image(width,height,null),width,height);
     public Texture CreateTexture(int width, int height, byte[] rgba) =>
-        new Texture(Image(width,height,rgba ?? throw new ArgumentNullException(nameof(rgba))));
+        new Texture(Image(width,height,rgba ?? throw new ArgumentNullException(nameof(rgba))),width,height);
+
+    Buffer TextureAccess(Texture texture, int after) {
+        Graphics();
+        if (texture==null) throw new ArgumentNullException(nameof(texture));
+        Check(texture.image);
+        Invoke(imageBytes,texture.Width,texture.Height,0,texture.LastUse,after,Completed,0);
+        return texture.image;
+    }
+    public void EditTexture(Texture texture, int x, int y, int width, int height, int after, byte[] rgba) {
+        var b=TextureAccess(texture,after);
+        if (rgba==null) throw new ArgumentNullException(nameof(rgba));
+        long[] args={0,texture.Width,texture.Height,x,y,width,height,rgba.Length,0};
+        int span=Invoke(texelRegion,args);
+        var next=Plan(b,host,1,args[0],span,Completed);
+        try { renderer.Patch(b.Data,x,y,width,height,rgba); }
+        catch { failed=true; throw; }
+        b.State=next;
+    }
+    public byte[] ReadTexture(Texture texture, int after) {
+        var b=TextureAccess(texture,after);
+        return Read(b,0,b.Capacity);
+    }
+    public Sampler CreateSampler(TextureFilter filter, TextureWrap u, TextureWrap v) {
+        Graphics();
+        long[] args={0,0,0,(int)filter,(int)u,(int)v,0};
+        int slot=Invoke(samplerPlan,args);
+        try { return renderer.GetSampler(slot,(int)args[0],(int)args[1],(int)args[2]); }
+        catch { failed=true; throw; }
+    }
     public byte[] ReadFrame(Frame target) {
         if (target==null) throw new ArgumentNullException(nameof(target));
-        return Read(target.image,0,target.image.Capacity);
+        Graphics();
+        Check(target.image);
+        int color=Invoke(imageBytes,target.Width,target.Height,0,target.LastUse,target.LastUse,Completed,0);
+        return Read(target.image,0,color);
     }
     public void RetireFrame(Frame target) => Retire(target.image);
     public void RetireTexture(Texture texture) => Retire(texture.image);
@@ -202,15 +252,18 @@ public sealed partial class CodelangBuffers {
         Retire(mesh.index);
     }
 
-    public Model Place(Mesh mesh, Texture texture, float x, float y, float z, float scale, float r, float g, float b) {
+    public Model Place(Mesh mesh, Texture texture, float x, float y, float z, float scale, float r, float g, float b) =>
+        Place(mesh,texture,null,x,y,z,scale,r,g,b);
+    public Model Place(Mesh mesh, Texture texture, Sampler sampler, float x, float y, float z, float scale, float r, float g, float b) {
         Graphics();
         RequireMesh(mesh);
         if (texture==null) throw new ArgumentNullException(nameof(texture));
         Check(texture.image);
+        if (sampler!=null && !renderer.Owns(sampler)) throw new ArgumentException("Foreign sampler");
         if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z) || !float.IsFinite(scale) ||
             !(scale>0 && r>=0 && r<=1 && g>=0 && g<=1 && b>=0 && b<=1))
             throw new ArgumentException("Invalid transform or material");
-        return new Model(mesh,texture,new[]{x,y,z,scale},new[]{r,g,b});
+        return new Model(mesh,texture,sampler,new[]{x,y,z,scale},new[]{r,g,b});
     }
     float[] Camera(int width, int height, double yaw, double pitch) {
         if (!double.IsFinite(yaw) || !double.IsFinite(pitch)) throw new ArgumentException("Nonfinite camera angle");
@@ -227,7 +280,7 @@ public sealed partial class CodelangBuffers {
         Graphics();
         if (target==null || objects==null || objects.Length==0) throw new ArgumentException("Missing draw resources");
         Check(target.image);
-        int bytes=Invoke(surface,target.Width,target.Height,target.LastUse,after,Completed,0);
+        int bytes=Invoke(imageBytes,target.Width,target.Height,1,target.LastUse,after,Completed,0);
         var write=Plan(target.image,transfer,1,0,bytes,after,Submitted);
         var matrix=Camera(target.Width,target.Height,yaw,pitch);
         var models=(Model[])objects.Clone();

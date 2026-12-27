@@ -28,6 +28,56 @@ fn gpuSurface implements GpuSurface {
     return [width,height] = width*height*4;
 }
 
+// Color is RGBA8. A draw target additionally owns one DEPTH24_STENCIL8
+// plane, charged on allocation and written on every clear.
+intent GpuImageBytes<i64>(width:1..4096, height:1..4096, depth:0..1,
+        previous:0..2147483647, after:0..2147483647, completed:0..2147483647) -> 4..134217728 {
+    uses [GpuSurface];
+    requires previous==after && previous<=completed;
+    ensures result==(depth==0 ? width*height*4 : width*height*4*2);
+}
+proc gpuImageBytes implements GpuImageBytes {
+    [gpuSurface,width,height,previous,after,completed] var color=gpuSurface(width,height,previous,after,completed);
+    [depth,color] return depth==0 ? color : color*2;
+}
+
+// A packed RGBA8 patch addresses a rectangle in an already initialized
+// image. The interval checked by gpuHost includes gaps between its rows.
+intent GpuTexelRegion<i64>(start[1]:0..67108860, columns:1..4096, rows:1..4096,
+        x:0..4095, y:0..4095, width:1..4096, height:1..4096,
+        bytes:4..67108864) -> 4..67108864 {
+    uses [];
+    requires x+width<=columns && y+height<=rows && bytes==width*height*4;
+    updates start[0]=(y*columns+x)*4;
+    ensures result==((height-1)*columns+width)*4 &&
+        (y+height)*columns<=rows*columns && x+width<=columns;
+}
+proc gpuTexelRegion implements GpuTexelRegion {
+    [start,y,columns,x] start[0]=(y*columns+x)*4;
+    [height,columns,width] return ((height-1)*columns+width)*4;
+}
+
+// The slot is unique for each immutable (filter, U, V) combination.
+// OpenGL uses the same non-mipmapped filter for minification and magnification.
+intent GpuSampler<i64>(settings[3]:0..65535, filter:0..1 @TextureFilter,
+        u:0..2 @TextureWrap, v:0..2 @TextureWrap) -> 0..17 {
+    uses [];
+    updates settings[0]=filter==TextureFilter.Nearest ? 9728 : 9729;
+    updates settings[1]=u==TextureWrap.Repeat ? 10497 : u==TextureWrap.Clamp ? 33071 : 33648;
+    updates settings[2]=v==TextureWrap.Repeat ? 10497 : v==TextureWrap.Clamp ? 33071 : 33648;
+    ensures result==(filter==TextureFilter.Nearest ? 0 : 9)+
+        (u==TextureWrap.Repeat ? 0 : u==TextureWrap.Clamp ? 3 : 6)+
+        (v==TextureWrap.Repeat ? 0 : v==TextureWrap.Clamp ? 1 : 2);
+}
+proc gpuSampler implements GpuSampler {
+    [settings,filter] settings[0]=filter==TextureFilter.Nearest ? 9728 : 9729;
+    [settings,u] settings[1]=u==TextureWrap.Repeat ? 10497 : u==TextureWrap.Clamp ? 33071 : 33648;
+    [settings,v] settings[2]=v==TextureWrap.Repeat ? 10497 : v==TextureWrap.Clamp ? 33071 : 33648;
+    [filter,u,v] return (filter==TextureFilter.Nearest ? 0 : 9)+
+        (u==TextureWrap.Repeat ? 0 : u==TextureWrap.Clamp ? 3 : 6)+
+        (v==TextureWrap.Repeat ? 0 : v==TextureWrap.Clamp ? 1 : 2);
+}
+
 // Two triangles in a row-major rectangular grid. The caller provides
 // the upper-left index, row stride, vertex count and diagonal choice.
 intent GpuQuad<i64>(quad[6]:0..67108862, base:0..67108862, stride:2..67108863,

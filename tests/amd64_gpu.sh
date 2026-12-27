@@ -16,7 +16,7 @@ grep -Fq '"kind":"requires"' "$work/links"
 native "$seed" context "$project" gpuTransfer after --links > "$work/links"
 grep -Fq '"variable":"after","unverified":false' "$work/links"
 grep -Fq '"kind":"requires"' "$work/links"
-for entry in gpuStep gpuCamera gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuQuad gpuCurve gpuRevolve; do
+for entry in gpuStep gpuCamera gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuImageBytes gpuTexelRegion gpuSampler gpuQuad gpuCurve gpuRevolve; do
     for target in windows-amd64 linux-amd64; do
         native "$seed" build "$project" "$entry" --strict --library --separate --target "$target" -o "$work/$entry-$target"
     done
@@ -67,7 +67,7 @@ step 5 0 0 '4 4 0 0'
 echo 'GPU layout, exclusive submission, completion, resize, device loss and close passed'
 
 # Run the actual queue contracts without PowerShell, a loader or a GPU.
-for entry in gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuQuad; do
+for entry in gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuImageBytes gpuTexelRegion gpuSampler gpuQuad; do
     native "$seed" build "$project" "$entry" --strict --separate -o "$work/$entry"
 done
 check_access() {
@@ -192,6 +192,32 @@ check_access reject gpuMeshRange 4 6 0 0 8 0 7 6
 check_access 67108864 gpuSurface 4096 4096 1 1 2
 check_access reject gpuSurface 64 64 2 2 1
 check_access reject gpuSurface 64 64 2 1 2
+check_access 67108864 gpuImageBytes 4096 4096 0 0 0 0
+check_access 134217728 gpuImageBytes 4096 4096 1 2 2 2
+check_access reject gpuImageBytes 32 32 1 2 1 2
+check_access reject gpuImageBytes 32 32 0 2 2 1
+check_access reject gpuImageBytes 32 32 2 0 0 0
+# Result is the byte span including inter-row gaps. Output cell is the byte origin.
+check_access '24 20' gpuTexelRegion 0 4 4 1 1 2 2 16
+check_access '4 67108860' gpuTexelRegion 0 4096 4096 4095 4095 1 1 4
+check_access '67108864 0' gpuTexelRegion 0 4096 4096 0 0 4096 4096 67108864
+check_access reject gpuTexelRegion 0 4 4 3 1 2 1 8
+check_access reject gpuTexelRegion 0 4 4 0 3 1 2 8
+check_access reject gpuTexelRegion 0 4 4 0 0 2 2 24
+check_access reject gpuTexelRegion 0 4 4 0 0 0 4 4
+wrap_value() {
+    case "$1" in 0) echo 10497 ;; 1) echo 33071 ;; 2) echo 33648 ;; esac
+}
+for filter in 0 1; do
+    for u in 0 1 2; do
+        for v in 0 1 2; do
+            check_access "$((filter*9+u*3+v)) $((9728+filter)) $(wrap_value "$u") $(wrap_value "$v")" gpuSampler 0 0 0 "$filter" "$u" "$v"
+        done
+    done
+done
+check_access reject gpuSampler 0 0 0 2 0 0
+check_access reject gpuSampler 0 0 0 0 3 0
+check_access reject gpuSampler 0 0 0 0 0 -1
 check_access '6 0 1 3 0 3 2' gpuQuad 0 0 0 0 0 0 0 2 4 0
 check_access '6 0 1 2 1 3 2' gpuQuad 0 0 0 0 0 0 0 2 4 1
 check_access reject gpuQuad 0 0 0 0 0 0 1 2 6 0
@@ -283,4 +309,21 @@ reject_sequence 's/\[join\] return join;/[join] return join-1;/' 'postcondition 
 reject_sequence 's/Read,0,length,completed)/Read,0,length,completed-1)/' 'precondition GpuHost'
 reject_sequence 's/Write,0,length,submitted+2,submitted+2)/Write,0,length,submitted+1,submitted+2)/' 'precondition GpuTransfer'
 reject_sequence 's/upload,BufferOp.Release,0,submitted+1)/upload,BufferOp.Release,0,submitted)/' 'precondition GpuAllocate'
+
+# Keep the contracts intact, then independently break each implementation.
+cp stdlib/gpu_sequence.cl "$work/"
+reject_image_rule() {
+    sed "$1" stdlib/gpu_mesh.cl > "$work/gpu_mesh.cl"
+    status=0
+    native "$seed" check "$work/gpu.clproj" --strict --separate >"$work/out" 2>"$work/error" || status=$?
+    if [ "$status" != 1 ] || ! grep -Fq "$2" "$work/error"; then
+        cat "$work/error" >&2
+        echo "Expected $2 in image rules" >&2
+        exit 1
+    fi
+}
+reject_image_rule '/return depth==0/s/color\*2/color/' 'proof-required GpuImageBytes'
+reject_image_rule '/return ((height/s/(height-1)\*columns+width/(height-1)*width+columns/' 'proof-required GpuTexelRegion'
+reject_image_rule '/\[settings,v\]/s/33071/10497/' 'update-value settings'
+echo 'GPU image capacity, texture region and sampler contracts passed'
 echo 'GPU transfer replay, RAW/WAR/WAW, bounds, serial and ownership checks passed'

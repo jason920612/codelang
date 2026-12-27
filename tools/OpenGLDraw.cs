@@ -1,5 +1,5 @@
 // The graphics queue uses the same GL context, buffer names, fences and
-// retirement list as copies. Only ReadFrame downloads an image.
+// retirement list as copies. ReadFrame and ReadTexture explicitly download pixels.
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -12,6 +12,7 @@ internal sealed partial class CodelangOpenGL {
     sealed class Graphics : IDisposable {
         readonly CodelangOpenGL gl;
         readonly uint program, vao;
+        internal readonly Buffers.Sampler[] samplers=new Buffers.Sampler[18];
         delegate void ShaderSource(uint shader, int count, in IntPtr source, IntPtr length);
         delegate void CompileShader(uint shader);
         internal delegate void GenVertexArrays(int count, out uint id);
@@ -23,6 +24,12 @@ internal sealed partial class CodelangOpenGL {
         internal delegate void BindTexture(uint target, uint id);
         internal delegate void TexParameteri(uint target, uint key, int value);
         internal delegate void TexImage2D(uint target, int level, int format, int width, int height, int border, uint source, uint type, [In] byte[] data);
+        internal delegate void TexSubImage2D(uint target, int level, int x, int y, int width, int height, uint format, uint type, [In] byte[] data);
+        internal delegate void GetTexImage(uint target, int level, uint format, uint type, [Out] byte[] data);
+        internal delegate void GenSamplers(int count, out uint id);
+        internal delegate void SamplerParameteri(uint id, uint key, int value);
+        internal delegate void BindSampler(uint unit, uint id);
+        internal delegate void DeleteSamplers(int count, in uint id);
         internal delegate void DeleteTextures(int count, in uint id);
         internal delegate void GenFramebuffers(int count, out uint id);
         internal delegate void BindFramebuffer(uint target, uint id);
@@ -51,6 +58,12 @@ internal sealed partial class CodelangOpenGL {
         internal readonly BindTexture glBindTexture;
         internal readonly TexParameteri glTexParameteri;
         internal readonly TexImage2D glTexImage2D;
+        internal readonly TexSubImage2D glTexSubImage2D;
+        internal readonly GetTexImage glGetTexImage;
+        internal readonly GenSamplers glGenSamplers;
+        internal readonly SamplerParameteri glSamplerParameteri;
+        internal readonly BindSampler glBindSampler;
+        internal readonly DeleteSamplers glDeleteSamplers;
         internal readonly DeleteTextures glDeleteTextures;
         internal readonly GenFramebuffers glGenFramebuffers;
         internal readonly BindFramebuffer glBindFramebuffer;
@@ -83,6 +96,12 @@ internal sealed partial class CodelangOpenGL {
             glBindTexture=ctx.Load<BindTexture>("glBindTexture");
             glTexParameteri=ctx.Load<TexParameteri>("glTexParameteri");
             glTexImage2D=ctx.Load<TexImage2D>("glTexImage2D");
+            glTexSubImage2D=ctx.Load<TexSubImage2D>("glTexSubImage2D");
+            glGetTexImage=ctx.Load<GetTexImage>("glGetTexImage");
+            glGenSamplers=ctx.Load<GenSamplers>("glGenSamplers");
+            glSamplerParameteri=ctx.Load<SamplerParameteri>("glSamplerParameteri");
+            glBindSampler=ctx.Load<BindSampler>("glBindSampler");
+            glDeleteSamplers=ctx.Load<DeleteSamplers>("glDeleteSamplers");
             glDeleteTextures=ctx.Load<DeleteTextures>("glDeleteTextures");
             glGenFramebuffers=ctx.Load<GenFramebuffers>("glGenFramebuffers");
             glBindFramebuffer=ctx.Load<BindFramebuffer>("glBindFramebuffer");
@@ -153,6 +172,7 @@ internal sealed partial class CodelangOpenGL {
                 glVertexAttribPointer(1,3,0x1406,0,32,12);
                 glVertexAttribPointer(2,2,0x1406,0,32,24);
                 glBindTexture(Texture2D,((Image)model.texture.image.Data).id);
+                glBindSampler(0,model.sampler?.id ?? 0);
                 glUniform4fv(4,1,model.transform);
                 glUniform3fv(5,1,model.tint);
                 gl.Check("bind mesh");
@@ -161,6 +181,8 @@ internal sealed partial class CodelangOpenGL {
             }
         }
         public void Dispose() {
+            foreach (var sampler in samplers)
+                if (sampler!=null) glDeleteSamplers(1,sampler.id);
             if (vao!=0) glDeleteVertexArrays(1,vao);
             if (program!=0) {
                 gl.glUseProgram(0);
@@ -210,9 +232,18 @@ internal sealed partial class CodelangOpenGL {
             api.glFramebufferRenderbuffer(Fbo,attachment,Rbo,buffer);
             gl.Check("attach renderbuffer");
         }
+        internal void Patch(int x, int y, int w, int h, byte[] data) {
+            gl.context.Check();
+            if (target || x<0 || y<0 || w<1 || h<1 || w>width-x || h>height-y || data.Length!=w*h*4)
+                throw new InvalidOperationException("Invalid texture patch");
+            api.glBindTexture(Texture2D,id);
+            gl.Check("bind texture for editing");
+            api.glTexSubImage2D(Texture2D,0,x,y,w,h,Rgba,UByte,data);
+            gl.Check("update texture");
+        }
         internal override void Access(int offset, byte[] value, bool write) {
             gl.context.Check();
-            if (offset!=0 || value.Length!=width*height*4 || target==write)
+            if (offset!=0 || value.Length!=width*height*4 || (target && write))
                 throw new InvalidOperationException("Invalid image access");
             if (target) {
                 api.glBindFramebuffer(Fbo,id);
@@ -221,7 +252,8 @@ internal sealed partial class CodelangOpenGL {
             } else {
                 api.glBindTexture(Texture2D,id);
                 gl.Check("bind texture");
-                api.glTexImage2D(Texture2D,0,0x8058,width,height,0,Rgba,UByte,value);
+                if (write) api.glTexImage2D(Texture2D,0,0x8058,width,height,0,Rgba,UByte,value);
+                else api.glGetTexImage(Texture2D,0,Rgba,UByte,value);
             }
             gl.Check("access image");
         }
@@ -239,6 +271,30 @@ internal sealed partial class CodelangOpenGL {
         graphics=new Graphics(this,vertex,fragment);
     }
     internal Buffers.Allocation NewImage(int width, int height, bool target) => new Image(this,width,height,target);
+    internal void Patch(Buffers.Allocation texture, int x, int y, int width, int height, byte[] rgba) =>
+        ((Image)texture).Patch(x,y,width,height,rgba);
+
+    // Queue-owned immutable objects live until Drain, so repeated requests
+    // and queued draws can always share the same native name.
+    internal bool Owns(Buffers.Sampler sampler) => graphics.samplers[sampler.slot]==sampler;
+    internal Buffers.Sampler GetSampler(int slot, int filter, int u, int v) {
+        context.Check();
+        var cached=graphics.samplers[slot];
+        if (cached!=null) return cached;
+        graphics.glGenSamplers(1,out uint id);
+        try {
+            Check("create sampler");
+            graphics.glSamplerParameteri(id,0x2801,filter); // MIN_FILTER
+            graphics.glSamplerParameteri(id,0x2800,filter); // MAG_FILTER
+            graphics.glSamplerParameteri(id,0x2802,u); // WRAP_S
+            graphics.glSamplerParameteri(id,0x2803,v); // WRAP_T
+            Check("configure sampler");
+            return graphics.samplers[slot]=new Buffers.Sampler(slot,id);
+        } catch {
+            if (id!=0) graphics.glDeleteSamplers(1,id);
+            throw;
+        }
+    }
     internal void Draw(Buffers.Frame target, float[] matrix, Buffers.Model[] models) {
         context.Check();
         pending.EnsureCapacity(pending.Count+1);
