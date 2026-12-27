@@ -98,6 +98,8 @@ Windows 和 Linux AMD64 均可直接輸出 HLSL。入口為 `codelang_compute`�
 
 ## 驗收和信任範圍
 
+[產碼契約](../compiler/machine/entry.cl)分別檢查 SPIR-V 的常數階段、運算元編號、結果和模組上界，以及 Metal、HLSL 每行的運算、首行防護與末行寫回。編譯器仍須正確走訪依賴圖、傳入對應欄位並依序輸出。下方第一個驗收指令會單獨核對這些契約，再刻意改錯五處實作，確認各自被拒絕。
+
 ```sh
 sh tests/amd64_compute.sh ./clself
 sh tests/amd64_gpu.sh ./clself

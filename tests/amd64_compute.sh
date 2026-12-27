@@ -6,6 +6,25 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 native() { PATH='' "$@"; }
+# Check the emitter contracts independently of the project's frozen
+# baselines. Only the implementation changes in each negative example.
+sed -n '/^\/\/ Fixed-width spelling/,/^\/\/ Arguments are pushed/p' compiler/machine/entry.cl > "$work/emit.cl"
+native "$seed" check "$work/emit.cl" --strict > "$work/out"
+reject_emitter() {
+    sed "$1" "$work/emit.cl" > "$work/changed.cl"
+    status=0
+    native "$seed" check "$work/changed.cl" --strict >"$work/out" 2>"$work/log" || status=$?
+    if [ "$status" != 1 ] || ! grep -Fq "$2" "$work/log"; then
+        cat "$work/log" >&2
+        echo "Expected compiler proof failure for $2, got $status" >&2
+        exit 1
+    fi
+}
+reject_emitter '/^fn mShaderLine /,/^}/s/" - v"/" + v"/' 'proof-required MachineShaderLine'
+reject_emitter '/^fn mSpvPhase /,/^}/s/pass==1/pass==0/' 'proof-required MachineSpvPhase'
+reject_emitter '/^fn mSpvRange /,/^}/s/b-1/b/' 'proof-required MachineSpvRange'
+reject_emitter '/^proc mSpvWords /,/^}/s/left+32/left+33/' 'update-value words'
+reject_emitter '/^fn mSpvIdPacket /,/^}/s/rowId+32+bound/rowId+32+(1-bound)/' 'proof-required MachineSpvIdPacket'
 sample=examples/compute.cl
 reject() {
     expected=$1 marker=$2
@@ -122,4 +141,4 @@ if [ -n "${SPIRV_DIS:-}" ]; then
         grep -Fq "$record" "$work/assembly"
     done
 fi
-echo 'Strict compute target, dataflow, arithmetic range guards and incremental emission passed'
+echo 'Strict emitter contracts, compute dataflow, arithmetic guards and incremental emission passed'
