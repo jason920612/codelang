@@ -11,6 +11,7 @@ native() { PATH='' "$@"; }
     sed '/^buffer mImage\[/,$d' compiler/machine/assembler.cl
     cat compiler/machine/spirv.cl
     sed '/^buffer mHost/,$d' compiler/machine/entry.cl
+    sed '/^unverified proc mMark/,$d' compiler/machine/amd64_symbols.cl
     sed '/^unverified proc mTransfer/,$d' compiler/machine/runtime.cl
 } > "$work/ops.cl"
 for entry in mIncoming mTracksDepth mReturn mOsExit mRR mPush mPop mBool mBranch mRipHead mMoveHead mMoveStart mMoveTail mPacketSize mPacketRoom mImageIndex mImageStep mLocal mSlotLoad mViewSetup mIndexGuard mPushParam mTextExit mViewEnd mMandatory mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
@@ -75,6 +76,66 @@ reject_encoding mReturn '256+195' '256+194' MachineReturn
 reject_encoding mOsExit '4889c1' '4889c7' MachineOsExit
 reject_encoding mIoReturn '4889d0' '4889f8' MachineIoReturn
 reject_encoding mWideArgs 'c744242801100000' 'c744242800100000' MachineWideArgs
+reject_encoding mDecimalCode '0f85eaffffff' '0f85ebffffff' MachineDecimalCode
+reject_encoding mRealText 'bb01000000' 'bb02000000' MachineRealText
+
+# Both entry bindings must be made together, only after the entire
+# routine fits. Check the actual return string, including the last byte.
+native "$seed" build "$work/ops.cl" mRealText --strict -o "$work/real"
+native "$work/real" 0 0 4096 0 > "$work/elf"
+native "$work/real" 0 0 8387099 7168 > "$work/last"
+awk '
+    NF!=3 || length($1)!=3018 || $1!~/^[a-f0-9]+$/ {exit 1}
+    NR==1 {code=$1; if ($2!=18665 || $3!=19965) exit 1}
+    NR==2 {if ($1!=code || $2!=33579349 || $3!=33580649) exit 1}
+    END {if (NR!=2) exit 1}
+' "$work/elf" "$work/last"
+test "$(native "$work/real" 0 0 8387100 0)" = '! 0 0'
+test "$(native "$work/real" 1 0 0 7168)" = '! 1 0'
+test "$(native "$work/real" 0 8589934591 0 0)" = '! 0 8589934591'
+reject_binding() {
+    sed "/^proc mRealText /,/^}/$1" "$work/ops.cl" > "$work/broken.cl"
+    status=0
+    native "$seed" check "$work/broken.cl" --strict >"$work/out" 2>"$work/err" || status=$?
+    if [ "$status" != 1 ] || ! grep -Fq "update-value $2" "$work/err"; then
+        cat "$work/err" >&2
+        echo "Expected rejection for $1" >&2
+        exit 1
+    fi
+}
+reject_binding 's/8387099/8387100/' reader
+reject_binding 's/8387099/8387098/' reader
+reject_binding 's/reader\[0\]=reader\[0\]/reader[0]=0/' reader
+reject_binding 's/+#common\/2/+#common\/2+1/' reader
+reject_binding 's/parseCode)\/2/parseCode)\/2-1/' writer
+
+# Inspect the linked output too. The input call follows the character
+# width in RDX, and the output call follows LEA R15,[RDI+24]. Both
+# must branch on carry and target the right entry in the same block.
+native "$seed" build "$work/ops.cl" mDecimalCode --strict -o "$work/decimal"
+decimal=$(native "$work/decimal")
+block=$(cut -d' ' -f1 "$work/elf")
+for target in linux-amd64 windows-amd64; do
+    width=1
+    if [ "$target" = windows-amd64 ]; then width=2; fi
+    native "$seed" build examples/f64.cl clamp --target "$target" --strict -o "$work/real-$target"
+    od -An -v -tu1 "$work/real-$target" | awk -v decimal="$decimal" -v block="$block" -v width="$width" '
+        { for (i=1;i<=NF;i++) { b[n++]=$i; text=text sprintf("%02x",$i) } }
+        function site(prefix,offset,   i,p,d) {
+            i=index(text,prefix)
+            if (!i || i%2!=1) exit 1
+            p=(i-1+length(prefix))/2
+            d=b[p]+256*b[p+1]+65536*b[p+2]+16777216*b[p+3]
+            if (p+4+d!=start+offset || b[p+4]!=15 || b[p+5]!=130) exit 1
+        }
+        END {
+            i=index(text,block)
+            if (!i || i%2!=1 || index(text,decimal)%2!=1) exit 1
+            start=(i-1)/2
+            site("48c7c20" width "000000e8",570)
+            site("4c8dbf18000000e8",895)
+        }'
+done
 
 # A leading 1 marks the end after the high byte. Read pairs from right
 # to left. Exercise REX.R and REX.B together and on opposite sides of R7.

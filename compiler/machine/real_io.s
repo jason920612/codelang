@@ -1,6 +1,6 @@
 # Binary64 text conversion for the AMD64 entry of a compiled program.
-# The compiler emits these bytes from machine/runtime.cl. tools/real_io.py
-# assembles this file and checks that both agree.
+# The compiler emits these bytes from machine/runtime.cl. The optional
+# tools/real_io.sh audit compares both entry offsets and every byte.
 #
 # A value is an ordered key: the IEEE 754 magnitude bits with the sign
 # of the integer. Every conversion is exact: decimal text is rounded

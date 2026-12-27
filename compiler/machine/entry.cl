@@ -746,9 +746,11 @@ intent MachineSpvDomain<i64>(arguments:0..8,block:0..16383,guard:0..131071,event
         invalid==0 && outMin>=0 && outMax<=4294967295 && outMin<=outMax ? 1 : 0);
 }
 fn mSpvDomain implements MachineSpvDomain {
+    // Compare against the first excluded integers so that equality at
+    // either allowed endpoint can share the interior proof.
     return [entry,arguments,block,guard,event,invalid,outMin,outMax] =
-        (entry==0 || arguments>=1 && arguments<=3) && block==0 && guard==0 && event==0 &&
-        invalid==0 && outMin>=0 && outMax<=4294967295 && outMin<=outMax ? 1 : 0;
+        (entry==0 || arguments>0 && arguments<4) && block==0 && guard==0 && event==0 &&
+        invalid==0 && outMin> -1 && outMax<4294967296 && outMin<=outMax ? 1 : 0;
 }
 
 // Rows 1..lastRow belong to expressions. Each helper's block holds
