@@ -113,54 +113,52 @@ proc attachOperand implements AttachOperand {
     [parentNode] return parentNode;
 }
 
-// Compare bound expressions within one frame and snapshot. Calls cannot
-// match by syntax alone. Only nodes with at most three operands can be
-// covered by the three ordered edge checks in identical.
+// Compare the payload and binding within one frame and snapshot. Calls
+// cannot match by syntax alone. Only the contract's "each"
+// identifier can denote a loop-local binding on the right. ExtendMatch
+// checks the corresponding slot and shape before a row can match.
 intent SameNode<i64>(kindA: string, kindB: string,
     valueA: -9223372036854775808..9223372036854775807,
     valueB: -9223372036854775808..9223372036854775807,
-    slotA: 0..63, slotB: 0..63, arityA: 0..8, arityB: 0..8) -> 0..1 {
+    targetA: -1..65535, targetB: -1..65535, eachName: 0..1) -> 0..1 {
     uses [];
-    ensures result == (kindA != "call" && arityA <= 3 &&
-        kindA == kindB && valueA == valueB && slotA == slotB && arityA == arityB ? 1 : 0);
+    ensures result == (kindA != "call" && kindA == kindB && valueA == valueB &&
+        (targetA == targetB || kindA == "id" && eachName == 1 && targetA == 0 &&
+         targetB > 0 && targetB < 16384) ? 1 : 0);
 }
 fn sameNode implements SameNode {
-    return [kindA,kindB,arityA,arityB,slotA,slotB,valueA,valueB] =
-        kindA == "call" || arityA > 3 || kindA != kindB ||
-        arityA != arityB || slotA != slotB || valueA != valueB ? 0 : 1;
+    return [kindA,kindB,valueA,valueB,targetA,targetB,eachName] =
+        kindA != "call" && kindA == kindB && valueA == valueB &&
+        (targetA == targetB || kindA == "id" && eachName == 1 && targetA == 0 &&
+         targetB > 0 && targetB < 16384) ? 1 : 0;
 }
 
 // Consume one row and keep the longest outstanding distance. A zero
 // child yields a distance at least as large as one parent, so it cannot
-// authorize a match. The sole synthetic binding is the contract's
-// "each" cursor on the left and its loop-local declaration on the right.
-// The identifier, slot and both arities must already agree in SameNode.
+// authorize a match.
 intent MatchOperands(a: 1..131071, b: 1..131071, remaining: 1..131071, equal: 0..1,
-        span: -1..131071, targetA: -1..65535, targetB: -1..65535, eachIndex: 0..1) -> -1..131070 {
+        span: -1..131071) -> -1..131070 {
     uses [];
     ensures result == (equal == 0 || remaining > a || remaining > b ||
-        span < 0 || span >= a || span >= b ||
-        targetA != targetB && !(eachIndex == 1 && targetA == 0 && targetB > 0 && targetB < 16384) ?
+        span < 0 || span >= a || span >= b ?
         -1 : span >= remaining ? span : remaining - 1) && result < a && result < b;
 }
 proc matchOperands implements MatchOperands {
     [equal] if (equal == 0) { [] return -1; }
     [remaining,a,b] if (remaining > a || remaining > b) { [] return -1; }
     [span,a,b] if (span < 0 || span >= a || span >= b) { [] return -1; }
-    [targetA,targetB,eachIndex] if (targetA != targetB &&
-            !(eachIndex == 1 && targetA == 0 && targetB > 0 && targetB < 16384)) { [] return -1; }
     [span,remaining] if (span >= remaining) { [span] return span; }
     [remaining] return remaining - 1;
 }
 
-// Both readonly windows start at the first child of their parent.
-// Compare every active edge at its own position. The smallest child
-// index gives the longest distance, even with shared or reordered edges.
-// MatchOperands checks that distance against BOTH cursors before moving.
-intent ExtendMatch(a:1..131071, b:1..131071, width:0..8,
+// The parent slots and widths must agree. Compare the two readonly
+// windows by position. The smallest active child index gives the longest
+// distance, including shared and reordered edges. MatchOperands checks
+// that distance against both cursors before moving.
+intent ExtendMatch(a:1..131071, b:1..131071, width:0..8, other:0..8, slotA:0..63, slotB:0..63,
         left[3]:0..131071, right[3]:0..131071) -> -1..131071 {
     uses [];
-    ensures result==(width>3 ||
+    ensures result==(width>3 || width!=other || slotA!=slotB ||
         width>0 && (left[0]>=a || a-left[0]!=b-right[0]) ||
         width>1 && (left[1]>=a || a-left[1]!=b-right[1]) ||
         width>2 && (left[2]>=a || a-left[2]!=b-right[2]) ? -1 :
@@ -169,7 +167,7 @@ intent ExtendMatch(a:1..131071, b:1..131071, width:0..8,
         width>1 && left[1]<left[0] ? a-left[1] : a-left[0]);
 }
 fn extendMatch implements ExtendMatch {
-    return [width,left,right,a,b] = (width>3 ||
+    return [width,other,slotA,slotB,left,right,a,b] = (width>3 || width!=other || slotA!=slotB ||
         width>0 && (left[0]>=a || a-left[0]!=b-right[0]) ||
         width>1 && (left[1]>=a || a-left[1]!=b-right[1]) ||
         width>2 && (left[2]>=a || a-left[2]!=b-right[2]) ? -1 :

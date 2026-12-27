@@ -994,10 +994,13 @@ def check_definition_rules(functions):
          both(["<", cursor, "nodes"], owned(selected)),
          [["resultCell", 0, "value"], ["cursorCell", 0, following]], width="i64", full_post=True)
 
-    fields = [("kind", ["string"]), ("value", full), ("slot", [0, 63]), ("arity", [0, 8])]
-    same = both(["!=", "kindA", ["text", "call"]], ["<=", "arityA", 3],
-                *[["==", name + "A", name + "B"] for name, _ in fields])
-    rule("sameNode", [[name + suffix, bounds] for name, bounds in fields for suffix in "AB"],
+    fields = [("kind", ["string"]), ("value", full), ("target", [-1, 65535])]
+    synthetic = both(["==", "kindA", ["text", "id"]], ["==", "eachName", 1],
+                     ["==", "targetA", 0], [">", "targetB", 0], ["<", "targetB", 16384])
+    same = both(["!=", "kindA", ["text", "call"]], ["==", "kindA", "kindB"],
+                ["==", "valueA", "valueB"], ["||", ["==", "targetA", "targetB"], synthetic])
+    inputs = [[name + suffix, bounds] for name, bounds in fields for suffix in "AB"]
+    rule("sameNode", [*inputs, ["eachName", bit]],
          bit, ["?:", same, 1, 0], width="i64")
     rule("childEdge", [["parentNode", row], ["position", [0, 7]]], [8, 1048575],
          ["+", ["*", "parentNode", 8], "position"])
@@ -1011,27 +1014,23 @@ def check_definition_rules(functions):
         return reduce(lambda a, b: ["||", a, b], terms)
 
     pair, width, pending = [["a", row], ["b", row]], ["width", [0, 8]], [-1, 131070]
-    span, target = [-1, 131071], [-1, 65535]
-    synthetic = both(["==", "eachIndex", 1], ["==", "targetA", 0],
-                     [">", "targetB", 0], ["<", "targetB", 16384])
-    mismatch = both(["!=", "targetA", "targetB"], ["!", synthetic])
+    span, slot = [-1, 131071], [0, 63]
     rejected = any_of(["==", "equal", 0], [">", "remaining", "a"], [">", "remaining", "b"],
-                      ["<", "span", 0], [">=", "span", "a"], [">=", "span", "b"], mismatch)
+                      ["<", "span", 0], [">=", "span", "a"], [">=", "span", "b"])
     reach = ["?:", [">=", "span", "remaining"], "span", ["-", "remaining", 1]]
-    rule("matchOperands", [*pair, ["remaining", row], ["equal", bit], ["span", span],
-                           ["targetA", target], ["targetB", target], ["eachIndex", bit]], pending,
+    rule("matchOperands", [*pair, ["remaining", row], ["equal", bit], ["span", span]], pending,
          bounded(["?:", rejected, -1, reach]), full_post=True)
     left = [at("left", i) for i in range(3)]
     distances = [["-", "a", x] for x in left]
     errors = [both([">", "width", i], any_of([">=", x, "a"],
                    ["!=", distances[i], ["-", "b", at("right", i)]])) for i, x in enumerate(left)]
-    invalid = any_of([">", "width", 3], *errors)
+    invalid = any_of([">", "width", 3], ["!=", "width", "other"], ["!=", "slotA", "slotB"], *errors)
     last = both([">", "width", 2], ["<", left[2], left[1]], ["<", left[2], left[0]])
     middle = both([">", "width", 1], ["<", left[1], left[0]])
     furthest = ["?:", last, distances[2], ["?:", middle, distances[1], distances[0]]]
-    rule("extendMatch", [*pair, width, ["left", optional, [3]], ["right", optional, [3]]], span,
+    rule("extendMatch", [*pair, width, ["other", [0, 8]], ["slotA", slot], ["slotB", slot],
+                         ["left", optional, [3]], ["right", optional, [3]]], span,
          ["?:", invalid, -1, ["?:", ["==", "width", 0], 0, furthest]])
-    slot = [0, 63]
     matched = ["||", both(["==", "leftOp", ["text", "id"]], ["==", "leftSlot", "ret"], ["==", "right", "solved"]),
                both(["==", "rightOp", ["text", "id"]], ["==", "rightSlot", "ret"], ["==", "left", "solved"])]
     solution = ["solved", [-1, 131071]]
@@ -6130,13 +6129,12 @@ def check_identity(bodies):
     def stop(test):
         return ["if", test, [["return", 0]], []]
 
-    fields = [at(t, n) for t in ("op", "val", "slot", "count") for n in ("a", "b")]
-    width = at("count", "a")
-    each = ["&&", leaf("a", "id"), ["==", at("val", "a"), ["text", "each"]]]
-    span = call("extendMatch", "a", "b", width, ["slice", "child", ["*", "a", 8], 3],
+    fields = [at(t, n) for t in ("op", "val", "target") for n in ("a", "b")]
+    same = call("sameNode", *fields, ["==", at("val", "a"), ["text", "each"]])
+    shape = [at(t, n) for t in ("count", "slot") for n in ("a", "b")]
+    span = call("extendMatch", "a", "b", *shape, ["slice", "child", ["*", "a", 8], 3],
                 ["slice", "child", ["*", "b", 8], 3])
-    match = call("matchOperands", "a", "b", "remaining", call("sameNode", *fields), span,
-                 at("target", "a"), at("target", "b"), each)
+    match = call("matchOperands", "a", "b", "remaining", same, span)
     # At both roots one row is available. The checked result is strictly
     # smaller than both current row numbers. A positive result therefore
     # keeps both decremented cursors valid. Only zero closes the scan.

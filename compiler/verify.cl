@@ -294,9 +294,8 @@ unverified proc identical(a,b) uses [op,sameNode,val,slot,count,extendMatch,matc
     [remaining] while (remaining>0) {
         [matchOperands,a,b,remaining,sameNode,op,val,slot,count,extendMatch,child,target] remaining =
             matchOperands(a,b,remaining,
-                sameNode(op[a],op[b],val[a],val[b],slot[a],slot[b],count[a],count[b]),
-                extendMatch(a,b,count[a],child[a*8,3],child[b*8,3]),
-                target[a],target[b],op[a]=="id" && val[a]=="each");
+                sameNode(op[a],op[b],val[a],val[b],target[a],target[b],val[a]=="each"),
+                extendMatch(a,b,count[a],count[b],slot[a],slot[b],child[a*8,3],child[b*8,3]));
         [a] a = a-1;
         [b] b = b-1;
     }
