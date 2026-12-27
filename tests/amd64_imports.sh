@@ -71,7 +71,7 @@ check_pe "$work/events" 1 MultiByteToWideChar
 check_pe "$work/file" 1 SetFilePointerEx
 
 # Exercise the actual checked constructors at the call site bounds.
-sed '/^buffer mWords/,$d' compiler/machine/images.cl > "$work/imports.cl"
+sed '/^intent MachineSeal/,$d' compiler/machine/images.cl > "$work/imports.cl"
 for entry in mApiSlot mApiCall mTakeWord mTextPacket; do
     native "$seed" build "$work/imports.cl" "$entry" --strict -o "$work/$entry"
 done

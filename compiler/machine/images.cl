@@ -324,6 +324,54 @@ fn mTextPacket implements MachineTextPacket {
     proof { split platform at 2; }
 }
 
+// Finish the text section only once. Invalid input preserves the label
+// cursor, the byte count and the page. The linker diagnoses a zero size.
+intent MachineSeal<i64>(labels[1]:-1..262144, data[1]:0..8388608, page[1]:0..4294975488,
+        pos[1]:0..8388608, windows[1]:0..1) -> 0..8388608 {
+    uses [DataPage];
+    updates labels[0]=labels[0]<80000 || pos[0]<=(4096-3072*windows[0]) ? labels[0] : -1;
+    updates data[0]=labels[0]<80000 || pos[0]<=(4096-3072*windows[0]) ? data[0] : (data[0]+7)/8*8;
+    updates page[0]=labels[0]<80000 || pos[0]<=(4096-3072*windows[0]) ? page[0] :
+        (pos[0]-(4096-3072*windows[0])+4095)/4096*4096+(1+windows[0])*4096;
+    ensures result==(labels[0]<80000 || pos[0]<=(4096-3072*windows[0]) ? 0 :
+        pos[0]-(4096-3072*windows[0]));
+}
+proc mSeal implements MachineSeal {
+    [windows] var start=4096-3072*windows[0];
+    [labels,pos,start] if (labels[0]<80000 || pos[0]<=start) {
+        [labels] labels[0]=labels[0];
+        [data] data[0]=data[0];
+        [page] page[0]=page[0];
+        [] return 0;
+    }
+    [pos,start] var bytes=pos[0]-start;
+    [dataPage,page,bytes,windows] var ok=dataPage(page,bytes,windows[0]);
+    [ok,page] assert ok==0 && page[0]<=8396800;
+    [data] data[0]=(data[0]+7)/8*8;
+    [labels] labels[0]= -1;
+    [bytes] return bytes;
+}
+
+// Encode one pair from the source map. Use the very same page for
+// the line and the file. Only a function marker has a name and owner.
+intent MachineMapEntry<i64>(words[2]:0..4294967295, point:0..1126862108565505,
+        tag:0..65536, pageTag:0..65568) -> -1..1024 {
+    uses [SourceMarker,SourceNumber,SourceOwner];
+    requires point%134217728<=129048577;
+    updates words[0]=point/134217728;
+    updates words[1]=(pageTag==0 ? point%134217728%2000000 :
+        pageTag%64*32768+point%134217728%32768+1)*4+(tag==0 ? 0 : tag==65536 ? 2 : 1);
+    ensures result==(tag==0 || tag==65536 ? -1 :
+        pageTag==0 ? point%134217728/2000000 : pageTag/64);
+}
+proc mMapEntry implements MachineMapEntry {
+    [point] var site=point%134217728;
+    [words,point] words[0]=point/134217728;
+    [words,mSourceMarker,mSourceNumber,site,pageTag,tag] words[1]=mSourceMarker(mSourceNumber(site,pageTag),tag);
+    [tag] if (tag==0 || tag==65536) { [] return -1; }
+    [mSourceOwner,site,pageTag] return mSourceOwner(site,pageTag);
+}
+
 // One output image per round. Padding, unused fields and BSS start at
 // zero. Each verified header writer receives a cleared array of DWORDs.
 buffer mWords[16];
@@ -507,7 +555,7 @@ unverified proc mELF(codeSize) uses [mFlags,mElfExport,mCString,len,mError,mPos,
     [mPos,mDataBytes] return mPos[0]+mDataBytes[0];
 }
 
-unverified proc mLink() uses [mHistory,mEmit,mWordPacket,mSourceMarker,mSourceNumber,mSourcePages,mSourceOwner,files,mModuleName,mFileModule,mRaw,mHeapUse,mHeap,incremental,warn,warnNum,emitted,codeHits,mFlags,mInteractive,mSymbols,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,dataPage] {
+unverified proc mLink() uses [mHistory,mEmit,mWordPacket,mMapEntry,mWords,mRecord,mSourcePages,files,mModuleName,mFileModule,mRaw,mHeapUse,mHeap,incremental,warn,warnNum,emitted,codeHits,mFlags,mInteractive,mSymbols,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,mSeal,mStrings,mBias,mRip] {
     // The shared assembly pass reserves a final scratch word to mark
     // the reset boundary. The original self ABI has no reset loop.
     [mFlags,mInteractive] if (mFlags[3] && !mInteractive[0]) {
@@ -516,13 +564,18 @@ unverified proc mLink() uses [mHistory,mEmit,mWordPacket,mSourceMarker,mSourceNu
     [mFlags,mHeapUse,mNext,mDataBytes] if (mFlags[21] && (mHeapUse[0] || mNext[1] || mDataBytes[0])) {
         [mError] return mError("library requires stack-only numeric code");
     }
+    // Applications and the self compiler share the same text runtime.
+    // Numeric libraries have neither these entries nor an exit handler.
+    [mFlags] if (!mFlags[21]) {
+        [mStrings,mSymbols,mPos,mBias] var text=mStrings(mSymbols["compare",1],mSymbols["copy",1],
+            mSymbols["join",1],mSymbols["span",1],mSymbols["length",1],mPos,mBias);
+        [mRaw,text] mRaw(text);
+        [mRip] mRip("jmp","bad");
+    }
     // The allocator follows the last body, and only when one needs it.
     [mHeapUse] if (mHeapUse[0]) { [mHeap] mHeap(); }
-    [mPos,mWindows] var codeSize = mPos[0]-(mWindows[0] ? 1024 : 4096);
-    [mNext,codeSize] if (mNext[0]<80000 || codeSize<=0) { [mError] return mError("empty or already linked image"); }
-    [mNext] mNext[0] = -1;
-    [mDataBytes] mDataBytes[0] = (mDataBytes[0]+7)/8*8;
-    [dataPage,mPage,codeSize,mWindows] dataPage(mPage,codeSize,mWindows[0]);
+    [mSeal,mNext,mDataBytes,mPage,mPos,mWindows] var codeSize=mSeal(mNext[0,1],mDataBytes,mPage,mPos,mWindows);
+    [codeSize] if (!codeSize) { [mError] return mError("empty or already linked image"); }
     [mPatch] mPatch();
     [mWindows,mPE,mELF,codeSize] var total = mWindows[0] ? mPE(codeSize) : mELF(codeSize);
     [total] if (total>8388608) { [mError] return mError("image too large"); }
@@ -548,13 +601,11 @@ unverified proc mLink() uses [mHistory,mEmit,mWordPacket,mSourceMarker,mSourceNu
         [i,mFlags] while (i<mFlags[20]-1) {
             [mHistory,i] var point=mHistory[i];
             [mHistory,i] var tag=mHistory[i+1];
-            [point] var at=point%134217728;
-            [mEmit,mWordPacket,point] mEmit(mWordPacket(point/134217728));
-            [mEmit,mWordPacket,mSourceMarker,mSourceNumber,at,mSourcePages,tag] mEmit(mWordPacket(
-                mSourceMarker(mSourceNumber(at,mSourcePages[at/32768]),tag)));
-            [tag] if (tag && tag!=65536) {
+            [mMapEntry,mWords,point,tag,mSourcePages] var owner=mMapEntry(
+                mWords[0,2],point,tag,mSourcePages[point%134217728/32768]);
+            [mRecord] mRecord(2);
+            [owner] if (owner>=0) {
                 [mCString,tag] mCString(tag);
-                [mSourceOwner,at,mSourcePages] var owner=mSourceOwner(at,mSourcePages[at/32768]);
                 [mCString,files,owner] mCString(files[owner]);
                 [mCString,mFileModule,mModuleName,owner] mCString(mFileModule[owner] ? mModuleName[mFileModule[owner]] : "");
             }

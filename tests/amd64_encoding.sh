@@ -13,6 +13,13 @@ native() { PATH='' "$@"; }
     sed '/^buffer mHost/,$d' compiler/machine/entry.cl
     sed '/^unverified proc mMark/,$d' compiler/machine/amd64_symbols.cl
     sed '/^unverified proc mTransfer/,$d' compiler/machine/runtime.cl
+    awk '
+        /^intent (SourceFile|SourceLine|SourceOwner|SourceNumber|SourceMarker|PageExtent|DataPage|MachineSeal|MachineMapEntry)[(<]/ {emit=1}
+        emit {print}
+        emit && /^(fn|proc) / {body=1}
+        body && /^}/ {body=0; emit=0}
+    ' compiler/machine/bookkeeping.cl compiler/machine/syntax.cl compiler/machine/lowering.cl \
+      compiler/image_layout.cl compiler/machine/images.cl
 } > "$work/ops.cl"
 for entry in mIncoming mTracksDepth mReturn mOsExit mRR mPush mPop mBool mBranch mRipHead mMoveHead mMoveStart mMoveTail mPacketSize mPacketRoom mImageIndex mImageStep mLocal mSlotLoad mViewSetup mIndexGuard mPushParam mTextExit mViewEnd mMandatory mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mRel8 mParseNumber mEscapeProbe mEscapeText; do
     native "$seed" build "$work/ops.cl" "$entry" --strict -o "$work/$entry"
@@ -108,6 +115,98 @@ reject_binding 's/8387099/8387098/' reader
 reject_binding 's/reader\[0\]=reader\[0\]/reader[0]=0/' reader
 reject_binding 's/+#common\/2/+#common\/2+1/' reader
 reject_binding 's/parseCode)\/2/parseCode)\/2-1/' writer
+
+# Compare every entry with the block's start in both address spaces.
+# The last five bytes belong to the external error jump.
+native "$seed" build "$work/ops.cl" mStrings --strict -o "$work/strings"
+native "$work/strings" 0 0 0 0 0 4096 0 > "$work/strings.elf"
+native "$work/strings" 0 0 0 0 0 8388401 7168 > "$work/strings.last"
+awk '
+    BEGIN {split("0 32 39 91 152",offset)}
+    NF!=6 || length($1)!=404 || $1!~/^[a-f0-9]+$/ {exit 1}
+    NR==1 {hex=$1; base=4096}
+    NR==2 {if ($1!=hex) exit 1; base=8388401+7168}
+    {for(i=1;i<=5;i++) if ($(i+1)!=4*(base+offset[i])+1) exit 1}
+    END {if (NR!=2) exit 1}
+' "$work/strings.elf" "$work/strings.last"
+textCode=$(cut -d' ' -f1 "$work/strings.elf")
+test "$(native "$work/strings" 0 0 0 0 0 8388402 0)" = '! 0 0 0 0 0'
+for values in '1 0 0 0 0' '0 2 0 0 0' '0 0 3 0 0' '0 0 0 4 0' '0 0 0 0 5' \
+              '8589934591 8589934591 8589934591 8589934591 8589934591'; do
+    test "$(native "$work/strings" $values 0 0)" = "! $values"
+done
+reject_encoding mStrings 'b41029c8' 'b40f29c8' MachineStrings
+reject_encoding mStrings 'lengthAt-first' 'lengthAt-first+1' MachineStrings
+reject_encoding mStrings 'failure-reversed' 'lengthAt-reversed' MachineStrings
+reject_encoding mStrings '89ca' '89cb' MachineStrings
+for change in '8388401/8388402' '8388401/8388400' 'empty+1,bias/empty,bias' 'spanAt,bias/spanAt+1,bias'; do
+    sed "/^proc mStrings /,/^}/s/$change/" "$work/ops.cl" > "$work/broken.cl"
+    status=0
+    native "$seed" check "$work/broken.cl" --strict >"$work/out" 2>"$work/err" || status=$?
+    test "$status" = 1 && grep -Eq 'update-value (compareSlot|copySlot|spanSlot)' "$work/err" || {
+        cat "$work/err" >&2; exit 1
+    }
+done
+
+# Text size excludes the platform header. A failed link must not consume
+# the cursor, align the data size or replace the previous data address.
+native "$seed" build "$work/ops.cl" mSeal --strict -o "$work/seal"
+test "$(native "$work/seal" 80000 1 77 4097 0)" = '1 -1 8 8192'
+test "$(native "$work/seal" 262144 8 77 5120 1)" = '4096 -1 8 12288'
+test "$(native "$work/seal" 80000 8388607 0 8388608 1)" = '8387584 -1 8388608 8396800'
+test "$(native "$work/seal" 80000 1 77 1024 1)" = '0 80000 1 77'
+test "$(native "$work/seal" -1 1 77 4097 0)" = '0 -1 1 77'
+native "$seed" build "$work/ops.cl" mMapEntry --strict -o "$work/marker"
+point=$((4096*134217728+2000007))
+test "$(native "$work/marker" 0 0 "$point" 42 0)" = '1 4096 29'
+test "$(native "$work/marker" 0 0 32768 0 129)" = '-1 0 131076'
+test "$(native "$work/marker" 0 0 32768 42 129)" = '2 0 131077'
+test "$(native "$work/marker" 0 0 0 65536 0)" = '-1 0 2'
+
+# Independently decode the internal displacements and check the external
+# call sites in real PE and ELF output. These examples cover all five
+# entries, including copying to a fresh local and taking an empty span.
+native "$seed" check tests/string_bounds.cl --strict > "$work/verified"
+grep -Fq 'VERIFIED spanExtent implements SpanExtent' "$work/verified"
+for arch in windows-amd64 linux-amd64; do
+    for entry in display reassemble; do
+        file=examples/strings.cl
+        if [ "$entry" = reassemble ]; then file=examples/reassemble.cl; fi
+        native "$seed" build "$file" "$entry" --strict --target "$arch" -o "$work/$entry-$arch"
+        od -An -v -tu1 "$work/$entry-$arch" | awk -v code="$textCode" -v entry="$entry" '
+            {for(i=1;i<=NF;i++){b[n++]=$i; hex=hex sprintf("%02x",$i)}}
+            function target(nextPC,width,   d,k,scale) {
+                d=0; scale=1
+                for(k=0;k<width;k++) {d+=b[nextPC-width+k]*scale; scale*=256}
+                return nextPC+(d>=scale/2 ? d-scale : d)
+            }
+            function branch(nextPC,to,width) {
+                if(target(start+nextPC,width)!=start+to) exit 1
+            }
+            END {
+                p=index(hex,code)
+                if(p%2!=1 || index(substr(hex,p+length(code)),code)) exit 1
+                start=(p-1)/2
+                branch(14,27,1); branch(19,27,1); branch(27,3,1)
+                branch(39,31,4); if(b[start+31]!=0) exit 1
+                branch(53,152,4); branch(64,152,4); branch(108,152,4)
+                branch(76,202,1); branch(91,134,1)
+                branch(113,202,1); branch(124,202,1)
+                branch(161,169,1); branch(190,202,1)
+                for(i=0;i<start-4;i++) if(b[i]==232) calls[target(i+5,4)-start]++
+                if(!calls[152]) exit 1
+                if(entry=="display" ? !calls[0] || !calls[32] : !calls[39] || !calls[91]) exit 1
+            }'
+    done
+done
+whole=$(awk 'BEGIN {for(i=0;i<256;i++) printf "0123456789abcdef"}')
+test "$(native "$work/display-linux-amd64" '' "$whole")" = "$whole"
+test "$(native "$work/display-linux-amd64" "$whole" x)" = "$whole"
+native "$work/reassemble-linux-amd64" '' 0 0 > "$work/empty"
+printf '\n' | cmp - "$work/empty"
+test "$(native "$work/reassemble-linux-amd64" "$whole" 0 4096)" = "$whole"
+test "$(native "$work/reassemble-linux-amd64" "$whole" 4096 4096)" = "$whole"
+test "$(native "$work/reassemble-linux-amd64" "$whole" 19 3731)" = "$whole"
 
 # Inspect the linked output too. The input call follows the character
 # width in RDX, and the output call follows LEA R15,[RDI+24]. Both
@@ -266,13 +365,18 @@ for width in 0 1; do
     cmp "$work/expected$width" "$work/actual"
 done
 digits=0123456789abcdef
-test "$(native "$work/mRel8" 128 0 "$digits")" = 80
-test "$(native "$work/mRel8" 1 128 "$digits")" = 7f
-test "$(native "$work/mRel8" 1 0 "$digits")" = ff
-test "$(native "$work/mRel8" 128 128 "$digits")" = 00
+test "$(native "$work/mRel8" -128 "$digits")" = 80
+test "$(native "$work/mRel8" 127 "$digits")" = 7f
+test "$(native "$work/mRel8" -1 "$digits")" = ff
+test "$(native "$work/mRel8" 0 "$digits")" = 00
+for displacement in -129 128; do
+    status=0
+    native "$work/mRel8" "$displacement" "$digits" > "$work/out" || status=$?
+    test "$status" = 2 && test ! -s "$work/out" || exit 1
+done
 reject_encoding mRel8 'bits%16:bits%16+1' 'bits%16:bits%16' MachineRel8
-reject_encoding mParseNumber 'afterPlus,consumeSign,digits' 'afterPlus,clear,digits' MachineParseNumber
-reject_encoding mParseNumber 'scale,failure,digits' 'scale,take,digits' MachineParseNumber
+reject_encoding mParseNumber 'consumeSign-afterPlus' 'clear-afterPlus' MachineParseNumber
+reject_encoding mParseNumber 'failure-scale' 'take-scale' MachineParseNumber
 reject_encoding mParseNumber '0fb70e' '0fb60e' MachineParseNumber
 reject_encoding mDecodeEscape 'b00deb' 'b00aeb' MachineDecodeEscape
 reject_encoding mArgumentSetup 'b901100000' 'b900100000' MachineArgumentSetup
@@ -289,7 +393,7 @@ EOF
 for arch in windows-amd64 linux-amd64; do
     native "$seed" build "$work/integer.cl" echo --strict --events --target "$arch" -o "$work/event-$arch"
     od -An -v -tu1 "$work/event-$arch" | awk -v arch="$arch" \
-        -v narrow="$(cat "$work/expected0")" -v wide="$(cat "$work/expected1")" '
+        -v narrow="$(cat "$work/expected0")" -v wide="$(cat "$work/expected1")" -v strings="$textCode" '
         { for(i=1;i<=NF;i++) {b[n++]=$i; hex=hex sprintf("%02x",$i)} }
         function check(code,   p,dest) {
             p=index(hex,code)
@@ -305,6 +409,7 @@ for arch in windows-amd64 linux-amd64; do
             windows=(arch=="windows-amd64")
             bad=windows ? "48c7c102000000" : "48c7c702000000"
             fail=check(narrow)
+            if(check(strings)!=fail) exit 1
             if(windows ? check(wide)!=fail : index(hex,wide)!=0) exit 1
         }'
 done
@@ -437,7 +542,7 @@ grep -Fq 'update-value packed' "$work/err"
 
 # Use the real writer with a returning error handler so we can inspect
 # the buffers at failure. The compiler normally exits on this path.
-sed -n '/^intent MachineTextPacket/,/^buffer mWords/{ /^buffer mWords/!p; }' compiler/machine/images.cl > "$work/replay.cl"
+sed -n '/^intent MachineTextPacket/,/^}/p; /^fn mTextPacket /,/^}/p' compiler/machine/images.cl > "$work/replay.cl"
 sed '/^unverified proc mEmit(/,$d' compiler/machine/assembler.cl >> "$work/replay.cl"
 sed -n '/^buffer mFlags\[/p' compiler/machine/entry.cl >> "$work/replay.cl"
 sed -n '/^unverified proc mEmit(/,/^unverified proc mRip(/{ /^unverified proc mRip(/!p; }' compiler/machine/assembler.cl >> "$work/replay.cl"

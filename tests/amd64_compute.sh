@@ -9,7 +9,7 @@ native() { PATH='' "$@"; }
 # Check the emitter contracts independently of the project's frozen
 # baselines. Only the implementation changes in each negative example.
 cat compiler/machine/spirv.cl compiler/machine/mesh.cl > "$work/emit.cl"
-sed -n '/^intent MachineTextPacket/,/^buffer mWords/{ /^buffer mWords/!p; }' compiler/machine/images.cl >> "$work/emit.cl"
+sed -n '/^intent MachineTextPacket/,/^}/p; /^fn mTextPacket /,/^}/p' compiler/machine/images.cl >> "$work/emit.cl"
 sed -n '/^\/\/ SPIR-V 1.0\./,/^\/\/ Arguments are pushed/p' compiler/machine/entry.cl >> "$work/emit.cl"
 native "$seed" check "$work/emit.cl" --strict > "$work/out"
 reject_emitter() {

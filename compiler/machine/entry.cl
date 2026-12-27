@@ -1036,12 +1036,12 @@ unverified proc mElements(j,p,isReal,reading) uses [mViewSetup,mEmit,mFresh,mMar
     [mMark,done] return mMark(done);
 }
 
-unverified proc mCheckedCall(f,fault,mode) uses [mLinkId,mLinkSlot,mEmit,mCallGuard,mEventId,spec,pre,mExpr,mRip,arity,mPushParam,mRaw,mTextCode,mCallFrame] {
+unverified proc mCheckedCall(f,fault,mode) uses [mLinkId,mLinkSlot,mEmit,mCallGuard,mEventId,spec,pre,mExpr,mRip,arity,mPushParam,mRaw,mForgetText,mCallFrame] {
     [mCallGuard,f,mEventId,pre,spec,mode] var guard = mCallGuard(f,mEventId[0],pre[spec[f]],mode);
     [guard] if (guard) {
         // Successive event guards can receive different lines at the
         // same address in a single persistent application frame.
-        [mRaw,mTextCode] mRaw(mTextCode(4));
+        [mRaw,mForgetText] mRaw(mForgetText());
         [mExpr,f,guard] mExpr(f,guard);
         [mRip,fault] mRip("test rax je",fault);
     }

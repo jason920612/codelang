@@ -50,18 +50,17 @@ fn mCharacterWidth implements MachineCharacterWidth {
     return [fromLine,windows] = fromLine==0 ? 1+windows : 1;
 }
 
-// A rel8 displacement is measured from the first byte after it. Both
-// endpoints are offsets within the same block of at most 128 bytes.
-// Decode the signed octet again to check the destination before use.
-intent MachineRel8(nextByte:1..128, destination:0..128, digits:string) -> string {
+// The caller subtracts the offset after the instruction from the target.
+// Require a signed byte even in larger blocks, and check the round trip.
+intent MachineRel8(displacement:-128..127, digits:string) -> string {
     uses [];
     requires #digits==16 && digits=="0123456789abcdef";
-    ensures result==digits[(destination<nextByte ? 256+destination-nextByte : destination-nextByte)/16:(destination<nextByte ? 256+destination-nextByte : destination-nextByte)/16+1]+
-        digits[(destination<nextByte ? 256+destination-nextByte : destination-nextByte)%16:(destination<nextByte ? 256+destination-nextByte : destination-nextByte)%16+1] && #result==2;
+    ensures result==digits[(displacement<0 ? 256+displacement : displacement)/16:(displacement<0 ? 256+displacement : displacement)/16+1]+
+        digits[(displacement<0 ? 256+displacement : displacement)%16:(displacement<0 ? 256+displacement : displacement)%16+1] && #result==2;
 }
 proc mRel8 implements MachineRel8 {
-    [nextByte,destination] var bits=destination<nextByte ? 256+destination-nextByte : destination-nextByte;
-    [nextByte,destination,bits] assert nextByte+(bits<128 ? bits : bits-256)==destination;
+    [displacement] var bits=displacement<0 ? 256+displacement : displacement;
+    [displacement,bits] assert (bits<128 ? bits : bits-256)==displacement;
     [digits,bits] return digits[bits/16:bits/16+1]+digits[bits%16:bits%16+1];
 }
 
@@ -109,15 +108,15 @@ proc mParseNumber implements MachineParseNumber {
     [success] var failure=success+1;
     [failure,wideInput] assert failure==82+3*wideInput;
     [mRel8,digits,space,afterSpace,control,afterControl,plus,afterPlus,consumeSign,minus,clear,init]
-        var prefixCode: string=space+mRel8(afterSpace,0,digits)+control+mRel8(afterControl,0,digits)+
-            plus+mRel8(afterPlus,consumeSign,digits)+minus+mRel8(consumeSign,clear,digits)+init;
+        var prefixCode: string=space+mRel8(-afterSpace,digits)+control+mRel8(-afterControl,digits)+
+            plus+mRel8(consumeSign-afterPlus,digits)+minus+mRel8(clear-consumeSign,digits)+init;
     // JA rejects a non-digit. JO follows both IMUL and SUB.
     [mRel8,digits,checkDigit,scale,failure,timesTen,take,subtract,more,nextChar,applySign,firstDigit]
-        var loopCode: string=checkDigit+mRel8(scale,failure,digits)+timesTen+mRel8(take,failure,digits)+
-            subtract+mRel8(more,failure,digits)+nextChar+mRel8(applySign,firstDigit,digits);
+        var loopCode: string=checkDigit+mRel8(failure-scale,digits)+timesTen+mRel8(failure-take,digits)+
+            subtract+mRel8(failure-more,digits)+nextChar+mRel8(firstDigit-applySign,digits);
     // Only a positive result needs NEG. Its overflow also rejects +2^63.
     [mRel8,digits,checkSign,flip,success,negate,failure]
-        var endCode: string=checkSign+mRel8(flip,success,digits)+negate+mRel8(success,failure,digits)+"c3";
+        var endCode: string=checkSign+mRel8(success-flip,digits)+negate+mRel8(failure-success,digits)+"c3";
     [prefixCode,firstDigit,loopCode,applySign,endCode,failure] assert
         #prefixCode==firstDigit*2 && #loopCode==(applySign-firstDigit)*2 && #endCode==(failure-applySign)*2;
     [prefixCode,loopCode,endCode] return prefixCode+loopCode+endCode;
@@ -150,10 +149,10 @@ proc mDecodeEscape implements MachineDecodeEscape {
     [afterTab,horizontal] var done=afterTab+#horizontal/2;
     [mRel8,digits,slash,afterSlash,done,quoted,afterQuote,lf,afterLF,tryCR,lineFeed,
         cr,afterCR,tryTab,carriage,tab,afterTab,horizontal]
-        return slash+mRel8(afterSlash,done,digits)+quoted+mRel8(afterQuote,done,digits)+
-            lf+mRel8(afterLF,tryCR,digits)+lineFeed+mRel8(tryCR,done,digits)+
-            cr+mRel8(afterCR,tryTab,digits)+carriage+mRel8(tryTab,done,digits)+
-            tab+mRel8(afterTab,done,digits)+horizontal;
+        return slash+mRel8(done-afterSlash,digits)+quoted+mRel8(done-afterQuote,digits)+
+            lf+mRel8(tryCR-afterLF,digits)+lineFeed+mRel8(done-tryCR,digits)+
+            cr+mRel8(tryTab-afterCR,digits)+carriage+mRel8(done-tryTab,digits)+
+            tab+mRel8(done-afterTab,digits)+horizontal;
 }
 
 // Both converters have room for 4096 bytes plus NUL. On Linux save the
@@ -171,7 +170,7 @@ proc mArgumentSetup implements MachineArgumentSetup {
     [] var copyByte: string="acaa84c0e0";
     [setup] var start=#setup/2;
     [copyByte,start] var nextByte=start+#copyByte/2+1;
-    [setup,copyByte,mRel8,nextByte,start] return setup+copyByte+mRel8(nextByte,start,"0123456789abcdef");
+    [setup,copyByte,mRel8,nextByte,start] return setup+copyByte+mRel8(start-nextByte,"0123456789abcdef");
 }
 
 // The four ranges belong to the pool, stream, checked calls and
@@ -303,31 +302,124 @@ match mFaultText implements MachineFaultText {
     25 { [] return "expected a complete incremental request line (up to 4096 bytes)\n"; }
 }
 
-// Checked text values are non-null. Only this invocation owns its two
-// words below the 64 locals: [RBP-520] is the last pointer, [RBP-528]
-// the byte count. No other invocation borrows these slots.
-// 0: on a miss jump over MOV+RET (7+1 bytes), then scan at most 4097
-// bytes. A missing terminator goes to bad before the frame can be reused.
-// 1: after a successful scan the remaining count is 4096 minus the length.
-// 2,3: publish the destination *after* writing it, including its NUL.
-// Join already has the sum in RDX. Span saves end-start before REP.
-// 4: discard a borrowed pointer before evaluating an entry guard.
-intent MachineTextCode(step:0..4) -> string {
+// The frame caches the most recent pointer at RBP-520 and its length at
+// RBP-528. Only this invocation may use those slots. Invalidate a borrowed
+// pointer before entering a guard or measuring a reused scratch address.
+intent MachineForgetText() -> string {
     uses [];
-    ensures result==(step==0 ? "483b85f8fdffff 7508 488b85f0fdffff c3 488985f8fdffff 4889c7 b901100000 31c0 f2ae" :
-        step==1 ? "b800100000 4829c8 488985f0fdffff c3" :
-        step==2 ? "4c89c7 f3a4 4c89ce 4889c1 48ffc1 f3a4 4c89c0 488995f0fdffff 488985f8fdffff c3" :
-        step==3 ? "4801d6 4889ca f3a4 c60700 4c89c0 488995f0fdffff 488985f8fdffff c3" :
-        "48c785f8fdffff00000000");
+    ensures result=="48c785f8fdffff00000000";
 }
-proc mTextCode implements MachineTextCode {
-    [step] if (step==0) {
-        [] return "483b85f8fdffff 7508 488b85f0fdffff c3 "+"488985f8fdffff 4889c7 b901100000 31c0 f2ae";
+fn mForgetText implements MachineForgetText {
+    return [] = "48c785f8fdffff00000000";
+}
+
+// Bind all five entries together. Include the five bytes for the external
+// failure jump in the capacity check. "!" cannot be decoded by mRaw.
+// All five cells are nonnegative and their sum fits in a signed word.
+// A zero sum therefore means that every entry is still unbound.
+intent MachineStrings<i64>(compareSlot[1]:0..8589934591, copySlot[1]:0..8589934591,
+        joinSlot[1]:0..8589934591, spanSlot[1]:0..8589934591, lenSlot[1]:0..8589934591,
+        pos[1]:0..8388608, bias[1]:0..7168) -> string {
+    uses [MachineBindCode,MachineRel8];
+    updates compareSlot[0]=compareSlot[0]+copySlot[0]+joinSlot[0]+spanSlot[0]+lenSlot[0]!=0 || pos[0]+207>8388608 ?
+        compareSlot[0] : 4*(pos[0]+bias[0])+1;
+    updates copySlot[0]=compareSlot[0]+copySlot[0]+joinSlot[0]+spanSlot[0]+lenSlot[0]!=0 || pos[0]+207>8388608 ?
+        copySlot[0] : 4*(pos[0]+bias[0]+32)+1;
+    updates joinSlot[0]=compareSlot[0]+copySlot[0]+joinSlot[0]+spanSlot[0]+lenSlot[0]!=0 || pos[0]+207>8388608 ?
+        joinSlot[0] : 4*(pos[0]+bias[0]+39)+1;
+    updates spanSlot[0]=compareSlot[0]+copySlot[0]+joinSlot[0]+spanSlot[0]+lenSlot[0]!=0 || pos[0]+207>8388608 ?
+        spanSlot[0] : 4*(pos[0]+bias[0]+91)+1;
+    updates lenSlot[0]=compareSlot[0]+copySlot[0]+joinSlot[0]+spanSlot[0]+lenSlot[0]!=0 || pos[0]+207>8388608 ?
+        lenSlot[0] : 4*(pos[0]+bias[0]+152)+1;
+    ensures result==(compareSlot[0]+copySlot[0]+joinSlot[0]+spanSlot[0]+lenSlot[0]!=0 || pos[0]+207>8388608 ?
+        "!" : "4889c60fb6060fb6114829d0750d4885d2740848ffc648ffc1ebe84885c0c300488d0df8ffffff4889c64989f84989c9e8630000004889c24c89c8e85800000089d101c281fa00100000777e4c89c7f3a44c89ce8d4801f3a4eb2b4989f84989c94889c24889f0e82c0000004939c177594c89c74c89c94829d1724e4801d689caf3a4c607004c89c0488995f0fdffff488985f8fdffffc3483b85f8fdffff7508488b85f0fdffffc3488985f8fdffff4889c7b90110000031c0f2ae750cb41029c8488985f0fdffffc3");
+}
+proc mStrings implements MachineStrings {
+    [compareSlot,copySlot,joinSlot,spanSlot,lenSlot,pos] if (compareSlot[0]+copySlot[0]+joinSlot[0]+spanSlot[0]+lenSlot[0]!=0 || pos[0]>8388401) {
+        [compareSlot] compareSlot[0]=compareSlot[0];
+        [copySlot] copySlot[0]=copySlot[0];
+        [joinSlot] joinSlot[0]=joinSlot[0];
+        [spanSlot] spanSlot[0]=spanSlot[0];
+        [lenSlot] lenSlot[0]=lenSlot[0];
+        [] return "!";
     }
-    [step] if (step==1) { [] return "b800100000 4829c8 488985f0fdffff c3"; }
-    [step] if (step==4) { [] return "48c785f8fdffff00000000"; }
-    [step] return (step==2 ? "4c89c7 f3a4 4c89ce 4889c1 48ffc1 f3a4 " : "4801d6 4889ca f3a4 c60700 ")+
-        "4c89c0 488995f0fdffff 488985f8fdffff c3";
+
+    // The NUL between compare and copy is the right operand for copy.
+    // All three CALLs go forward to length. Only bad is external.
+    [] var digits: string="0123456789abcdef";
+    [] var compareHead: string="4889c6";
+    [] var difference: string="0fb6060fb6114829d075";
+    [] var terminator: string="4885d274";
+    [] var iterateCode: string="48ffc648ffc1eb";
+    [] var compareEnd: string="4885c0c3";
+    [compareHead] var again=#compareHead/2;
+    [again,difference] var ifDifferent=again+#difference/2+1;
+    [ifDifferent,terminator] var ifEnd=ifDifferent+#terminator/2+1;
+    [ifEnd,iterateCode] var done=ifEnd+#iterateCode/2+1;
+    [done,compareEnd] var empty=done+#compareEnd/2;
+    [compareHead,difference,mRel8,ifDifferent,done,digits,terminator,ifEnd,iterateCode,again,compareEnd]
+        var compareCode: string=compareHead+difference+mRel8(done-ifDifferent,digits)+
+            terminator+mRel8(done-ifEnd,digits)+iterateCode+mRel8(again-done,digits)+compareEnd+"00";
+
+    [] var copyHead: string="488d0d";
+    [] var left: string="4889c64989f84989c9e8";
+    [] var right: string="4889c24c89c8e8";
+    // Both lengths are at most 4096. Their sum fits in EDX.
+    [] var limit: string="89d101c281fa0010000077";
+    [] var concatenate: string="4c89c7f3a44c89ce8d4801f3a4eb";
+    [empty,copyHead] var joinAt=empty+1+#copyHead/2+4;
+    [joinAt,left] var first=joinAt+#left/2+4;
+    [first,right] var second=first+#right/2+4;
+    [second,limit] var tooLong=second+#limit/2+1;
+    [tooLong,concatenate] var spanAt=tooLong+#concatenate/2+1;
+
+    // Check end <= length and start <= end at full register width.
+    // Only then is it safe to save the byte count in EDX.
+    [] var loadSource: string="4989f84989c94889c24889f0e8";
+    [] var endCheck: string="4939c177";
+    [] var distance: string="4c89c74c89c94829d172";
+    [] var copyBytes: string="4801d689caf3a4c60700";
+    [] var storeResult: string="4c89c0488995f0fdffff488985f8fdffffc3";
+    [spanAt,loadSource] var third=spanAt+#loadSource/2+4;
+    [third,endCheck] var pastEnd=third+#endCheck/2+1;
+    [pastEnd,distance] var reversed=pastEnd+#distance/2+1;
+    [reversed,copyBytes] var publishAt=reversed+#copyBytes/2;
+    [publishAt,storeResult] var lengthAt=publishAt+#storeResult/2;
+
+    // The scan includes the NUL. SCASB leaves EAX zero, so MOV AH,16
+    // gives 4096. Subtract the remaining ECX to recover the length.
+    [] var checkCache: string="483b85f8fdffff75";
+    [] var hit: string="488b85f0fdffffc3";
+    [] var scanBytes: string="488985f8fdffff4889c7b90110000031c0f2ae75";
+    [] var measured: string="b41029c8488985f0fdffffc3";
+    [lengthAt,checkCache] var miss=lengthAt+#checkCache/2+1;
+    [miss,hit] var scanAt=miss+#hit/2;
+    [scanAt,scanBytes] var missing=scanAt+#scanBytes/2+1;
+    [missing,measured] var failure=missing+#measured/2;
+
+    [empty,joinAt,first,second,third,lengthAt] assert
+        empty<joinAt && first<lengthAt && second<lengthAt && third<lengthAt;
+    [copyHead,mRel8,joinAt,empty,digits,left,first,lengthAt,right,second,limit,tooLong,failure,concatenate,spanAt,publishAt]
+        var joinCode: string=copyHead+mRel8(empty-joinAt,digits)+"ffffff"+
+            left+mRel8(lengthAt-first,digits)+"000000"+right+mRel8(lengthAt-second,digits)+"000000"+
+            limit+mRel8(failure-tooLong,digits)+concatenate+mRel8(publishAt-spanAt,digits);
+    [loadSource,mRel8,third,lengthAt,digits,endCheck,pastEnd,failure,distance,reversed,copyBytes,storeResult]
+        var spanCode: string=loadSource+mRel8(lengthAt-third,digits)+"000000"+
+            endCheck+mRel8(failure-pastEnd,digits)+distance+mRel8(failure-reversed,digits)+copyBytes+storeResult;
+    [checkCache,mRel8,miss,scanAt,digits,hit,scanBytes,missing,failure,measured]
+        var lengthCode: string=checkCache+mRel8(scanAt-miss,digits)+hit+scanBytes+mRel8(failure-missing,digits)+measured;
+    [compareCode,empty,joinAt,joinCode,spanAt,spanCode,lengthAt,lengthCode,failure] assert
+        #compareCode==2*(empty+1) && joinAt==empty+8 && #compareCode+#joinCode==2*spanAt &&
+        #spanCode==2*(lengthAt-spanAt) && #lengthCode==2*(failure-lengthAt);
+    [failure] assert failure+5==207;
+    [mBindCode,compareSlot,pos,bias] var cmpStatus=mBindCode(compareSlot,pos[0],bias[0]);
+    [mBindCode,copySlot,pos,bias,empty] var copyStatus=mBindCode(copySlot,pos[0]+empty+1,bias[0]);
+    [mBindCode,joinSlot,pos,bias,joinAt] var joinStatus=mBindCode(joinSlot,pos[0]+joinAt,bias[0]);
+    [mBindCode,spanSlot,pos,bias,spanAt] var spanStatus=mBindCode(spanSlot,pos[0]+spanAt,bias[0]);
+    [mBindCode,lenSlot,pos,bias,lengthAt] var lengthStatus=mBindCode(lenSlot,pos[0]+lengthAt,bias[0]);
+    [cmpStatus,copyStatus,joinStatus,spanStatus,lengthStatus] assert
+        cmpStatus==0 && copyStatus==0 && joinStatus==0 && spanStatus==0 && lengthStatus==0;
+    [compareCode,joinCode,spanCode,lengthCode] return compareCode+joinCode+spanCode+lengthCode;
 }
 
 // A separator precedes a numeric update without disturbing RAX.
@@ -335,14 +427,14 @@ proc mTextCode implements MachineTextCode {
 // and the source in RSI, both preserved by length. Forget any old
 // entry before measuring a returned line or reused scratch address.
 intent MachineOutputSetup(window:0..65536) -> string {
-    uses [MachineTextCode];
+    uses [MachineForgetText];
     requires window==0 || window>=4096;
     ensures result==(window==0 ? "c60720 48ffc7" : "48c785f8fdffff00000000 4889fa 4889c6");
 }
 proc mOutputSetup implements MachineOutputSetup {
     [window] if (window==0) { [] return "c60720 48ffc7"; }
     [window] assert window>=4096;
-    [mTextCode] return mTextCode(4)+" 4889fa 4889c6";
+    [mForgetText] return mForgetText()+" 4889fa 4889c6";
 }
 
 // Only a successful bounded scan reaches this copy. Restore RDI,
@@ -815,30 +907,9 @@ unverified proc mStream(borrowed) uses [mReadLimit,mFlags,size,bufIndex,mError,m
     [mFault,shared] return mFault(1,shared);
 }
 
-// Checked text values are terminated byte strings. A join or span writes
-// to the caller's independent 4097-byte destination in RDI.
-unverified proc mStrings() uses [mMark,mRaw,mTextCode,mRip,mLit] {
-    [mMark] mMark("length"); [mRaw,mTextCode] mRaw(mTextCode(0));
-    [mRip] mRip("jne","bad"); [mRaw,mTextCode] mRaw(mTextCode(1));
-    [mMark] mMark("copy"); [mRip,mLit] mRip("lea rcx",mLit(""));
-    [mMark] mMark("join"); [mRaw] mRaw("4889c6 4989f8 4989c9");
-    [mRip] mRip("call","length"); [mRaw] mRaw("4889c2 4c89c8"); [mRip] mRip("call","length");
-    [mRaw] mRaw("4889d1 4801c2 4881fa00100000"); [mRip] mRip("ja","bad");
-    [mRaw,mTextCode] mRaw(mTextCode(2));
-    [mMark] mMark("span"); [mRaw] mRaw("4989f8 4989c9 4889c2 4889f0");
-    [mRip] mRip("call","length"); [mRip] mRip("cmp r9 rax ja","bad");
-    [mRaw] mRaw("4c89c7 4c89c9 4829d1"); [mRip] mRip("jb","bad");
-    [mRaw,mTextCode] mRaw(mTextCode(3));
-    [mMark] mMark("compare"); [mRaw] mRaw("4889c6");
-    [mMark] mMark("compare_more"); [mRaw] mRaw("0fb606 0fb611 4829d0"); [mRip] mRip("jne","compare_done");
-    [mRip] mRip("test rdx je","compare_done"); [mRaw] mRaw("48ffc6 48ffc1");
-    [mRip] mRip("jmp","compare_more");
-    [mMark] mMark("compare_done"); [mRaw] return mRaw("4885c0 c3");
-}
-
 // Insert immediately after calling the raw entry. Preserve its return
 // value across flush. A failed final flush exits 2, other faults exit 1.
-unverified proc mRuntime() uses [mBss,mRaw,mRip,mMark,mFault,mSystem,mPool,mStream,mStrings,mFlags,mInteractive,mBorrowSource,size,bufIndex] {
+unverified proc mRuntime() uses [mBss,mRaw,mRip,mMark,mFault,mSystem,mPool,mStream,mFlags,mInteractive,mBorrowSource,size,bufIndex] {
     [mBss] var finishing = mBss(8);
     // Save the result and set EAX to 1 for the final-flush flag.
     [mRaw] mRaw("50 b801000000"); [mRip,finishing] mRip("store rax",finishing); [mRip] mRip("call","flush");
@@ -855,8 +926,8 @@ unverified proc mRuntime() uses [mBss,mRaw,mRip,mMark,mFault,mSystem,mPool,mStre
     [mMark] mMark("rt_nargs"); [mRip] mRip("load rax","argc"); [mRaw] mRaw("c3");
     [mBorrowSource,mFlags,size,bufIndex] var borrowed =
         mBorrowSource(mFlags[3],size[bufIndex["mSourceWindow"]],size[bufIndex["mSourcePages"]]);
-    [mSystem] mSystem(); [mPool,borrowed] mPool(borrowed); [mStream,borrowed] mStream(borrowed);
-    [mStrings] return mStrings();
+    [mSystem] mSystem(); [mPool,borrowed] mPool(borrowed);
+    [mStream,borrowed] return mStream(borrowed);
 }
 
 // Standalone checked command. R12 walks argv. R13/R14 are reserved for
@@ -918,7 +989,7 @@ unverified proc mAppend(asText,window,asReal) uses [mReal,mRip,mRaw,mNext,mSymbo
     }
     [mRip] return mRip("call","io_decimal");
 }
-unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mSymbols,mPos,mBias,mDecimalCode,mEmit,mLocal,mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mOsExit,mIoReturn,mArgumentSetup,mParseNumber,mStrings,mFlags] {
+unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mSymbols,mPos,mBias,mDecimalCode,mEmit,mLocal,mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mOsExit,mIoReturn,mArgumentSetup,mParseNumber,mFlags] {
     // The newline has its own reserved slot.
     [mRaw] mRaw("c6070a 48ffc7"); [mRip] mRip("call","io_flush");
     [mFlags] if (mFlags[9]) {
@@ -998,7 +1069,7 @@ unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mSymbol
             mSymbols["real_read",1],mSymbols["real_write",1],mPos,mBias);
         [mRaw,realCode] mRaw(realCode);
     }
-    [mStrings] return mStrings();
+    [] return 0;
 }
 
 // alloc takes RCX = cells and returns zero-filled storage in RAX. free
