@@ -285,10 +285,42 @@ grep -Fq 'update-value packed' "$work/err"
 
 # Use the real writer with a returning error handler so we can inspect
 # the buffers at failure. The compiler normally exits on this path.
-sed '/^unverified proc mRip(/,$d' compiler/machine/assembler.cl > "$work/replay.cl"
+sed -n '/^intent MachineTextPacket/,/^buffer mWords/{ /^buffer mWords/!p; }' compiler/machine/images.cl > "$work/replay.cl"
+sed '/^unverified proc mEmit(/,$d' compiler/machine/assembler.cl >> "$work/replay.cl"
+sed -n '/^buffer mFlags\[/p' compiler/machine/entry.cl >> "$work/replay.cl"
+sed -n '/^unverified proc mEmit(/,/^unverified proc mRip(/{ /^unverified proc mRip(/!p; }' compiler/machine/assembler.cl >> "$work/replay.cl"
+sed -n '/^unverified proc mCString(/,/^}/p' compiler/machine/images.cl >> "$work/replay.cl"
 cat >> "$work/replay.cl" <<'EOF'
 unverified proc mError(message) uses [] { [] return 1; }
-unverified proc replay() uses [mEmit,mImm,mPos,mImage,mImage2] {
+unverified proc replay() uses [mEmit,mImm,mPos,mImage,mImage2,mFlags,mCString] {
+    // Crossing the first bank must not disturb the adjacent byte plane.
+    [mFlags] mFlags[4]=3;
+    [mPos] mPos[0]=1048574;
+    [mImage2] mImage2[0]=511;
+    [mImage2] mImage2[3]=39;
+    [mCString] if (mCString("ABCDE")) { [] return 1; }
+    [mPos,mImage,mImage2] if (mPos[0]!=1048579 || mImage[1048574]!=65 || mImage[1048575]!=66 ||
+        mImage2[0]!=323 || mImage2[1]!=68 || mImage2[2]!=69 || mImage2[3]!=39) { [] return 1; }
+    // No space for the final byte of the second packet. Reject before
+    // touching any part of the first packet, including when only NUL fails.
+    [mFlags] mFlags[4]=4;
+    [mPos] mPos[0]=8388604;
+    [mImage2] mImage2[1048572]=91;
+    [mImage2] mImage2[1048575]=77;
+    [mCString] if (!mCString("ABCDE")) { [] return 1; }
+    [mFlags] mFlags[4]=1;
+    [mCString] if (!mCString("ABCD")) { [] return 1; }
+    [mPos,mImage2] if (mPos[0]!=8388604 || mImage2[1048572]!=91 || mImage2[1048575]!=77) { [] return 1; }
+    [mFlags] mFlags[4]=4;
+    [mCString] if (mCString("ABCD") || mCString("") || !mCString("A")) { [] return 1; }
+    [mPos,mImage2] if (mPos[0]!=8388608 || mImage2[1048572]!=91+65*281474976710656 ||
+        mImage2[1048575]!=77+68*281474976710656) { [] return 1; }
+    // A terminating zero overwrites only the final plane of the last cell.
+    [mFlags] mFlags[4]=0;
+    [mPos] mPos[0]=8388604;
+    [mCString] if (mCString("XYZ") || !mCString("")) { [] return 1; }
+    [mPos,mImage2] if (mPos[0]!=8388608 || mImage2[1048572]!=91+88*281474976710656 ||
+        mImage2[1048575]!=77) { [] return 1; }
     [mPos] mPos[0]=1048575;
     [mImage] mImage[0]=123;
     [mImage2] mImage2[0]=511;

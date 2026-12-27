@@ -72,9 +72,42 @@ check_pe "$work/file" 1 SetFilePointerEx
 
 # Exercise the actual checked constructors at the call site bounds.
 sed '/^buffer mWords/,$d' compiler/machine/images.cl > "$work/imports.cl"
-for entry in mApiSlot mApiCall mTakeWord; do
+for entry in mApiSlot mApiCall mTakeWord mTextPacket; do
     native "$seed" build "$work/imports.cl" "$entry" --strict -o "$work/$entry"
 done
+# Hex digits after the marker are the output bytes in reverse order.
+# Only a native image requires a zero byte after the data.
+text_packet() {
+    expected=$1
+    shift
+    actual=$(native "$work/mTextPacket" "$@")
+    test "$(printf '%x' "$actual")" = "$expected" || { echo "Wrong text packet $actual" >&2; exit 1; }
+}
+for target in 0 1; do
+    text_packet 100 '' 0 "$target" 8388607
+    text_packet 10041 A 0 "$target" 8388606
+    text_packet 1004241 AB 0 "$target" 8388605
+    text_packet 100434241 ABC 0 "$target" 8388604
+    text_packet 144434241 ABCD 0 "$target" 8388603
+    text_packet 0 ABCD 0 "$target" 8388604
+    text_packet 100 ABCD 4 "$target" 8388607
+done
+for target in 3 4; do
+    text_packet 1 '' 0 "$target" 8388608
+    text_packet 141 A 0 "$target" 8388607
+    text_packet 14241 AB 0 "$target" 8388606
+    text_packet 1434241 ABC 0 "$target" 8388605
+    text_packet 144434241 ABCD 0 "$target" 8388604
+    text_packet 0 ABCDE 0 "$target" 8388604
+    text_packet 145 ABCDE 4 "$target" 8388607
+done
+long=$(printf '%04092dABCD' 0)
+text_packet 144434241 "$long" 4092 3 8388604
+text_packet 1 "$long" 4096 4 8388608
+text_packet 100 "$long" 4096 0 8388607
+text_packet 1b294e7 '甲' 0 3 8388605
+if native "$work/mTextPacket" ABC 0 2 0 > "$work/out" 2> "$work/log"; then exit 1; fi
+if native "$work/mTextPacket" ABC 4 3 0 > "$work/out" 2> "$work/log"; then exit 1; fi
 # The four-byte marker survives even a zero DWORD. Return the old value
 # and clear only the borrowed cell, including at the unsigned limit.
 test "$(native "$work/mTakeWord" 0)" = '4294967296 0'

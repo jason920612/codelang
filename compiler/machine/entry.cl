@@ -546,19 +546,6 @@ fn mShaderLine implements MachineShaderLine {
         "v"+a+symbol+b)+";\n");
 }
 
-// The string writer emits a trailing zero. The returned file length
-// excludes it and the next declaration replaces it.
-intent MachineShaderEnd(position[1]:0..8388608) -> 0..0 {
-    uses [];
-    requires position[0]>0;
-    updates position[0]=position[0]-1;
-    ensures result==0;
-}
-proc mShaderEnd implements MachineShaderEnd {
-    [position] position[0]=position[0]-1;
-    [] return 0;
-}
-
 intent MachineShaderError(platform:2..4,reason:0..178) -> string {
     uses [];
     ensures result==(platform==2 ? "spirv-" : platform==3 ? "metal-" : "hlsl-")+
@@ -1057,7 +1044,7 @@ unverified proc mCheckedCall(f,fault,mode) uses [mLinkId,mLinkSlot,mEmit,mCallGu
     [mEmit,mCallFrame,j] return mEmit(mCallFrame(j,0));
 }
 
-unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrameProbe,mFrameTail,mFrameBranch,mFrameResult,mSaveStatus,mAbiArgs,mProviderTest,mProviderFault,mCallbackPart,mGrowTransfer,mSlotLoad,mAbiTarget,mMandatory,heapResult,writeCount,mCString,len,mWindows,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputWindow,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords,fnIndex,arg,mSpvDomain,body,pre,outLo,outHi,realUse,mShaderParameter,flowMemory,mShaderBase,eTop,lower,issue,fnLine,mShaderError,mExpr,mSpvSection,mShaderOpen,mPos,mShaderEnd] {
+unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrameProbe,mFrameTail,mFrameBranch,mFrameResult,mSaveStatus,mAbiArgs,mProviderTest,mProviderFault,mCallbackPart,mGrowTransfer,mSlotLoad,mAbiTarget,mMandatory,heapResult,writeCount,mCString,len,mWindows,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputWindow,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords,fnIndex,arg,mSpvDomain,body,pre,outLo,outHi,realUse,mShaderParameter,flowMemory,mShaderBase,eTop,lower,issue,fnLine,mShaderError,mExpr,mSpvSection,mShaderOpen,mPos] {
     [spec,f] var s = spec[f];
     [s] var base=s*8;
     [outUnit,s,byte] if (outUnit[s] && byte(outUnit[s],0)==64) {
@@ -1081,8 +1068,7 @@ unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrame
         [valid] if (!valid) { [issue,fnLine,f,mShaderError,api,entry] return issue(fnLine[f],mShaderError(api,entry ? 0 : 2),"expected unsigned fn"); }
         [entry] if (!entry) { [mExpr,f] return mExpr(f,0); }
         [api] if (api==2) { [mRaw,mSpvSection] return mRaw(mSpvSection(2)); }
-        [mCString,mShaderOpen,mPos,api] mCString(mShaderOpen(api,mPos[0]==0));
-        [mShaderEnd,mPos] return mShaderEnd(mPos);
+        [mCString,mShaderOpen,mPos,api] return mCString(mShaderOpen(api,mPos[0]==0));
     }
     [mEventPolicy] var provider=mEventPolicy[13];
     [provider,mFlags] if (provider && !mFlags[21]) {
@@ -2038,7 +2024,7 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
 // summarize marks only dependencies of this entry. Emit each reachable
 // function once in dependency order. For SPIR-V a negative rank first
 // visits the same rows to put constants before all function bodies.
-unverified proc mCompile(f,platform,self) uses [summarize,scheduled,edge,uses,spec,mRaw,mSpvSection,mShaderHex,mShaderBound,eTop,nf,mSpvStart,schedule,reached,mApplication,nodeCount,nodeExpr,order,count,child,mSpvPhase,op,val,issue,loc,mShaderError,mExpr,mSpvLeft,slot,arity,mShaderBase,flowMemory,mSpvRange,mCString,mShaderLine,mShaderOp,mShaderEnd,mPos,mSpvWords,mWords,mRecord,mSpvTail,mShaderText,mInit,mProgram,mFunction,mNamed,mBss,mLink] {
+unverified proc mCompile(f,platform,self) uses [summarize,scheduled,edge,uses,spec,mRaw,mSpvSection,mShaderHex,mShaderBound,eTop,nf,mSpvStart,schedule,reached,mApplication,nodeCount,nodeExpr,order,count,child,mSpvPhase,op,val,issue,loc,mShaderError,mExpr,mSpvLeft,slot,arity,mShaderBase,flowMemory,mSpvRange,mCString,mShaderLine,mShaderOp,mPos,mSpvWords,mWords,mRecord,mSpvTail,mShaderText,mInit,mProgram,mFunction,mNamed,mBss,mLink] {
     [summarize,f] summarize(f);
     [] var i=0;
     [platform] if (platform>=2) {
@@ -2076,7 +2062,6 @@ unverified proc mCompile(f,platform,self) uses [summarize,scheduled,edge,uses,sp
                                 [platform] if (platform>2) {
                                     [mCString,mShaderLine,code,i,a,b,c,resultType,digits,mShaderHex,mShaderOp] mCString(mShaderLine(resultType,code,
                                         mShaderHex(i,digits),mShaderHex(a,digits),mShaderHex(b,digits),mShaderHex(c,digits),mShaderOp(code)));
-                                    [mShaderEnd,mPos] mShaderEnd(mPos);
                                 } else {
                                     [mSpvWords,mWords,code,i,a,b,c,resultType] var sizeWords=mSpvWords(mWords[0,6],code,i,a,b,c,resultType);
                                     [mRecord,sizeWords] mRecord(sizeWords);
@@ -2092,7 +2077,6 @@ unverified proc mCompile(f,platform,self) uses [summarize,scheduled,edge,uses,sp
                         [mRaw,mSpvTail,mShaderHex,g,f,root,digits] mRaw(mSpvTail(g==f,mShaderHex(root+32,digits)));
                     } else {
                         [mCString,mShaderText,g,f,mShaderHex,root,digits] mCString(mShaderText(g==f ? 8 : 4,"00000000",mShaderHex(root,digits),0,0));
-                        [mShaderEnd,mPos] mShaderEnd(mPos);
                     }
                 }
             }

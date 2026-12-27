@@ -2,6 +2,12 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.392
+
+Windows 和 Linux AMD64 的文字寫入器改為先核對整段字串的空間。HLSL 和 Metal 可以用到最後一個位元組，PE 和 ELF 字串保留零結尾。容量不足時會在寫入該字串前拒絕。
+
+四個程序的豁免範圍縮小，合計減少 4 條敘述、8 個運算式與 16 個依賴位置。豁免定義仍有 291 個。[驗證範圍和效能量測](AUDIT.md#1392-文字輸出的容量與零結尾)
+
 ## 1.391
 
 Windows 和 Linux AMD64 的 GPU 運算入口可選填[從零起算的元素索引](stdlib/COMPUTE.md#依元素位置運算)。[棋盤格範例](examples/compute_index.cl)使用全域執行緒編號決定像素顏色。Vulkan、OpenGL、DirectX 12、Metal 與 CPU 重播均已比對，原有單參數入口仍可使用。

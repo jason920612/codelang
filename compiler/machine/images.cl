@@ -297,6 +297,33 @@ proc mTakeWord implements MachineTakeWord {
     [packet] return packet;
 }
 
+// Write a little-endian packet directly from a string. PE/ELF data
+// requires one NUL, while Metal and HLSL use just the source bytes.
+// Check the whole remaining span before returning any payload. Packet
+// zero signals failure and packet one has no payload, even at the limit.
+// The raw loop starts at zero and advances by four. The only start
+// above 4092 it can reach is the endpoint of a 4096-byte string.
+intent MachineTextPacket<i64>(text:string, first:0..4096, platform:0..4,
+        position[1]:0..8388608) -> 0..8589934591 {
+    uses [];
+    requires first<=#text && platform!=2 && (first==#text || first<=4092);
+    ensures result==(position[0]+(#text-first)+(platform<2 ? 1 : 0)>8388608 ? 0 :
+        first>=#text ? (platform<2 ? 256 : 1) :
+        first+1>=#text ? ((platform<2 ? 256 : 1)*256+text[first]) :
+        first+2>=#text ? (((platform<2 ? 256 : 1)*256+text[first+1])*256+text[first]) :
+        first+3>=#text ? ((((platform<2 ? 256 : 1)*256+text[first+2])*256+text[first+1])*256+text[first]) :
+        (((256+text[first+3])*256+text[first+2])*256+text[first+1])*256+text[first]);
+}
+fn mTextPacket implements MachineTextPacket {
+    return [position,text,first,platform] = (position[0]+(#text-first)+(platform<2 ? 1 : 0)>8388608 ? 0 :
+        first>=#text ? (platform<2 ? 256 : 1) :
+        first+1>=#text ? ((platform<2 ? 256 : 1)*256+text[first]) :
+        first+2>=#text ? (((platform<2 ? 256 : 1)*256+text[first+1])*256+text[first]) :
+        first+3>=#text ? ((((platform<2 ? 256 : 1)*256+text[first+2])*256+text[first+1])*256+text[first]) :
+        (((256+text[first+3])*256+text[first+2])*256+text[first+1])*256+text[first]);
+    proof { split platform at 2; }
+}
+
 // One output image per round. Padding, unused fields and BSS start at
 // zero. Each verified header writer receives a cleared array of DWORDs.
 buffer mWords[16];
@@ -313,14 +340,15 @@ unverified proc mRecord(n) uses [mEmit,mWords,mTakeWord] {
     [] return 0;
 }
 
-unverified proc mCString(s) uses [mEmit,byte,len,mOctetPacket] {
-    [len,s] var n = len(s);
+// In the final iteration the packet may include a terminator or be
+// empty. Both cases are decided by the same checked format rule.
+unverified proc mCString(s) uses [mEmit,mTextPacket,mPos,mFlags,len] {
     [] var i = 0;
-    [i,n] while (i<n) {
-        [mEmit,mOctetPacket,byte,s,i] mEmit(mOctetPacket(byte(s,i)));
-        [i] i = i+1;
+    [i,len,s] while (i<=len(s)) {
+        [mEmit,mTextPacket,s,i,mFlags,mPos] if (mEmit(mTextPacket(s,i,mFlags[4],mPos))) { [] return 1; }
+        [i] i = i+4;
     }
-    [mEmit,mOctetPacket] return mEmit(mOctetPacket(0));
+    [] return 0;
 }
 
 // For .idata only, RVA = file offset + 4096 - 512.

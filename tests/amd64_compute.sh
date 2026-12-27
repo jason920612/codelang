@@ -9,6 +9,7 @@ native() { PATH='' "$@"; }
 # Check the emitter contracts independently of the project's frozen
 # baselines. Only the implementation changes in each negative example.
 cat compiler/machine/spirv.cl compiler/machine/mesh.cl > "$work/emit.cl"
+sed -n '/^intent MachineTextPacket/,/^buffer mWords/{ /^buffer mWords/!p; }' compiler/machine/images.cl >> "$work/emit.cl"
 sed -n '/^\/\/ SPIR-V 1.0\./,/^\/\/ Arguments are pushed/p' compiler/machine/entry.cl >> "$work/emit.cl"
 native "$seed" check "$work/emit.cl" --strict > "$work/out"
 reject_emitter() {
@@ -26,7 +27,9 @@ reject_emitter '/^proc mSpvMesh /,/^}/s/mode==0 ? 0 : 1/mode==0 ? 0 : 0/' 'updat
 reject_emitter '/^fn mShaderOpen /,/^}/s/lane >= bounds.x/lane > bounds.x/' 'postcondition MachineShaderOpen'
 reject_emitter '/^fn mShaderOp /,/^}/s/" - v"/" + v"/' 'proof-required MachineShaderOp'
 reject_emitter '/^fn mShaderLine /,/^}/s/" : v"+c/" : v"+b+c/' 'proof-required MachineShaderLine'
-reject_emitter '/^proc mShaderEnd /,/^}/s/position\[0\]-1/position[0]/' 'update-value position'
+reject_emitter '/^fn mTextPacket /,/^}/s/>8388608/>=8388608/' 'proof-required MachineTextPacket'
+reject_emitter '/^fn mTextPacket /,/^}/s/platform<2/platform<4/' 'proof-required MachineTextPacket'
+reject_emitter '/^fn mTextPacket /,/^}/s/text\[first+3\]/text[first+2]/' 'proof-required MachineTextPacket'
 reject_emitter '/^proc mSpvRange /,/^}/s/b\[0\]<c\[0\]/b[0]>c[0]/' 'update-value spanPair'
 reject_emitter '/^proc mSpvRange /,/^}/s/code>=170/code>170/' 'proof-required MachineSpvRange'
 reject_emitter '/^proc mSpvRange /,/^}/s/a\[1\]>=4294967296/a[1]>4294967296/' 'proof-required MachineSpvRange'
