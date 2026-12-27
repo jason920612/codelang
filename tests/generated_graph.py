@@ -1947,11 +1947,11 @@ def check_symbol_writes(procedures, specs, buffers):
     flow_tables = {"scopeAt": 16384, "flowScope": 1, "accessState": 64, "declSlot": 64,
                    "writeRoot": 1, "memOffset": 16384, "cellsUsed": 1025}
     require(all(buffers.get(k) == v for k, v in flow_tables.items()), "wrong local binding table sizes")
-    publication = ("bindFlow", "publishLocal", {"accessState", "cellsUsed", "declSlot", "memOffset"})
+    publication = ("bindFlow", "placeLocal", {"accessState", "cellsUsed", "declSlot", "memOffset"})
     flow_writers = [publication, ("resolve", None, {"declSlot"}),
                     ("bindFlow", "beginBinding", {"orderedUse", "flowScope", "scopeAt"}),
                     ("bindFlow", "transition", {"slot", "target", "accessState"}),
-                    ("bindFlow", "writeGate", {"writeRoot"}), ("bindFlow", None, {"writeRoot"}),
+                    ("bindFlow", "localGate", {"writeRoot"}), ("bindFlow", None, {"writeRoot"}),
                     ("bindBranches", "mergeAccess", {"accessState"}),
                     *[("bindBranches", "saveAccess", {"accessState", "entryState"})] * 2,
                     ("checkBlock", "writeGate", {"writeRoot"}), ("checkBlock", None, {"writeRoot"})]
@@ -1963,9 +1963,9 @@ def check_symbol_writes(procedures, specs, buffers):
                "loanCount": 1, "loopKind": 16384, "updateHead": 8}
     require(all(buffers.get(k) == v for k, v in history.items()), "wrong history table sizes")
     history_writers = {("checkStore", "recordWrite"): {"remainingWrites", "lastStore", "stores", "regionCount"},
-                       ("havocBlock", "maskWrite"): {"regionCount", "lastStore", "regionHistory"}}
+                       ("havocBlock", "maskRegion"): {"regionCount", "lastStore", "regionHistory"}}
     cursors = {("checkStore", "recordWrite"), ("proveLoop", "storeRow"),
-               ("checkPath", "resetPath"), ("havocBlock", "maskWrite")}
+               ("checkPath", "resetPath"), ("havocBlock", "maskRegion")}
     loan_writers = {("bindFlow", "requireWrite"), ("bindWriteCall", "requireWrite"),
                     ("bindBranches", None)}
     link_writers = {("resolve", "markStatement"), ("bindFlow", "planFlow")}
@@ -2061,7 +2061,7 @@ def check_symbol_writes(procedures, specs, buffers):
                     stmt[-1][:2] == ["call", callee] and
                     stmt[-1][3 if callee == "reportMember" else 2] == ["slice", table, expected[1], 1],
                     f"{caller}: unexpected effect writer")
-        if writes & {"stores", "regionHistory"} or callee in ("recordWrite", "maskWrite"):
+        if writes & {"stores", "regionHistory"} or callee in ("recordWrite", "maskRegion"):
             require(history_writers.pop((caller, callee), None) == writes,
                     f"{caller}: unexpected write history targets")
         if "regionCount" in writes:
@@ -2376,6 +2376,9 @@ def check(source, graph, effects):
                             ("beginExpression", "updates"), ("beginExpression", "ensures"),
                             ("viewFault", "inputs"), ("viewFault", "ensures"),
                             ("loanFault", "inputs"), ("loanFault", "ensures"),
+                            ("resolveExtent", "requires"), ("resolveExtent", "ensures"), ("resolveExtent", "updates"),
+                            ("localGate", "updates"), ("localGate", "ensures"), ("localInitializer", "ensures"),
+                            ("placeLocal", "requires"), ("placeLocal", "updates"), ("placeLocal", "ensures"),
                             ("mentionsResult", "requires"), ("mentionsResult", "ensures"),
                             ("beginBinding", "inputs"), ("beginBinding", "updates"), ("beginBinding", "ensures"),
                             ("writeContext", "inputs"), ("writeContext", "ensures"),
@@ -2496,14 +2499,15 @@ def check(source, graph, effects):
                             [["env", "lengthSlot", "d"], "var", "n", ["at", "env", ["at", "lengthSlot", "d"]]]),
             ("proveWindow", ["call", "copyVal", ["at", "env", ["+", "frame", ["at", "lengthSlot", "d"]]], 0],
                             ["call", "copyVal", ["at", "env", "frame"], 0]),
-            ("proveWindow", ["call", "fullWindow", ["at", "lo", "actual"], ["at", "hi", "actual"], ["at", "extent", "d"]], 1),
+            ("proveWindow", ["call", "exactCapacity", ["at", "lo", "actual"], ["at", "hi", "actual"], ["at", "extent", "d"]], 1),
             ("proveLoans", ["call", "viewOwner", ["at", "env", ["+", "base", "i"]]], ["at", "env", ["+", "base", "i"]]),
             ("proveLoans", ["call", "viewOffset", ["at", "env", ["+", "base", "j"]]], ["call", "viewOffset", ["at", "env", ["+", "base", "i"]]]),
             ("proveLoans", ["||", ["at", "updateCount", "p"], ["at", "updateCount", "q"]], ["at", "updateCount", "p"]),
             ("proveLoans", ["call", "add", "y", "x", -1, "at"], ["call", "add", "x", "y", -1, "at"]),
             ("proveLoans", ["call", "add", "x", ["call", "interval", "n", 0, 2], 0, "at"], "x"),
             ("proveLoans", ["!=", "apart", 1], ["==", "apart", 0]),
-            ("proveWindow", ["call", "sliceLimit", ["at", "extent", "d"], "width"], 1023),
+            ("proveWindow", ["call", "localLimit", ["at", "extent", "d"], "width"], 1023),
+            ("proveLoans", ["call", "inRange", "gap", "n", 1048575], 1),
             ("proveWindow", ["call", "compareValues", "last", "n", 1, ["at", "loc", "e"], 0, 0],
                             ["call", "compareValues", "last", "n", 1, ["at", "loc", "e"], "e", 0]),
             ("proveWindow", ["call", "windowPrefix", ["at", "lo", "extra"], ["at", "hi", "extra"]], 0),
@@ -2632,17 +2636,20 @@ def check(source, graph, effects):
                             ("storeIndex", "requires"), ("storeIndex", "ensures"),
                             ("updatePosition", "requires"), ("updatePosition", "ensures"),
                             ("writeBound", "ensures"), ("writeBound", "inputs"), ("writeBound", "uses"),
-                            ("projectWrite", "ensures"), ("projectWrite", "inputs"),
-                            ("maskWrite", "requires"), ("maskWrite", "updates"), ("maskWrite", "uses"),
+                            ("projectRegion", "ensures"), ("projectRegion", "inputs"),
+                            ("maskRegion", "requires"), ("maskRegion", "updates"), ("maskRegion", "uses"),
+                            ("encodeRegion", "requires"), ("encodeRegion", "ensures"), ("regionParent", "ensures"),
+                            ("localProof", "inputs"), ("localProof", "ensures"),
                             ("loopPredicate", "inputs"), ("loopPredicate", "output"), ("loopPredicate", "ensures"),
                             ("loopOperands", "inputs"), ("loopOperands", "ensures"),
                             ("loopTurn", "inputs"), ("loopTurn", "ensures"),
                             ("sameName", "ensures"), ("writeTarget", "inputs"), ("writeTarget", "ensures"),
-                            ("outsideRegion", "requires"), ("outsideRegion", "ensures")]:
+                            ("outsideWindow", "requires"), ("outsideWindow", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_write_rules(changed), name + ": altered write history rule")
         for name, field in [("symbolicView", "requires"), ("symbolicView", "ensures"), ("viewOffset", "ensures"),
                             ("viewOwner", "output"), ("fullWindow", "inputs"), ("sliceGap", "ensures"),
+                            ("exactCapacity", "ensures"), ("localLimit", "ensures"), ("localLimit", "uses"),
                             ("sliceLimit", "ensures"), ("windowPrefix", "inputs"), ("windowNeed", "ensures"),
                             ("windowSource", "ensures"), ("windowRoom", "ensures"), ("windowRoom", "output")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
@@ -3314,18 +3321,19 @@ def check(source, graph, effects):
             ("has", ["?:", "name", "name", ["at", "edge", "k"]], "name"),
             ("context", ["call", "has", ["at", "uses", "i"], "name", 1, -1, 1],
                         ["call", "has", ["at", "uses", "i"], "name", 1, 1, 1]),
-            ("bindFlow", ["call", "has", ["at", "deps", "i"], "subject", "at", 1, 0],
-                         ["call", "has", ["at", "deps", "i"], "subject", "at", -1, 0]),
+            ("bindFlow", ["call", "has", "list", "subject", "at", 1, 0],
+                         ["call", "has", "list", "subject", "at", -1, 0]),
             ("resolve", ["call", "has", ["at", "uses", "s"], 0, ["at", "intentLine", "s"], 0, 1],
              ["call", "has", ["at", "uses", "f"], 0, ["at", "intentLine", "s"], 0, 1]),
             ("checkProcs", ["call", "has", ["at", "uses", "f"], 0, ["at", "fnLine", "f"], 0, 1],
              ["call", "has", 0, 0, ["at", "fnLine", "f"], 0, 1]),
             ("checkBlock", ["call", "has", ["at", "deps", "i"], 0, ["at", "stLine", "i"], 0, 0],
              ["call", "has", ["at", "deps", "f"], 0, ["at", "stLine", "i"], 0, 0]),
-            ("bindFlow", ["call", "has", ["at", "deps", "i"], 0, "at", 0, 0],
+            ("bindFlow", ["call", "has", "list", 0, "at", 0, 0],
              ["call", "has", 0, 0, "at", 0, 0]),
-            ("bindFlow", ["call", "has", ["at", "rankDeps", "i"], 0, "at", 0, 0],
-             ["call", "has", ["at", "invDeps", "i"], 0, "at", 0, 0]),
+            ("bindFlow", ["at", "deps", "i"], ["at", "deps", "f"]),
+            ("bindFlow", ["-", -1, ["at", "rankDeps", "i"]], ["-", -1, ["at", "invDeps", "i"]]),
+            ("bindFlow", ["?:", ["==", "width", -1048577], "i", 0], 0),
             ("checkProcExpr", ["?:", "writing", 2, 1], ["?:", "writing", 1, 2]),
             ("bindBuffers", ["?:", ["at", "updateCount", "p"], 3, 1],
              ["?:", ["at", "updateCount", "p"], 2, 1]),
@@ -3367,7 +3375,8 @@ def check(source, graph, effects):
             ("link", ["at", "paramUnit", "p"], ["at", "paramUnit", "d"]),
             ("link", ["at", "upper", "p"], ["at", "lower", "p"]),
             ("link", ["slice", "local", ["*", "f", 64], 64], ["slice", "local", 0, 64]),
-            ("bindName", ["call", "operatorType", "family", "j", "bits"], ["call", "operatorType", "family", "bits", "j"]),
+            ("bindName", ["call", "operatorType", ["?:", ["==", "k", ["text", "neg"]], 6, ["call", "graphTag", "k"]], "j", "bits"],
+                         ["call", "operatorType", ["?:", ["==", "k", ["text", "neg"]], 6, ["call", "graphTag", "k"]], "bits", "j"]),
             ("bindName", ["slice", "orderedUse", "f", 1], ["slice", "orderedUse", 0, 1]),
             ("bindName", ["slice", "strings", 1, 1], ["slice", "strings", 2, 1]),
             ("bindName", ["?:", ["==", "form", -1], ["text", "i32"], "name"], "name"),
@@ -3384,8 +3393,9 @@ def check(source, graph, effects):
             ("bindName", ["call", "referenceMark", "ctx", ["!=", "g", 0], ["at", "slot", "e"]], 1),
             ("bindName", ["?:", ["<", "ctx", 0], ["-", -1, "ctx"], ["at", "nodeDeps", "ctx"]], ["at", "nodeDeps", "ctx"]),
             ("bindName", ["at", "intentName", ["at", "spec", "g"]], ["at", "intentName", ["at", "spec", "f"]]),
-            ("bindName", ["call", "bindName", ["at", "child", ["+", ["*", "e", 8], "j"]], "f", "ctx", "param"],
-                         ["call", "bindName", ["at", "child", ["+", ["*", "e", 8], "j"]], "f", "ctx", 0]),
+            ("bindName", ["==", ["at", "lengthName", "d"], ["at", "lengthName", "expected"]], 1),
+            ("bindName", ["?:", "g", ["call", "viewSlot", ["at", "spec", "g"], "j",
+                          ["at", "extent", ["call", "parameterRow", ["+", ["*", ["at", "spec", "g"], 8], "j"]]]], 0], 0),
             ("bindName", ["at", "extent", "expected"], ["at", "extent", "d"]),
             ("bindName", ["at", "varHi", "expected"], ["at", "varHi", "d"]),
             ("bindName", ["call", "bindWriteCall", "e", ["at", "spec", "g"]], 0),
@@ -3418,21 +3428,19 @@ def check(source, graph, effects):
             ("bindFlow", ["?:", "n", ["text", "zero-initializer"], ["text", "duplicate"]],
                          ["?:", "n", ["text", "duplicate"], ["text", "zero-initializer"]]),
             ("bindFlow", ["==", "k", ["text", "seal"]], 1),
-            ("bindFlow", ["call", "writeGate", "writeRoot", "i", "k", "width", ["==", ["at", "op", "l"], ["text", "id"]], 0],
-                         ["call", "writeGate", "writeRoot", "i", "k", "width", 1, 0]),
+            ("bindFlow", ["call", "localGate", "writeRoot", "i", "k", "width", ["at", "op", "l"]],
+                         ["call", "localGate", "writeRoot", "i", "k", "width", ["text", "id"]]),
             ("checkBlock", ["call", "writeGate", "writeRoot", "i", "k", 0, ["==", ["at", "op", "l"], ["text", "id"]], 1],
                            ["call", "writeGate", "writeRoot", "i", "k", 0, ["==", ["at", "op", "l"], ["text", "id"]], 0]),
-            ("bindFlow", ["call", "publishLocal", "declSlot", "accessState", ["slice", "memOffset", "i", 1],
-                          ["slice", "cellsUsed", "f", 1], "n", "width", "i", "used"],
-                         ["call", "publishLocal", "declSlot", "accessState", ["slice", "memOffset", "i", 1],
-                          ["slice", "cellsUsed", "f", 1], "n", 0, "i", "used"]),
+            ("bindFlow", ["?:", ["==", "width", -1048577], ["at", "slot", "value"], "i"], "i"),
+            ("bindFlow", ["slice", "cellsUsed", "f", 1], ["slice", "cellsUsed", 0, 1]),
             ("checkBlock", [">=", "n", 64], [">", "n", 64]),
             ("bindFlow", ["at", "nameSlots", ["/", "subject", 2]], ["at", "nameSlots", 1]),
             ("checkProcExpr", ["at", "nameSlots", ["/", "name", 2]], ["at", "nameSlots", 1]),
             ("bindFlow", ["at", "nameSlots", ["/", "key", 2]], ["at", "nameSlots", 1]),
             ("bindFlow", ["at", "arity", "f"], "n"),
-            ("bindFlow", ["call", "has", ["at", "deps", "i"], "key", "at", 1, 0],
-                         ["call", "has", ["at", "deps", "i"], "key", "at", 0, 0]),
+            ("bindFlow", ["call", "has", "list", "key", "at", 1, 0],
+                         ["call", "has", "list", "key", "at", 0, 0]),
             ("context", ["call", "emitWaves", "f", 0], ["call", "emitWaves", "f", 1]),
             ("showC", ["call", "emitWaves", "f", 1], ["call", "emitWaves", "f", 0]),
             ("showC", ["at", "exempt", "f"], 0),
@@ -3546,8 +3554,9 @@ def check(source, graph, effects):
             ("havocBlock", ["-", "offset", 1], 0),
             ("havocBlock", ["?:", "offset", 1, "width"], "width"),
             ("havocBlock", ["at", "target", "key"], ["at", "target", "ref"]),
-            ("havocBlock", ["/", "span", 32768], ["%", "span", 32768]),
-            ("havocBlock", ["%", "span", 32768], ["/", "span", 32768]),
+            ("havocBlock", ["/", "span", 2097152], ["%", "span", 2097152]),
+            ("havocBlock", ["%", "span", 2097152], ["/", "span", 2097152]),
+            ("storedCell", ["call", "regionParent", "entry"], ["call", "historyPrevious", "entry"]),
             ("storedCell", ["at", "regionHistory", ["-", -1, "i"]], ["at", "regionHistory", ["-", 0, "i"]]),
             ("storedCell", ["call", "historyFirst", "entry"], ["call", "historySecond", "entry"]),
             ("storedCell", ["<", "match", 0], [">", "match", 0]),
@@ -3910,7 +3919,9 @@ def check(source, graph, effects):
             ("symbolic", ["&&", "whole", ["call", "sameTermOperand", "endsA", "y", 0]], 1),
             ("symbolic", ["call", "copyVal", ["at", "formB", "inner"], 0], ["call", "copyVal", ["at", "formA", "inner"], 0]),
             ("symbolic", ["call", "checked", "joined", "at"], "joined"),
-            ("symbolic", ["call", "sameTermOperand", ["at", "formA", "a"], ["at", "formA", "b"], 0], 1),
+            ("symbolic", ["&&", ["&&", "sliceA", "sliceB"],
+                          ["call", "sameTermOperand", ["at", "formA", "a"], ["at", "formA", "b"], 0]],
+                         ["&&", "sliceA", "sliceB"]),
             ("symbolic", ["call", "sameTermOperand", ["at", "formB", "endsA"],
                           ["at", "formA", "endsB"], 0], 1),
             ("symbolic", ["call", "readCell", "e", "frame", "a", "b"],
@@ -4210,6 +4221,7 @@ def check(source, graph, effects):
                             ("traceDeclare", "requires"), ("traceDeclare", "updates"), ("traceDeclare", "ensures"),
                             ("bodyStop", "requires"), ("bodyStop", "ensures"),
                             ("strictViolation", "uses"), ("strictViolation", "ensures"),
+                            ("admission", "inputs"), ("admission", "uses"), ("admission", "ensures"),
                             ("baselinePath", "inputs"), ("baselinePath", "ensures"),
                             ("traceRoot", "requires"), ("traceRoot", "ensures"), ("traceRoot", "inputs"),
                             ("traceKind", "ensures"), ("traceMatch", "uses"), ("traceSlot", "requires"),
