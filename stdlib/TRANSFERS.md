@@ -100,6 +100,30 @@ sh tests/amd64_gpu.sh ./clself
 
 非同步範圍是排入 GPU 的複製。配置、填入暫存資料、提交命令及取回快照仍由呼叫執行緒處理。遠端 Metal 在 `UploadAsync` 傳送輸入，在 `Receive` 才傳回快照，兩次網路傳輸都是同步的。需要限制記憶體用量時，定期確認完成並取走或放棄請求。[嚴格驗證範例](gpu_sequence.cl)中的 `gpuStaging` 證明上傳、讀回和覆寫的資源存取次序，實際資料內容另由[宿主驗收](../tests/amd64_staging.ps1)核對。
 
+## 選擇佇列數
+
+預設使用一條佇列。加上 `-Parallel` 就要求兩條，不足時在執行區塊開始前報錯。若兩種配置都可接受，改用 `-PreferParallel`。兩個選項互斥，裝置編號和後端始終由呼叫端指定。更新宿主後請重開 PowerShell，Metal 另需更新 Mac 端的 [MetalHost.swift](METAL.md#佇列如何檢查操作)。
+
+```powershell
+./tools/Buffers.ps1 -Backend Vulkan -List
+./tools/Buffers.ps1 -Compiler ./clself -Backend Vulkan -Device 0 -PreferParallel -Run {
+    param($q)
+    $q.QueueCount
+    if ($q.QueueFallback) { $q.QueueFallback }
+}
+```
+
+`QueueCount` 是實際採用的佇列數。只有要求優先並行、實際降成單佇列時，`QueueFallback` 才有原因。[gpuQueuePlan](gpu_schedule.cl) 接收同一裝置上符合用途的佇列數（最多兩條）、跨佇列同步能力和最低需求。回傳 2 表示具備雙佇列與同步，1 表示只能使用單佇列且呼叫端接受，0 表示拒絕。兩種配置都要遵守相同的[資料依賴](#顯式依賴與同步)。選擇在提交前完成。
+
+- Vulkan 清單的 `transferPair`、`computePair` 表示能否在同一個佇列族找到兩條符合用途的佇列。另需 1.2 和時間軸信號量。若不支援 1.2、同族佇列不足，或驅動明確回報缺少所請求的時間軸功能，可在初始化時降級。
+- OpenGL 固定單佇列。Metal 由 Mac 回報能否同時建立第二條佇列和兩個事件。DirectX 12 和 CPU 重播提供雙佇列路徑。DirectX 12 建立裝置、佇列或圍欄失敗時直接報錯。
+- 不能用降級略過錯誤的裝置編號、不合法的著色器、通訊失敗或提交失敗。宿主不會自動改選其他裝置、改用 CPU 或重送已提交的工作。
+
+```powershell
+./tests/amd64_gpu_queues.ps1 -Compiler ./clself -Backend Replay -ExpectedQueues 2
+./tests/amd64_gpu_queues.ps1 -Compiler ./clself -Backend Vulkan
+```
+
 ## 雙佇列排程
 
 在 `tools/Buffers.ps1` 的執行指令加上 `-Parallel`，原有的 `Copy`、`Dispatch`、前序參數和 `Wait` 不變。仍從建立佇列的同一個執行緒提交。可查 `QueueCount`、`LastQueue` 和 `LastWait`，最後一項是剛才那筆命令須等待的另一條佇列的序號。零表示無跨佇列等待。

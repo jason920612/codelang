@@ -6,6 +6,11 @@
 
 [Mac ARM64 自舉編譯器](AUDIT.md#待發布-mac-arm64-豁免縮減)的後端豁免由 75 個降至 9 個，Mac 自舉專案的豁免由 190 個降至 124 個，嚴格實作由 521 個增至 571 個。其中移除 `mProgram` 和 `mApplication`。命令列和程序呼叫共用參數描述，命令列依序檢查輸入，執行後按宣告順序輸出有寫入的陣列。未新增豁免或提高任何既有額度。Linux 1.244.1 種子仍能直接交叉建置，Mac 可在空白 `PATH` 下自舉並內嵌簽章。從 Mac 1.245.1 升級時，連續自舉兩代後再與新版摘要比對。
 
+## 1.351
+
+- [GPU 宿主](stdlib/TRANSFERS.md#選擇佇列數)新增 `-PreferParallel`，允許在原裝置上以單佇列繼續執行，並用 `QueueFallback` 說明原因。`-Parallel` 仍要求雙佇列。Vulkan 清單另列出同族傳輸和運算佇列的配對能力。
+- [gpuQueuePlan](stdlib/gpu_schedule.cl) 嚴格驗證最低佇列數與跨佇列同步需求。沒有新增編譯器豁免。更新後請重開 PowerShell，若使用 Metal 的新選項也請更新 [Mac 宿主](stdlib/METAL.md)。
+
 ## 1.350
 
 - AMD64 [著色器產碼](AUDIT.md#1350-著色器產碼契約)將 SPIR-V 的運算元編號、結果編號、模組上界、常數階段和完整的 Metal 與 HLSL 敘述納入嚴格契約。三個範例的九份著色器與上一版逐位元組相同。

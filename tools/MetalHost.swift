@@ -230,13 +230,17 @@ private final class MetalQueue {
         guard let queue else { throw Failure("No selected Metal device") }
         let id = p[0]
         switch op {
-        case 12:
-            guard second == nil, submitted == 0, regions.isEmpty,
-                  let other = queue.device.makeCommandQueue(),
+        case 12, 13:
+            guard second == nil, submitted == 0, regions.isEmpty else { throw Failure("Invalid queue negotiation") }
+            guard let other = queue.device.makeCommandQueue(),
                   let firstEvent = queue.device.makeEvent(), let secondEvent = queue.device.makeEvent()
-            else { throw Failure("Metal parallel queues unavailable") }
+            else {
+                if op == 13 { return words([1]) }
+                throw Failure("Metal parallel queues unavailable")
+            }
             second = other
             events = [firstEvent, secondEvent]
+            if op == 13 { return words([2]) }
         case 3:
             guard id > 0, regions[id] == nil, p[1] > 0, p[1] <= queue.device.maxBufferLength,
                   p[2] & ~240 == 0,

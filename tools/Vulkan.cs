@@ -18,6 +18,7 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
             NativeLibrary.Load("libvulkan.so.1");
         NativeLibrary.SetDllImportResolver(module,(name,assembly,path) => name==Lib ? lib : IntPtr.Zero);
     }
+    const int FeatureNotPresent=-8, IncompatibleDriver=-9;
     const uint Version12=(1u<<22)|(2u<<12);
     [StructLayout(LayoutKind.Sequential)] struct Application {
         public uint type; public IntPtr next,name; public uint version; public IntPtr engine;
@@ -120,13 +121,23 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
     sealed class Instance : IDisposable {
         readonly IntPtr handle;
         internal readonly IntPtr[] devices;
-        internal Instance(bool parallel=false) {
-            var application=new Application{apiVersion=parallel ? Version12 : 1u<<22};
+        internal readonly bool requested12;
+        static int Create(uint version,out IntPtr result) {
+            var application=new Application{apiVersion=version};
             var pin=GCHandle.Alloc(application,GCHandleType.Pinned);
             try {
                 var info=new InstanceInfo{type=1,application=pin.AddrOfPinnedObject()};
-                Check(vkCreateInstance(info,0,out handle),"vkCreateInstance");
+                return vkCreateInstance(info,0,out result);
             } finally { pin.Free(); }
+        }
+        internal Instance(Buffers.QueueChoice choice=null) {
+            requested12=choice?.Requested==true;
+            int status=Create(requested12 ? Version12 : 1u<<22,out handle);
+            if (status==IncompatibleDriver && requested12 && choice.Flexible) {
+                requested12=false;
+                status=Create(1u<<22,out handle);
+            }
+            Check(status,"vkCreateInstance");
             try {
                 uint count=0;
                 Check(vkEnumeratePhysicalDevices(handle,ref count,null),"vkEnumeratePhysicalDevices");
@@ -178,7 +189,8 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
     internal static string[] ListDevices() {
         using var instance=new Instance();
         return Array.ConvertAll(instance.devices,p =>
-            $"{Describe(p)} transferQueue={Family(p)!=uint.MaxValue} computeQueue={Family(p,true)!=uint.MaxValue} coherent={MemoryTypes(p).coherent!=0}");
+            $"{Describe(p)} transferQueue={Family(p)!=uint.MaxValue} computeQueue={Family(p,true)!=uint.MaxValue} "+
+            $"transferPair={Family(p,false,2)!=uint.MaxValue} computePair={Family(p,true,2)!=uint.MaxValue} coherent={MemoryTypes(p).coherent!=0}");
     }
 
     readonly Instance instance;
@@ -186,42 +198,55 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
     readonly IntPtr[] timelines=new IntPtr[2];
     readonly (uint coherent,uint cached,uint local) memoryTypes;
     public string Name { get; }
-    internal CodelangVulkan(int index, byte[] shader,bool parallel) {
-        instance=new Instance(parallel);
+    static int OpenDevice(IntPtr physical,uint family,bool parallel,out IntPtr handle) {
+        var priority=GCHandle.Alloc(new float[]{1,1},GCHandleType.Pinned);
+        GCHandle queues=default,feature=default;
+        try {
+            var info=new QueueInfo{type=2,family=family,count=parallel ? 2u : 1u,priority=priority.AddrOfPinnedObject()};
+            queues=GCHandle.Alloc(info,GCHandleType.Pinned);
+            var create=new DeviceInfo{type=3,count=1,queues=queues.AddrOfPinnedObject()};
+            if (parallel) {
+                feature=GCHandle.Alloc(new TimelineFeature{type=1000207000,enabled=1},GCHandleType.Pinned);
+                create.next=feature.AddrOfPinnedObject();
+            }
+            return vkCreateDevice(physical,create,0,out handle);
+        } finally {
+            if (feature.IsAllocated) feature.Free();
+            if (queues.IsAllocated) queues.Free();
+            priority.Free();
+        }
+    }
+
+    internal CodelangVulkan(int index,byte[] shader,Buffers.QueueChoice choice) {
+        instance=new Instance(choice);
         try {
             if ((uint)index>=instance.devices.Length) throw new ArgumentOutOfRangeException(nameof(index));
             var physical=instance.devices[index];
             Name=Describe(physical);
             memoryTypes=MemoryTypes(physical);
-            uint count=parallel ? 2u : 1u;
-            uint family=Family(physical,shader!=null,count);
-            if (parallel) {
-                var info=new byte[4096];
-                vkGetPhysicalDeviceProperties(physical,info);
-                if (BitConverter.ToUInt32(info,0)<Version12 || family==uint.MaxValue)
-                    throw new NotSupportedException("Need Vulkan 1.2 and two suitable queues in one family");
-            }
+            uint family=Family(physical,shader!=null);
             if (family==uint.MaxValue) throw new NotSupportedException(shader==null ? "Need transfer queue" : "Need compute queue");
             if (memoryTypes.coherent==0) throw new NotSupportedException("Need host coherent memory");
-            var priority=GCHandle.Alloc(new float[]{1,1},GCHandleType.Pinned);
-            try {
-                var info=new QueueInfo{type=2,family=family,count=count,priority=priority.AddrOfPinnedObject()};
-                var pin=GCHandle.Alloc(info,GCHandleType.Pinned);
-                try {
-                    var create=new DeviceInfo{type=3,count=1,queues=pin.AddrOfPinnedObject()};
-                    GCHandle feature=default;
-                    try {
-                        if (parallel) {
-                            feature=GCHandle.Alloc(new TimelineFeature{type=1000207000,enabled=1},GCHandleType.Pinned);
-                            create.next=feature.AddrOfPinnedObject();
-                        }
-                        int result=vkCreateDevice(physical,create,0,out var d);
-                        if (parallel && result==-8) throw new NotSupportedException("Need Vulkan timeline semaphores");
-                        Check(result,"vkCreateDevice");
-                        device=d;
-                    } finally { if (feature.IsAllocated) feature.Free(); }
-                } finally { pin.Free(); }
-            } finally { priority.Free(); }
+            bool parallel=false;
+            if (choice.Requested) {
+                uint pair=Family(physical,shader!=null,2);
+                var info=new byte[4096];
+                vkGetPhysicalDeviceProperties(physical,info);
+                bool api=instance.requested12 && BitConverter.ToUInt32(info,0)>=Version12;
+                string reason=!instance.requested12 ? "vkCreateInstance returned VkResult "+IncompatibleDriver :
+                    !api ? "Need Vulkan 1.2 for timeline semaphores" :
+                    "Need two suitable queues in one Vulkan queue family";
+                parallel=choice.Select(pair==uint.MaxValue ? 1 : 2,api,reason);
+                if (parallel) family=pair;
+            }
+            int result=OpenDevice(physical,family,parallel,out var opened);
+            if (parallel && result==FeatureNotPresent) {
+                // The timeline semaphore is the only requested optional feature.
+                parallel=choice.Select(2,false,"Need Vulkan timeline semaphores");
+                result=OpenDevice(physical,family,parallel,out opened);
+            }
+            Check(result,"vkCreateDevice");
+            device=opened;
             vkGetDeviceQueue(device,family,0,out queue);
             if (parallel) {
                 vkGetDeviceQueue(device,family,1,out second);

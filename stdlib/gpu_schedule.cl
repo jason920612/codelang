@@ -1,3 +1,17 @@
+// The host reports usable queues on one device, capped at two. A second
+// queue is usable only with cross-queue synchronization. Zero refuses the
+// request. The minimum distinguishes a preference from a requirement.
+intent GpuQueuePlan<i64>(available:0..2,sync:0..1,minimum:1..2) -> 0..2 {
+    uses [];
+    ensures result<=available && (result==0 || result>=minimum) &&
+        (result<2 || sync==1) &&
+        result==(available==2 && sync==1 ? 2 : available>=1 && minimum==1 ? 1 : 0);
+}
+fn gpuQueuePlan implements GpuQueuePlan {
+    return [available,sync,minimum] = available==2 && sync==1 ? 2 :
+        available>=1 && minimum==1 ? 1 : 0;
+}
+
 // Ticket 0 is idle. Odd tickets use queue 0, even tickets queue 1.
 // In slot 0 an even ticket is bounded by zero. In slot 1 it is the
 // odd tickets that are forbidden. The writer must be covered by its slot.

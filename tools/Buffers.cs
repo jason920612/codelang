@@ -109,6 +109,7 @@ public sealed partial class CodelangBuffers : IDisposable {
     public int Submitted { get; private set; }
     public int Completed { get; private set; }
     public int QueueCount => schedule==null ? 1 : 2;
+    public string QueueFallback { get; }
     public int LastQueue { get; private set; }
     public int LastWait { get; private set; }
     public int LastHazards { get; private set; }
@@ -125,6 +126,39 @@ public sealed partial class CodelangBuffers : IDisposable {
         Backend.Replay => new[]{"CPU replay"},
         _ => throw new ArgumentOutOfRangeException(nameof(backend))
     };
+
+    // A choice is made once during device initialization, before any user
+    // resources or submissions. A driver error is never a capability report.
+    internal sealed class QueueChoice {
+        readonly Entry policy;
+        internal readonly bool Requested, Flexible;
+        internal bool Dual { get; private set; }
+        internal string Reason { get; private set; }
+
+        internal QueueChoice(bool requested,IntPtr planner,bool flexible) {
+            if (flexible && (!requested || planner==0)) throw new ArgumentException("Missing queue planner");
+            Requested=requested;
+            Flexible=flexible;
+            if (planner!=0) policy=Marshal.GetDelegateForFunctionPointer<Entry>(planner);
+        }
+        internal bool Select(int available,bool sync,string reason=null) {
+            if (!Requested) return false;
+            // Legacy direct callers supply only the mandatory scheduler.
+            if (policy==null) {
+                if (available<2 || !sync) throw new NotSupportedException(reason);
+                Dual=true;
+                return true;
+            }
+            long[] frame={available,sync ? 1 : 0,Flexible ? 1 : 2,0};
+            if (policy(1,4,frame)!=0) throw new InvalidOperationException("Queue contract rejected capabilities");
+            if (frame[3]==0) throw new NotSupportedException(reason);
+            if (frame[3]<frame[2] || frame[3]>available || (frame[3]==2 && !sync))
+                throw new InvalidOperationException("Invalid queue plan");
+            Dual=frame[3]==2;
+            Reason=Dual ? null : reason;
+            return Dual;
+        }
+    }
 
     // The host owns the compiled libraries until Dispose returns.
     public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, bool replay, int device)
@@ -144,11 +178,13 @@ public sealed partial class CodelangBuffers : IDisposable {
         : this(allocation,cpu,gpu,backend,device,geometry,reference,shader,glPlan,dxPlan,metalPlan,metalCommand,0) {}
     public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, Backend backend, int device,
             IntPtr geometry, IntPtr reference, byte[] shader, IntPtr glPlan, IntPtr dxPlan,
-            IntPtr metalPlan, string[] metalCommand, IntPtr scheduling) {
-        if (scheduling!=0) {
-            if (backend==Backend.OpenGL) throw new NotSupportedException("OpenGL requires one queue");
-            schedule=Marshal.GetDelegateForFunctionPointer<Entry>(scheduling);
-        }
+            IntPtr metalPlan, string[] metalCommand, IntPtr scheduling)
+        : this(allocation,cpu,gpu,backend,device,geometry,reference,shader,glPlan,dxPlan,metalPlan,metalCommand,scheduling,0,false) {}
+    public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, Backend backend, int device,
+            IntPtr geometry, IntPtr reference, byte[] shader, IntPtr glPlan, IntPtr dxPlan,
+            IntPtr metalPlan, string[] metalCommand, IntPtr scheduling, IntPtr planner, bool preferParallel) {
+        var choice=new QueueChoice(scheduling!=0,planner,preferParallel);
+        var scheduler=scheduling==0 ? null : Marshal.GetDelegateForFunctionPointer<Entry>(scheduling);
         allocate=Marshal.GetDelegateForFunctionPointer<Entry>(allocation);
         host=Marshal.GetDelegateForFunctionPointer<Entry>(cpu);
         transfer=Marshal.GetDelegateForFunctionPointer<Entry>(gpu);
@@ -157,14 +193,18 @@ public sealed partial class CodelangBuffers : IDisposable {
             dispatch=Marshal.GetDelegateForFunctionPointer<Entry>(geometry);
             kernel=Marshal.GetDelegateForFunctionPointer<Entry>(reference);
         }
+        if (backend==Backend.OpenGL) choice.Select(1,false,"OpenGL requires one queue");
+        if (backend==Backend.Replay) choice.Select(2,true);
         driver=backend switch {
-            Backend.Vulkan => new CodelangVulkan(device,shader,schedule!=null),
+            Backend.Vulkan => new CodelangVulkan(device,shader,choice),
             Backend.OpenGL => new CodelangOpenGL(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(glPlan)),
-            Backend.DirectX12 => new CodelangDirectX12(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(dxPlan),schedule!=null),
-            Backend.Metal => new CodelangMetal(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(metalPlan),metalCommand,schedule!=null),
+            Backend.DirectX12 => new CodelangDirectX12(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(dxPlan),choice.Select(2,true)),
+            Backend.Metal => new CodelangMetal(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(metalPlan),metalCommand,choice),
             Backend.Replay => new Replay(kernel),
             _ => throw new ArgumentOutOfRangeException(nameof(backend))
         };
+        schedule=choice.Dual ? scheduler : null;
+        QueueFallback=choice.Reason;
     }
     void Check(Buffer b=null) {
         if (owner!=Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong queue thread");

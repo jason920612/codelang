@@ -16,7 +16,7 @@ grep -Fq '"kind":"requires"' "$work/links"
 native "$seed" context "$project" gpuTransfer after --links > "$work/links"
 grep -Fq '"variable":"after","unverified":false' "$work/links"
 grep -Fq '"kind":"requires"' "$work/links"
-for entry in gpuStep gpuCamera gpuAllocate gpuHost gpuTransfer gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuQuad gpuCurve gpuRevolve; do
+for entry in gpuStep gpuCamera gpuAllocate gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuQuad gpuCurve gpuRevolve; do
     for target in windows-amd64 linux-amd64; do
         native "$seed" build "$project" "$entry" --strict --library --separate --target "$target" -o "$work/$entry-$target"
     done
@@ -67,7 +67,7 @@ step 5 0 0 '4 4 0 0'
 echo 'GPU layout, exclusive submission, completion, resize, device loss and close passed'
 
 # Run the actual queue contracts without PowerShell, a loader or a GPU.
-for entry in gpuAllocate gpuHost gpuTransfer gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuQuad; do
+for entry in gpuAllocate gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuQuad; do
     native "$seed" build "$project" "$entry" --strict --separate -o "$work/$entry"
 done
 check_access() {
@@ -83,6 +83,30 @@ check_access() {
     elif [ "$status" != 0 ] || [ "$(cat "$work/out")" != "$expected" ]; then
         echo "Expected $expected for $entry $*" >&2; exit 1
     fi
+}
+# A preference permits a single queue. A requirement must fail without
+# both queues and synchronization. Zero capacity always rejects the request.
+for minimum in 1 2; do
+    for sync in 0 1; do
+        check_access 0 gpuQueuePlan 0 "$sync" "$minimum"
+    done
+done
+check_access 1 gpuQueuePlan 1 0 1
+check_access 1 gpuQueuePlan 1 1 1
+check_access 0 gpuQueuePlan 1 0 2
+check_access 0 gpuQueuePlan 1 1 2
+check_access 1 gpuQueuePlan 2 0 1
+check_access 0 gpuQueuePlan 2 0 2
+check_access 2 gpuQueuePlan 2 1 1
+check_access 2 gpuQueuePlan 2 1 2
+check_access reject gpuQueuePlan 3 1 1
+check_access reject gpuQueuePlan 2 2 1
+check_access reject gpuQueuePlan 2 1 0
+sed '/^fn gpuQueuePlan /,/^}/s/sync==1/sync==0/' stdlib/gpu_schedule.cl > "$work/unsafe.cl"
+status=0
+native "$seed" check "$work/unsafe.cl" --strict 2>"$work/error" || status=$?
+[ "$status" = 1 ] && grep -Fq 'proof-required GpuQueuePlan' "$work/error" || {
+    echo 'Expected strict rejection of unsynchronized parallel queues' >&2; exit 1
 }
 # source[odd,even], target[odd,even], source writer, submitted.
 # A fork, its hidden reader on the peer, and both possible maxima.

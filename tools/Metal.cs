@@ -33,7 +33,7 @@ internal sealed class CodelangMetal : Buffers.Device {
             catch (System.ComponentModel.Win32Exception) {}
         }
         // The request and reply are 12 and 4 little-endian 32-bit words.
-        // After operation 12 the three submit headers append a wait ticket.
+        // When operation 12 or 13 enables a pair, submits append a wait ticket.
         // Only open/upload carry input. Readback goes directly into the array
         // already checked by gpuHost. Never use an unchecked peer length.
         internal byte[] Request(int op,byte[] payload,byte[] data,params int[] args) {
@@ -95,13 +95,23 @@ internal sealed class CodelangMetal : Buffers.Device {
     int id,submitted,finished,reported;
     bool drained;
     public string Name { get; }
-    internal CodelangMetal(int device,byte[] shader,Buffers.Entry plan,string[] command,bool parallel) {
+    internal CodelangMetal(int device,byte[] shader,Buffers.Entry plan,string[] command,Buffers.QueueChoice choice) {
         if (device<0) throw new ArgumentOutOfRangeException(nameof(device));
         this.plan=plan;
         link=new Link(command);
         try {
             Name=Encoding.UTF8.GetString(link.Request(2,shader,null,device));
-            if (parallel) link.Request(12,null,null);
+            if (choice.Requested) {
+                int available=2;
+                if (choice.Flexible) {
+                    var reply=new byte[4];
+                    link.Request(13,null,reply);
+                    available=BitConverter.ToInt32(reply);
+                    if (available!=1 && available!=2) throw new IOException("Invalid Metal queue count");
+                } else link.Request(12,null,null);
+                if (choice.Select(available,available==2,"Metal parallel queues unavailable")!=(available==2))
+                    throw new InvalidOperationException("Metal queue plan mismatch");
+            }
         }
         catch { link.Dispose(); throw; }
     }

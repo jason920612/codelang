@@ -23,6 +23,8 @@
 | Windows AMD64 | Microsoft Basic Render Driver，軟體 | DirectX 12 | 通過 1.347 | 尚未實作 |
 | Windows AMD64 | AMD、Intel 實體 GPU | DirectX 12 | 未測 | 尚未實作 |
 
+[佇列選擇](TRANSFERS.md#選擇佇列數)以同一份核心和相依的複製檢查三種模式。[驗收](../tests/amd64_gpu_queues.ps1)在 Windows RTX 4060 的 Vulkan、DirectX 12 及 Microsoft 軟體 DirectX 12 選到雙佇列。兩個 AMD64 平台呼叫 Apple A18 Pro 的 Metal 也都選到雙佇列。Windows 與 Linux WSL 的 OpenGL、Linux WSL 的 Mesa 軟體 Vulkan 均採單佇列，改用 `-Parallel` 則拒絕。CPU 重播採雙佇列。另以測試版 Mac 宿主模擬第二條佇列建立失敗，確認回報單佇列後仍能完成運算和複製。
+
 [雙佇列排程](TRANSFERS.md#雙佇列排程)的 1.347 驗收涵蓋 Windows 的 Vulkan、兩個 DirectX 12 裝置，以及從 Windows 和 Linux 操作的 Metal。各自通過全量運算、65 筆連續派送及[多讀者與覆寫](../tests/amd64_gpu_parallel.ps1)。Linux WSL 的軟體 Vulkan 在這次列舉中無法提供同族雙佇列，要求雙佇列時回報錯誤，單佇列仍通過傳輸。OpenGL 使用單佇列。尚未量測實體執行重疊程度。
 
 [非同步上傳與讀回](TRANSFERS.md#非同步上傳與讀回)在 Windows 的 Vulkan、OpenGL、DirectX 12、Metal，以及 Linux WSL 的軟體 Vulkan、OpenGL 和同一台 Mac 的 Metal 均通過[快照與回收驗收](../tests/amd64_staging.ps1)。雙佇列另驗收 Windows 的 Vulkan、DirectX 12 和兩個平台的 Metal。

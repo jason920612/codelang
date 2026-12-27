@@ -6,7 +6,7 @@ project modules [
     DirectX "gpu_dx.cl" uses [] exports [gpuDxPlan],
     Metal "gpu_metal.cl" uses [] exports [gpuMetalPlan],
     Mesh "gpu_mesh.cl" uses [] exports [gpuMeshRange,gpuSurface,gpuQuad,gpuCurve,gpuRevolve],
-    Scheduling "gpu_schedule.cl" uses [] exports [gpuSchedule],
+    Scheduling "gpu_schedule.cl" uses [] exports [gpuQueuePlan,gpuSchedule],
     Sequence "gpu_sequence.cl" uses [Transfers,Scheduling] exports [gpuSequence,gpuPair,gpuForkJoin,gpuStaging]
 ];
 enum GpuState [Empty, Idle, Busy, Lost, Closed];

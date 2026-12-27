@@ -10,6 +10,7 @@ param(
     [Parameter(ParameterSetName='Run')][ref]$BuildInfo,
     [Parameter(ParameterSetName='Run')][switch]$Graphics,
     [Parameter(ParameterSetName='Run')][switch]$Parallel,
+    [Parameter(ParameterSetName='Run')][switch]$PreferParallel,
     [Parameter(ParameterSetName='Run')][ValidateNotNullOrEmpty()][string]$Source,
     [Parameter(ParameterSetName='Run')][ValidateNotNullOrEmpty()][string]$Kernel,
     [Parameter(Mandatory,ParameterSetName='Run')][scriptblock]$Run,
@@ -26,7 +27,7 @@ if (-not ('CodelangBuffers' -as [type])) {
     $files='GpuBuild.cs','Buffers.cs','Vulkan.cs','VulkanCompute.cs','DirectX12.cs','Metal.cs','GlContext.cs','OpenGL.cs','Mesh.cs','OpenGLDraw.cs'
     Add-Type -Path ($files | ForEach-Object { Join-Path $PSScriptRoot $_ })
 }
-if (-not ('CodelangGpuBuild' -as [type])) {
+if (-not ('CodelangGpuBuild' -as [type]) -or ![CodelangBuffers].GetProperty('QueueFallback')) {
     throw 'Start a new PowerShell process to use the updated GPU host'
 }
 if ($List) {
@@ -34,13 +35,14 @@ if ($List) {
     foreach ($description in [CodelangBuffers]::ListDevices($Backend,$MetalCommand)) { "[$index] $description"; $index++ }
     return
 }
+if ($Parallel -and $PreferParallel) { throw 'Choose either -Parallel or -PreferParallel' }
 if ($Parallel -and $Backend -eq 'OpenGL') { throw 'OpenGL requires one queue' }
 if ([bool]$Source -ne [bool]$Kernel) { throw 'Specify both -Source and -Kernel' }
 if ($Graphics -and ($Backend -ne 'OpenGL' -or $Source)) { throw 'Use -Graphics with -Backend OpenGL and no compute kernel' }
 $target=if ($Backend -eq 'DirectX12') { 'hlsl-compute' } elseif ($Backend -eq 'Metal') { 'metal-compute' } else { 'spirv-compute' }
 $gpuRoot=Join-Path (Split-Path -Parent $PSScriptRoot) 'stdlib'
 $names='gpuAllocate','gpuHost','gpuTransfer'
-if ($Parallel) { $names+='gpuSchedule' }
+if ($Parallel -or $PreferParallel) { $names+='gpuQueuePlan','gpuSchedule' }
 if ($Source) { $names+='gpuDispatch' }
 if ($Backend -eq 'OpenGL') { $names+='gpuGlPlan' }
 if ($Backend -eq 'DirectX12') { $names+='gpuDxPlan' }
@@ -64,7 +66,7 @@ if ($Source) { $binary=$gpuBuild.Bytes('shader'); $names+='reference' }
 $work=[IO.Directory]::CreateTempSubdirectory('codelang-buffers-').FullName
 $ext=if ($IsWindows) { '.dll' } else { '.so' }
 $libs=@{}
-$entry=@{gpuSchedule=[IntPtr]::Zero;gpuDispatch=[IntPtr]::Zero;reference=[IntPtr]::Zero;gpuGlPlan=[IntPtr]::Zero;gpuDxPlan=[IntPtr]::Zero;gpuMetalPlan=[IntPtr]::Zero}
+$entry=@{gpuQueuePlan=[IntPtr]::Zero;gpuSchedule=[IntPtr]::Zero;gpuDispatch=[IntPtr]::Zero;reference=[IntPtr]::Zero;gpuGlPlan=[IntPtr]::Zero;gpuDxPlan=[IntPtr]::Zero;gpuMetalPlan=[IntPtr]::Zero}
 $queue=$null
 try {
     foreach ($name in $names) {
@@ -75,7 +77,8 @@ try {
         $entry[$name]=[Runtime.InteropServices.NativeLibrary]::GetExport($libs[$name],$symbol)
     }
     $queue=[CodelangBuffers]::new($entry.gpuAllocate,$entry.gpuHost,$entry.gpuTransfer,$Backend,$Device,
-        $entry.gpuDispatch,$entry.reference,$binary,$entry.gpuGlPlan,$entry.gpuDxPlan,$entry.gpuMetalPlan,$MetalCommand,$entry.gpuSchedule)
+        $entry.gpuDispatch,$entry.reference,$binary,$entry.gpuGlPlan,$entry.gpuDxPlan,$entry.gpuMetalPlan,$MetalCommand,$entry.gpuSchedule,
+        $entry.gpuQueuePlan,$PreferParallel.IsPresent)
     if ($Graphics) {
         $queue.EnableGraphics($entry.gpuMeshRange,$entry.gpuSurface,$entry.gpuCamera,$entry.gpuQuad,$entry.gpuCurve,$entry.gpuRevolve,
             (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mesh.vert') -Raw),
