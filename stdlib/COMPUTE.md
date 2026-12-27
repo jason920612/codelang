@@ -37,6 +37,40 @@ CPU 回傳 `76`。輸入以最低位元組放紅色，其次是綠、藍和透�
 
 兩次都輸出 `76,149`。`Dispatch(src, readAfter, dst, writeAfter, lanes)` 與[複製](TRANSFERS.md)共用完成序號及顯式讀寫依賴。讀取前序必須等於來源最近一次寫入，寫入前序必須等於目的地最近一次使用。初始序號為零。兩個緩衝區必須相異且具有 Storage 角色。各自從開頭使用 `4 * lanes` 位元組，來源必須已初始化。取得序號後可立即排入下一筆相依工作。等確認寫入完成後才能讀回。
 
+## 著色器快取
+
+在同一個 PowerShell 程序內，`Buffers.ps1` 預設保留嚴格建置的著色器、CPU 參考函式庫和共用契約函式庫。更新宿主或切換宿主版本時，請重新啟動 PowerShell 以載入新的 C# 類別。以下範例不需要 GPU。
+
+```powershell
+./tools/Buffers.ps1 -ClearCache
+$info=$null
+1..2 | ForEach-Object {
+    ./tools/Buffers.ps1 -Compiler ./clself -Backend Replay -Source examples/compute.cl -Kernel luminance -BuildInfo ([ref]$info) -Run {
+        param($gpu)
+        $gpu.Reference([uint[]]@(255))[0]
+    }
+    $info
+}
+```
+
+兩次都得到 `76`。本例第一次 `Compiled` 是 6，第二次是 0，`ShaderHit` 為真、`LibraryHits` 是 5。`CachedKernels` 為保留的核心數，`CacheBytes` 是保存的輸入與產物位元組數，不含物件額外開銷。傳入 `-NoCache` 可讓這一次完全重建並保留原有快取。使用 `-ClearCache` 可放棄所有快取項目，不影響已經開啟的佇列。
+
+- [宿主](../tools/GpuBuild.cs)只使用可信任的獨立 AMD64 編譯器。更換編譯器路徑或可執行檔內容後會重建。核心依完整原始碼位元組與入口名稱區分。註解變動也視為新輸入。即使檔案大小和時間相同也會比對內容。
+- Vulkan、OpenGL 和 Replay 共用 SPIR-V。Metal 和 DirectX 12 各自保存 Metal 原始碼和 HLSL，同一核心可共用 CPU 參考函式庫。平台管線、GPU 命令、執行中資源與驅動產物均不跨佇列保存。
+- 契約函式庫的輸入是 `stdlib/gpu.clproj` 及同目錄的 `gpu*.cl` 全部檔名和位元組。這些模組須形成完整的專案。變更任何一份會重建所需的契約函式庫。只有本次所有建置都成功時才更新快取。載入及每次資源操作仍檢查實際參數。
+- 最多保留八份最近使用的核心，快取資料上限 16 MiB。超過時先移除最久未使用的核心，無法容納的新集合只供本次使用。快取只存在該程序的記憶體中。未命中時用私有暫存目錄保存建置輸入，從編譯器的標準輸出直接接收產物。每個佇列仍以短期檔案載入原生函式庫，關閉後卸載並刪除。
+
+### 重複開啟佇列的量測
+
+以同一程序交替清空快取與重用，先暖機一組，接著各量七次取中位數。每次執行上例的建置、載入、CPU 單像素運算與關閉。量測不含列印與清空快取。這些數字只適用於本機 Replay 宿主，未量測 GPU 執行時間。
+
+| AMD64 主機 | 清空後 | 重用 | 保存的資料 |
+| --- | ---: | ---: | ---: |
+| Windows | 1,042.23 ms | 15.47 ms | 1,343,410 B |
+| Linux WSL | 1,021.36 ms | 51.56 ms | 1,376,090 B |
+
+用 `pwsh -File tests/amd64_gpu_cache.ps1 -Compiler ./clself` 重現[快取驗收](../tests/amd64_gpu_cache.ps1)。測試會清空此程序的 GPU 快取。
+
 ## DirectX 12
 
 Windows 和 Linux AMD64 均可直接輸出 HLSL。入口為 `codelang_compute`。編譯器只依賴自己的嚴格前端與產碼器。Windows 的[選用宿主](../tools/DirectX12.cs)在記憶體中用系統 [D3DCompile](https://learn.microsoft.com/en-us/windows/win32/api/d3dcompiler/nf-d3dcompiler-d3dcompile) 產生 `cs_5_1` 位元碼，每個區塊共用一次建立的管線。它需要 Direct3D 12、DXGI、`d3dcompiler_47.dll` 及支援功能層級 11.0 的裝置。這個目標的輸出檔為文字。編譯與自舉皆不需安裝 Windows SDK。

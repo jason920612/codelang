@@ -97,7 +97,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.348/codelang-1.348-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.348/codelang-1.348-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.349/codelang-1.349-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.349/codelang-1.349-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
 
 Windows PowerShell
 
@@ -159,6 +159,8 @@ Windows AMD64 可用 PowerShell 7 執行 `pwsh -File tools/Window.ps1 -Compiler 
 [Vulkan 和 OpenGL 緩衝區](stdlib/TRANSFERS.md)支援 Windows 和 Linux AMD64。Windows 也能以 `-Backend DirectX12` 使用[同一套佇列](stdlib/COMPUTE.md#directx-12)。兩個平台都可以用 `-Backend Metal -MetalCommand $mac` 將運算送往[具統一記憶體的 Mac](stdlib/METAL.md#從-amd64-使用同一套佇列)。用 `./clself context stdlib/gpu.clproj gpuSequence ready --links` 追蹤寫入與讀取的依賴。用 `pwsh -File tools/Buffers.ps1 -List` 列出 Vulkan 裝置，或加上 `-Backend OpenGL` 查詢預設 OpenGL 裝置。沒有 GPU 時可執行 `pwsh -File tests/amd64_transfers.ps1 -Compiler ./clself -Backend Replay`。
 
 用 [`UploadAsync` 和 `ReadAsync`](stdlib/TRANSFERS.md#非同步上傳與讀回) 可連續排入上傳、運算和讀回。後續覆寫不會改變已排入的讀回快照。完成後用 `Receive` 取回，或用 `Discard` 放棄。
+
+`tools/Buffers.ps1` 預設在同一 PowerShell 程序內[快取著色器與契約函式庫](stdlib/COMPUTE.md#著色器快取)。變更原始碼、入口或編譯器會重新建置相關產物。用 `-NoCache` 略過，或用 `-ClearCache` 釋放快取。升級 GPU 宿主後請重新啟動 PowerShell。
 
 在具備兩條可用佇列的 Vulkan 1.2、DirectX 12 或 Metal 上，`tools/Buffers.ps1 -Parallel` 可把複製和運算分送到[兩條佇列](stdlib/TRANSFERS.md#雙佇列排程)。讀取同一來源的兩筆工作可以獨立提交。改寫該來源前，排程器會等到兩邊都讀完。沒有 GPU 時可用 `pwsh -File tests/amd64_gpu_parallel.ps1 -Compiler ./clself` 重播。
 

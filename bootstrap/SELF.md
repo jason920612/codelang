@@ -192,6 +192,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `pwsh -File tests/amd64_staging.ps1 -Compiler ./clself` 重播[非同步上傳與讀回](stdlib/TRANSFERS.md#非同步上傳與讀回)。支援各個緩衝區後端。遠端 Metal 的資料傳送仍會等候網路。
 
+`tools/Buffers.ps1` 在同一 PowerShell 程序內自動[重用著色器與函式庫](stdlib/COMPUTE.md#著色器快取)。用 `pwsh -File tests/amd64_gpu_cache.ps1 -Compiler ./clself` 可在無 GPU 的主機驗收。升級後請重新啟動已載入舊宿主的 PowerShell。
+
 [動態網格場景](stdlib/SCENE.md)使用桌面 OpenGL 4.3。執行 `pwsh -File tools/Scene.ps1 -Compiler ./clself -Png scene.png` 可輸出一張圖。加上 `-Million` 可量測百萬頂點。執行 `pwsh -File tests/amd64_mesh.ps1 -Compiler ./clself` 可驗收修改、遮蔽與三個畫格的生命週期。
 
 Windows AMD64 可用 `pwsh -File tools/Inspector.ps1 -Compiler .\clself.exe` 開啟[場景與屬性欄](tools/INSPECTOR.md)。兩平台可用 `examples/inspector_replay.clproj` 重播相同的事件。
