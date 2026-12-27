@@ -10,13 +10,17 @@ sample=examples/compute.cl
 reject() {
     expected=$1 marker=$2
     shift 2
-    status=0
-    native "$seed" build "$@" --target spirv-compute -o "$work/bad" >"$work/out" 2>"$work/log" || status=$?
-    if [ "$status" != "$expected" ] || [ -e "$work/bad" ] || [ -s "$work/out" ] || ! grep -Fq "$marker" "$work/log"; then
-        cat "$work/log" >&2
-        echo "Expected $expected $marker from $*, got $status" >&2
-        exit 1
-    fi
+    for api in spirv metal; do
+        tag=$marker
+        case "$marker" in spirv-*) tag="$api-${marker#spirv-}";; esac
+        status=0
+        native "$seed" build "$@" --target "$api-compute" -o "$work/bad" >"$work/out" 2>"$work/log" || status=$?
+        if [ "$status" != "$expected" ] || [ -e "$work/bad" ] || [ -s "$work/out" ] || ! grep -Fq "$tag" "$work/log"; then
+            cat "$work/log" >&2
+            echo "Expected $expected $tag from $api $*, got $status" >&2
+            exit 1
+        fi
+    done
 }
 for flag in --allow-procedures --self --library --symbols --events --separate; do
     reject 2 'clself build FILE' "$sample" luminance "$flag"
@@ -57,16 +61,34 @@ example "$word" "$word" '' '(x+1)%3' 'return [x] = (x+1)%3;'
 reject 1 spirv-division "$casefile" kernel
 example "$word" "$word" '' 'x' 'return [x] = x+1-1;'
 native "$seed" build "$casefile" kernel --target spirv-compute -o "$work/low.spv"
-for name in luminance swapRB invertWord; do
-    native "$seed" build "$sample" "$name" --target spirv-compute -o "$work/$name.spv"
-    native "$seed" build "$sample" "$name" --strict --target spirv-compute -o - > "$work/stdout"
-    cmp "$work/$name.spv" "$work/stdout"
-    test "$(od -An -tx1 -N8 "$work/stdout" | tr -d ' ')" = 0302230700000100
+native "$seed" build "$casefile" kernel --target metal-compute -o "$work/low.metal"
+grep -Fq ' + v' "$work/low.metal"
+grep -Fq ' - v' "$work/low.metal"
+example "$word" "$word" '' '4294967295' 'return [] = 4294967295;'
+native "$seed" build "$casefile" kernel --target metal-compute -o "$work/constant.metal"
+grep -Fq ' = 0xffffffffu;' "$work/constant.metal"
+grep -Fq 'dst[lane] = v' "$work/constant.metal"
+for api in spirv metal; do
+    ext=metal
+    if [ "$api" = spirv ]; then ext=spv; fi
+    for name in luminance swapRB invertWord; do
+        native "$seed" build "$sample" "$name" --target "$api-compute" -o "$work/$name.$ext"
+        native "$seed" build "$sample" "$name" --strict --target "$api-compute" -o - > "$work/stdout"
+        cmp "$work/$name.$ext" "$work/stdout"
+        if [ "$api" = spirv ]; then
+            test "$(od -An -tx1 -N8 "$work/stdout" | tr -d ' ')" = 0302230700000100
+        else
+            grep -Fxq 'kernel void codelang_compute(' "$work/stdout"
+            grep -Fq 'constant uint4& bounds [[buffer(2)]]' "$work/stdout"
+            grep -Fxq '    if (lane >= bounds.x || lane >= bounds.y / 4u || lane >= bounds.z / 4u) return;' "$work/stdout"
+            test "$(tail -1 "$work/stdout")" = '}'
+        fi
+    done
+    printf '%s\n' "$work/hot.$ext" | native "$seed" build "$sample" luminance --target "$api-compute" --incremental -o "$work/cold.$ext" 2>"$work/stats"
+    grep -Fq 'incremental verified=0 proof_hits=3' "$work/stats"
+    cmp "$work/luminance.$ext" "$work/cold.$ext"
+    cmp "$work/cold.$ext" "$work/hot.$ext"
 done
-printf '%s\n' "$work/hot" | native "$seed" build "$sample" luminance --target spirv-compute --incremental -o "$work/cold" 2>"$work/stats"
-grep -Fq 'incremental verified=0 proof_hits=3' "$work/stats"
-cmp "$work/luminance.spv" "$work/cold"
-cmp "$work/cold" "$work/hot"
 if [ -n "${SPIRV_VAL:-}" ]; then
     for module in "$work"/*.spv; do
         "$SPIRV_VAL" --target-env vulkan1.0 "$module"

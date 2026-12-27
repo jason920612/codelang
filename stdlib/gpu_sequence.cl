@@ -15,3 +15,31 @@ proc gpuSequence implements GpuSequence {
     [storage,freed] assert freed==0 && storage[0]==0;
     [barrier] return barrier;
 }
+
+// Upload and initialize tails, two ordered dispatches on distinct tracked buffers, then
+// read both prefixes. Completion is observed by the host before readback.
+intent GpuPair<i64>(lanes:1..4194240,completed:2..2147483647) -> 1..65535 {
+    uses [GpuAllocate,GpuHost,GpuTransfer,GpuDispatch];
+    ensures result==(lanes+63)/64;
+}
+proc gpuPair implements GpuPair {
+    [] var region[1]:0..16776960=0;
+    [gpuDispatch,region,lanes] var groups=gpuDispatch(region,lanes,1,1);
+    [region] var bytes=region[0];
+    [] var a[4]:0..2147483647=0;
+    [] var b[4]:0..2147483647=0;
+    [gpuAllocate,a,bytes] var capacity=gpuAllocate(a,BufferOp.Create,bytes+256,0);
+    [gpuAllocate,b,bytes] var padded=gpuAllocate(b,BufferOp.Create,bytes+256,0);
+    [gpuHost,a,capacity] var uploaded=gpuHost(a,BufferMode.Write,0,capacity,0);
+    [gpuHost,b,padded] var initialized=gpuHost(b,BufferMode.Write,0,padded,0);
+    [gpuTransfer,a,bytes] var firstRead=gpuTransfer(a,BufferMode.Read,0,bytes,0,0);
+    [gpuTransfer,b,bytes] var firstWrite=gpuTransfer(b,BufferMode.Write,0,bytes,0,0);
+    [firstRead,firstWrite] assert firstRead==0 && firstWrite==0;
+    [gpuTransfer,b,bytes] var secondRead=gpuTransfer(b,BufferMode.Read,0,bytes,1,1);
+    [gpuTransfer,a,bytes] var secondWrite=gpuTransfer(a,BufferMode.Write,0,bytes,1,1);
+    [secondRead,secondWrite] assert secondRead==1 && secondWrite==2;
+    [gpuHost,b,initialized,completed] var readB=gpuHost(b,BufferMode.Read,0,initialized,completed);
+    [gpuHost,a,uploaded,completed] var readA=gpuHost(a,BufferMode.Read,0,uploaded,completed);
+    [readB,readA,bytes] assert readB==bytes+256 && readA==bytes+256;
+    [groups] return groups;
+}

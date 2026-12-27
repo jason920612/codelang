@@ -204,6 +204,60 @@ match mSpvSection implements MachineSpvSection {
     4 { [] return "f9000200 15000000 f8000200 15000000 fd000100 38000100"; }
 }
 
+// Fixed-width spelling avoids decimal conversion and source-derived names.
+// All shader identifiers and literals use the same eight hex digits.
+intent MachineShaderHex<i64>(word:0..4294967295,digits:string) -> string {
+    uses [];
+    requires #digits==16 && digits=="0123456789abcdef";
+    ensures result==digits[word/268435456:word/268435456+1]+
+        digits[word/16777216%16:word/16777216%16+1]+
+        digits[word/1048576%16:word/1048576%16+1]+
+        digits[word/65536%16:word/65536%16+1]+
+        digits[word/4096%16:word/4096%16+1]+
+        digits[word/256%16:word/256%16+1]+
+        digits[word/16%16:word/16%16+1]+
+        digits[word%16:word%16+1];
+}
+fn mShaderHex implements MachineShaderHex {
+    return [digits,word] = digits[word/268435456:word/268435456+1]+
+        digits[word/16777216%16:word/16777216%16+1]+
+        digits[word/1048576%16:word/1048576%16+1]+
+        digits[word/65536%16:word/65536%16+1]+
+        digits[word/4096%16:word/4096%16+1]+
+        digits[word/256%16:word/256%16+1]+
+        digits[word/16%16:word/16%16+1]+
+        digits[word%16:word%16+1];
+}
+
+intent MachineShaderStatement(code:43..137,rowHex:string,a:string,b:string) -> string {
+    uses [];
+    requires #rowHex==8 && #a==8 && #b==8 &&
+        (code==43 || code==83 || code==128 || code==130 || code==132 || code==134 || code==137);
+    ensures result=="    uint v"+rowHex+" = "+(code==43 ? "0x"+a+"u" : code==83 ? "v"+a :
+        "v"+a+(code==128 ? " + v" : code==130 ? " - v" : code==132 ? " * v" :
+        code==134 ? " / v" : " % v")+b)+";\n";
+}
+fn mShaderStatement implements MachineShaderStatement {
+    return [rowHex,code,a,b] = "    uint v"+rowHex+" = "+(code==43 ? "0x"+a+"u" : code==83 ? "v"+a :
+        "v"+a+(code==128 ? " + v" : code==130 ? " - v" : code==132 ? " * v" :
+        code==134 ? " / v" : " % v")+b)+";\n";
+}
+
+// The host passes the active count and each MTLBuffer.length in one
+// uint4. Check all three limits before the first load in a padded grid.
+intent MachineMetalLine(rowHex:string,statement:string,first:0..1,last:0..1) -> string {
+    uses [];
+    requires #rowHex==8 && #statement<=64;
+    ensures result==(first==1 ? "#include <metal_stdlib>\nusing namespace metal;\nkernel void codelang_compute(\n    device const uint* src [[buffer(0)]],\n    device uint* dst [[buffer(1)]],\n    constant uint4& bounds [[buffer(2)]],\n    uint lane [[thread_position_in_grid]]) {\n    if (lane >= bounds.x || lane >= bounds.y / 4u || lane >= bounds.z / 4u) return;\n    uint v00000000 = src[lane];\n" : "")+
+        statement+
+        (last==1 ? "    dst[lane] = v"+rowHex+";\n}\n" : "");
+}
+fn mMetalLine implements MachineMetalLine {
+    return [first,statement,last,rowHex] = (first==1 ? "#include <metal_stdlib>\nusing namespace metal;\nkernel void codelang_compute(\n    device const uint* src [[buffer(0)]],\n    device uint* dst [[buffer(1)]],\n    constant uint4& bounds [[buffer(2)]],\n    uint lane [[thread_position_in_grid]]) {\n    if (lane >= bounds.x || lane >= bounds.y / 4u || lane >= bounds.z / 4u) return;\n    uint v00000000 = src[lane];\n" : "")+
+        statement+
+        (last==1 ? "    dst[lane] = v"+rowHex+";\n}\n" : "");
+}
+
 intent MachineSpvOp(kind:string) -> 0..137 {
     uses [];
     ensures result==(kind=="id" ? 83 : kind=="num" ? 43 : kind=="+" ? 128 :
@@ -1377,35 +1431,40 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
 
 // Preserve the published AMD64 argument name for its effect baseline.
 // The selected assembler interprets the target ID and rejects other IDs.
-unverified proc mCompile(f,windows,self) uses [mFlags,arity,body,pre,mEventId,extent,parameterRow,realUse,realOutLow,realVar,paramUnit,outUnit,lower,upper,outLo,outHi,mSpvDomain,issue,fnLine,mRaw,mSpvSection,mEmit,mWordPacket,eTop,nodeCount,nodeExpr,order,count,child,mSpvPhase,mSpvOp,op,val,loc,slot,evalValue,mSpvRange,mRecord,mSpvWords,mWords,mPos,capture,put,builtinNames,mBuiltin,finish,summarize,mInit,spec,mApplication,mProgram,nf,reached,mFunction,mAlias,mBss,mLink] {
+unverified proc mCompile(f,windows,self) uses [mFlags,mShaderHex,mMetalLine,mShaderStatement,len,mOctetPacket,byte,arity,body,pre,mEventId,extent,parameterRow,realUse,realOutLow,realVar,paramUnit,outUnit,lower,upper,outLo,outHi,mSpvDomain,issue,fnLine,mRaw,mSpvSection,mEmit,mWordPacket,eTop,nodeCount,nodeExpr,order,count,child,mSpvPhase,mSpvOp,op,val,loc,slot,evalValue,mSpvRange,mRecord,mSpvWords,mWords,mPos,capture,put,builtinNames,mBuiltin,finish,summarize,mInit,spec,mApplication,mProgram,nf,reached,mFunction,mAlias,mBss,mLink] {
     [] var i = 0;
-    [mFlags] if (mFlags[4]=="spirv-compute") {
+    [mFlags] var metal=mFlags[4]=="metal-compute";
+    [mFlags,metal] if (mFlags[4]=="spirv-compute" || metal) {
         [spec,f] var s=spec[f];
         [s] var key=s*8;
         [arity,f,body,pre,s,mEventId,extent,parameterRow,key,realUse,realOutLow,realVar,paramUnit,outUnit,
             lower,upper,outLo,outHi,mSpvDomain] if (arity[f]!=1 || body[f] || pre[s] || mEventId[0] ||
             extent[parameterRow(key)] || realUse[f] || realOutLow[s] || realVar[parameterRow(key)] ||
             paramUnit[key] || outUnit[s] || !mSpvDomain(lower[key],upper[key],outLo[s],outHi[s])) {
-            [issue,fnLine,f] return issue(fnLine[f],"spirv-entry","expected fn with one 0..4294967295 input and unsigned 32-bit output");
+            [issue,fnLine,f,metal] return issue(fnLine[f],metal ? "metal-entry" : "spirv-entry","expected fn with one 0..4294967295 input and unsigned 32-bit output");
         }
-        [mRaw,mSpvSection] mRaw(mSpvSection(0));
-        [mEmit,mWordPacket,eTop] mEmit(mWordPacket(eTop[0]+33));
+        [metal] if (!metal) {
+            [mRaw,mSpvSection] mRaw(mSpvSection(0));
+            [mEmit,mWordPacket,eTop] mEmit(mWordPacket(eTop[0]+33));
+        }
         // The front end assigns contiguous postorder rows per expression.
-        // First declare the constants, then visit the scheduled dataflow.
+        // SPIR-V declares constants up front. Metal emits them inline.
         // Proof evaluation is over. Reuse its scratch cells for upper bounds.
-        [] var pass=0;
+        [metal] var pass=metal;
+        [] var digits="0123456789abcdef";
         [] var root=0;
         [pass] while (pass<2) {
-            [mRaw,mSpvSection,pass] mRaw(mSpvSection(pass+1));
+            [metal] if (!metal) { [mRaw,mSpvSection,pass] mRaw(mSpvSection(pass+1)); }
             [] var j=0;
             [j,nodeCount,f] while (j<nodeCount[f]) {
                 [nodeExpr,order,f,j] root=nodeExpr[order[f*32+j]];
                 [root] i=root;
                 [count,i] while (count[i]) { [child,i] i=child[i*8]; }
                 [i,root] while (i<=root) {
-                    [mSpvPhase,mSpvOp,op,i,count,pass,val] var code=mSpvPhase(mSpvOp(op[i]),count[i],pass,val[i]);
+                    [mSpvOp,op,i] var kind=mSpvOp(op[i]);
+                    [mSpvPhase,kind,i,count,pass,metal,val] var code=mSpvPhase(kind,count[i],metal && kind==43 ? 0 : pass,val[i]);
                     [code] if (!code) {
-                        [issue,loc,i,op] return issue(loc[i],"spirv-expression",op[i]);
+                        [issue,loc,i,op,metal] return issue(loc[i],metal ? "metal-expression" : "spirv-expression",op[i]);
                     }
                     [code] if (code!=1) {
                         [code,slot,i,nodeExpr,f,child] var a=code==83 ?
@@ -1415,12 +1474,25 @@ unverified proc mCompile(f,windows,self) uses [mFlags,arity,body,pre,mEventId,ex
                             code==43 ? val[i] : a ? evalValue[a] : 4294967295,
                             b ? evalValue[b] : 0,b && op[b]=="num");
                         [maxWord] if (maxWord< -1) {
-                            [issue,loc,i] return issue(loc[i],"spirv-division","need unsigned dividend and positive literal divisor");
+                            [issue,loc,i,metal] return issue(loc[i],metal ? "metal-division" : "spirv-division","need unsigned dividend and positive literal divisor");
                         }
                         [evalValue,i,maxWord] evalValue[i]=maxWord;
-                        [mSpvWords,mWords,code,i,val,a,b] var nWords=mSpvWords(
-                            mWords[0,5],code,i,code==43 ? val[i] : a ? a+32 : 24,b);
-                        [mRecord,nWords] mRecord(nWords);
+                        [metal] if (metal) {
+                            [mShaderHex,i,digits] var idHex=mShaderHex(i,digits);
+                            [mShaderStatement,code,idHex,mShaderHex,val,i,a,digits,b] var statement=mShaderStatement(
+                                code,idHex,mShaderHex(code==43 ? val[i] : a,digits),mShaderHex(b,digits));
+                            [mMetalLine,idHex,statement,mPos,j,nodeCount,f,i,root] var line=mMetalLine(
+                                idHex,statement,mPos[0]==0,j+1==nodeCount[f] && i==root);
+                            [] var k=0;
+                            [k,len,line] while (k<len(line)) {
+                                [mEmit,mOctetPacket,byte,line,k] mEmit(mOctetPacket(byte(line,k)));
+                                [k] k=k+1;
+                            }
+                        } else {
+                            [mSpvWords,mWords,code,i,val,a,b] var nWords=mSpvWords(
+                                mWords[0,5],code,i,code==43 ? val[i] : a ? a+32 : 24,b);
+                            [mRecord,nWords] mRecord(nWords);
+                        }
                     }
                     [i] i=i+1;
                 }
@@ -1428,6 +1500,7 @@ unverified proc mCompile(f,windows,self) uses [mFlags,arity,body,pre,mEventId,ex
             }
             [pass] pass=pass+1;
         }
+        [metal] if (metal) { [mPos] return mPos[0]; }
         [mRaw,mSpvSection] mRaw(mSpvSection(3));
         [mEmit,mWordPacket,root] mEmit(mWordPacket(root+32));
         [mRaw,mSpvSection] mRaw(mSpvSection(4));

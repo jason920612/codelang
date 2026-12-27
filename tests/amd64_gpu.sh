@@ -154,6 +154,12 @@ check_access '0 2147483647 2147483647 2147483647 2147483647' gpuTransfer 2147483
 native "$seed" build "$project" gpuSequence --strict --separate -o "$work/gpuSequence"
 check_access 1 gpuSequence 25165824 2
 check_access reject gpuSequence 25165824 1
+native "$seed" build "$project" gpuPair --strict --separate -o "$work/gpuPair"
+check_access 1 gpuPair 1 2
+check_access 2 gpuPair 65 2
+check_access 65535 gpuPair 4194240 2
+check_access reject gpuPair 65 1
+check_access reject gpuPair 4194241 2
 
 # Reject broken callers during compilation, before any driver exists.
 cp "$project" stdlib/gpu.cl stdlib/gpu_camera.cl stdlib/gpu_access.cl stdlib/gpu_gl.cl stdlib/gpu_mesh.cl "$work/"
@@ -170,4 +176,7 @@ reject_sequence() {
 reject_sequence 's/,size,ready\]/,size]/' 'missing-dependency ready'
 reject_sequence 's/,size,ready,1)/,size,ready-1,1)/' 'precondition GpuTransfer'
 reject_sequence 's/,0,completed)/,0,completed-1)/' 'precondition GpuAllocate'
+reject_sequence 's/Read,0,bytes,1,1)/Read,0,bytes,0,1)/' 'precondition GpuTransfer'
+reject_sequence 's/Write,0,bytes,1,1)/Write,0,bytes,0,1)/' 'precondition GpuTransfer'
+reject_sequence 's/Read,0,uploaded,completed)/Read,0,uploaded,completed-1)/' 'precondition GpuHost'
 echo 'GPU transfer replay, RAW/WAR/WAW, bounds, serial and ownership checks passed'

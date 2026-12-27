@@ -4,6 +4,27 @@
 
 [動態網格與多畫格繪圖](SCENE.md)支援兩個 AMD64 平台的 OpenGL 4.3。可以建立和局部修改網格，使用貼圖、材質、相機與光照，在三個離屏目標之間輪替。以下的立方體範例另提供 Windows 互動視窗。
 
+[Apple GPU 運算](METAL.md)使用相同的像素函數。AMD64 主機負責驗證與產生 Metal 原始碼，Mac 負責載入與執行。
+
+## 相容性實測
+
+表中「運算通過」代表 `luminance`、`swapRB` 和 `invertWord` 的兩輪結果共 6,292,632 筆和同源 CPU 計算完全一致，且尾端檢查通過。這些資料只涵蓋所列裝置及操作。
+
+| 執行環境 | 裝置或驅動 | 後端 | 運算 | 百萬頂點繪圖 |
+| --- | --- | --- | --- | --- |
+| Windows AMD64 | NVIDIA RTX 4060 | Vulkan 1.4.341 | 通過 1.344 | 尚未實作 |
+| Windows AMD64 | NVIDIA RTX 4060，610.47 | OpenGL 4.6 | 通過 1.344 | 通過 1.343 |
+| Linux AMD64，WSL | Mesa llvmpipe，LLVM 21.1.8，軟體 | Vulkan 1.4.335 | 通過 1.342 | 尚未實作 |
+| Linux AMD64，WSL | Mesa llvmpipe，26.0.8，軟體 | OpenGL 4.5 | 通過 1.342 | 通過 1.343 |
+| macOS 27.2，ARM64 | Apple A18 Pro | Metal | 通過 1.344 | 尚未實作 |
+| Windows 或 Linux AMD64 | AMD、Intel 實體 GPU | Vulkan、OpenGL | 未測 | 未測 OpenGL |
+| Linux AMD64 | NVIDIA 實體 GPU | Vulkan、OpenGL | 未測 | 未測 OpenGL |
+| Windows AMD64 | 各廠商 | DirectX 12 | 尚未實作 | 尚未實作 |
+
+[Windows 與 Linux 運算](COMPUTE.md)使用同一份 SPIR-V。[Metal 運算](METAL.md)由 AMD64 編譯器產生原始碼，再由 Mac 載入。兩個 AMD64 平台的三份 Metal 產物逐位元組一致。Linux 本次核對三份 SPIR-V 和前版一致，表中軟體驅動數據沿用實際執行版本。CPU 重播另見[資源與傳輸](TRANSFERS.md)。[場景量測](SCENE.md#百萬頂點量測)列出每秒畫格、容量及傳輸時間。其餘平台與硬體組合均未驗收。
+
+## Windows 立方體範例
+
 [GPU 專案](gpu.clproj)另提供索引繪圖和相機兩個嚴格入口。Windows AMD64 的[選用示範](../tools/Gpu.ps1)需要 PowerShell 7、Windows Forms 和支援 GLSL 3.30、頂點陣列物件及離屏緩衝區的桌面 OpenGL 驅動。執行第一行可觀看旋轉，Esc 關閉。第二行建立真實隱藏視窗，驗收後寫出一張新 PNG。路徑已存在時拒絕覆寫。只帶 `-Png` 可單獨產生離屏影像。
 
 ```powershell
