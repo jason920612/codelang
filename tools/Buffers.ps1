@@ -5,13 +5,14 @@ param(
     [Parameter(Mandatory,ParameterSetName='Run')][string]$Compiler,
     [ValidateSet('Replay','Vulkan','OpenGL')][string]$Backend='Vulkan',
     [Parameter(ParameterSetName='Run')][int]$Device=0,
+    [Parameter(ParameterSetName='Run')][switch]$Graphics,
     [Parameter(ParameterSetName='Run')][ValidateNotNullOrEmpty()][string]$Source,
     [Parameter(ParameterSetName='Run')][ValidateNotNullOrEmpty()][string]$Kernel,
     [Parameter(Mandatory,ParameterSetName='Run')][scriptblock]$Run
 )
 $ErrorActionPreference='Stop'
 if (-not ('CodelangBuffers' -as [type])) {
-    $files='Buffers.cs','Vulkan.cs','VulkanCompute.cs','GlContext.cs','OpenGL.cs'
+    $files='Buffers.cs','Vulkan.cs','VulkanCompute.cs','GlContext.cs','OpenGL.cs','Mesh.cs','OpenGLDraw.cs'
     Add-Type -Path ($files | ForEach-Object { Join-Path $PSScriptRoot $_ })
 }
 if ($List) {
@@ -20,6 +21,7 @@ if ($List) {
     return
 }
 if ([bool]$Source -ne [bool]$Kernel) { throw 'Specify both -Source and -Kernel' }
+if ($Graphics -and ($Backend -ne 'OpenGL' -or $Source)) { throw 'Use -Graphics with -Backend OpenGL and no compute kernel' }
 $work=Join-Path ([IO.Path]::GetTempPath()) ('codelang-buffers-'+[guid]::NewGuid().ToString('N'))
 $snapshot=Join-Path $work 'kernel.cl'
 $shader=Join-Path $work 'kernel.spv'
@@ -27,6 +29,7 @@ $project=Join-Path (Split-Path -Parent $PSScriptRoot) 'stdlib/gpu.clproj'
 $names='gpuAllocate','gpuHost','gpuTransfer'
 if ($Source) { $names+='gpuDispatch','reference' }
 if ($Backend -eq 'OpenGL') { $names+='gpuGlPlan' }
+if ($Graphics) { $names+='gpuMeshRange','gpuSurface','gpuCamera','gpuQuad','gpuCurve','gpuRevolve' }
 $ext=if ($IsWindows) { '.dll' } else { '.so' }
 $libs=@{}
 $entry=@{gpuDispatch=[IntPtr]::Zero;reference=[IntPtr]::Zero;gpuGlPlan=[IntPtr]::Zero}
@@ -56,6 +59,11 @@ try {
     if ($Source) { $binary=[IO.File]::ReadAllBytes($shader) }
     $queue=[CodelangBuffers]::new($entry.gpuAllocate,$entry.gpuHost,$entry.gpuTransfer,$Backend,$Device,
         $entry.gpuDispatch,$entry.reference,$binary,$entry.gpuGlPlan)
+    if ($Graphics) {
+        $queue.EnableGraphics($entry.gpuMeshRange,$entry.gpuSurface,$entry.gpuCamera,$entry.gpuQuad,$entry.gpuCurve,$entry.gpuRevolve,
+            (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mesh.vert') -Raw),
+            (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mesh.frag') -Raw))
+    }
     & $Run $queue
 } finally {
     try { if ($queue) { $queue.Dispose() } }

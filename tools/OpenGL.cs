@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Buffers = CodelangBuffers;
 
-internal sealed class CodelangOpenGL : Buffers.Device {
+internal sealed partial class CodelangOpenGL : Buffers.Device {
     const uint CopyRead=0x8F36, CopyWrite=0x8F37, Storage=0x90D2;
     readonly CodelangGlContext context;
     readonly Queue<IntPtr> pending=new Queue<IntPtr>();
@@ -223,6 +223,10 @@ internal sealed class CodelangOpenGL : Buffers.Device {
             glDispatchCompute((uint)groups,1,1);
             a.shaderAccess=b.shaderAccess=true;
         }
+        Signal();
+    }
+    // Both graphics and compute advance the same queue serial.
+    void Signal() {
         Check("submit");
         var fence=glFenceSync(0x9117,0);
         if (fence==0) throw new InvalidOperationException("OpenGL fence creation failed");
@@ -255,6 +259,7 @@ internal sealed class CodelangOpenGL : Buffers.Device {
         return healthy;
     }
     public void Dispose() {
+        graphics?.Dispose();
         if (program!=0) {
             glUseProgram(0);
             glDeleteProgram(program);

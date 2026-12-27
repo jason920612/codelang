@@ -2,6 +2,8 @@
 
 [Vulkan、OpenGL 緩衝區與無裝置重播](TRANSFERS.md)支援 Windows、Linux AMD64 上的非同步複製與顯式讀寫依賴。同一條佇列可以執行以 Codelang 編寫的 [SPIR-V 運算著色器](COMPUTE.md)。
 
+[動態網格與多畫格繪圖](SCENE.md)支援兩個 AMD64 平台的 OpenGL 4.3。可以建立和局部修改網格，使用貼圖、材質、相機與光照，在三個離屏目標之間輪替。以下的立方體範例另提供 Windows 互動視窗。
+
 [GPU 專案](gpu.clproj)另提供索引繪圖和相機兩個嚴格入口。Windows AMD64 的[選用示範](../tools/Gpu.ps1)需要 PowerShell 7、Windows Forms 和支援 GLSL 3.30、頂點陣列物件及離屏緩衝區的桌面 OpenGL 驅動。執行第一行可觀看旋轉，Esc 關閉。第二行建立真實隱藏視窗，驗收後寫出一張新 PNG。路徑已存在時拒絕覆寫。只帶 `-Png` 可單獨產生離屏影像。
 
 ```powershell

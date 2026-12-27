@@ -6,6 +6,13 @@
 
 應用作者可以用 `ensures` 寫出唯一的預期結果，讓編譯器針對所有合法輸入檢查。若同一輸入允許多個結果，`allows` 只保證回傳值符合所寫關係。`--strict` 同時拒絕多解宣告與豁免。若規格本身寫錯，唯一性也無法判定人的本意。專案可透過已核對的契約基準防止實作與規格一起漂移。
 
+### 1.343 AMD64 動態網格與畫格
+
+- [五個嚴格實作](stdlib/gpu_mesh.cl)涵蓋編輯範圍、畫格重用、方格索引、曲線和頂點生成，分別花費 1,965、233、292、216 和 78 步。GPU 專案 13 個實作共 262,481 步。沒有新增 Codelang 豁免，編譯器及三份基準均未更動。
+- [像素與資源驗收](tests/amd64_mesh.ps1)在 Windows RTX 4060 和 Linux Mesa 軟體 OpenGL 上通過。三個畫格可連續送出，過早修改和重用、錯誤前序、越界索引、未完成的讀回均遭拒。更新頂點與索引後核對指定像素、深度和相機視角。
+- [量測](stdlib/SCENE.md#百萬頂點量測)涵蓋 1,066,083 個頂點和七個物件。宿主的快照與最大索引掃描、佇列提交、OpenGL 狀態、GLSL 著色器、同步及驅動仍須信任。另列主機程序的峰值工作集與資源容量，沒有量測驅動實際駐留量。
+- 另於 Apple Silicon、macOS 27.2 實機驗收[主線 29d21ea](https://github.com/jason920612/codelang/commit/29d21ea2dc15ebc2ffdd4a5d48a2ea86efea54c7)。從核對過的 Linux 1.244.1 種子交叉產生 ARM64 映像，摘要與 [Mac 基準](bootstrap/macos-arm64.sha256)一致。[原生驗收](tests/macos_arm64.sh)通過，含三代逐位元組一致、簽章、基準拒絕、增量及執行期。Mac 的豁免仍為 124 個。這項驗收只涵蓋 Mac 編譯器。
+
 ### 1.342 AMD64 共用 SPIR-V 與 OpenGL
 
 - [固定指令契約](compiler/machine/entry.cl)分別聲明唯讀和唯寫區塊型別。先前的共用型別在 NVIDIA OpenGL 連結階段被當成同一個區塊。三個範例的新版模組均通過 SPIRV-Tools 對 Vulkan 1.0、OpenGL 4.5 的檢查。Windows、Linux 各自生成的模組逐位元組一致。

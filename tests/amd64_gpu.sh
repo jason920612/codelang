@@ -13,7 +13,7 @@ grep -Fq '"kind":"requires"' "$work/links"
 native "$seed" context "$project" gpuTransfer after --links > "$work/links"
 grep -Fq '"variable":"after","unverified":false' "$work/links"
 grep -Fq '"kind":"requires"' "$work/links"
-for entry in gpuStep gpuCamera gpuAllocate gpuHost gpuTransfer gpuDispatch gpuGlPlan; do
+for entry in gpuStep gpuCamera gpuAllocate gpuHost gpuTransfer gpuDispatch gpuGlPlan gpuMeshRange gpuSurface gpuQuad gpuCurve gpuRevolve; do
     for target in windows-amd64 linux-amd64; do
         native "$seed" build "$project" "$entry" --strict --library --separate --target "$target" -o "$work/$entry-$target"
     done
@@ -64,7 +64,7 @@ step 5 0 0 '4 4 0 0'
 echo 'GPU layout, exclusive submission, completion, resize, device loss and close passed'
 
 # Run the actual queue contracts without PowerShell, a loader or a GPU.
-for entry in gpuAllocate gpuHost gpuTransfer gpuDispatch gpuGlPlan; do
+for entry in gpuAllocate gpuHost gpuTransfer gpuDispatch gpuGlPlan gpuMeshRange gpuSurface gpuQuad; do
     native "$seed" build "$project" "$entry" --strict --separate -o "$work/$entry"
 done
 check_access() {
@@ -97,6 +97,25 @@ check_access reject gpuGlPlan 7 256 2 256 2
 check_access reject gpuGlPlan 7 257 2 260 2
 check_access reject gpuGlPlan 7 260 2 259 2
 check_access reject gpuGlPlan 7 260 2 260 1
+# Vertex/index updates use element offsets, not byte offsets. Reject
+# partial vertices, bad topology, a row seam and stale frame dependencies.
+check_access 32 gpuMeshRange 4 6 0 1 24 0 7 7
+check_access 20 gpuMeshRange 4 6 1 5 1 3 7 7
+check_access 2147483584 gpuMeshRange 67108863 6 0 67108862 8 0 0 0
+check_access reject gpuMeshRange 4 6 0 2 24 0 7 7
+check_access reject gpuMeshRange 4 6 0 0 7 0 0 0
+check_access reject gpuMeshRange 4 4 1 0 4 3 0 0
+check_access reject gpuMeshRange 4 6 1 0 1 4 0 0
+check_access reject gpuMeshRange 4 6 1 0 1 4294967295 0 0
+check_access reject gpuMeshRange 4 6 1 5 2 2 0 0
+check_access reject gpuMeshRange 4 6 0 0 8 0 7 6
+check_access 67108864 gpuSurface 4096 4096 1 1 2
+check_access reject gpuSurface 64 64 2 2 1
+check_access reject gpuSurface 64 64 2 1 2
+check_access '6 0 1 3 0 3 2' gpuQuad 0 0 0 0 0 0 0 2 4 0
+check_access '6 0 1 2 1 3 2' gpuQuad 0 0 0 0 0 0 0 2 4 1
+check_access reject gpuQuad 0 0 0 0 0 0 1 2 6 0
+check_access reject gpuQuad 0 0 0 0 0 0 2 2 5 0
 check_access '1 4' gpuDispatch 0 1 1 1
 check_access '1 256' gpuDispatch 0 64 1 1
 check_access '2 260' gpuDispatch 0 65 1 1
@@ -137,7 +156,7 @@ check_access 1 gpuSequence 25165824 2
 check_access reject gpuSequence 25165824 1
 
 # Reject broken callers during compilation, before any driver exists.
-cp "$project" stdlib/gpu.cl stdlib/gpu_camera.cl stdlib/gpu_access.cl stdlib/gpu_gl.cl "$work/"
+cp "$project" stdlib/gpu.cl stdlib/gpu_camera.cl stdlib/gpu_access.cl stdlib/gpu_gl.cl stdlib/gpu_mesh.cl "$work/"
 reject_sequence() {
     sed "$1" stdlib/gpu_sequence.cl > "$work/gpu_sequence.cl"
     status=0

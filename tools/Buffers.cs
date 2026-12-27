@@ -4,7 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
-public sealed class CodelangBuffers : IDisposable {
+public sealed partial class CodelangBuffers : IDisposable {
     [Flags] public enum Usage : uint { Staging=0, Uniform=16, Storage=32, Index=64, Vertex=128 }
     public sealed class Buffer {
         internal long[] State = new long[4];
@@ -126,10 +126,10 @@ public sealed class CodelangBuffers : IDisposable {
         catch { live.Remove(b); throw; }
         return b;
     }
-    void Replace(Buffer b, int bytes, int op) {
+    void Replace(Buffer b, int bytes, int op, Func<Allocation> image=null) {
         var next=Plan(b,allocate,op,bytes,Completed);
         Allocation fresh;
-        try { fresh=op==2 ? null : driver.Allocate(bytes,b.Role); }
+        try { fresh=op==2 ? null : image!=null ? image() : driver.Allocate(bytes,b.Role); }
         catch (InvalidOperationException) { failed=true; throw; }
         var old=b.Data;
         b.Data=fresh;

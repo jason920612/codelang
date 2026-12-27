@@ -1,0 +1,76 @@
+# 動態網格與多畫格繪圖
+
+[陶器場景](../tools/Scene.ps1)在 Windows 和 Linux AMD64 的桌面 OpenGL 上繪製七個物件。每件陶器用一條二次貝茲曲線組成的輪廓繞 Y 軸旋轉。三種釉色和三種底座材質共用方向光、環境光、鏡面高光和距離霧。底座貼圖包含接觸陰影。以 `-Yaw` 和 `-Pitch` 指定相機角度，單位為弧度。畫格之間改變水平角度。
+
+[檢視 960 × 640 的百萬頂點畫面](https://github.com/jason920612/codelang/releases/download/v1.343/ceramics.png)
+
+## 執行
+
+請使用 PowerShell 7.4 或更新版本、桌面 OpenGL 4.3 以上及原生 Codelang 編譯器。Windows 把 `./clself` 換成 `./clself.exe`。Linux 使用 EGL，在沒有桌面的 Mesa 環境可設定 `EGL_PLATFORM=surfaceless`。宿主需要專用程序和預設裝置，使用離屏畫格，不會彈出視窗。輸出須指定新檔案。
+
+```powershell
+./tools/Buffers.ps1 -List -Backend OpenGL
+./tools/Scene.ps1 -Compiler ./clself -Yaw 0.08 -Pitch 0.21 -Png still.png
+./tools/Scene.ps1 -Compiler ./clself -Million -Frames 36 -Png dense.png
+./tests/amd64_mesh.ps1 -Compiler ./clself
+```
+
+`-Million` 提高中央花瓶的取樣密度。每一個輪廓段分成 128 份，每個圓環有 1,024 個頂點，包含 UV 接縫的兩端。其餘物件保持原密度。可另指定 `-Width` 和 `-Height`，各為 1 至 4,096。
+
+## 修改一個正在使用的網格
+
+```powershell
+./tools/Buffers.ps1 -Compiler ./clself -Backend OpenGL -Graphics -Run {
+    param($q)
+    [single[]]$v=-1,-1,0,0,0,1,0,0, 1,-1,0,0,0,1,1,0, -1,1,0,0,0,1,0,1, 1,1,0,0,0,1,1,1
+    $mesh=$q.CreateMesh($v,$q.GridIndices(2,2,$false))
+    $tex=$q.CreateTexture(1,1,[byte[]](240,180,75,255))
+    $model=$q.Place($mesh,$tex,0,0,0,1,1,1,1)
+    $target=$q.CreateFrame(256,256)
+    $first=$q.Draw($target,0,0,0,$model)
+    $null=$q.Wait($first)
+    $q.EditVertices($mesh,3,$first,[single[]](0.5,1,0,0,0,1,1,1))
+    $q.EditIndices($mesh,0,$first,$q.GridIndices(2,2,$true))
+    $second=$q.Draw($target,$first,0,0,$model)
+    $q.RetireMesh($mesh)
+    $q.RetireTexture($tex)
+    $null=$q.Wait($second)
+    $pixels=$q.ReadFrame($target)
+    $q.RetireFrame($target)
+    $pixels.Length
+}
+```
+
+輸出 262,144。每個像素為 RGBA8，從最底下一列開始。這個例子修改第四個頂點的位置，再換成沿另一條對角線切出的兩個三角形。兩次修改都要指明網格上次讀取的序號。
+
+| 操作 | 規則 |
+| --- | --- |
+| `CreateMesh(vertices,indices)` | 每個頂點為 8 個有限的 binary32 值，依序為位置 XYZ、法線 XYZ、紋理座標 UV。每三個 uint32 索引描述一個三角形。 |
+| `GridIndices(columns,rows,alternate)` | 依列生成索引，至少 2 × 2。`alternate` 切換對角線。 |
+| `Revolve(profile,segments,steps)` | 輪廓先給起點的半徑和高度，之後每段給控制點和終點，各值介於 −4 和 4。圓周至少三段，輪廓每段至少一次細分。 |
+| `EditVertices(mesh,first,after,data)`、`EditIndices(mesh,first,after,data)` | `first` 為從零開始的頂點或索引編號。修改整個元素，不會改變數量。需要變更數量時可建立新網格並延遲釋放舊網格。 |
+| `CreateTexture(w,h,rgba)` | 大小為 `4*w*h` 位元組。RGB 為表面顏色，範例著色器以 A 控制光澤。紋理使用線性取樣和重複環繞。 |
+| `Place(mesh,texture,x,y,z,scale,r,g,b)` | 以平移、正的等比縮放、0 至 1 的材質色建立物件。同一網格可被多個物件引用。 |
+| `CreateFrame(w,h)`、`Draw(target,after,yaw,pitch,models)` | 每個目標有獨立的 RGBA8 和深度模板附件。指定上一次使用的序號，新目標填 0。一次提交可畫多個物件。 |
+| `ReadFrame(target)` | 必須已完成繪製。僅在明確要求時將畫面讀回 CPU。 |
+| `RetireMesh`、`RetireTexture`、`RetireFrame` | 立即停止接受新使用，等最後一次使用完成再回收。離開區塊時清理其餘資源。 |
+
+## 同步與驗證
+
+場景使用三個畫格目標輪替。每幀會送出一個圍欄。重用目標前先看完成序號，需要時輪詢，仍未完成才等該目標的序號。不同畫格可同時讀取網格和貼圖。繪圖入口不呼叫 `glFinish`。三筆未確認完成的提交可並存，實際硬體排程由驅動決定。
+
+- [網格契約](gpu_mesh.cl)驗證位移、位元組上界、畫格尺寸與重用條件、方格索引、曲線及旋轉後的頂點公式。[相機矩陣](gpu_camera.cl)沿用既有契約。動態值在原生函式庫入口檢查。
+- [宿主](../tools/Mesh.cs)先複製修改資料，再從同一份快照取最大索引。底層緩衝區不對外暴露。頂點數不變，未修改的索引仍有效。每筆繪圖都對三類讀取和一個寫入套用[傳輸契約](gpu_access.cl)。驗證全部通過才送出。使用者不能在同一繪圖佇列指定運算核心。
+- [驗收](../tests/amd64_mesh.ps1)會讀回不同位置的像素，檢查修改索引和頂點、材質、深度遮蔽與相機角度。另涵蓋未初始化、缺少前序、錯誤長度、越界、非有限數、過早覆寫與延遲釋放。無 OpenGL 時可執行 `sh tests/amd64_gpu.sh ./clself` 驗收契約。
+- 幾何輸入快照、取最大值、浮點轉換、資源與物件的對應、[OpenGL 驅動呼叫](../tools/OpenGLDraw.cs)、[頂點](../tools/mesh.vert)和[片段](../tools/mesh.frag)著色器、實際成像和同步仍須信任。這兩個 GLSL 檔案由驅動載入。Codelang 編譯器本身沒有 OpenGL 或 PowerShell 依賴。可查閱 Khronos 的[索引繪製](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glDrawElements.xml)、[畫格完整性](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glCheckFramebufferStatus.xml)與[圍欄語義](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glFenceSync.xml)。
+
+## 百萬頂點量測
+
+下表為 Ryzen 7 5700X3D 上的單次量測，960 × 640，1,066,083 個不重複計入共用網格的頂點，每幀提交 2,142,464 個三角形，包含曲面端點的退化三角形。先畫三幀暖機，等完成後開始計時，直到最後的圍欄完成。涵蓋主機的逐幀操作和佇列等待。繪圖 FPS 排除啟動、資料生成、上傳、讀回、PNG 編碼與螢幕呈現。
+
+| 裝置 | 計時幀數 | 離屏 FPS | 網格生成至送交上傳 | 其中上傳呼叫 | 最後一幀讀回 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Windows，RTX 4060，OpenGL 4.6，NVIDIA 610.47 | 1,200 | 1,787.05 | 407.33 ms | 34.68 ms | 2.48 ms |
+| Linux WSL，Mesa llvmpipe 26.0.8，OpenGL 4.5，軟體繪製 | 36 | 3.49 | 474.55 ms | 7.10 ms | 2.10 ms |
+
+網格上傳共 59,639,904 位元組。上傳時間為八次受檢主機寫入從呼叫到返回的累計，驅動可延後實際傳輸。畫格讀回為 2,457,600 位元組。兩邊的網格、六張貼圖與三對畫格附件合計要求 74,584,164 位元組。容量由資源布局計算，不含 CPU 副本、驅動內部配置或額外對齊。另以獨立的 `pwsh -NoProfile` 程序在讀回後、編碼前取得 `PeakWorkingSet64`，Windows 峰值為 493,289,472 位元組，Linux 為 685,891,584 位元組。此數字包含宿主、編譯介面、暫存陣列和驅動在程序內的用量。實體顯示記憶體駐留量未量測。Vulkan 目前支援[運算和傳輸](COMPUTE.md)，此繪圖路徑使用 OpenGL。
