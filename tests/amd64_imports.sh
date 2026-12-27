@@ -72,8 +72,25 @@ check_pe "$work/file" 1 SetFilePointerEx
 
 # Exercise the actual checked constructors at the call site bounds.
 sed '/^intent MachineSeal/,$d' compiler/machine/images.cl > "$work/imports.cl"
-for entry in mApiSlot mApiCall mTakeWord mTextPacket mHeapCall mHeapEntry mImportName; do
+for entry in mInit mApiSlot mApiCall mTakeWord mTextPacket mHeapCall mHeapEntry mImportName; do
     native "$seed" build "$work/imports.cl" "$entry" --strict -o "$work/$entry"
+done
+# One start per image. An existing or sealed image and a non-native
+# selector must leave all four fields intact, including the old bias.
+test "$(native "$work/mInit" 0 1 1024 7168 0)" = '0 80000 0 4096 0'
+test "$(native "$work/mInit" 0 0 4096 0 1)" = '0 80000 1 1024 7168'
+test "$(native "$work/mInit" 80000 0 4096 0 1)" = '1 80000 0 4096 0'
+test "$(native "$work/mInit" -1 1 8388608 7168 0)" = '1 -1 1 8388608 7168'
+for target in -1 2 3 4; do
+    test "$(native "$work/mInit" 0 1 23 7 "$target")" = '1 0 1 23 7'
+done
+for mutation in '80000/80001' '8192-1024/8192-1025' '4096-3072/4096-3071' 'bias\[0\]=bias\[0\]/bias[0]=0'; do
+    sed "/^proc mInit /,/^}/s/$mutation/" "$work/imports.cl" > "$work/changed.cl"
+    if native "$seed" check "$work/changed.cl" --strict > "$work/log" 2>&1; then
+        echo "accepted incorrect image initialization $mutation" >&2
+        exit 1
+    fi
+    grep -Eq 'update-value (nextLabel|bias|position)' "$work/log" || { cat "$work/log" >&2; exit 1; }
 done
 # Hex digits after the marker are the output bytes in reverse order.
 # Only a native image requires a zero byte after the data.

@@ -175,7 +175,7 @@ Windows 使用 `.\clself.exe`，Linux 使用 `./clself`。先查詢直接呼叫�
 
 AMD64 版建置時另列出重新產碼的函數數量 `compiled` 及重用數量 `code_hits`。未修改折抵範例時，第二輪應顯示 `native compiled=0 code_hits=2`。使用 `examples/delivery.clproj` 和入口 `delivery` 時，第二輪應顯示 `native compiled=0 code_hits=1`。前後兩輪共用 8 MiB 的機器碼快取。片段裝不下時，下一輪會重新產碼。若開啟 `--symbols`，這塊記憶體用於記錄符號，只重用證明。Linux 可執行 `sh tests/amd64_session.sh ./clself` 比對函數呼叫，再以 `sh tests/amd64_resources.sh ./clself` 檢查字串、區域陣列及事件處理。Mac 版只重用證明。每輪都會連結，快取不寫入磁碟。
 
-Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件碼、區域變數位移、指令寫入、字串跨區與容量邊界、64 位元立即數、十進位讀寫與跳脫字元的編碼，以及 PE 和 ELF 的浮點數入口位置。腳本還會解讀普通命令、事件與分模組程式的入口，核對必填參數數量和 Windows 匯入位移。使用套件內的自舉編譯器與來源，無須外部組譯器。
+Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件碼、區域變數位移、指令寫入、字串跨區與容量邊界、64 位元立即數、十進位讀寫與跳脫字元的編碼，以及 PE 和 ELF 的浮點數入口位置。腳本還會解讀普通命令、事件與分模組程式的入口，核對必填參數數量和 Windows 匯入位移。`sh tests/amd64_imports.sh ./clself` 另檢查 PE 與 ELF 的起始位置、重複初始化的處理與 Windows 匯入表。兩者使用套件內的自舉編譯器與來源，無須外部組譯器。
 
 同一支腳本會將 `tests/decimal_equivalence.cl` 和 `compiler/numbers.cl` 的運算規則合在一起驗證，並核對位元組及 UTF-16 兩種十進位讀取器的跳轉。若要檢查編譯器內部的數字、跳脫字元處理和錯誤回傳，可執行 `sh tests/amd64_procedures.sh ./clself`。
 

@@ -623,6 +623,8 @@ proc mSpvLeft implements MachineSpvLeft {
     [code] if (code!=83) { [first] return first; }
     [source,params] if (source<params) { [base,source] return base+1+source; }
     [producers,source,params] return producers[source-params];
+    // Ordinary rows and the three wrapper parameters use disjoint bases.
+    proof { split base at 141312; }
 }
 
 // Each row holds [lower,upper]. An upper bound of 2^32 means only
@@ -2044,7 +2046,7 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
 // summarize marks only dependencies of this entry. Emit each reachable
 // function once in dependency order. For SPIR-V a negative rank first
 // visits the same rows to put constants before all function bodies.
-unverified proc mCompile(f,platform,self) uses [summarize,scheduled,edge,uses,spec,mRaw,mSpvSection,mShaderHex,mShaderBound,eTop,nf,mSpvStart,schedule,reached,mApplication,nodeCount,nodeExpr,order,count,child,mSpvPhase,op,val,issue,loc,mShaderError,mExpr,mSpvLeft,slot,arity,mShaderBase,flowMemory,mSpvRange,mCString,mShaderLine,mShaderOp,mPos,mSpvWords,mWords,mRecord,mSpvTail,mShaderText,mInit,mProgram,mFunction,mNamed,mBss,mLink] {
+unverified proc mCompile(f,platform,self) uses [summarize,scheduled,edge,uses,spec,mRaw,mSpvSection,mShaderHex,mShaderBound,eTop,nf,mSpvStart,schedule,reached,mApplication,nodeCount,nodeExpr,order,count,child,mSpvPhase,op,val,issue,loc,mShaderError,mExpr,mSpvLeft,slot,arity,mShaderBase,flowMemory,mSpvRange,mCString,mShaderLine,mShaderOp,mPos,mSpvWords,mWords,mRecord,mSpvTail,mShaderText,mProgram,mFunction,mNamed,mBss,mLink] {
     [summarize,f] summarize(f);
     [] var i=0;
     [platform] if (platform>=2) {
@@ -2104,7 +2106,6 @@ unverified proc mCompile(f,platform,self) uses [summarize,scheduled,edge,uses,sp
         }
         [mPos] return mPos[0];
     }
-    [mInit,platform] mInit(platform);
     [spec,f] if (spec[f]) {
         [mApplication,f] mApplication(f);
     } else {

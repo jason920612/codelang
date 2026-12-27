@@ -389,6 +389,33 @@ fn mTextPacket implements MachineTextPacket {
     proof { split platform at 2; }
 }
 
+// An image owns a fresh label space. Refuse another start without
+// changing any field. PE maps file offset 1024 at RVA 8192.
+intent MachineInit(nextLabel[1]:-1..262144, targetOS[1]:0..1, position[1]:0..8388608,
+        bias[1]:0..7168, platform:-1..4) -> 0..1 {
+    uses [];
+    updates nextLabel[0]=nextLabel[0]==0 && platform>=0 && platform<=1 ? 80000 : nextLabel[0];
+    updates targetOS[0]=nextLabel[0]==0 && platform>=0 && platform<=1 ? platform : targetOS[0];
+    updates position[0]=nextLabel[0]==0 && platform>=0 && platform<=1 ? (platform==1 ? 1024 : 4096) : position[0];
+    updates bias[0]=nextLabel[0]==0 && platform>=0 && platform<=1 ? 7168*platform : bias[0];
+    ensures result==(nextLabel[0]==0 && platform>=0 && platform<=1 ? 0 : 1);
+}
+proc mInit implements MachineInit {
+    [nextLabel,platform] if (nextLabel[0]!=0 || platform<0 || platform>1) {
+        [targetOS] targetOS[0]=targetOS[0];
+        [position] position[0]=position[0];
+        [bias] bias[0]=bias[0];
+        [nextLabel] nextLabel[0]=nextLabel[0];
+        [] return 1;
+    }
+    [targetOS,platform] targetOS[0]=platform;
+    [position,platform] position[0]=4096-3072*platform;
+    [bias,platform] bias[0]=platform==1 ? 8192-1024 : 0;
+    [nextLabel] nextLabel[0]=80000;
+    [] return 0;
+    proof { split platform at 1; }
+}
+
 // Finish the text section only once. Invalid input preserves the label
 // cursor, the byte count and the page. The linker diagnoses a zero size.
 intent MachineSeal<i64>(labels[1]:-1..262144, data[1]:0..8388608, page[1]:0..4294975488,
@@ -684,14 +711,4 @@ buffer mWindows[1];
 
 unverified proc mError(msg) uses [failAt] {
     [failAt,msg] return failAt(0,"amd64",msg);
-}
-
-unverified proc mInit(windows) uses [incremental,mCacheStart,mHistory,mFlags,mNext,mWindows,mPos,mBias,mError] {
-    [mNext,windows] if (mNext[0] || windows<0 || windows>1) { [mError] return mError("invalid initialization"); }
-    [incremental,mFlags] if (incremental[0] && !mFlags[20]) { [mCacheStart,mHistory] mCacheStart(mHistory[0,2]); }
-    [mNext] mNext[0] = 80000;
-    [mWindows,windows] mWindows[0] = windows;
-    [mPos,windows] mPos[0] = windows ? 1024 : 4096;
-    [mBias,windows] mBias[0] = windows ? 7168 : 0;
-    [] return 0;
 }

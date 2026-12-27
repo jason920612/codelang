@@ -126,7 +126,7 @@
 "resolve":{"statements":343,"expressions":1728,"dependencySlots":1400},
 "graphProcs":{"statements":45,"expressions":135,"dependencySlots":136},
 "manifest":{"statements":359,"expressions":1396,"dependencySlots":1182},
-"loadProgram":{"statements":814,"expressions":4423,"dependencySlots":3198},
+"loadProgram":{"statements":813,"expressions":4421,"dependencySlots":3194},
 "verify":{"statements":45,"expressions":192,"dependencySlots":212},
 "reuseProof":{"statements":28,"expressions":111,"dependencySlots":122},
 "proveUpdate":{"statements":36,"expressions":200,"dependencySlots":178},
@@ -151,7 +151,6 @@
 "mELF":{"statements":44,"expressions":162,"dependencySlots":132},
 "mLink":{"statements":45,"expressions":172,"dependencySlots":165},
 "mError":{"statements":1,"expressions":4,"dependencySlots":5},
-"mInit":{"statements":9,"expressions":41,"dependencySlots":33},
 "mTransfer":{"statements":15,"expressions":48,"dependencySlots":47},
 "mSystem":{"statements":152,"expressions":402,"dependencySlots":341},
 "mFault":{"statements":8,"expressions":26,"dependencySlots":31},
@@ -179,7 +178,7 @@
 "mProgram":{"statements":38,"expressions":151,"dependencySlots":124},
 "mProofStore":{"statements":75,"expressions":229,"dependencySlots":196},
 "mSession":{"statements":304,"expressions":834,"dependencySlots":712},
-"mCompile":{"statements":57,"expressions":304,"dependencySlots":262},
+"mCompile":{"statements":56,"expressions":302,"dependencySlots":258},
 "mExemptions":{"statements":21,"expressions":95,"dependencySlots":80},
-"machine":{"statements":470,"expressions":1725,"dependencySlots":1394}
+"machine":{"statements":465,"expressions":1715,"dependencySlots":1391}
 }}
