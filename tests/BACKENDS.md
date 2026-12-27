@@ -1,6 +1,6 @@
 # 堆積陣列、浮點和向量的後端差異
 
-下表的參考欄使用 [AMD64 原生參考前端](../compiler/reference.clproj)，共用 [clself](../compiler/self.clproj) 的單檔解析、驗證和向量展開，接到既有 C 產生器與直譯器。macOS 欄以[交叉編譯器](../compiler/macos.clproj)驗收。
+Windows、Linux AMD64 和 macOS ARM64 皆可執行同一份 [Codelang 參考前端](../compiler/reference.clproj)。`clref` 共用 AMD64 編譯器的單檔解析、驗證和向量展開。下表分開列出原生產碼與直譯能力，Mac 欄已在 Apple A18 Pro 實機核對。
 
 參考前端可以直接檢查和執行單檔整數 `match`，也可讀取 `clself` 的程式圖與展開後的 `proc`。三種輸入共用分支斷言與依賴檢查，以下三次執行都會輸出 `partial`。
 
@@ -12,23 +12,48 @@
 ./clref run expanded.cl inputResult data 2 --strict
 ```
 
-| 輸入 | Windows / Linux AMD64 | macOS ARM64 | `clref emit-c` | `clref run` |
+| 輸入 | AMD64 原生 | Mac ARM64 原生 | `clref emit-c` | `clref run` |
 | --- | --- | --- | --- | --- |
 | [heap.cl](../examples/heap.cl) 的堆積陣列 | 已執行 | 讀取長度時拒絕 | 已在 Windows 與 Linux 執行，核對配置及回收次數 | 已執行 `heapBack` 和 `churn` |
-| [變長借用](../examples/dynamic_views.cl)、[移動](../examples/heap_move.cl)與[堆積回傳](../examples/heap_return.cl) | 可直接執行 `reflect`、`create` | 尚未核對 | 已在 Windows 與 Linux 執行，包含容量不足和配置失敗 | 已驗收直接入口與受檢呼叫端 |
+| [變長借用](../examples/dynamic_views.cl)、[移動](../examples/heap_move.cl)與[堆積回傳](../examples/heap_return.cl) | 可直接執行 `reflect`、`create` | 拒絕變長參數及堆積配置 | 已在 Windows 與 Linux 執行，包含容量不足和配置失敗 | 已驗收直接入口與受檢呼叫端 |
 | [f64.cl](../examples/f64.cl) 的 binary64 | 已執行 | 讀取範圍時拒絕 | 已在 Windows 與 Linux 執行，含次正規數與同值取偶 | 已執行 `tenths`、`mix` 與 `speed` |
-| [f32.cl](../examples/f32.cl) 的 binary32 | 已執行 | 尚未核對 | 已在 Windows 與 Linux 執行，含轉型、位元與寫回 | 已執行轉換、除法和陣列寫回 |
+| [f32.cl](../examples/f32.cl) 的 binary32 | 已執行 | 拒絕 `f32` 型別 | 已在 Windows 與 Linux 執行，含轉型、位元與寫回 | 已執行轉換、除法和陣列寫回 |
 | [vectors.cl](../examples/vectors.cl) 的混合型別向量 | 已執行 | 先拒絕浮點範圍 | 四個入口均在 Windows 與 Linux 執行 | 四個入口均已執行 |
-| [浮點堆積切片](../examples/simd_slice.cl) 的 `probe` | 已執行 | 尚未核對 | 在 Windows 與 Linux 執行，核對空切片與非零偏移量 | 已執行 |
+| [浮點堆積切片](../examples/simd_slice.cl) 的 `probe` | 已執行 | 拒絕變長參數 | 在 Windows 與 Linux 執行，核對空切片與非零偏移量 | 已執行 |
 | [integer_lanes.cl](../examples/integer_lanes.cl) 的整數向量原始碼 | 已執行 | 拒絕切片賦值 | 已產生 C，在 Windows 與 Linux 執行 | 已執行 |
-| 上列整數向量及單獨的 `halve` 展開為程式圖 | 已執行 | 已交叉產生 Mach-O，尚待實機執行 | 已產生 C | 已執行 |
+| 上列整數向量及單獨的 `halve` 展開為程式圖 | 已執行 | 兩者已在 Mac 原生執行 | 已產生 C | 已執行 |
+
+## 在 Apple Silicon 執行
+
+在 [Mac 離線套件](https://github.com/jason920612/codelang/releases/download/v1.374/codelang-1.374-macos-arm64.tar.gz)根目錄直接執行下列指令。
+
+```sh
+./clref run examples/heap_return.cl create 4 73 --strict
+./clref run examples/dynamic_views.cl reflect 4 1 2 3 4 --strict
+./clref run examples/f64.cl tenths --strict
+./clref run examples/vectors.cl halve 9 -7 1000 -1000 --strict
+./clref context examples/integer_lanes.cl prefixSum v --links
+```
+
+前四行依序輸出 `4 0 0 0 73`、`4 99 98 97 96`、`0.30000000000000004`、`0 4 -3 500 -500`。最後一行列出區域陣列 `v` 的依賴和讀寫位置。`clref` 會先驗證再直譯，使用稀疏儲存模擬堆積陣列，假定合法配置成功。它接受單檔來源和相容程式圖。整份輸入需符合參考前端的限制。
+
+若程式只使用 Mac 後端支援的整數語法及可展開的向量敘述，可以生成獨立執行檔。
+
+```sh
+sh tools/arm64-graph.sh ./clref ./clself examples/integer_lanes.cl prefixSum lanes
+./lanes 5
+```
+
+[建置腳本](../tools/arm64-graph.sh)使用 `clref` 展開向量，交由 `clself` 讀回純量程式圖。兩端都用 `--strict` 檢查依賴、契約與效果。產物會自行簽章，直接執行可得 `26`。若已有獨立核對的契約及效果基準，可依序把兩個路徑加在輸出檔名後。省略時從來源建立兩份臨時基準，只保證兩端一致。腳本結束時清掉程式圖和臨時基準。
+
+Mac 原生產碼仍不支援浮點、堆積或變長檢視。即使指定整數入口 `halve`，同一檔案的浮點宣告也會讓整份 `vectors.cl` 無法產生 Mach-O。需要直接使用整份檔案時，請用上方的 `clref run`。若要獨立重建直譯器，參照[Mac 參考直譯器](../bootstrap/SELF.md#mac-參考直譯器)。
 
 ## 直接執行堆積陣列、浮點和向量
 
-在儲存庫根目錄執行。建置和直譯只需要 `clself` 與套件內的來源檔。Windows PowerShell 7 使用 `.exe` 副檔名。
+在儲存庫根目錄執行。套件已附 `clref`。若在 Git 工作目錄從 AMD64 種子重建，可先執行 `./clself build compiler/reference.clproj main --allow-procedures -o clref`。Windows PowerShell 7 使用 `.exe` 副檔名。
 
 ```sh
-./clself build compiler/reference.clproj main --allow-procedures -o clref
+./clref check examples/integer_lanes.cl --strict
 ./clref run examples/integer_lanes.cl prefixSum 5 --strict
 ./clref run examples/vectors.cl halve 9 -7 1000 -1000 --strict
 ./clref run examples/f64.cl tenths --strict
@@ -273,6 +298,8 @@ int main(void) {
 | `sh tests/backend_parity.sh portable ./clself` | 從 AMD64 產生整數程式圖，核對參考版讀回的圖、直譯結果和 C 輸出。刪除依賴、錯置契約或效果時必須拒絕。 |
 | `sh tests/backend_parity.sh cross ./clself` | 在上述程式圖驗收外，使用現有交叉編譯器產生兩個 ARM64 Mach-O，核對格式和處理器標記。 |
 | `sh tests/backend_parity.sh run ./clref` | 直接直譯原始語法，與 native 共用堆積陣列、浮點及向量的結果和拒絕案例。換成原版 `./clc` 時仍會在整數切片賦值停止。 |
+| `sh tests/reference_pack.sh ./clself` | 在 AMD64 比對完整專案與單檔的程式圖、契約、效果、豁免及產物。 |
+| `sh tests/macos_reference.sh ./clself ./clref` | 在 Mac 重建參考前端、比對摘要、執行共用數值案例及兩份已簽章的整數向量程式。 |
 
 選用本機 C 編譯器時，驗收還會另外編譯獨立模組和呼叫端。Linux 已實際核對寫回、越界拒絕及原參數不變。Windows 上這個額外的 Clang 呼叫端遭安全防護攔截，尚未完成執行驗收。請保留防護設定。省略第三個參數可單獨核對原生編譯器、參考前端及 C 文字。
 

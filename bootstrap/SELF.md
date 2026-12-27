@@ -4,10 +4,10 @@
 
 ## Apple Silicon Mac
 
-先在可信任的來源核對 `bootstrap/macos-arm64.sha256` 中的摘要。套件已把 `clself-macos-arm64` 命名為 `clself`。以下的 `codesign` 指令只用於核對成品。重建編譯器、編譯應用程式和寫入 ad hoc 簽章均由 Codelang 完成。
+先在可信任的來源核對 `bootstrap/macos-arm64.sha256` 中的摘要。在套件根目錄可用 `shasum -a 256 -c SHA256SUMS` 核對兩個執行檔。套件已把 `clself-macos-arm64` 命名為 `clself`。以下的 `codesign` 指令只用於核對成品。重建編譯器、編譯應用程式和寫入 ad hoc 簽章均由 Codelang 完成。
 
 ```sh
-shasum -a 256 -c bootstrap/macos-arm64.sha256
+shasum -a 256 clself
 codesign --verify --strict ./clself
 ./clself check examples/strings.cl --strict
 ./clself build examples/checkout.cl checkout --strict -o checkout
@@ -20,6 +20,35 @@ cmp clself next && cmp next third
 `checkout` 應印出 `50`。三代 SHA-256 應一致。執行 `sh tests/macos_arm64.sh ./clself` 可另行驗證簽章、重建、基準拒絕、增量會話和執行期。
 
 若使用 1.245.1 的 Mac 種子搭配新版來源，請先用舊套件的摘要驗證種子。照上方指令建置 `next` 和 `third` 後，改用 `shasum -a 256 third` 比對新版的 `bootstrap/macos-arm64.sha256`。新舊產碼方式不同，從 `third` 起再自舉才會得到逐位元組相同的結果。
+
+### Mac 參考直譯器
+
+套件中的 `clref` 是 Apple Silicon 執行檔。它能讀取[堆積陣列、浮點和向量](tests/BACKENDS.md#在-apple-silicon-執行)的單檔來源。驗證後直接直譯，不需要安裝 C 工具鏈。以下各行依序輸出 `42`、`0.30000000000000004` 和 `1.0e-20`。
+
+```sh
+./clref run examples/heap.cl heapBack 1000000 999999 42 --strict
+./clref run examples/f64.cl tenths --strict
+./clref run examples/vectors.cl dot 1 1e-20 -1 1e-20 1 1 1 1 --strict
+```
+
+若要重建 `clref`，套件已提供 `compiler/reference-packed.cl`。在 Git 工作目錄才需要先執行 `LC_ALL=C awk -f bootstrap/pack-reference.awk compiler/reference.clproj > compiler/reference-packed.cl` 準備這份檔案。另可執行 `sh tests/macos_reference.sh ./clself`，讓腳本在暫存目錄完成同一流程和驗收。
+
+```sh
+./clself exemptions compiler/reference-packed.cl > ref-limits.json
+cmp ref-limits.json compiler/reference.clproj.limits.json
+./clself build compiler/reference-packed.cl main --allow-procedures \
+    --require-contracts compiler/reference_contracts.json \
+    --require-effects compiler/reference_effects.json -o clref-macos-arm64
+shasum -a 256 -c bootstrap/reference-arm64.sha256
+cmp clref clref-macos-arm64
+```
+
+`--allow-procedures` 允許重建參考直譯器本身的豁免部分。應用程式請用 `--strict`。Mac 的 `clself` 可以讀取展開後的整數向量程式圖。以下指令會在兩端檢查相同的契約和效果，再產生 ARM64 執行檔，結果為 `26`。
+
+```sh
+sh tools/arm64-graph.sh ./clref ./clself examples/integer_lanes.cl prefixSum lanes
+./lanes 5
+```
 
 ### 從 AMD64 產生第一顆 Mac 種子
 
@@ -72,7 +101,7 @@ AMD64 `clself` 的單檔與 JSON 程式圖各以 2 MiB 為限。一般專案和�
 - 在 AMD64 版 `build` 後面的選項加上 `--target windows-amd64` 或 `--target linux-amd64` 就能交叉編譯。從 Windows 複製到 Linux 後可能要補執行權限。
 - `--allow-procedures` 只適用於明確豁免、沒有參數的程序入口。`--self` 另外啟用編譯器的檔案輸出介面，並逐項比對自舉專案的豁免清單。一般程式請省略這兩個選項。
 - 重建其他版本的編譯器時，`--self` 會按目標來源選用介面。沒有宣告 `mNextOutput` 的舊專案只啟用基本輸出功能。宣告這個緩衝區的專案還需具備完整的增量驗證欄位。
-- `clself` 內建檢查、診斷、程式圖、原始碼、契約和副作用輸出。如需 `run` 或在 Mac 使用 `context`，由同一顆種子執行 `clself build compiler/compiler.cl main --allow-procedures -o clc`。Windows 請使用 `.\clself.exe` 並將輸出命名為 `clc.exe`。
+- `clself` 內建檢查、診斷、程式圖、原始碼、契約和副作用輸出。執行單檔來源或在 Mac 使用 `context` 時，請使用套件中的 `clref`。Windows 請使用 `clref.exe`。
 
 - 單一執行檔上限 2 MiB。編譯器和執行期仍有未證明的部分，不適合直接用於金融實盤。
 
@@ -271,10 +300,10 @@ printf 'enter\nenter\nenter\n' | ./admit 1 3
 printf 'apple\n\n' | ./inputs
 ```
 
-若只想驗證並執行單檔的整數分支，可用同一個種子建置參考前端。下例會輸出 `partial`。Windows 請為執行檔加上 `.exe`。
+若只想驗證並執行單檔的整數分支，直接使用套件中的 `clref`。若要在 AMD64 重建它，先執行 `./clself build compiler/reference.clproj main --allow-procedures -o clref-rebuilt`。下例會輸出 `partial`。Windows 請為執行檔加上 `.exe`。
 
 ```sh
-./clself build compiler/reference.clproj main --allow-procedures -o clref
+./clref check examples/input_result.cl --strict
 ./clref run examples/input_result.cl inputResult data 2 --strict
 ```
 

@@ -7,7 +7,8 @@ mode=${1:-}
 seed=${2:-}
 case "$mode" in
     native|run|reference|portable|cross) test -n "$seed" || exit 2 ;;
-    *) echo "Usage: $0 native|run|reference|portable|cross COMPILER [optional-C-compiler]" >&2; exit 2 ;;
+    macos) test "$#" = 3 && test -n "$seed" && test -n "$3" || exit 2 ;;
+    *) echo "Usage: $0 native|run|reference|portable|cross COMPILER [optional-C-compiler] or $0 macos CLREF CLSELF" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -38,7 +39,7 @@ evaluate() {
     entry=$2
     answer=$3
     shift 3
-    if [ "$mode" = run ]; then
+    if [ "$mode" = run ] || [ "$mode" = macos ]; then
         expect "$answer" "$seed" run "$src" "$entry" "$@" --strict
     else
         image="$work/$entry"
@@ -121,6 +122,7 @@ compare_case() {
     case_want=$3
     shift 3
     evaluate "$case_src" "$case_fn" "$case_want" "$@"
+    case "$mode" in native|run) return ;; esac
     expect "$case_want" "$ref" run "$case_src" "$case_fn" "$@" --strict
     if [ "${compare_hosted:-no}" != no ]; then
         hosted_case "$case_src" "$case_fn" "$case_want" --strict "$@"
@@ -133,17 +135,20 @@ reserve_case() {
     name=$2
     expected=$3
     shift 3
+    if [ "$mode" = run ]; then
+        expect "$expected" "$seed" run "$file" "$name" "$@"
+        return
+    fi
     if [ ! -f "$work/$name" ]; then
         native "$seed" build "$file" "$name" -o "$work/$name"
     fi
     expect "$expected" "$work/$name" "$@"
+    if [ "$mode" = native ]; then return; fi
     expect "$expected" "$ref" run "$file" "$name" "$@"
     hosted_case "$file" "$name" "$expected" "" "$@"
 }
 
-reference_heap() {
-    compare_hosted=yes
-    heap_monitor
+common_heap() {
     compare_case examples/heap.cl heapBack 0 0 0 42
     compare_case examples/heap.cl heapBack -42 1000000 999999 -42
     compare_case examples/heap.cl churn 1000 500000 1000
@@ -209,6 +214,12 @@ proc arms implements Arms {
 SOURCE
     compare_case "$work/arms.cl" arms 7 9 0
     compare_case "$work/arms.cl" arms 8 9 1
+}
+
+reference_heap() {
+    compare_hosted=yes
+    heap_monitor
+    common_heap
     native "$seed" graph examples/heap_return.cl --strict > "$work/ret.json"
     expect 93 "$ref" run "$work/ret.json" take 1048576 93 --strict
     native "$ref" emit-c "$work/ret.json" take --strict > "$work/readback.c"
@@ -590,8 +601,7 @@ SOURCE
     fi
 }
 
-reference_numbers() {
-    compare_hosted=numeric
+common_numbers() {
     cat > "$work/same.cl" <<'SOURCE'
 intent Same<i64>(x:f64) -> f64 { uses []; ensures result==x; }
 fn same implements Same { return [x]=x; }
@@ -655,12 +665,6 @@ SOURCE
     compare_case "$work/forward.cl" forward 3.5 0.5
     compare_case "$work/forward.cl" forward -0.125 -3.125
     sed 's/v\[0,3\]/v[0,2]/' "$work/forward.cl" > "$work/wrong-lanes.cl"
-    reject lane-width "$ref" emit-c "$work/wrong-lanes.cl" forward --strict
-    test ! -s "$work/out"
-    reject lane-width "$ref" run "$work/wrong-lanes.cl" forward 0.5 --strict
-    test ! -s "$work/out"
-    reject lane-width "$seed" build "$work/wrong-lanes.cl" forward --strict -o "$work/wrong-lanes"
-    test ! -e "$work/wrong-lanes"
     # A multiply evaluated separately rounds to one. Fusing the
     # subtraction would instead preserve the nonzero low bits.
     cat > "$work/round.cl" <<'SOURCE'
@@ -690,7 +694,18 @@ fn choose implements Choose { return [x,name]=x<0.0 ? name : "guest"; }
 SOURCE
     compare_case "$work/text-real.cl" choose value value -0.5
     compare_case "$work/text-real.cl" choose guest value 0
+}
+
+reference_numbers() {
+    compare_hosted=numeric
+    common_numbers
     compare_hosted=no
+    reject lane-width "$ref" emit-c "$work/wrong-lanes.cl" forward --strict
+    test ! -s "$work/out"
+    reject lane-width "$ref" run "$work/wrong-lanes.cl" forward 0.5 --strict
+    test ! -s "$work/out"
+    reject lane-width "$seed" build "$work/wrong-lanes.cl" forward --strict -o "$work/wrong-lanes"
+    test ! -e "$work/wrong-lanes"
     native "$seed" graph examples/vectors.cl --strict > "$work/floats.json"
     native "$seed" contracts examples/vectors.cl --strict > "$work/real_contracts"
     native "$seed" effects examples/vectors.cl --strict > "$work/real_effects"
@@ -739,24 +754,32 @@ fn invert implements Invert { return [x] = 1.0/x; }
 SOURCE
 
 lanes=examples/integer_lanes.cl
-if [ "$mode" = reference ] || [ "$mode" = portable ] || [ "$mode" = cross ]; then
+if [ "$mode" = reference ] || [ "$mode" = portable ] || [ "$mode" = cross ] || [ "$mode" = macos ]; then
     cc=${3:-}
     # Windows CRTs supply the math functions directly. In particular,
     # -lm asks the native LLVM linker for a nonexistent m.lib.
     mathlib=-lm
     case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) mathlib= ;; esac
-    ref=$work/reference
-    if [ "$mode" = cross ]; then
-        native "$seed" build compiler/macos.clproj machine --allow-procedures --self -o "$work/cross"
-    fi
-    if [ "$mode" = reference ]; then
-        project=compiler/reference.clproj
-        native "$seed" exemptions "$project" > "$work/limits"
-        cmp "$work/limits" "$project.limits.json"
+    arm=
+    if [ "$mode" = macos ]; then
+        ref=$seed
+        arm=$3
+        cc=
     else
-        project=compiler/compiler.cl
+        ref=$work/reference
+        if [ "$mode" = cross ]; then
+            arm=$work/cross
+            native "$seed" build compiler/macos.clproj machine --allow-procedures --self -o "$arm"
+        fi
+        if [ "$mode" = reference ]; then
+            project=compiler/reference.clproj
+            native "$seed" exemptions "$project" > "$work/limits"
+            cmp "$work/limits" "$project.limits.json"
+        else
+            project=compiler/compiler.cl
+        fi
+        native "$seed" build "$project" main --allow-procedures -o "$ref"
     fi
-    native "$seed" build "$project" main --allow-procedures -o "$ref"
     # Extract only the all-integer declaration from the mixed example.
     awk '/^intent Halve</ {copy=1} /^proc halve / {body=1}
         copy {print} body && /^}/ {exit}' examples/vectors.cl > "$work/halve.cl"
@@ -774,10 +797,19 @@ if [ "$mode" = reference ] || [ "$mode" = portable ] || [ "$mode" = cross ]; the
         for report in contracts effects graph; do
             native "$seed" "$report" "$src" --strict > "$work/$report.json"
         done
-        if [ "$mode" = cross ]; then
+        if [ -n "$arm" ]; then
             image="$work/$entry.macho"
-            native "$work/cross" build "$work/graph.json" "$entry" --strict --target macos-arm64 \
+            native "$arm" build "$work/graph.json" "$entry" --strict --target macos-arm64 \
                 --require-contracts "$work/contracts.json" --require-effects "$work/effects.json" -o "$image"
+            sh tools/arm64-graph.sh "$seed" "$arm" "$src" "$entry" "$work/bridged-$entry" \
+                "$work/contracts.json" "$work/effects.json"
+            cmp "$image" "$work/bridged-$entry"
+            sh tools/arm64-graph.sh "$seed" "$arm" "$src" "$entry" "$work/automatic-$entry"
+            cmp "$image" "$work/automatic-$entry"
+            if [ "$mode" = macos ]; then
+                codesign --verify --strict "$image"
+                expect "$answer" "$image" "$@"
+            fi
             test "$(od -An -tx1 -N8 "$image" | tr -d ' \n')" = cffaedfe0c000001
         fi
         native "$ref" graph "$work/graph.json" --strict > "$work/reloaded.json"
@@ -801,6 +833,24 @@ if [ "$mode" = reference ] || [ "$mode" = portable ] || [ "$mode" = cross ]; the
             cp "$work/contracts.json" "$work/wrong-contracts.json"
             cp "$work/effects.json" "$work/wrong-effects.json"
         else
+            if [ -n "$arm" ]; then
+                # Check the ARM reader independently, then check rejection
+                # at the bridge. The script needs shell utilities on PATH.
+                for lock in contracts effects; do
+                    reason=${lock%s}-mismatch
+                    con=$work/contracts.json
+                    eff=$work/effects.json
+                    if [ "$lock" = contracts ]; then con=$work/wrong-contracts.json; else eff=$work/wrong-effects.json; fi
+                    reject "$reason" "$arm" build "$work/graph.json" "$entry" --strict --target macos-arm64 \
+                        --require-contracts "$con" --require-effects "$eff" -o "$work/bad"
+                    test ! -e "$work/bad" && test ! -s "$work/out" || exit 1
+                    status=0
+                    sh tools/arm64-graph.sh "$seed" "$arm" "$src" "$entry" "$work/bad" "$con" "$eff" \
+                        > "$work/out" 2> "$work/log" || status=$?
+                    test "$status" = 1 && grep -Fq "$reason" "$work/log" || { cat "$work/log" >&2; exit 1; }
+                    test ! -e "$work/bad" && test ! -s "$work/out" || exit 1
+                done
+            fi
             reject 'contract-mismatch' "$ref" run "$input" halve "$@" --strict \
                 --require-contracts "$work/wrong-contracts.json"
             reject 'effect-mismatch' "$ref" emit-c "$input" halve --strict \
@@ -931,6 +981,7 @@ SOURCE
         fi
         echo 'Direct source, dependency closure and backend diagnostics passed'
     fi
+    if [ "$mode" = macos ]; then echo 'Signed ARM64 lane programs executed with matching results'; fi
     if [ "$mode" = cross ]; then echo 'Mach-O ARM64 outputs built, not executed'; fi
     echo 'Integer lane graph, interpreter and C emission checks passed'
     exit 0
@@ -938,15 +989,11 @@ fi
 
 evaluate "$lanes" prefixSum -34 -10
 evaluate "$lanes" prefixSum 46 10
-evaluate examples/heap.cl heapBack 0 0 0 42
+common_heap
+common_numbers
 evaluate examples/heap.cl heapBack 42 1000000 999999 42
-evaluate examples/heap.cl churn 1000 500000 1000
-evaluate examples/f64.cl tenths 0.30000000000000004
 evaluate examples/vectors.cl halve '0 4 -3 500 -500' 9 -7 1000 -1000
-evaluate examples/vectors.cl dot 1.0e-20 1 1e-20 -1 1e-20 1 1 1 1
-
-evaluate "$work/ties.cl" down 1.0
-evaluate "$work/ties.cl" up 1.0000000000000004
+reject lane-width "$seed" check "$work/wrong-lanes.cl" --strict
 
 cat > "$work/release.cl" <<'SOURCE'
 intent Late(n:1..100) -> 0..9 { uses []; ensures result==0; }
