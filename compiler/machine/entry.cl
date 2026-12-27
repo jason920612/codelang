@@ -965,7 +965,7 @@ unverified proc mBoundary(f) uses [mEmit,spec,outUnit,mFresh,mMark,mImm,mRip,mPr
 // ordinary process statuses. A larger result is an exact image length.
 // Pack in place. The first bank has 8 MiB of physical space. Only
 // compilers with the plane writer populate the high bytes of bank two.
-unverified proc mPublish() uses [fnIndex,mEmit,mFresh,mRaw,mRip,mInteractive,mAlias,mBss,mRR,bufIndex,mImm,mMark,mFrameCode,mWindows,mApi,mTransfer,mLit,mNext] {
+unverified proc mPublish() uses [fnIndex,mEmit,mFresh,mRaw,mRip,mInteractive,mNamed,mBss,mRR,bufIndex,mImm,mMark,mFrameCode,mWindows,mApi,mTransfer,mLit,mNext] {
     [mFresh,mNext] var done = mFresh(mNext);
     [mFresh,mNext] var small = mFresh(mNext);
     [mRaw] mRaw("4883f802");
@@ -974,7 +974,7 @@ unverified proc mPublish() uses [fnIndex,mEmit,mFresh,mRaw,mRip,mInteractive,mAl
     [mRaw,planes] mRaw(planes ? "483d00008000" : "483d00002000");
     [mRip] mRip("ja","bad");
     [mInteractive] if (mInteractive[0]) {
-        [mAlias,mBss] mAlias("published_bytes",mBss(8));
+        [mNamed,mBss] mBss(mNamed("published_bytes",8));
         [mRip] mRip("store rax","published_bytes");
     }
     [mEmit,mRR] mEmit(mRR(137,2,0));
@@ -1067,7 +1067,7 @@ unverified proc mPublish() uses [fnIndex,mEmit,mFresh,mRaw,mRip,mInteractive,mAl
     [mMark,done] return mMark(done);
 }
 
-unverified proc mProgram(f,self) uses [mSymbols,mBase,fnName,size,bufIndex,mError,mInteractive,mSessionMode,mAlias,mBss,mWindows,mRip,mProofStore,mSession,nb,listedMode,mImm,mPublish,mMark,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
+unverified proc mProgram(f,self) uses [mSymbols,mBase,fnName,size,bufIndex,mError,mInteractive,mSessionMode,mNamed,mBss,mWindows,mRip,mProofStore,mSession,nb,listedMode,mImm,mPublish,mMark,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
     [self] if (self) {
         [mBase,fnName,f,size,bufIndex] if (!mBase(fnName[f]=="machine",size[bufIndex["mImage"]],size[bufIndex["mImage2"]],size[bufIndex["mHost"]],size[bufIndex["mOutput"]])) {
             [mError] return mError("invalid self interface");
@@ -1077,21 +1077,21 @@ unverified proc mProgram(f,self) uses [mSymbols,mBase,fnName,size,bufIndex,mErro
             [mError] return mError("invalid self session interface");
         }
     }
-    [mAlias,mBss] mAlias("argc",mBss(8));
-    [mAlias,mBss] mAlias("argv",mBss(8));
+    [mNamed,mBss] mBss(mNamed("argc",8));
+    [mNamed,mBss] mBss(mNamed("argv",8));
     [mInteractive,mWindows] if (mInteractive[0] && mWindows[0]) {
-        [mAlias,mBss] mAlias("argvText",mBss(98304));
+        [mNamed,mBss] mBss(mNamed("argvText",98304));
     }
     [mRip] mRip("call","sys_init");
     [mInteractive] if (mInteractive[0]) {
         [mProofStore] mProofStore();
         [mSession] mSession();
     }
-    [mAlias,mBss] mAlias("depth",mBss(8));
+    [mNamed,mBss] mBss(mNamed("depth",8));
     [] var b = 1;
     [b,nb] while (b<=nb[0]) {
         [listedMode,b,mSymbols] if (listedMode[b] && !mSymbols[71000+b]) {
-            [mAlias,b,mBss,size] mAlias(71000+b,mBss(size[b]*8));
+            [mNamed,b,mBss,size] mBss(mNamed(71000+b,size[b]*8));
         }
         [b] b = b+1;
     }
@@ -1124,13 +1124,13 @@ unverified proc mProgram(f,self) uses [mSymbols,mBase,fnName,size,bufIndex,mErro
 // bank has two or three pointer groups then 4 MiB of (length, value[16], key).
 // Values are NUL-terminated ASCII. No interned handle crosses a round.
 // Without mHistory, emit the previous two-group ABI byte for byte.
-unverified proc mProofStore() uses [mEmit,mError,size,mAlias,mBss,mBuiltin,mRip,mMark,mRaw,bufIndex,mImm,mRR] {
+unverified proc mProofStore() uses [mEmit,mError,size,mNamed,mBss,mBuiltin,mRip,mMark,mRaw,bufIndex,mImm,mRR] {
     [bufIndex] var history = bufIndex["mHistory"];
     [size,history] if (history && size[history]!=1048576) {
         [mError] return mError("invalid code cache");
     }
     [history] if (history) {
-        [mAlias,history,mBss] mAlias(71000+history,mBss(8388608));
+        [mNamed,history,mBss] mBss(mNamed(71000+history,8388608));
     }
     // Older self projects address at most 1,024 entries per group.
     [history,size,bufIndex] var expanded = history && size[bufIndex["mCatalog"]]==4097;
@@ -1219,7 +1219,7 @@ unverified proc mProofStore() uses [mEmit,mError,size,mAlias,mBss,mBuiltin,mRip,
 // The application and compiler share the same bounded LF/CRLF reader.
 // For an event, return the byte string in RAX without interning it.
 // Only the compiler protocol rotates proof banks or clears state.
-unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,mInputLabel,mInputProbe,mInputTarget,mRel,mPos,mRefCount,mRefs,mBss,mRip,mMark,mMessage,bufIndex,mRR,mRaw,mFrameCode,mWindows,mImm,mApi,mFault,mAlias] {
+unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,mInputLabel,mInputProbe,mInputTarget,mRel,mPos,mRefCount,mRefs,mBss,mRip,mMark,mMessage,bufIndex,mRR,mRaw,mFrameCode,mWindows,mImm,mApi,mFault,mNamed] {
     [mEventPolicy] if (mEventPolicy[10]) {
         // The checked startup invariant ran before opening anything.
         // R12 points at the offset argument followed by the native path.
@@ -1231,7 +1231,7 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
         [mEventPolicy] var writer=mEventPolicy[12];
         [] var sink=0;
         [writer] if (writer) {
-            [mAlias,mBss] mAlias("file_written",mBss(8));
+            [mNamed,mBss] mBss(mNamed("file_written",8));
             [mBss] sink=mBss(8);
             [mImm] mImm(0,-1); [mRip,sink] mRip("store rax",sink);
         }
@@ -1564,11 +1564,11 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
     [mRip,bufIndex] mRip("store rax",71000+bufIndex["mNextOutput"]);
     [mRip] mRip("jmp","proof_rotate");
     [mMark] mMark("proof_round");
-    [mAlias,mBss] return mAlias("wipe_start",mBss(8));
+    [mNamed,mBss] return mBss(mNamed("wipe_start",8));
 }
 
 // The validated platform code also determines whether the entry must be strict.
-unverified proc mCompile(f,platform,self) uses [mShaderError,mShaderHex,mShaderOpen,mShaderLine,len,mOctetPacket,byte,arity,body,pre,mEventId,extent,parameterRow,realUse,realOutLow,realVar,paramUnit,outUnit,lower,upper,outLo,outHi,mSpvDomain,issue,fnLine,mRaw,mSpvSection,mEmit,mSpvIdPacket,eTop,nodeCount,nodeExpr,order,count,child,mSpvPhase,op,val,loc,mSpvLeft,slot,flowMemory,mSpvRange,mRecord,mSpvWords,mWords,mPos,capture,put,builtinNames,mBuiltin,finish,summarize,mInit,spec,mApplication,mProgram,nf,reached,mFunction,mAlias,mBss,mLink] {
+unverified proc mCompile(f,platform,self) uses [mShaderError,mShaderHex,mShaderOpen,mShaderLine,len,mOctetPacket,byte,arity,body,pre,mEventId,extent,parameterRow,realUse,realOutLow,realVar,paramUnit,outUnit,lower,upper,outLo,outHi,mSpvDomain,issue,fnLine,mRaw,mSpvSection,mEmit,mSpvIdPacket,eTop,nodeCount,nodeExpr,order,count,child,mSpvPhase,op,val,loc,mSpvLeft,slot,flowMemory,mSpvRange,mRecord,mSpvWords,mWords,mPos,capture,put,builtinNames,mBuiltin,finish,summarize,mInit,spec,mApplication,mProgram,nf,reached,mFunction,mNamed,mBss,mLink] {
     [] var i = 0;
     [platform] if (platform>=2) {
         [spec,f] var s=spec[f];
@@ -1660,7 +1660,7 @@ unverified proc mCompile(f,platform,self) uses [mShaderError,mShaderHex,mShaderO
         [i] i = i+1;
     }
     [self] if (self) {
-        [mAlias,mBss] mAlias("wipe_end",mBss(8));
+        [mNamed,mBss] mBss(mNamed("wipe_end",8));
     }
     [mLink] return mLink();
 }

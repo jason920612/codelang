@@ -436,11 +436,11 @@ buffer mImage[1048576];
 buffer mImage2[1048576];
 buffer mPos[1];
 buffer mBias[1];
-buffer mNext[1];
+// Anonymous label cursor and BSS byte cursor, committed together.
+buffer mNext[2];
 buffer mSymbols[262144];
 buffer mRefs[524288];
 buffer mRefCount[1];
-buffer mZero[1];
 buffer mLiteral[65536];
 buffer mValues[65536];
 buffer mValueCount[1];

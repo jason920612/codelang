@@ -247,9 +247,10 @@ proc mMarker implements MachineMarker {
 
 // A hit consumes exactly the original label budget. No mutation on a
 // miss, including the last row when the label table is already full.
-intent MachineReuseLabels(nextLabel[1]:80000..262144, used:0..182144,
+intent MachineReuseLabels(nextLabel[2]:0..2147483647, used:0..182144,
     bytes:0..114674, eligible:0..1) -> 0..1 {
     uses [];
+    requires nextLabel[0]>=80000 && nextLabel[0]<=262144;
     updates nextLabel[0] = eligible==1 && bytes!=0 && nextLabel[0]+used<=262144 ?
         nextLabel[0]+used : nextLabel[0];
     ensures result == (eligible==1 && bytes!=0 && nextLabel[0]+used<=262144 ? 1 : 0);

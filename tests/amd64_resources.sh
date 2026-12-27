@@ -178,20 +178,60 @@ end
 # Run the verified transitions as standalone entries. Exercise the last
 # available label, a full pool, and a failed allocation with no writes.
 sed '/^unverified proc mMark/,$d' compiler/machine/amd64_symbols.cl > "$work/slots.cl"
+native "$seed" build "$work/slots.cl" mNamed --strict -o "$work/named"
+native "$seed" build "$work/slots.cl" mBssSlot --strict -o "$work/slot"
 native "$seed" build "$work/slots.cl" mReserve --strict -o "$work/reserve"
-test "$(native "$work/reserve" 3 80000 0 4097)" = '80000 4105 80001 34'
-test "$(native "$work/reserve" 2147483640 262143 0 7)" = '262143 2147483647 262144 8589934562'
-test "$(native "$work/reserve" 2147483640 262143 0 8)" = '-1 2147483640 262143 0'
+test "$(native "$work/slot" 262143 3 4097)" = 262143
+test "$(native "$work/slot" 262144 3 4097)" = 0
+test "$(native "$work/reserve" 80000 3 0 4097)" = '80000 80001 4105 34'
+test "$(native "$work/reserve" 262143 2147483640 0 7)" = '262143 262144 2147483647 8589934562'
+test "$(native "$work/reserve" 262143 2147483640 0 8)" = '-1 262143 2147483640 0'
+test "$(native "$work/reserve" 262144 3 0 4097)" = '-1 262144 3 0'
+test "$(native "$work/reserve" 79999 3 0 8)" = '-1 79999 3 0'
+# A reserved name consumes bytes but no anonymous label. A collision
+# must leave even a non-BSS binding untouched.
+key=$(native "$work/named" 79999 7)
+test "$key" = 171796544356359
+test "$(native "$work/slot" 262144 3 "$key")" = 79999
+test "$(native "$work/reserve" 262144 2147483640 0 "$key")" = '0 262144 2147483647 8589934562'
+test "$(native "$work/reserve" 80000 3 0 "$key")" = '0 80000 15 34'
+test "$(native "$work/reserve" 80000 3 17 "$key")" = '-1 80000 3 17'
+test "$(native "$work/reserve" 80000 3 34 "$key")" = '-1 80000 3 34'
+test "$(native "$work/reserve" 80000 2147483641 0 "$key")" = '-1 80000 2147483641 0'
+test "$(native "$work/named" 80000 7)" = 0
+test "$(native "$work/named" 0 7)" = 0
+test "$(native "$work/named" 1 0)" = 0
+test "$(native "$work/reserve" 80000 3 0 0)" = '-1 80000 3 0'
+# Exercise the proof boundary itself. The selected slot must agree with
+# the name, every occupied cell is protected, and only anonymous
+# reservations advance the anonymous cursor.
+reject_change() {
+    sed "$1" "$work/slots.cl" > "$work/wrong.cl"
+    status=0
+    native "$seed" check "$work/wrong.cl" --strict >"$work/log.bad" 2>&1 || status=$?
+    if [ "$status" -ne 1 ] || ! grep -Fq "$2" "$work/log.bad"; then
+        cat "$work/log.bad" >&2
+        exit 1
+    fi
+}
+reject_change '/^fn mBssSlot/,/^}/s/? request\/2147483648/? 1/' 'proof-required MachineBssSlot'
+reject_change 's/if (symbolCell\[0\]!=0 || nbytes<1/if (symbolCell[0]>1 || nbytes<1/' 'precondition MachineDefine'
+reject_change 's/if (request<2147483648) {/if (request>=2147483648) {/' 'update-value cursors'
+# Text symbols consume a label and preserve the BSS cursor.
 native "$seed" build "$work/slots.cl" mInsertText --strict -o "$work/text"
-test "$(native "$work/text" 0 0 0 0 80000 0 0 1)" = '80000 80000 0 1 1 80001 3'
-test "$(native "$work/text" 0 0 65535 2093055 262143 0 65535 4097)" = '262143 262143 65535 65536 2097152 262144 8372223'
-test "$(native "$work/text" 0 0 65535 8384511 262143 0 65535 4097)" = '262143 262143 65535 65536 8388608 262144 33538047'
+test "$(native "$work/text" 0 0 0 0 80000 17 0 0 1)" = '80000 80000 0 1 1 80001 17 3'
+test "$(native "$work/text" 0 0 65535 2093055 262143 9 0 65535 4097)" = '262143 262143 65535 65536 2097152 262144 9 8372223'
+test "$(native "$work/text" 0 0 65535 8384511 262143 2147483647 0 65535 4097)" = '262143 262143 65535 65536 8388608 262144 2147483647 33538047'
 # The final four-byte site, maximum label and maximum expression hint
 # must all survive packing. Check both extreme signed text offsets.
 native "$seed" build "$work/slots.cl" mRel --strict -o "$work/relative"
 test "$(native "$work/relative" 8388604 524287 0 34359738367)" = '0 8388608 524288 288230376150925311'
 sed -n '/^intent MachineCacheStart/,/^intent MachineCondition/{ /^intent MachineCondition/!p; }' \
     compiler/machine/lowering.cl > "$work/markers.cl"
+native "$seed" build "$work/markers.cl" mReuseLabels --strict -o "$work/reuse"
+test "$(native "$work/reuse" 262143 17 1 1 1)" = '1 262144 17'
+test "$(native "$work/reuse" 262143 17 2 1 1)" = '0 262143 17'
+test "$(native "$work/reuse" 80000 17 1 1 0)" = '0 80000 17'
 for fn in Start Slot Room Publish Byte Step; do
     native "$seed" build "$work/markers.cl" "mCache$fn" --strict -o "$work/$fn"
 done

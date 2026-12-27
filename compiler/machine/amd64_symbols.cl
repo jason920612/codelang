@@ -1,8 +1,8 @@
 // Reserve exactly one anonymous label. The endpoint is a valid cursor,
 // but cannot be handed out as an ID. Lower numbers belong to named labels.
-intent MachineFresh(nextLabel[1]:80000..262144) -> 80000..262143 {
+intent MachineFresh(nextLabel[2]:0..2147483647) -> 80000..262143 {
     uses [];
-    requires nextLabel[0]<262144;
+    requires nextLabel[0]>=80000 && nextLabel[0]<262144;
     updates nextLabel[0] = nextLabel[0]+1;
     ensures result == nextLabel[0];
 }
@@ -36,42 +36,91 @@ proc mAlignment implements MachineAlignment {
     [] return 1;
 }
 
-// Round the next free byte up to an eight-byte boundary. Publish the
-// label, aligned binding and new cursor together. On exhaustion the
-// selector returns -1 and does not consume a label or any bytes.
-intent MachineReserve<i64>(pool[1]:0..2147483647, cursorCell[1]:80000..262144,
-                           symbolCell[1]:0..8589934591, nbytes:1..2147483647) -> -1..262143 {
-    uses [MachineAlignment,MachineFresh,MachineDefine];
-    requires cursorCell[0]<262144 && symbolCell[0]==0;
-    updates pool[0] = (pool[0]+7)/8*8+nbytes<=2147483647 ? (pool[0]+7)/8*8+nbytes : pool[0];
-    updates cursorCell[0] = (pool[0]+7)/8*8+nbytes<=2147483647 ? cursorCell[0]+1 : cursorCell[0];
-    updates symbolCell[0] = (pool[0]+7)/8*8+nbytes<=2147483647 ? (pool[0]+7)/8*8*4+2 : 0;
-    ensures result==((pool[0]+7)/8*8+nbytes<=2147483647 ? cursorCell[0] : -1);
+// An ordinary size requests an anonymous symbol. Attach a name in the
+// high bits to bind a reserved symbol directly, without a second label.
+intent MachineBssKey<i64>(name:1..79999, nbytes:1..2147483647) -> 2147483649..171798691839999 {
+    uses [];
+    ensures result==name*2147483648+nbytes && result/2147483648==name && result%2147483648==nbytes;
+}
+proc mBssKey implements MachineBssKey {
+    [name,nbytes] return name*2147483648+nbytes;
+}
+
+// Reject zero lengths and names from the anonymous namespace.
+intent MachineNamed<i64>(name:0..262143, nbytes:0..2147483647) -> 0..171798691839999 {
+    uses [MachineBssKey];
+    ensures result==(name<1 || name>=80000 || nbytes<1 ? 0 : name*2147483648+nbytes);
+}
+proc mNamed implements MachineNamed {
+    [name,nbytes] if (name<1 || name>=80000 || nbytes<1) { [] return 0; }
+    [mBssKey,name,nbytes] return mBssKey(name,nbytes);
+}
+
+// The linker borrows one cell only. Zero is never a valid label.
+// It gives an exhausted anonymous request an in-bounds, unchanged cell.
+intent MachineBssSlot<i64>(cursors[2]:0..2147483647, request:0..171798691839999) -> 0..262143 {
+    uses [];
+    ensures result==(request>=2147483648 ? request/2147483648 :
+        cursors[0]>=80000 && cursors[0]<262144 ? cursors[0] : 0);
+}
+fn mBssSlot implements MachineBssSlot {
+    return [request,cursors] = request>=2147483648 ? request/2147483648 :
+        cursors[0]>=80000 && cursors[0]<262144 ? cursors[0] : 0;
+}
+
+// cursors[0] is the next anonymous ID, cursors[1] the first unused byte.
+// Bind the aligned BSS address once. Return an anonymous ID, zero for
+// a name, or -1 on failure with both cursors and the binding preserved.
+intent MachineReserve<i64>(cursors[2]:0..2147483647, symbolCell[1]:0..8589934591,
+                           request:0..171798691839999) -> -1..262143 {
+    uses [MachineAlignment,MachineDefine,MachineBssSlot,MachineFresh];
+    updates cursors[0] = symbolCell[0]!=0 || request%2147483648<1 ||
+        (cursors[1]+7)/8*8>2147483647-request%2147483648 ||
+        request>=2147483648 || cursors[0]<80000 || cursors[0]>=262144 ?
+        cursors[0] : cursors[0]+1;
+    updates cursors[1] = symbolCell[0]!=0 || request%2147483648<1 ||
+        (cursors[1]+7)/8*8>2147483647-request%2147483648 ||
+        request<2147483648 && (cursors[0]<80000 || cursors[0]>=262144) ?
+        cursors[1] : (cursors[1]+7)/8*8+request%2147483648;
+    updates symbolCell[0] = symbolCell[0]!=0 || request%2147483648<1 ||
+        (cursors[1]+7)/8*8>2147483647-request%2147483648 ||
+        request<2147483648 && (cursors[0]<80000 || cursors[0]>=262144) ?
+        symbolCell[0] : (cursors[1]+7)/8*8*4+2;
+    ensures result==(symbolCell[0]!=0 || request%2147483648<1 ||
+        (cursors[1]+7)/8*8>2147483647-request%2147483648 ||
+        request<2147483648 && (cursors[0]<80000 || cursors[0]>=262144) ?
+        -1 : request<2147483648 ? cursors[0] : 0);
 }
 proc mReserve implements MachineReserve {
-    [pool] var base = (pool[0]+7)/8*8;
-    [mAlignment,pool,base] assert mAlignment(pool[0],base,(pool[0]+7)%8)==1;
+    [request] var nbytes = request%2147483648;
+    [cursors] var base = (cursors[1]+7)/8*8;
+    [mAlignment,cursors,base] assert mAlignment(cursors[1],base,(cursors[1]+7)%8)==1;
     [base] assert base%8==0;
-    [base,nbytes] if (base>2147483647-nbytes) {
-        [pool] pool[0] = pool[0];
-        [cursorCell] cursorCell[0] = cursorCell[0];
-        [symbolCell] symbolCell[0] = 0;
+    [symbolCell,nbytes,base,mBssSlot,cursors,request] if (symbolCell[0]!=0 || nbytes<1 ||
+            base>2147483647-nbytes || mBssSlot(cursors,request)==0) {
+        [cursors] cursors[0] = cursors[0];
+        [cursors] cursors[1] = cursors[1];
+        [symbolCell] symbolCell[0] = symbolCell[0];
         [] return -1;
     }
-    [base,nbytes,pool] pool[0] = base+nbytes;
-    [mFresh,cursorCell] var id = mFresh(cursorCell);
+    [cursors,base,nbytes] cursors[1] = base+nbytes;
     [mDefine,symbolCell,base] var ok = mDefine(symbolCell,base*4+2);
-    [id] return id;
+    [request] if (request<2147483648) {
+        [mFresh,cursors] return mFresh(cursors);
+    }
+    [cursors] cursors[0] = cursors[0];
+    [] return 0;
+    proof { split request at 2147483648; }
 }
 
 // Keep the text lookup, output order, data cursor and label binding
 // consistent. Length includes the terminating NUL even for empty text.
 intent MachineInsertText<i64>(lookup[1]:0..262143, valueCell[1]:0..65535,
-    items[1]:0..65536, dataBytes[1]:0..8388608, cursorCell[1]:80000..262144,
+    items[1]:0..65536, dataBytes[1]:0..8388608, cursorCell[2]:0..2147483647,
     symbolCell[1]:0..8589934591, key:0..65535, bytes:1..4097) -> 80000..262143 {
     uses [MachineFresh,MachineDefine];
     requires lookup[0]==0 && items[0]<65536 && dataBytes[0]+bytes<=8388608 &&
-        cursorCell[0]<262144 && symbolCell[0]==0;
+        cursorCell[0]>=80000 && cursorCell[0]<262144 && symbolCell[0]==0;
     updates lookup[0] = cursorCell[0];
     updates valueCell[0] = key;
     updates items[0] = items[0]+1;
@@ -159,14 +208,10 @@ unverified proc mMark(label) uses [mDefine,mPos,mBias,mSymbols] {
     [mDefine,label,mPos,mBias,mSymbols] return mDefine(mSymbols[label,1],4*(mPos[0]+mBias[0])+1);
 }
 
-unverified proc mAlias(name,label) uses [mSymbols,mDefine,mError] {
-    [label,mSymbols] if (label<0 || label>=262144 || mSymbols[label]%4!=2) { [mError] return mError("invalid BSS alias"); }
-    [mDefine,name,mSymbols,label] return mDefine(mSymbols[name,1],mSymbols[label]);
-}
-
-unverified proc mBss(nbytes) uses [mReserve,mZero,mNext,mSymbols,mError] {
-    [mReserve,mZero,mNext,mSymbols,nbytes] var id = mReserve(mZero,mNext,mSymbols[mNext[0],1],nbytes);
-    [id,mError] return id<0 ? mError("invalid BSS size") : id;
+unverified proc mBss(request) uses [mReserve,mBssSlot,mNext,mSymbols,mError] {
+    [mReserve,mNext,mSymbols,mBssSlot,request] var id =
+        mReserve(mNext,mSymbols[mBssSlot(mNext,request),1],request);
+    [id,mError] return id<0 ? mError("invalid BSS reservation") : id;
 }
 
 unverified proc mLit(text) uses [mLiteral,mValues,mValueCount,mDataBytes,mInsertText,len,mError,mNext,mSymbols] {

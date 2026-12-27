@@ -359,7 +359,7 @@ unverified proc mApi(name) uses [mEventPolicy,mApiSlot,mImportSizes,mWindows,mPo
     [mEmit,mApiCall,i,mPos] return mEmit(mApiCall(i,mPos[0]));
 }
 
-unverified proc mPE(codeSize) uses [mPeExport,mFlags,mCString,mImportSizes,mPos,mWords,mSizes,mZero,mDataBytes,mPage,mRecord,mError,peLayout,peDos,peCoff,peOptional,peWindows,peDirectories,peAddresses,peSection] {
+unverified proc mPE(codeSize) uses [mPeExport,mFlags,mCString,mImportSizes,mPos,mWords,mSizes,mNext,mDataBytes,mPage,mRecord,mError,peLayout,peDos,peCoff,peOptional,peWindows,peDirectories,peAddresses,peSection] {
     [mFlags] var library=mFlags[21];
     [library] if (library) {
         [mPos] mPos[0]=512;
@@ -372,7 +372,7 @@ unverified proc mPE(codeSize) uses [mPeExport,mFlags,mCString,mImportSizes,mPos,
         [mWords] mWords[0]=8192; [mWords] mWords[1]=12;
         [mRecord] mRecord(3);
     }
-    [peLayout,mSizes,codeSize,mDataBytes,mZero,mPage,mImportSizes] peLayout(mSizes,mImportSizes[4],codeSize,mDataBytes[0],mZero[0],mPage[0]);
+    [peLayout,mSizes,codeSize,mDataBytes,mNext,mPage,mImportSizes] peLayout(mSizes,mImportSizes[4],codeSize,mDataBytes[0],mNext[1],mPage[0]);
     [mSizes] if (mSizes[5]>2147483647 || mSizes[0]!=512 || mSizes[6]!=512) { [mError] return mError("invalid PE layout"); }
     [mPos] mPos[0] = 0;
     [peDos,mWords] peDos(mWords);
@@ -380,7 +380,7 @@ unverified proc mPE(codeSize) uses [mPeExport,mFlags,mCString,mImportSizes,mPos,
     [peCoff,mWords,mSizes] peCoff(mWords[0,6],mSizes[4]);
     [library] if (library) { [mWords] mWords[5]=mWords[5]+536870912; }
     [mRecord] mRecord(6);
-    [peOptional,mWords,mSizes,mZero] peOptional(mWords,mSizes[1],mSizes[3],mZero[0],mSizes[5],mSizes[6]);
+    [peOptional,mWords,mSizes,mNext] peOptional(mWords,mSizes[1],mSizes[3],mNext[1],mSizes[5],mSizes[6]);
     [library] if (library) { [mWords] mWords[4]=0; }
     [mRecord] mRecord(16);
     [peWindows,mWords] peWindows(mWords[0,12]);
@@ -407,8 +407,8 @@ unverified proc mPE(codeSize) uses [mPeExport,mFlags,mCString,mImportSizes,mPos,
     [mPos,mSizes] return mPos[0]+mSizes[2];
 }
 
-unverified proc mELF(codeSize) uses [mFlags,mElfExport,mCString,len,mError,mPos,mWords,mZero,mDataBytes,mPage,mRecord,elfHeader,elfHeaderLoad,elfCode,elfData,elfStack] {
-    [mDataBytes,mZero] var memory = mDataBytes[0]+mZero[0];
+unverified proc mELF(codeSize) uses [mFlags,mElfExport,mCString,len,mError,mPos,mWords,mNext,mDataBytes,mPage,mRecord,elfHeader,elfHeaderLoad,elfCode,elfData,elfStack] {
+    [mDataBytes,mNext] var memory = mDataBytes[0]+mNext[1];
     [mFlags] var library=mFlags[21];
     [memory,library] var n = library ? 5 : memory ? 4 : 3;
     [mPos] mPos[0] = 0;
@@ -453,13 +453,13 @@ unverified proc mELF(codeSize) uses [mFlags,mElfExport,mCString,len,mError,mPos,
     [mPos,mDataBytes] return mPos[0]+mDataBytes[0];
 }
 
-unverified proc mLink() uses [mHistory,mEmit,mWordPacket,mSourceMarker,mSourceNumber,mSourcePages,mSourceOwner,files,mModuleName,mFileModule,mRaw,mHeapUse,mHeap,incremental,warn,warnNum,emitted,codeHits,mFlags,mInteractive,mSymbols,mZero,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,dataPage] {
+unverified proc mLink() uses [mHistory,mEmit,mWordPacket,mSourceMarker,mSourceNumber,mSourcePages,mSourceOwner,files,mModuleName,mFileModule,mRaw,mHeapUse,mHeap,incremental,warn,warnNum,emitted,codeHits,mFlags,mInteractive,mSymbols,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,dataPage] {
     // The shared assembly pass reserves a final scratch word to mark
     // the reset boundary. The original self ABI has no reset loop.
     [mFlags,mInteractive] if (mFlags[3] && !mInteractive[0]) {
-        [mZero,mSymbols] mZero[0] = mSymbols["wipe_end"]/4;
+        [mNext,mSymbols] mNext[1] = mSymbols["wipe_end"]/4;
     }
-    [mFlags,mHeapUse,mZero,mDataBytes] if (mFlags[21] && (mHeapUse[0] || mZero[0] || mDataBytes[0])) {
+    [mFlags,mHeapUse,mNext,mDataBytes] if (mFlags[21] && (mHeapUse[0] || mNext[1] || mDataBytes[0])) {
         [mError] return mError("library requires stack-only numeric code");
     }
     // The allocator follows the last body, and only when one needs it.

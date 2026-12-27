@@ -785,8 +785,8 @@ unverified proc mArgument(asText,asReal,fromLine) uses [mRaw,mRip,mBss,mWindows,
     }
     [mRip,width] return mRip("call",width==2 ? "wide_integer" : "io_integer");
 }
-unverified proc mBegin(maxBytes) uses [mAlias,mBss,mRip,mImm,mRaw] {
-    [mAlias,mBss,maxBytes] mAlias("io_buffer",mBss(maxBytes+1));
+unverified proc mBegin(maxBytes) uses [mNamed,mBss,mRip,mImm,mRaw] {
+    [mNamed,mBss,maxBytes] mBss(mNamed("io_buffer",maxBytes+1));
     [mRip] mRip("lea rdi","io_buffer"); [mImm,maxBytes] mImm(15,maxBytes); [mRaw] return mRaw("4901ff");
 }
 unverified proc mAppend(asText,cell,asReal) uses [mReal,mRip,mFresh,mRaw,mMark,mNext,mOutputByte] {

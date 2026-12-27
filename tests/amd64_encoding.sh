@@ -9,6 +9,7 @@ trap 'exit 1' HUP INT TERM
 native() { PATH='' "$@"; }
 {
     sed '/^buffer mImage\[/,$d' compiler/machine/assembler.cl
+    cat compiler/machine/spirv.cl
     sed '/^buffer mBuiltin/,$d' compiler/machine/entry.cl
     sed '/^unverified proc mOsExit/,$d' compiler/machine/runtime.cl
 } > "$work/ops.cl"
