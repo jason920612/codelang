@@ -452,3 +452,16 @@ proc reversePlan implements ReversePlan {
     [innerSubtract] if (innerSubtract == 0) { [] return 0; }
     [outerAdd,reversed] return outerAdd == 0 ? reversed : 2;
 }
+
+// A new entry witness needs a nonconstant read made while collecting
+// the precondition. Repeated reads cannot claim another coordinate.
+intent ReadAxis<i64>(tracking: 0..1, position: 0..16, before: 0..1024, afterRead: 0..1024,
+        minimum: -9223372036854775808..9223372036854775807,
+        maximum: -9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result == (tracking == 1 && position < 16 && before < afterRead && minimum != maximum ? 1 : 0);
+}
+proc readAxis implements ReadAxis {
+    [tracking,position] if (tracking == 0 || position == 16) { [] return 0; }
+    [before,afterRead,minimum,maximum] return afterRead <= before || minimum == maximum ? 0 : 1;
+}

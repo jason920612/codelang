@@ -93,7 +93,7 @@
     "proveUnique": {"statements": 36, "expressions": 159, "dependencySlots": 173},
     "proveUpdate": {"statements": 31, "expressions": 164, "dependencySlots": 148},
     "proveWindow": {"statements": 41, "expressions": 225, "dependencySlots": 208},
-    "readCell": {"statements": 122, "expressions": 751, "dependencySlots": 594},
+    "readCell": {"statements": 121, "expressions": 736, "dependencySlots": 593},
     "readClause": {"statements": 19, "expressions": 89, "dependencySlots": 89},
     "readDeclaration": {"statements": 11, "expressions": 54, "dependencySlots": 58},
     "readFn": {"statements": 38, "expressions": 114, "dependencySlots": 119},

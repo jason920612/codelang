@@ -369,3 +369,186 @@ unverified proc compareReads(a,b,k,at,e,demand) uses [recordDistinct,resetForm,f
     }
     [answer] return answer;
 }
+
+unverified proc readCell(e,frame,first,last) uses [op,spanText,max,literalId,textRank,textEndpoint,narrow,joinSize,joinedPart,joinedSide,spanOrdered,relativeSpan,acrossJoin,identity,rejoinParts,add,chargeSteps,steps,error,sameTermOperand,child,extent,symbolic,checked,refine,copyVal,textBytes,interval,arithmeticTerm,inRange,compareValues,formRow,formKind,knownOrder,formA,formB,issue,val,strings,len,literalByte,resolveRead,slot,collecting,axes,readAxis,entryAxis,axisRow,axisSource,axisKey,readCount,lo,hi,proveWindow,target,env,viewOwner,viewOffset,storedCell,lastStore,loc] {
+    [loc,e] var at = loc[e];
+    // A pair of adjacent span forms supplies the already checked outer
+    // endpoints. Reuse the ordinary span checks and its canonical result.
+    [first,extent,target,e] if (first || !extent[target[e]]) {
+        [first,formA,formB,symbolic,child,e,frame] var pos =
+            first ? formA[formB[first]] : symbolic(child[e*8],frame,0);
+        [first,formA,env,frame,slot,e] var owner = first ? formA[first] : env[frame+slot[e]];
+        [checked,refine,copyVal,owner,at] var text = checked(refine(copyVal(owner,0),at),at);
+        [checked,arithmeticTerm,text,at] var width = checked(arithmeticTerm(0,"#",text,text),at);
+        [last,op,e] if (last || op[e]=="span") {
+            [last,formB,symbolic,child,e,frame] var end =
+                last ? formB[formB[last]] : symbolic(child[e*8+1],frame,0);
+            [] var joinCut = 0;
+            // Keep the absolute bounds of one checked part of the join.
+            // A hint can only guide descent. Return an operand only after
+            // matching both of its endpoints, including in nested joins.
+            [formRow,text] var source = formRow[text];
+            [] var baseRow = 0;
+            [width] var limitRow = width;
+            [source,formKind] while (source && formKind[source]=="join") {
+                [chargeSteps,steps] var charged = chargeSteps(steps,1);
+                [charged] if (!charged) { [error] error("proof-budget"); }
+                [formA,source] var front = formA[source];
+                [checked,arithmeticTerm,front,at] var cutRow = checked(arithmeticTerm(0,"#",front,front),at);
+                [joinCut,cutRow] joinCut = joinCut ? joinCut : cutRow;
+                [baseRow] if (baseRow) {
+                    [checked,add,baseRow,cutRow,at] cutRow =
+                        checked(add(baseRow,cutRow,0,at),at);
+                }
+                [joinedPart,baseRow,sameTermOperand,pos,lo,hi,end,cutRow,limitRow,joinedSide,knownOrder] var route =
+                    joinedPart(baseRow ? sameTermOperand(pos,baseRow,0) : !lo[pos] && !hi[pos],sameTermOperand(end,cutRow,0),
+                        sameTermOperand(pos,cutRow,0),sameTermOperand(end,limitRow,0),joinedSide(knownOrder(pos,cutRow,0)));
+                [route,front,formB,source] var partRow = route<0 ? front : formB[source];
+                [route] if (route== -1 || route==1) {
+                    [checked,refine,copyVal,partRow,at] return checked(refine(copyVal(partRow,0),at),at);
+                }
+                [route] if (route<0) { [cutRow] limitRow = cutRow; }
+                else { [cutRow] baseRow = cutRow; }
+                [route,formRow,partRow] source = route ? formRow[partRow] : 0;
+            }
+            // A direct child also gives a second coordinate system for
+            // partial ranges. Only cancel the actual length of the left
+            // operand. Both translated endpoints must belong to the right.
+            [text] var whole = text;
+            [pos] var outerPos = pos;
+            [end] var outerEnd = end;
+            [joinCut] if (joinCut) {
+                [spanOrdered,hi,end,lo,joinCut,knownOrder] if (spanOrdered(hi[end],lo[joinCut],knownOrder(end,joinCut,0))) {
+                    [formA,formRow,whole] text = formA[formRow[whole]];
+                    [joinCut] width = joinCut;
+                } else {
+                    [sameTermOperand,pos,joinCut,interval,rejoinParts,at] var beginAt =
+                        sameTermOperand(pos,joinCut,0) ? interval(0,0,2) : rejoinParts("-",pos,joinCut,at,0);
+                    [beginAt] if (beginAt) {
+                        [formB,formRow,whole] var tailRow = formB[formRow[whole]];
+                        [checked,arithmeticTerm,tailRow,at] var tailSize = checked(arithmeticTerm(0,"#",tailRow,tailRow),at);
+                        [sameTermOperand,end,width,tailSize,rejoinParts,joinCut,at] var endAt =
+                            sameTermOperand(end,width,0) ? tailSize : rejoinParts("-",end,joinCut,at,0);
+                        [endAt,relativeSpan,lo,beginAt,hi,spanOrdered,knownOrder,tailSize] if (endAt &&
+                            relativeSpan(lo[beginAt],hi[endAt],
+                                spanOrdered(hi[beginAt],lo[endAt],knownOrder(beginAt,endAt,0)),
+                                spanOrdered(hi[endAt],lo[tailSize],knownOrder(endAt,tailSize,0)))) {
+                            [tailRow] text = tailRow;
+                            [tailSize] width = tailSize;
+                            [beginAt] pos = beginAt;
+                            [endAt] end = endAt;
+                        }
+                    }
+                }
+            }
+            [inRange,pos,end] if (!inRange(pos,0,4096) || !inRange(end,0,4096)) {
+                [issue,at,val,e] issue(at,"slice-range",val[e]);
+            }
+            [knownOrder,pos,end] var sequence = knownOrder(pos,end,0);
+            [sequence,joinCut,text,whole] if (sequence==3 && joinCut && text==whole) {
+                [acrossJoin,sequence,knownOrder,pos,joinCut,end,sameTermOperand,width] sequence =
+                    acrossJoin(sequence,knownOrder(pos,joinCut,0),knownOrder(end,joinCut,0),sameTermOperand(end,width,0));
+            }
+            [checked,arithmeticTerm,add,end,pos,at] var sizeInBytes =
+                checked(arithmeticTerm(add(end,pos,-1,at),"-",end,pos),at);
+            [sequence,lo,sizeInBytes,knownOrder,end,width,hi,add,at] if (
+                sequence>0 && lo[sizeInBytes]<0 ||
+                knownOrder(end,width,0)>0 && hi[add(end,width,-1,at)]>0) {
+                [issue,at,val,e] issue(at,"slice-range",val[e]);
+            }
+            [narrow,lo,sizeInBytes,hi,width,sequence] narrow(lo[sizeInBytes,1],hi[sizeInBytes,1],sequence== -1,hi[width]);
+            [checked,sizeInBytes,at] checked(sizeInBytes,at);
+            // Bounds are proved before empty and full spans simplify.
+            [hi,sizeInBytes,sequence] if (sequence==0 || !hi[sizeInBytes]) { [interval] return interval(0,0,2); }
+            [hi,pos,knownOrder,end,width] if (!hi[pos] && knownOrder(end,width,0)==0) { [text] return text; }
+            [literalId,lo,text,hi,strings] var sourceId = literalId(lo[text],hi[text],strings[1]);
+            [sourceId,lo,pos,hi,end,len,textBytes,text] if (sourceId && lo[pos]==hi[pos] && lo[end]==hi[end] &&
+                len(sourceId)==textBytes(lo[text])) {
+                [spanText,sourceId,lo,pos,end] var literal = spanText(sourceId,lo[pos],lo[end]);
+                [strings,max,literal] strings[1] = max(strings[1],literal);
+                [interval,textRank,len,literal] return interval(textRank(len(literal),literal),0,2);
+            }
+            // Pair the ordered endpoints independently of their difference.
+            // There are 4097 possible positions, including one-past-end.
+            [arithmeticTerm,interval,pos,end] var ends = arithmeticTerm(interval(0,16785408,0),"ends",pos,end);
+            [interval,textEndpoint,lo,sizeInBytes,hi] var resultRow =
+                interval(textEndpoint(lo[sizeInBytes],0),textEndpoint(hi[sizeInBytes],1),0);
+            [joinSize,resultRow,sizeInBytes] joinSize[resultRow] = sizeInBytes;
+            [checked,arithmeticTerm,resultRow,text,ends,at] var piece = checked(arithmeticTerm(resultRow,"span",text,ends),at);
+            [whole,text] if (whole!=text) {
+                // Preserve the identity of the local slice and the original
+                // span form, so adjacent ranges can still reassemble.
+                [arithmeticTerm,interval,outerPos,outerEnd] var outerPair =
+                    arithmeticTerm(interval(0,16785408,0),"ends",outerPos,outerEnd);
+                [copyVal,piece] var outerRow = copyVal(piece,0);
+                [joinSize,outerRow,sizeInBytes] joinSize[outerRow] = sizeInBytes;
+                [checked,arithmeticTerm,outerRow,whole,outerPair,at] return checked(arithmeticTerm(outerRow,"span",whole,outerPair),at);
+            }
+            [piece] return piece;
+        }
+        // A length used as an index may still have upper bound 4096.
+        // The strict comparison below excludes the one-past endpoint.
+        [inRange,pos] var safe = inRange(pos,0,4096);
+        [safe] if (safe) {
+            [hi,pos,lo,width,compareValues,at] safe = hi[pos]<lo[width] || compareValues(pos,width,1,at,0,0);
+            [formRow,pos] var root = formRow[pos];
+            [safe,formKind,root,lo,formB] if (!safe && formKind[root]=="-" && lo[formB[root]]>0) {
+                [knownOrder,formA,root,width] safe = knownOrder(formA[root],width,0)<=0;
+            }
+            [safe,sameTermOperand,pos,width] safe = safe || sameTermOperand(pos,width,1);
+        }
+        [safe] if (!safe) { [issue,at,val,e] issue(at,"index-range",val[e]); }
+        // A projected span retains its absolute form for reconstruction.
+        // Resolve bytes using its equivalent, component-relative identity.
+        [formKind,formRow,text,identity] if (formKind[formRow[text]]=="span" && formKind[identity[text]]=="span") {
+            [identity,text] text = identity[text];
+        }
+        // Walk a single proved path to a component. A position with
+        // unknown side still denotes a valid byte of the entire string.
+        [formKind,formRow,text] while (formKind[formRow[text]]=="join" || formKind[formRow[text]]=="span") {
+            [chargeSteps,steps] var charged = chargeSteps(steps,1);
+            [charged] if (!charged) { [error] error("proof-budget"); }
+            [formKind,formRow,text] if (formKind[formRow[text]]=="span") {
+                [checked,add,formA,formB,formRow,text,pos,at] pos =
+                    checked(add(formA[formB[formRow[text]]],pos,0,at),at);
+                [formA,formRow,text] text = formA[formRow[text]];
+            } else {
+                [formA,formRow,text] var left = formA[formRow[text]];
+                [checked,arithmeticTerm,left,at] var splitAt = checked(arithmeticTerm(0,"#",left,left),at);
+                [joinedSide,knownOrder,pos,splitAt] var way = joinedSide(knownOrder(pos,splitAt,0));
+                [way] if (!way) {
+                    [checked,arithmeticTerm,interval,text,pos,at] return checked(arithmeticTerm(interval(1,255,0),"byte",text,pos),at);
+                }
+                [way] if (way<0) { [left] text = left; }
+                else {
+                    [formB,formRow,text] text = formB[formRow[text]];
+                    [checked,arithmeticTerm,add,pos,splitAt,at] pos =
+                        checked(arithmeticTerm(add(pos,splitAt,-1,at),"-",pos,splitAt),at);
+                }
+            }
+        }
+        [literalId,lo,text,hi,strings] var handle = literalId(lo[text],hi[text],strings[1]);
+        [handle,literalByte,lo,pos,hi,textBytes,text] var octet =
+            handle ? literalByte(handle,lo[pos],hi[pos],textBytes(lo[text])) : 0;
+        [octet] if (octet) { [interval,octet] return interval(octet,0,2); }
+        [checked,arithmeticTerm,interval,text,pos,at] return checked(arithmeticTerm(interval(1,255,0),"byte",text,pos),at);
+    }
+    [proveWindow,e,frame] var x = proveWindow(e,frame);
+    [target,e] var d = target[e];
+    [frame] if (frame) {
+        [env,frame,slot,e] var binding = env[frame+slot[e]];
+        [viewOwner,binding] d = viewOwner(binding);
+        [add,viewOffset,binding,x,at] x = add(viewOffset(binding),x,0,at);
+        // The two proved windows establish this physical bound even
+        // when their correlated maxima cannot be attained together.
+        [narrow,lo,x,hi] narrow(lo[x,1],hi[x,1],0,1048575);
+    }
+    [axes] var axis = axes[0];
+    [readCount] var prior = readCount[0];
+    [storedCell,d,x,lastStore,at] var v = storedCell(d,x,lastStore[d],at,0);
+    [readAxis,collecting,axis,prior,readCount,lo,v,hi] if (readAxis(collecting[0],axis,prior,readCount[0],lo[v],hi[v])) {
+        [entryAxis,axisRow,axisSource,axisKey,axis,v,e,x] var nextAxis = entryAxis(axisRow,axisSource,axisKey,axis,v,e,x);
+        [axes,nextAxis] axes[0] = nextAxis;
+    }
+    [resolveRead,v,at] return resolveRead(v,at,1);
+}

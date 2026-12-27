@@ -545,3 +545,15 @@ intent Precedes(a: string, b: string) -> 0..1 {
 proc precedes implements Precedes {
     [a,b] return a < b ? 1 : 0;
 }
+
+// A nonzero value is an actual byte from this literal. Leave unknown
+// positions and mismatched lengths symbolic, even for a valid handle.
+intent LiteralByte<i64>(text: string, least: -9223372036854775808..9223372036854775807,
+        most: -9223372036854775808..9223372036854775807, expected: 0..4096) -> 0..255 {
+    uses [];
+    ensures result == (least == most && least >= 0 && least < #text && #text == expected ? text[least] : 0);
+}
+proc literalByte implements LiteralByte {
+    [text,expected,least,most] if (#text != expected || least != most || least < 0 || least >= #text) { [] return 0; }
+    [text,least] return text[least];
+}

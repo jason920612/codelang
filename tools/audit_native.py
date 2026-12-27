@@ -1259,7 +1259,6 @@ def check_windows(procedures):
     boundary = length_term("left")
     moved = call("checked", call("arithmeticTerm", call("add", "pos", "splitAt", -1, "at"),
                  ["text", "-"], "pos", "splitAt"), "at")
-    literal = ["&&", ["&&", "handle", fixed], literal_length("handle", "text")]
     # Check both endpoint expressions in this frame before permitting
     # either a simplification or a concrete call into the copying helper.
     def shifted(a, b):
@@ -1286,7 +1285,7 @@ def check_windows(procedures):
                  call("joinedSide", call("knownOrder", "pos", "cutRow", 0)))
     descend = ["while", ["&&", "source", ["==", at("formKind", "source"), ["text", "join"]]], [
         *debit(1), ["var", "front", at("formA", "source")], ["var", "cutRow", split_size],
-        guard(["!", "joinCut"], ["set", "joinCut", "cutRow"]),
+        ["set", "joinCut", ["?:", "joinCut", "joinCut", "cutRow"]],
         guard("baseRow", ["set", "cutRow", shifted("baseRow", "cutRow")]),
         ["var", "route", route],
         ["var", "partRow", ["?:", ["<", "route", 0], "front", at("formB", "source")]],
@@ -1345,7 +1344,7 @@ def check_windows(procedures):
         ["return", "piece"])
     from_span = ["==", at("formKind", row), ["text", "span"]]
     byte_read = guard(["||", "first", ["!", at("extent", at("target", "e"))]],
-        ["var", "at", line], ["var", "pos", ["?:", "first", at("formA", at("formB", "first")),
+        ["var", "pos", ["?:", "first", at("formA", at("formB", "first")),
                                              call("symbolic", at("child", base), "frame", 0)]],
         ["var", "owner", ["?:", "first", at("formA", "first"), source]],
         ["var", "text", call("checked", call("refine", call("copyVal", "owner", 0), "at"), "at")],
@@ -1353,33 +1352,40 @@ def check_windows(procedures):
         ["var", "safe", call("inRange", "pos", 0, 4096)],
         guard("safe", ["set", "safe", valid], ["var", "root", at("formRow", "pos")],
               guard(suffix, ["set", "safe", ["<=", call("knownOrder", at("formA", "root"), "width", 0), 0]]),
-              guard(["!", "safe"], ["set", "safe", call("sameTermOperand", "pos", "width", 1)])),
+              ["set", "safe", ["||", "safe", call("sameTermOperand", "pos", "width", 1)]]),
         guard(["!", "safe"], ["do", call("issue", "at", ["text", "index-range"], at("val", "e"))]),
         guard(["&&", from_span, ["==", at("formKind", at("identity", "text")), ["text", "span"]]],
               ["set", "text", at("identity", "text")]),
         ["while", ["||", ["==", at("formKind", row), ["text", "join"]], from_span], [
             *debit(1), ["if", from_span, [
-                ["var", "start", at("formA", at("formB", row))],
-                ["set", "pos", shifted("start", "pos")], ["set", "text", at("formA", row)]], [
+                ["set", "pos", shifted(at("formA", at("formB", row)), "pos")],
+                ["set", "text", at("formA", row)]], [
                 ["var", "left", at("formA", row)], ["var", "splitAt", boundary],
                 ["var", "way", call("joinedSide", call("knownOrder", "pos", "splitAt", 0))],
                 guard(["!", "way"], symbolic_byte),
                 ["if", ["<", "way", 0], [["set", "text", "left"]],
                     [["set", "text", at("formB", row)], ["set", "pos", moved]]]]]]],
         ["var", "handle", literal_id("text")],
-        guard(["&&", ["&&", literal, [">=", pos, 0]], ["<", pos, call("len", "handle")]],
-              ["return", constant_row(call("byte", "handle", pos))]),
+        ["var", "octet", ["?:", "handle", call("literalByte", "handle", *ends("pos"),
+                                             call("textBytes", at("lo", "text"))), 0]],
+        guard("octet", ["return", constant_row("octet")]),
         symbolic_byte)
-    shift = call("add", call("viewOffset", "binding"), "x", 0, line)
+    shift = call("add", call("viewOffset", "binding"), "x", 0, "at")
+    collect = call("readAxis", at("collecting"), "axis", "prior", at("readCount"), *ends("v"))
     require(bodies["symbolic"][9:11] == [
         guard(["||", ["==", "k", ["text", "at"]], ["==", "k", ["text", "span"]]], ["return", call("readCell", "e", "frame", 0, 0)]),
         ["var", "x", symbolic_left()]] and
-        bodies["readCell"][:7] == [byte_read, ["var", "x", call("proveWindow", "e", "frame")],
+        bodies["readCell"] == [["var", "at", line], byte_read, ["var", "x", call("proveWindow", "e", "frame")],
             ["var", "d", at("target", "e")],
             guard("frame", ["var", "binding", at("env", ["+", "frame", at("slot", "e")])],
-                  ["set", "d", call("viewOwner", "binding")], ["set", "x", shift]),
+                  ["set", "d", call("viewOwner", "binding")], ["set", "x", shift],
+                  ["do", call("narrow", cell("lo", "x"), cell("hi", "x"), 0, 1048575)]),
             ["var", "axis", at("axes")], ["var", "prior", at("readCount")],
-            ["var", "v", call("storedCell", "d", "x", at("lastStore", "d"), line, 0)]],
+            ["var", "v", call("storedCell", "d", "x", at("lastStore", "d"), "at", 0)],
+            guard(collect, ["var", "nextAxis", call("entryAxis", "axisRow", "axisSource", "axisKey",
+                                                    "axis", "v", "e", "x")],
+                  ["set", at("axes"), "nextAxis"]),
+            ["return", call("resolveRead", "v", "at", 1)]],
         "readCell: incorrect window binding")
 
     # Check every pair with a writer, including two different bindings of
@@ -1425,6 +1431,7 @@ LOOKUP_FUNCTIONS = ("sharedOperand", "operandProbe", "followAffine", "matchBases
                     "orderRoute", "equalValue", "rootMatch", "initialOrder", "operandRow", "orderEndpoint", "nextWalk",
                     "composeOrder", "mergeOrder", "followRange", "mergeRange",
                     "readBucket", "readCandidate", "readStart", "indexBounds", "indexOrder", "readPair", "readExclusion",
+                    "readAxis", "literalByte",
                     "sameSnapshot", "readSlot", "liveHistory", "copyRead", "recordRead", "publishRead", "resetPath")
 
 
@@ -1641,6 +1648,15 @@ def check_lookup_rules(functions):
     rule("readExclusion", [["alignment", [-1, 1]], ["used", [0, 32]],
                            ["predicate", [1, 6, "Predicate"]], ["answer", bit]],
          bit, ["?:", exclude, 1, 0], uses=["Relation"])
+    available = ["&&", ["==", "tracking", 1], ["<", "position", 16]]
+    collect = ["&&", ["&&", available, ["<", "before", "afterRead"]], ["!=", "minimum", "maximum"]]
+    rule("readAxis", [["tracking", bit], ["position", [0, 16]], ["before", size], ["afterRead", size],
+                      ["minimum", full], ["maximum", full]], bit, ["?:", collect, 1, 0], width="i64")
+    length = ["#", "text"]
+    concrete = ["&&", ["==", "least", "most"], [">=", "least", 0]]
+    readable = ["&&", ["&&", concrete, ["<", "least", length]], ["==", length, "expected"]]
+    rule("literalByte", [["text", ["string"]], ["least", full], ["most", full], ["expected", [0, 4096]]],
+         [0, 255], ["?:", readable, at("text", "least"), 0], width="i64")
     offset = ["-", -1, "head"]
     region = ["&&", [">=", offset, 0], ["<", offset, 8191]]
     rule("liveHistory", [["head", [-16383, 32767]]], bit, ["?:", ["||", [">=", "head", 1], region], 1, 0])
@@ -1737,7 +1753,7 @@ def check_snapshot_lookup(procedures):
     visit = ["if", ["&&", at("opaque", "sourceRow"), at("orderCount")],
              [["var", "axis", axis], ["if", select, [["do", promote]], []]], []]
     unique = operations(reads["proveUnique"]["body"])[6][2]
-    require(operations(reads["readCell"]["body"])[-1] == ["return", call("resolveRead", "v", at("loc", "e"), 1)]
+    require(operations(reads["readCell"]["body"])[-1] == ["return", call("resolveRead", "v", "at", 1)]
             and operations(reads["symbolic"]["body"])[6] == ["if", ["==", "k", ["text", "id"]],
                     [["var", "sourceRow", binding], visit, ["return", call("resolveRead", value, "at", 1)]], []]
             and unique[1] == ["set", "actual", call("resolveRead", "actual", "at", 0)],
@@ -9129,7 +9145,7 @@ def interval_sources():
                                  call("interval", call("textEndpoint", at("lo", "sizeInBytes"), 0),
                                       call("textEndpoint", at("hi", "sizeInBytes"), 1), 0),
                                  call("interval", 0, 16785408, 0), call("interval", 1, 255, 0),
-                                 point(call("byte", "handle", at("lo", "pos"))),
+                                 point("octet"),
                                  call("interval", 1, 255, 0)]),
         "symbolic": ("e frame demand", [point(symbolic_literal()), point(1), point(1), point(["!", x]), zero, point(4096),
                                  point(call("textRank", call("len", "literal"), "literal")),
