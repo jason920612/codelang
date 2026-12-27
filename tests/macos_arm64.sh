@@ -133,6 +133,7 @@ break_body armDivisionGuard 000042fa 000041fa 'proof-required ArmDivisionGuard'
 break_body armCount 3531603968 3531603969 'proof-required ArmCount'
 break_body armCount '1024\*index' '512*index' 'proof-required ArmCount'
 break_body armCallee 69000 69001 'output-range armCallee'
+break_body armReserve 'bl heap_try' 'bl heap_alloc' 'proof-required ArmReserve'
 break_body armDescriptor '1025+position' '1024+position' 'proof-required ArmDescriptor'
 break_body armDivisionGuard 0200b0f2 0200a0f2 'proof-required ArmDivisionGuard'
 break_body armDivisionGuard 0200f0f2 0200e0f2 'proof-required ArmDivisionGuard'
@@ -206,10 +207,10 @@ break_body armRead 'b.gt bad' 'b.lt bad' 'postcondition ArmRead'
 break_body armRead 808700f8 808300f8 'postcondition ArmRead'
 break_body armRead 'bl length' 'bl copy' 'postcondition ArmRead'
 break_body armRead 'b.ne bad' 'b.eq bad' 'postcondition ArmRead'
-break_body armDisplay f7031aaa f7031baa 'postcondition ArmDisplay'
+break_body armDisplay 'bl heap_answer' 'bl heap_done' 'postcondition ArmDisplay'
 break_body armDisplay io_string io_decimal 'proof-required ArmDisplay'
 break_body armDisplay bf027ff2 bf027ef2 'postcondition ArmDisplay'
-break_body armDisplay 'b.hs bad' 'b.hi bad' 'postcondition ArmDisplay'
+break_body armDisplay 'bl heap_space' 'bl heap_done' 'postcondition ArmDisplay'
 break_body armDisplay 808640f8 808240f8 'postcondition ArmDisplay'
 break_body armGuards 4afd45d3 4afd44d3 'postcondition ArmGuards'
 break_body armGuards 1f017ff2 1f0140f2 'postcondition ArmGuards'
@@ -238,6 +239,7 @@ break_body armConsole 'b sys_exit' 'b bad' 'postcondition ArmConsole'
 break_body armCommandRuntime 'armInteger()+armOutput()' 'armOutput()+armInteger()' 'postcondition ArmCommandRuntime'
 break_body armSystemRuntime 'label sys_init' 'label sys_read' 'postcondition ArmSystemRuntime'
 break_body armSystemRuntime 'interactive==0' 'interactive==1' 'postcondition ArmSystemRuntime'
+break_body armRuntime 'b.hi heap_refuse' 'b.hs heap_refuse' 'proof-required ArmRuntime'
 break_body armRuntime 011000d4 011100d4 'proof-required ArmRuntime'
 break_body armRuntime 'label intern' 'label insert' 'postcondition ArmRuntime'
 break_body armRuntime 'label stream_write' 'label stream_raw' 'proof-required ArmRuntime'
@@ -577,7 +579,9 @@ encoding="${offsets}0123456789abcdef"
 expect_line 'hex a0ff00f9;' "$work/store" 2 0 63 0 1 "$encoding" 0 0
 expect_line 'hex a01f40f9;bl heap_alloc;hex a0ff00f9;' "$work/store" 2 0 63 0 1 "$encoding" -1048576 7
 expect_line 'bl heap_move;hex a0ff00f9;' "$work/store" 2 0 63 0 1 "$encoding" -1048577 7
-reject 2 '' "$work/store" 2 0 63 0 1 "$encoding" -1048578 7
+expect_line 'hex a01f40f9;bl heap_alloc;hex a0ff00f9;' "$work/store" 2 0 63 0 1 "$encoding" -1048578 7
+expect_line 'hex e00340f9;hex a0ff00f9;' "$work/store" 2 0 63 0 1 "$encoding" -1052738 7
+reject 2 '' "$work/store" 2 0 63 0 1 "$encoding" -1052739 7
 expect_line 'hex a00300f9;hex 018080d2 1f8400f8 210400f1 c1ffff54;' "$work/store" 2 0 0 0 1 "$encoding" 1024 0
 expect_line 'b heap_return;' "$work/store" 4 0 64 0 1 "$encoding" 0 0
 expect_line 'bl heap_release;' "$work/store" 7 0 64 0 1 "$encoding" 0 0

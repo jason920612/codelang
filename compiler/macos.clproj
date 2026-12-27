@@ -49,6 +49,7 @@ project [
     "members.cl",
     "project.cl",
     "incremental.cl",
+    "admission.cl",
     "cli.cl",
     "machine/storage.cl",
     "machine/symbols.cl",

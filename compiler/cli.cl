@@ -49,12 +49,13 @@ unverified proc contracts() uses [pureCount,byName,mergedNames,min,precedes,fnNa
     }
     [put] return put("]}");
 }
-unverified proc enforce(strict,lock,accessLock,preview) uses [strictViolation,projectPolicy,multiResult,spec,intentLine,intentName,nf,pureCount,exempt,issue,fnLine,fnName,baselinePath,capture,reportProcs,contracts,matchFile] {
+unverified proc enforce(strict,lock,accessLock,preview) uses [admission,projectPolicy,multiResult,spec,intentLine,intentName,nf,pureCount,exempt,issue,fnLine,fnName,baselinePath,capture,reportProcs,contracts,matchFile] {
     [] var f = 1;
-    [strict,projectPolicy,f,nf] while ((strict || projectPolicy[0]) && f<=nf[0]) {
+    [f,nf] while (f<=nf[0]) {
         [spec,f] var s = spec[f];
-        // Shift to -1 for success, 0 for an exemption and 1 for a nonunique result.
-        [strictViolation,f,pureCount,exempt,multiResult,s] var fault = strictViolation(f,pureCount[0],exempt[f],multiResult[s])-1;
+        // Use -1 for success, 0 for an exemption and 1 for a nonunique result.
+        [admission,strict,projectPolicy,f,pureCount,exempt,multiResult,s] var fault =
+            admission(strict,projectPolicy[0],f,pureCount[0],exempt[f],multiResult[s]);
         [fault] if (fault>=0) {
             [issue,fault,fnLine,f,intentLine,s,fnName,intentName] issue(fault ? intentLine[s] : fnLine[f],
                 fault ? "unique-intent-required" : "unverified-forbidden",fault ? intentName[s] : fnName[f]);

@@ -17,7 +17,7 @@ Windows、Linux AMD64 和 macOS ARM64 皆可執行同一份 [Codelang 參考前�
 | [heap.cl](../examples/heap.cl) 的堆積陣列 | 已執行 | 直接執行 `heapBack` 和 `churn` | 已在 Windows 與 Linux 執行，核對配置及回收次數 | 已執行 `heapBack` 和 `churn` |
 | [heap_regions.cl](../examples/heap_regions.cl) 的高位索引 | 已執行 | 已執行 | 未單獨驗收 | 已執行 `across` |
 | [區域整數陣列移交](../examples/heap_move.cl) | 已執行 | 可直接編譯 `transfer` 和 `preserve` | 已在 Windows 與 Linux 執行 | 已執行 `transfer` |
-| [變長借用](../examples/dynamic_views.cl)與[堆積回傳](../examples/heap_return.cl) | 可直接執行 `reflect`、`create` | `clarm` 可編譯 `reflect`，仍拒絕堆積回傳 | 已在 Windows 與 Linux 執行，包含容量不足和配置失敗 | 已驗收直接入口與受檢呼叫端 |
+| [變長借用](../examples/dynamic_views.cl)與[堆積回傳](../examples/heap_return.cl) | 可直接執行 `reflect`、`create` | `clarm` 可編譯 `reflect` 與 `create` | 已在 Windows 與 Linux 執行，包含容量不足和配置失敗 | 已驗收直接入口與受檢呼叫端 |
 | [f64.cl](../examples/f64.cl) 的 binary64 | 已執行 | 拒絕浮點運算 | 已在 Windows 與 Linux 執行，含次正規數與同值取偶 | 已執行 `tenths`、`mix` 與 `speed` |
 | [f32.cl](../examples/f32.cl) 的 binary32 | 已執行 | 拒絕 `f32` 型別 | 已在 Windows 與 Linux 執行，含轉型、位元與寫回 | 已執行轉換、除法和陣列寫回 |
 | [vectors.cl](../examples/vectors.cl) 的混合型別向量 | 已執行 | 拒絕混合浮點程式 | 四個入口均在 Windows 與 Linux 執行 | 四個入口均已執行 |
@@ -27,7 +27,7 @@ Windows、Linux AMD64 和 macOS ARM64 皆可執行同一份 [Codelang 參考前�
 
 ## 在 Apple Silicon 執行
 
-在 [Mac 離線套件](https://github.com/jason920612/codelang/releases/download/v1.388/codelang-1.388-macos-arm64.tar.gz)根目錄直接執行下列指令。
+在 [Mac 離線套件](https://github.com/jason920612/codelang/releases/download/v1.389/codelang-1.389-macos-arm64.tar.gz)根目錄直接執行下列指令。
 
 ```sh
 ./clref run examples/heap_return.cl create 4 73 --strict
@@ -74,7 +74,9 @@ Mac 也能直接編譯區域整數堆積陣列。以下兩個程式依序輸出 
 ./adjacent 100000 200000
 ```
 
-`clarm check` 驗證程式的契約與依賴，`build` 另外檢查整份檔案是否能產生機器碼。Mac 原生產碼仍不支援浮點、堆積建構與回傳、可失敗的預留或擴容。即使指定整數入口 `halve`，同一檔案的浮點宣告也會讓整份 `vectors.cl` 無法產生 Mach-O。需要直接使用整份檔案時，請用上方的 `clref run`。若要獨立重建直譯器，參照[Mac 參考直譯器](../bootstrap/SELF.md#mac-參考直譯器)。
+[堆積陣列驗收](macos_owned.sh)涵蓋直接建構、具名回傳、移交、預留與擴容。執行 `sh tests/macos_owned.sh ./clarm` 可核對全部 1,048,576 個回傳元素、容量不足時的原值，以及重複釋放與越界的編譯診斷。[建置範例](../bootstrap/SELF.md#mac-變長整數切片)也示範如何選擇 `ensures` 或 `allows` 的驗證模式。
+
+`clarm check` 驗證程式的契約與依賴，`build` 另外檢查整份檔案是否能產生機器碼。Mac 原生產碼仍不支援浮點。即使指定整數入口 `halve`，同一檔案的浮點宣告也會讓整份 `vectors.cl` 無法產生 Mach-O。需要直接使用整份檔案時，請用上方的 `clref run`。若要獨立重建直譯器，參照[Mac 參考直譯器](../bootstrap/SELF.md#mac-參考直譯器)。
 
 ## 直接執行堆積陣列、浮點和向量
 

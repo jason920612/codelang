@@ -68,7 +68,8 @@ jobs:
           ./clself build compiler/arm64-packed/arm64.clproj machine --allow-procedures --self -o clarm-macos-arm64
           shasum -a 256 -c bootstrap/application-arm64.sha256
           mv clarm-macos-arm64 clarm
-          tar -czf codelang-macos-arm64.tar.gz clself clarm compiler examples tests/macos_views.sh tests/amd64_command_views.cl bootstrap/pack-arm64.sh bootstrap/pack-reference.awk bootstrap/application-arm64.sha256 tests/macos_arm64.sh tests/arm_commit.cl tests/heap_transfer.sh tests/window_equivalence.cl bootstrap/SELF.md -C package bootstrap/macos-arm64.sha256
+          sh tests/macos_owned.sh ./clarm
+          tar -czf codelang-macos-arm64.tar.gz clself clarm compiler examples tests/macos_views.sh tests/macos_owned.sh tests/amd64_command_views.cl bootstrap/pack-arm64.sh bootstrap/pack-reference.awk bootstrap/application-arm64.sha256 tests/macos_arm64.sh tests/arm_commit.cl tests/heap_transfer.sh tests/window_equivalence.cl bootstrap/SELF.md -C package bootstrap/macos-arm64.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: codelang-macos-arm64

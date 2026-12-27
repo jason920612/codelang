@@ -187,14 +187,14 @@ fn armTag implements ArmTag {
 
 // Tags above the fixed range encode a preceding scalar argument.
 // The command reader resolves it once, before consuming any view cells.
-intent ArmDescriptor(width:0..1024, name:0..65535, position:0..7, writes:0..16, unitName:string) -> 0..4130 {
+intent ArmDescriptor(width:0..1024, name:0..65535, position:0..7, writes:0..16, unitName:string, outputId:0..8199, key:8..8199) -> 0..4162 {
     uses [ArmTag];
-    requires (writes==0 || width>0) && (unitName!="$string" || width==0) && (name==0 || width==1);
-    ensures result == (unitName=="$string" ? 1 : 4*(name==0 ? width : 1025+position)+(writes>0 ? 2 : 0));
+    requires (writes==0 || width>0) && (unitName!="$string" || width==0) && (name==0 || width==1) && (outputId!=key || name!=0 && writes>0);
+    ensures result == (unitName=="$string" ? 1 : 4*(name==0 ? width : 1025+position+(outputId==key ? 8 : 0))+(writes>0 ? 2 : 0));
 }
 proc armDescriptor implements ArmDescriptor {
     [name] if (name==0) { [armTag,width,writes,unitName] return armTag(width,writes,unitName); }
-    [position,writes] return 4*(1025+position)+(writes==0 ? 0 : 2);
+    [position,writes,outputId,key] return 4*(1025+position+(outputId==key ? 8 : 0))+(writes==0 ? 0 : 2);
 }
 
 // STP X1,X2,[SP,#-16]! saves the signed bounds. STR X0,[SP,#-16]!
@@ -252,7 +252,7 @@ buffer mNextOutput[1];
 
 // Raw entries and checked commands share the same descriptor format.
 // Only raw entries emit the session and the reachable boundary labels.
-unverified proc mBoundary(entry,self,raw,mode,f) uses [size,bufIndex,failAt,armNextField,armFieldName,mStream,armSession,nb,listedMode,mPatch,armPublish,armSystemRuntime,armRuntime,reached,boundaryUse,spec,arity,mExpr,paramUnit,updateCount,parameterRow,extent,armFrame,lower,upper,outUnit,armDescriptor,lengthName,lengthSlot] {
+unverified proc mBoundary(entry,self,raw,mode,f) uses [size,bufIndex,failAt,armNextField,armFieldName,mStream,armSession,nb,listedMode,mPatch,armPublish,armSystemRuntime,armRuntime,reached,boundaryUse,spec,arity,mExpr,paramUnit,updateCount,parameterRow,extent,armFrame,lower,upper,outUnit,armDescriptor,lengthName,lengthSlot,heapResult] {
     [mode] while (mode>1) {
         [mode,armNextField,size,bufIndex,armFieldName]
             mode = armNextField(mode,size[bufIndex[armFieldName(mode)]]);
@@ -299,13 +299,12 @@ unverified proc mBoundary(entry,self,raw,mode,f) uses [size,bufIndex,failAt,armN
                 [mPatch,lower,k] mPatch(lower[k],129);
                 [mPatch,upper,k] mPatch(upper[k],130);
                 [parameterRow,k] var d=parameterRow(k);
-                [mPatch,armDescriptor,extent,d,lengthName,lengthSlot,k,updateCount,paramUnit]
-                    mPatch(armDescriptor(extent[d],lengthName[d],lengthSlot[d],updateCount[k],paramUnit[k]),128);
+                [mPatch,armDescriptor,extent,d,lengthName,lengthSlot,k,updateCount,paramUnit,heapResult]
+                    mPatch(armDescriptor(extent[d],lengthName[d],lengthSlot[d],updateCount[k],paramUnit[k],heapResult[k/8],k),128);
                 [mStream,armRuntime] mStream(armRuntime(3));
             }
             // Commands keep the descriptors for output. Raw callers
             // discard them after validation, before the precondition.
-            [mStream,raw] mStream(raw ? "bl boundary;" : "bl input;");
             [mExpr,f,raw] mExpr(f,131072+raw);
         }
         [f,raw] f = (f-1)*raw;

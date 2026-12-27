@@ -110,7 +110,7 @@ change update-value 's/updates data\[each\] = 100/updates data[each] = 99/'
 change slice-range 's/data\[1,n\]/data[3,n]/'
 change slice-length 's/reflect,data,n/reflect,data,n,size/; s/data\[1,n\]/data[1,size]/'
 # Reject unsupported combinations even in declarations outside the entry.
-for name in f64 heap_return heap_reserve heap_builder vectors; do
+for name in f64 vectors; do
     cat "$src" "examples/$name.cl" > "$work/mixed.cl"
     reject 'macos-arm64 unsupported' "$work/mixed.cl" window
 done

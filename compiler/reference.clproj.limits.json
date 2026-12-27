@@ -123,7 +123,7 @@
 "verifyOne":{"statements":15,"expressions":93,"dependencySlots":97},
 "evaluateGuard":{"statements":76,"expressions":390,"dependencySlots":306},
 "contracts":{"statements":33,"expressions":115,"dependencySlots":98},
-"enforce":{"statements":19,"expressions":83,"dependencySlots":77},
+"enforce":{"statements":19,"expressions":79,"dependencySlots":77},
 "diagnosticError":{"statements":28,"expressions":74,"dependencySlots":86},
 "procExpr":{"statements":75,"expressions":294,"dependencySlots":260},
 "emitBlock":{"statements":37,"expressions":129,"dependencySlots":127},
@@ -137,7 +137,7 @@
 "refArray":{"statements":77,"expressions":354,"dependencySlots":287},
 "nextRoot":{"statements":73,"expressions":363,"dependencySlots":317},
 "emitUnit":{"statements":108,"expressions":454,"dependencySlots":404},
-"loadProgram":{"statements":54,"expressions":241,"dependencySlots":224},
+"loadProgram":{"statements":53,"expressions":240,"dependencySlots":224},
 "refWrite":{"statements":54,"expressions":203,"dependencySlots":169},
 "main":{"statements":228,"expressions":920,"dependencySlots":812}
 }}

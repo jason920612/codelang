@@ -17,16 +17,16 @@ proc armOptionWidth implements ArmOptionWidth {
 
 // The first four codes feed reportProcs. Contract and exemption
 // reports use their own serializers.
-intent ArmReportMode(cmd:string) -> -1..5 {
+intent ArmReportMode(cmd:string) -> -2..6 {
     uses [];
     ensures result == (cmd=="source" ? 0 : cmd=="graph" ? 1 : cmd=="check" ? 2 :
         cmd=="effects" || cmd=="preview-effects" ? 3 :
-        cmd=="contracts" || cmd=="preview-contracts" ? 4 : cmd=="exemptions" ? 5 : -1);
+        cmd=="contracts" || cmd=="preview-contracts" ? 4 : cmd=="exemptions" ? 5 : cmd=="build" ? 6 : cmd=="diagnose" ? -1 : -2);
 }
 fn armReportMode implements ArmReportMode {
     return [cmd] = cmd=="check" ? 2 : cmd=="graph" ? 1 : cmd=="source" ? 0 :
         cmd=="contracts" || cmd=="preview-contracts" ? 4 :
-        cmd=="effects" || cmd=="preview-effects" ? 3 : cmd=="exemptions" ? 5 : -1;
+        cmd=="effects" || cmd=="preview-effects" ? 3 : cmd=="exemptions" ? 5 : cmd=="build" ? 6 : cmd=="diagnose" ? -1 : -2;
 }
 
 // Values are interned handles. A duplicate, an unavailable option or a
@@ -63,6 +63,16 @@ proc armRequest implements ArmRequest {
         (building==1 ? flags[7]==0 : flags[8]==1 && nextPath!=0) ? -1 : flags[8];
 }
 
+// A raw build must enter a zero-argument raw procedure, a checked
+// build must enter the contracted prefix.
+intent ArmEntry(raw:0..1, mixed:0..1, id:1..1024, endId:0..1024, args:0..8) -> 0..1 {
+    uses [];
+    ensures result==(raw!=mixed || (mixed==1 ? id<=endId || args!=0 : id>endId) ? 0 : 1);
+}
+fn armEntry implements ArmEntry {
+    return [raw,mixed,id,endId,args] = raw==mixed && (raw==0 ? id<=endId : id>endId && args==0) ? 1 : 0;
+}
+
 intent ArmUsage() -> string {
     uses [];
     ensures result ==
@@ -73,13 +83,14 @@ fn armUsage implements ArmUsage {
         "clself build FILE ENTRY -o NEW_FILE [--target macos-arm64] [--strict|--allow-procedures [--self]]\nclself check|diagnose|source|graph|contracts|effects|exemptions FILE [--strict]\n--incremental for check or build: one further request per input line\n";
 }
 
-unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,armUsage,arg,mOption,len,mFlags,cacheOpen,failAt,incremental,mNextOutput,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,armReportMode,reportProcs,fnIndex,pureCount,arity,exempt,fnLine,fnName,armTakeOption,armRequest,summarize,mInit,mNext,mPos,armFirstField,mBoundary,nf,reached,mBlock,macHeader,mHost,mTarget] {
+unverified proc machine() uses [armEntry,installNames,builtinNames,nargs,armOptionWidth,armUsage,arg,mOption,len,mFlags,cacheOpen,failAt,incremental,mNextOutput,mOutput,diagnostics,loadProgram,enforce,warn,projectPolicy,capture,put,finish,mExemptions,matchFile,issue,showEffects,contracts,armReportMode,reportProcs,fnIndex,pureCount,arity,armTakeOption,armRequest,summarize,mInit,mNext,mPos,armFirstField,mBoundary,nf,reached,mBlock,macHeader,mHost,mTarget,mPatch,mStream,armFrame,spec,body,mExpr] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
     [nargs] var argc = nargs();
     [argc,arg] var cmd = argc<3 ? "" : arg(1);
-    [cmd] var building = cmd=="build";
+    [armReportMode,len,cmd] var mode = armReportMode(len(cmd)>4096 ? "" : cmd);
+    [mode] var building = mode==6;
     [building] var i = 3+building;
     [i,argc] while (i<argc) {
         [arg,i] var flag = arg(i);
@@ -91,7 +102,7 @@ unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,a
     [armRequest,mFlags,mOutput,mNextOutput,building,mTarget,mHost,len] var request =
         armRequest(mFlags[0,9],mOutput,mNextOutput[0],"-",building,
             mTarget(mHost[0],len(mFlags[4])>4096 ? "invalid" : mFlags[4]));
-    [request,i,argc] if (request<0 || i>argc) {
+    [request,i,argc,mode] if (request<0 || i>argc || mode== -2) {
         [warn,armUsage] warn(armUsage());
         [] return 2;
     }
@@ -100,9 +111,9 @@ unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,a
     }
     [incremental,request] incremental[0] = request;
     [cmd] var preview = cmd=="preview-effects" || cmd=="preview-contracts";
-    [diagnostics,cmd] diagnostics[0] = cmd=="diagnose";
+    [diagnostics,mode] diagnostics[0] = mode<0;
     [loadProgram,arg] var seq = loadProgram(arg(2));
-    [enforce,mFlags,preview] enforce(mFlags[1],mFlags[5],mFlags[6],preview);
+    [enforce,mFlags,preview,building] enforce(mFlags[1] ? 1 : 2*building,mFlags[5],mFlags[6],preview);
     [preview] if (preview) {
         [warn] warn("candidate only: project baselines not compared\n");
     }
@@ -122,40 +133,28 @@ unverified proc machine() uses [installNames,builtinNames,nargs,armOptionWidth,a
         }
     }
     [building] if (!building) {
-        [diagnostics] if (diagnostics[0]) {
-            [showEffects] return showEffects(-1);
-        }
-        [armReportMode,len,cmd] var mode = armReportMode(len(cmd)>4096 ? "" : cmd);
-        [mode] if (mode<0) {
-            [warn,armUsage] warn(armUsage());
-            [] return 2;
-        }
-        [mode,mExemptions,contracts,reportProcs] var status =
-            mode==5 ? mExemptions() : mode==4 ? contracts() : reportProcs(mode);
+        [mode,showEffects,mExemptions,contracts,reportProcs] var status =
+            mode<0 ? showEffects(mode) : mode==5 ? mExemptions() : mode==4 ? contracts() : reportProcs(mode);
         [mode,put,status] return mode>=3 ? put("\n") : status;
     }
     [fnIndex,arg] var f = fnIndex[arg(3)];
     [f] if (!f) {
         [issue,arg] return issue(1,"unknown-entry",arg(3));
     }
-    [mFlags,seq,f,pureCount,arity] if (mFlags[2]!=seq || seq!=(f>pureCount[0]) || seq && arity[f]) {
+    [armEntry,mFlags,seq,f,pureCount,arity] if (!armEntry(mFlags[2],seq,f,pureCount[0],arity[f])) {
         [failAt] return failAt(0,"macos-arm64","expected a checked program or --allow-procedures with a zero-argument procedure");
-    }
-    [] i = 1;
-    [i,pureCount] while (i<=pureCount[0]) {
-        [exempt,i] if (exempt[i]) {
-            [issue,fnLine,i,fnName] return issue(fnLine[i],"unverified-forbidden",fnName[i]);
-        }
-        [i] i = i+1;
     }
     [summarize,f] summarize(f);
     [mInit,mNext,mPos] mInit(mNext,mPos,2);
-    [mBoundary,f,self,seq,armFirstField,fnName,pureCount]
-        mBoundary(f,self,seq,armFirstField(self,fnName[f]=="machine"),seq ? pureCount[0] : f);
+    [mBoundary,f,self,seq,armFirstField,arg,pureCount]
+        mBoundary(f,self,seq,armFirstField(self,arg(3)=="machine"),seq ? pureCount[0] : f);
     [] i = 1;
     [i,nf] while (i<=nf[0]) {
         [reached,i] if (reached[i]) {
-            [mBlock,i,arity] mBlock(i,-1,arity[i]);
+            [mPatch,i] mPatch(65536+i,-1);
+            [mStream,armFrame,spec,i,arity] mStream(armFrame(spec[i],arity[i]));
+            [body,i] if (body[i]) { [mBlock,i,body,arity] mBlock(i,body[i],arity[i]); }
+            else { [mExpr,i] mExpr(i,0); }
         }
         [i] i = i+1;
     }

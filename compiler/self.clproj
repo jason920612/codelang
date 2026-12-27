@@ -49,6 +49,7 @@ project [
     "machine/modules.cl",
     "machine/project.cl",
     "machine/proof_pass.cl",
+    "admission.cl",
     "cli.cl",
     "image_layout.cl",
     "pe64.cl",

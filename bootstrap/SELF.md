@@ -38,7 +38,18 @@ shasum -a 256 -c bootstrap/application-arm64.sha256
 cmp clarm clarm-macos-arm64
 ```
 
-執行 `sh tests/macos_views.sh ./clself ./clarm` 可比對原始碼、程式圖和增量建置的機器碼，並檢查空切片、邊界、別名、寫回與受拒絕的輸入。Mac 原生產碼尚未涵蓋浮點、堆積建構與回傳、可失敗的預留及擴容。這些程式可用 `clref run`。
+執行 `sh tests/macos_views.sh ./clself ./clarm` 可比對原始碼、程式圖和增量建置的機器碼，並檢查空切片、邊界、別名、寫回與受拒絕的輸入。
+具名回傳由呼叫端配置記憶體。以下 `create` 輸出 `4 0 0 0 73`。`resize` 先為兩個元素保留四格，成功擴容時輸出 `82`，要求縮小容量時保留原陣列並輸出 `80`。它的 `allows` 契約也涵蓋配置失敗，因此使用一般驗證模式。
+
+```sh
+./clarm build examples/heap_return.cl create --strict -o create
+./create 4 73
+./clarm build examples/heap_capacity.cl resize -o resize
+./resize 2 4 3 7 80
+./resize 2 4 3 3 80
+```
+
+執行 `sh tests/macos_owned.sh ./clarm` 可核對零長度、最大長度、容量、移交、失敗分支與違規診斷。Mac 原生產碼尚未涵蓋浮點及混合浮點向量，這些程式可用 `clref run`。
 
 ### Mac 參考直譯器
 

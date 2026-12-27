@@ -144,7 +144,7 @@ fn armConsole implements ArmConsole {
 // the output base and limit across the call, outside checked scratch.
 intent ArmRead() -> string {
     uses [];
-    ensures result == "label input;hex 9f0610f1;b.hi large_args;bss io_views;addr1 io_views;hex fa0301aa;bss io_buffer;addr1 io_buffer;hex fb0301aa 0a808cd2 2a000a8b;b arg_start;label large_args;hex e117148b 21084091 000080d2 620080d2 430082d2 04008092 050080d2 b01880d2 011000d4;b.hs bad;hex 1f0000f1;b.eq bad;hex fa0300aa 1b0c148b 0a14148b 4a054091;label arg_start;hex e9031eaa f8030091 f9031daa;label read_arg;hex 1f031deb;b.hs read_done;hex 150340f9 bf0600f1;b.eq read_text;hex 165f41a9 b5fe42d3 fc0319aa bf0200f1;b.eq read_number;hex bf0210f1;b.ls view_size;hex b50610d1 b57b75f8;label view_size;hex bf0214eb;b.hs bad;hex 150700f9 3a0300f9 fc031aaa 5a0f158b bf0200f1;b.eq read_next;label read_number;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8;bl io_integer;hex 1f0016eb;b.lt bad;hex 1f0017eb;b.gt bad;hex 808700f8 b50600f1;b.gt read_number;b read_next;label read_text;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8 200300f9;bl length;label read_next;hex 18830091 39230091;b read_arg;label read_done;hex 9f0600f1;b.ne bad;hex fa030aaa 20015fd6;";
+    ensures result == "label input;hex 9f0610f1;b.hi large_args;bss io_views;addr1 io_views;hex fa0301aa;bss io_buffer;addr1 io_buffer;hex fb0301aa 0a808cd2 2a000a8b;b arg_start;label large_args;hex e117148b 21084091 000080d2 620080d2 430082d2 04008092 050080d2 b01880d2 011000d4;b.hs bad;hex 1f0000f1;b.eq bad;hex fa0300aa 1b0c148b 0a14148b 4a054091;label arg_start;hex e9031eaa f8030091 f9031daa;label read_arg;hex 1f031deb;b.hs read_done;hex 150340f9 bf0600f1;b.eq read_text;hex 165f41a9 b5fe42d3 fc0319aa bf0200f1;b.eq read_number;hex bf0210f1;b.ls view_size;hex bf2610f1;b.hs read_owner;hex b50610d1 b57b75f8;label view_size;hex bf0214eb;b.hs bad;hex 150700f9 3a0300f9 fc031aaa 5a0f158b bf0200f1;b.eq read_next;label read_number;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8;bl io_integer;hex 1f0016eb;b.lt bad;hex 1f0017eb;b.gt bad;hex 808700f8 b50600f1;b.gt read_number;b read_next;label read_owner;bl heap_output;b read_next;label read_text;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8 200300f9;bl length;label read_next;hex 18830091 39230091;b read_arg;label read_done;hex 9f0600f1;b.ne bad;hex fa030aaa 20015fd6;";
 }
 fn armRead implements ArmRead {
     return [] =
@@ -160,14 +160,14 @@ fn armRead implements ArmRead {
         "label read_arg;hex 1f031deb;b.hs read_done;hex 150340f9 bf0600f1;b.eq read_text;" +
         // A zero tag width indicates a scalar. A dynamic view can be empty.
         "hex 165f41a9 b5fe42d3 fc0319aa bf0200f1;b.eq read_number;" +
-        // cmp x21,#1024. For a loan, load its earlier length from FP.
-        "hex bf0210f1;b.ls view_size;hex b50610d1 b57b75f8;" +
+        // Tags 1025..1032 borrow earlier lengths, 1033..1040 own the output.
+        "hex bf0210f1;b.ls view_size;hex bf2610f1;b.hs read_owner;hex b50610d1 b57b75f8;" +
         // Reject a negative or truncated length before advancing X26.
         // Save the resolved count in descriptor word one for writeback.
         "label view_size;hex bf0214eb;b.hs bad;hex 150700f9 3a0300f9 fc031aaa 5a0f158b bf0200f1;b.eq read_next;" +
         "label read_number;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8;bl io_integer;" +
         "hex 1f0016eb;b.lt bad;hex 1f0017eb;b.gt bad;hex 808700f8 b50600f1;b.gt read_number;b read_next;" +
-        "label read_text;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8 200300f9;bl length;" +
+        "label read_owner;bl heap_output;b read_next;label read_text;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8 200300f9;bl length;" +
         "label read_next;hex 18830091 39230091;b read_arg;" +
         "label read_done;hex 9f0600f1;b.ne bad;hex fa030aaa 20015fd6;";
 }
@@ -177,14 +177,14 @@ fn armRead implements ArmRead {
 // Reload their addresses from the original frame after the call.
 intent ArmDisplay(text:0..1) -> string {
     uses [];
-    ensures result == "hex f6031baa f7031aaa;" +
+    ensures result == "bl heap_answer;" +
         (text==1 ? "bl io_string;" : "bl io_decimal;") +
-        "hex f8030091 f9031daa;label write_arg;hex 1f031deb;b.hs write_done;hex 150340f9 bf027ff2;b.eq write_next;hex 150740f9 bf0200f1;b.eq write_next;hex 340340f9;label write_cell;hex df0217eb;b.hs bad;hex 01048052 c1160038 808640f8;bl io_decimal;hex b50600f1;b.ne write_cell;label write_next;hex 18830091 39230091;b write_arg;label write_done;";
+        "hex f8030091 f9031daa;label write_arg;hex 1f031deb;b.hs write_done;hex 150340f9 bf027ff2;b.eq write_next;hex 150740f9 bf0200f1;b.eq write_next;hex 340340f9;label write_cell;bl heap_space;hex 01048052 c1160038 808640f8;bl io_decimal;hex b50600f1;b.ne write_cell;label write_next;hex 18830091 39230091;b write_arg;label write_done;";
 }
 fn armDisplay implements ArmDisplay {
     return [text] =
-        // mov x22, x27 mov x23, x26
-        "hex f6031baa f7031aaa;" +
+        // Restore the write buffer and recover an owned result's length.
+        "bl heap_answer;" +
         (text==1 ? "bl io_string;" : "bl io_decimal;") +
         // mov x24, sp mov x25, x29
         "hex f8030091 f9031daa;" +
@@ -192,8 +192,8 @@ fn armDisplay implements ArmDisplay {
         "label write_arg;hex 1f031deb;b.hs write_done;hex 150340f9 bf027ff2;b.eq write_next;" +
         // ldr x21, [x24,#8] cmp x21,#0 ldr x20, [x25]
         "hex 150740f9 bf0200f1;b.eq write_next;hex 340340f9;" +
-        // cmp x22, x23 mov w1, #0x20 strb w1, [x22], #1 ldr x0, [x20], #8
-        "label write_cell;hex df0217eb;b.hs bad;hex 01048052 c1160038 808640f8;bl io_decimal;" +
+        // Flush if necessary, then mov w1, #0x20 strb w1, [x22], #1 ldr x0, [x20], #8
+        "label write_cell;bl heap_space;hex 01048052 c1160038 808640f8;bl io_decimal;" +
         // subs x21, x21, #1
         "hex b50600f1;b.ne write_cell;" +
         // add x24, x24, #0x20 add x25, x25, #8
@@ -205,15 +205,15 @@ fn armDisplay implements ArmDisplay {
 intent ArmCommandRuntime(text:0..1) -> string {
     uses [ArmDisplay,ArmConsole,ArmRead,ArmInteger,ArmOutput,ArmText,ArmJoin];
     ensures result ==
-        "hex f6031baa f7031aaa;" +
+        "bl heap_answer;" +
         (text==1 ? "bl io_string;" : "bl io_decimal;") +
-        "hex f8030091 f9031daa;label write_arg;hex 1f031deb;b.hs write_done;hex 150340f9 bf027ff2;b.eq write_next;hex 150740f9 bf0200f1;b.eq write_next;hex 340340f9;label write_cell;hex df0217eb;b.hs bad;hex 01048052 c1160038 808640f8;bl io_decimal;hex b50600f1;b.ne write_cell;label write_next;hex 18830091 39230091;b write_arg;label write_done;" +
+        "hex f8030091 f9031daa;label write_arg;hex 1f031deb;b.hs write_done;hex 150340f9 bf027ff2;b.eq write_next;hex 150740f9 bf0200f1;b.eq write_next;hex 340340f9;label write_cell;bl heap_space;hex 01048052 c1160038 808640f8;bl io_decimal;hex b50600f1;b.ne write_cell;label write_next;hex 18830091 39230091;b write_arg;label write_done;" +
         "hex 41018052 c1160038 e1031baa c20201cb 200080d2;bl sys_write;hex 000080d2;b sys_exit;label invalid_number;label bad;hex 400080d2;b sys_exit;label io_string;hex fe0f1ff8;hex e20300aa;bl length;hex fe0741f8;hex e10300aa e00302aa;b io_append;label io_decimal;hex fe0f1ff8;bl stream_decimal;hex fe0741f8;label io_append;hex e20216cb 3f0002eb;b.hi bad;hex 3f0000f1;b.eq io_done_copy;label io_copy;hex 02144038 c2160038 210400f1;b.ne io_copy;label io_done_copy;" +
         "hex c0035fd6;label io_integer;hex e60300aa;label io_space;hex c1144038 3f800071;b.eq io_space;hex 22240051 5f100071;b.ls io_space;hex e303012a 3fac0071;b.eq io_sign;hex 3fb40071;b.ne io_first;label io_sign;hex c1144038;label io_first;hex 000080d2 420180d2;label io_digit;hex 21c00051 3f240071;b.hi invalid_number;hex 047c429b 007c029b 9ffc80eb;b.ne invalid_number;hex 000001eb;b.vs invalid_number;hex c1144038 3f000071;b.ne io_digit;hex 7fb40071;b.eq io_done;hex e00300eb;" +
         "b.vs invalid_number;label io_done;hex c0035fd6;label sys_write;hex e30300aa e40301aa e50302aa;hex bf0000f1;b.eq io_zero;label sys_more;hex e00303aa e10304aa e20305aa;hex 900080d2 011000d4;b.lo sys_progress;hex 1f1000f1;b.eq sys_more;b bad;label sys_progress;hex 1f0000f1;b.eq bad;hex 8400008b a50000eb;b.ne sys_more;label io_zero;hex 000080d2 c0035fd6;label sys_exit;hex 300080d2 011000d4 000020d4;bss digits;label stream_decimal;addr1 digits;" +
         "hex 21600091 e20301aa 430180d2;hex 1f0000f1 045480da;label decimal_more;hex 8508c39a a690039b c6c00091;hex 46fc1f38 e40305aa 9f0000f1;b.ne decimal_more;hex 1f0000f1;b.pl decimal_done;hex a6058052 46fc1f38;label decimal_done;hex 210002cb e00302aa c0035fd6;label length;hex e40300aa 000080d2;label length_more;hex 85686038 bf000071;b.eq length_done;hex 00040091 1f0440f1;b.ls length_more;b bad;label length_done;hex c0035fd6;label compare;hex e40300aa;label compare_more;" +
         "hex 82144038 23144038 400003eb;b.ne compare_done;hex 7f000071;b.ne compare_more;label compare_done;hex c0035fd6;label copy;lit1 ;label join;hex fe0f1ff8;hex e60300aa;bl length;hex e70300aa e00301aa;bl length;hex fe0741f8;hex e400008b 9f0440f1;b.hi bad;hex e40303aa ff0000f1;b.eq join_right;label join_left;hex c5144038 85140038 e70400f1;b.ne join_left;label join_right;hex 25144038 85140038 bf000071;b.ne join_right;hex e00303aa c0035fd6;label span;hex fe0f1ff8;hex e60300aa;bl length;hex fe0741f8;hex 5f0000eb;b.hi bad;hex 420001eb;b.lo bad;hex c600018b e00303aa 5f0000f1;b.eq span_done;label span_more;hex c5144038 65140038 420400f1;b.ne span_more;label span_done;hex 7f000039 c0035fd6;" +
-        "label input;hex 9f0610f1;b.hi large_args;bss io_views;addr1 io_views;hex fa0301aa;bss io_buffer;addr1 io_buffer;hex fb0301aa 0a808cd2 2a000a8b;b arg_start;label large_args;hex e117148b 21084091 000080d2 620080d2 430082d2 04008092 050080d2 b01880d2 011000d4;b.hs bad;hex 1f0000f1;b.eq bad;hex fa0300aa 1b0c148b 0a14148b 4a054091;label arg_start;hex e9031eaa f8030091 f9031daa;label read_arg;hex 1f031deb;b.hs read_done;hex 150340f9 bf0600f1;b.eq read_text;hex 165f41a9 b5fe42d3 fc0319aa bf0200f1;b.eq read_number;hex bf0210f1;b.ls view_size;hex b50610d1 b57b75f8;label view_size;hex bf0214eb;b.hs bad;hex 150700f9 3a0300f9 fc031aaa 5a0f158b bf0200f1;b.eq read_next;label read_number;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8;bl io_integer;hex 1f0016eb;b.lt bad;hex 1f0017eb;b.gt bad;hex 808700f8 b50600f1;b.gt read_number;b read_next;label read_text;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8 200300f9;bl length;label read_next;hex 18830091 39230091;b read_arg;label read_done;hex 9f0600f1;b.ne bad;hex fa030aaa 20015fd6;";
+        "label input;hex 9f0610f1;b.hi large_args;bss io_views;addr1 io_views;hex fa0301aa;bss io_buffer;addr1 io_buffer;hex fb0301aa 0a808cd2 2a000a8b;b arg_start;label large_args;hex e117148b 21084091 000080d2 620080d2 430082d2 04008092 050080d2 b01880d2 011000d4;b.hs bad;hex 1f0000f1;b.eq bad;hex fa0300aa 1b0c148b 0a14148b 4a054091;label arg_start;hex e9031eaa f8030091 f9031daa;label read_arg;hex 1f031deb;b.hs read_done;hex 150340f9 bf0600f1;b.eq read_text;hex 165f41a9 b5fe42d3 fc0319aa bf0200f1;b.eq read_number;hex bf0210f1;b.ls view_size;hex bf2610f1;b.hs read_owner;hex b50610d1 b57b75f8;label view_size;hex bf0214eb;b.hs bad;hex 150700f9 3a0300f9 fc031aaa 5a0f158b bf0200f1;b.eq read_next;label read_number;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8;bl io_integer;hex 1f0016eb;b.lt bad;hex 1f0017eb;b.gt bad;hex 808700f8 b50600f1;b.gt read_number;b read_next;label read_owner;bl heap_output;b read_next;label read_text;hex 9f0600f1;b.ls bad;hex 940600f1 608640f8 200300f9;bl length;label read_next;hex 18830091 39230091;b read_arg;label read_done;hex 9f0600f1;b.ne bad;hex fa030aaa 20015fd6;";
 }
 fn armCommandRuntime implements ArmCommandRuntime {
     return [armDisplay,text,armConsole,armInteger,armOutput,armText,armJoin,armRead] =
@@ -351,7 +351,9 @@ intent ArmRuntime(section:0..3) -> string {
         "label stream_nested;lit0 runtime: nested capture\n;b panic;label stream_no_capture;lit0 runtime: no active capture\n;b panic;label stream_capacity;lit0 runtime: capture capacity\n;b panic;label stream_control;lit0 runtime: invalid text character\n;b panic;label stream_source;lit0 runtime: expected text up to 1 MiB without NUL\n;b panic;label length;hex e40300aa 000080d2;label length_more;hex 85686038 bf000071;b.eq length_done;" +
         "hex 00040091 1f0440f1;b.ls length_more;b bad;label length_done;hex c0035fd6;label compare;hex e40300aa;label compare_more;hex 82144038 23144038 400003eb;b.ne compare_done;hex 7f000071;b.ne compare_more;label compare_done;hex c0035fd6;label copy;lit1 ;label join;hex fe0f1ff8;hex e60300aa;bl length;hex e70300aa e00301aa;bl length;hex fe0741f8;hex e400008b 9f0440f1;b.hi bad;hex e40303aa ff0000f1;b.eq join_right;label join_left;hex c5144038 85140038 e70400f1;b.ne join_left;label join_right;hex 25144038 85140038 bf000071;b.ne join_right;hex e00303aa c0035fd6;label span;hex fe0f1ff8;hex e60300aa;bl length;hex fe0741f8;hex 5f0000eb;b.hi bad;hex 420001eb;b.lo bad;hex c600018b e00303aa 5f0000f1;b.eq span_done;label span_more;hex c5144038 65140038 420400f1;b.ne span_more;label span_done;hex 7f000039 c0035fd6;" :
         section==3 ? "hex e10bbfa9 e00f1ff8 080100aa;" :
-        "label heap_alloc;hex 0202a0d2 1f0002eb;b.hi bad;hex 1f0000f1 01149f9a e10f018b e90301aa;hex 000080d2 620080d2 430082d2 04008092 050080d2 b01880d2 011000d4;b.hs heap_failed;hex 1f0000f1;b.eq heap_failed;hex e027bfa9 c0035fd6;label heap_failed;lit1 runtime: out of memory\n;hex 400080d2 e20280d2;bl sys_write;b bad;label heap_move;hex 230080d2;b heap_scan;label heap_release;hex 030080d2;label heap_scan;hex e9030091;label heap_find;hex 3f011deb;b.hs heap_absent;hex 2205c1a8 5f0000eb;b.ne heap_find;hex 3f011ff8 7f0000f1;b.eq heap_unmap;hex e007bfa9 c0035fd6;label heap_absent;hex 7f0000f1;b.ne bad;b heap_done;label heap_drop;hex ff633deb;b.hs bad;hex e007c1a8 1f0000f1;b.eq heap_done;label heap_unmap;hex 300980d2 011000d4;b.hs bad;label heap_done;hex c0035fd6;label heap_return;hex ea0300aa;label heap_walk;hex ff633deb;b.hs heap_exit;hex e007c1a8 1f0000f1;b.eq heap_walk;hex 300980d2 011000d4;b.hs bad;b heap_walk;label heap_exit;hex e0030aaa bf030891 fd7bc1a8 c0035fd6;");
+        "label heap_alloc;hex e10300aa 020080d2 080080d2;b heap_begin;label heap_try;hex 280080d2;label heap_begin;hex 0302a0d2 3f0003eb;b.hi heap_refuse;hex 1f0001eb;b.hi heap_refuse;hex e60300aa e70301aa ea0302aa 5f0000f1;b.eq heap_map;hex e9030091;label heap_lookup;hex 3f011deb;b.hs bad;hex 230140f9 5f0103eb;b.eq heap_prior;hex 29810091;b heap_lookup;label heap_prior;hex 2b3141a9 7f0106eb;b.hi heap_refuse;hex 9f0107eb;b.hi heap_refuse;hex e0030aaa;b.eq heap_replace;label heap_map;hex ff0000f1 e1149f9a e10f018b;hex 000080d2 620080d2 430082d2 04008092 050080d2 b01880d2 011000d4;b.hs heap_refuse;hex 1f0000f1;b.eq heap_refuse;hex 5f0100f1;b.eq heap_track;" +
+        "hex ed0300aa 7f0100f1;b.eq heap_old;label heap_copy;hex 4e8540f8 0e8400f8 6b0500f1;b.ne heap_copy;label heap_old;hex 200540a9;hex 300980d2 011000d4;b.hs bad;hex e0030daa;label heap_replace;hex 3f0100f9;label heap_track;hex ff0000f1 e1149f9a e10f018b;label heap_push;hex e61fbfa9 e007bfa9 c0035fd6;label heap_refuse;hex 1f0100f1;b.eq heap_failed;hex 000080d2 c0035fd6;label heap_failed;lit1 runtime: out of memory\n;hex 400080d2 e20280d2;bl sys_write;b bad;label heap_move;hex 230080d2;b heap_scan;label heap_release;hex 030080d2;label heap_scan;hex e9030091;label heap_find;hex 3f011deb;b.hs heap_absent;hex 2205c2a8 5f0000eb;b.ne heap_find;" +
+        "hex 3f011ef8 7f0000f1;b.eq heap_unmap;hex 261d7fa9;b heap_push;label heap_absent;hex 7f0000f1;b.ne bad;b heap_done;label heap_drop;hex ff633deb;b.hs bad;hex e007c2a8 1f0000f1;b.eq heap_done;label heap_unmap;hex 300980d2 011000d4;b.hs bad;label heap_done;hex c0035fd6;label heap_return;hex ea0300aa;label heap_walk;hex ff633deb;b.hs heap_exit;hex e007c2a8 1f0000f1;b.eq heap_walk;hex 300980d2 011000d4;b.hs bad;b heap_walk;label heap_exit;hex e0030aaa bf030891 fd7bc1a8 c0035fd6;label heap_output;hex b52610d1 b57b75f8 0202a0d2 bf0202eb;b.hi bad;hex bf0200f1 a1169f9a e10f018b;hex 000080d2 620080d2 430082d2 04008092 050080d2 b01880d2 011000d4;b.hs heap_failed;hex 1f0000f1;b.eq heap_failed;hex 200300f9 150700f9 c0035fd6;label heap_answer;hex f6031baa f7031aaa;hex ff633deb;b.hs heap_done;hex a1035ef8 21fc42d3 3f2410f1;b.lo heap_done;hex a0835ef8 c0035fd6;label heap_space;hex c2560091 5f0017eb;b.ls heap_done;hex 200080d2 e1031baa c2021bcb f6031baa;b sys_write;");
 }
 proc armRuntime implements ArmRuntime {
     [section] if (section==0) {
@@ -450,27 +452,38 @@ proc armRuntime implements ArmRuntime {
     }
     [section] if (section==3) { [armRecord] return armRecord(); }
     [] return
-        // Reject counts above 2^20 before scaling. Select max(n,1) before the shift.
-        "label heap_alloc;hex 0202a0d2 1f0002eb;b.hi bad;hex 1f0000f1 01149f9a e10f018b e90301aa;" +
-        // mmap(0,bytes,3,MAP_ANON|MAP_PRIVATE,-1,0). Keep bytes in X9.
-        "hex 000080d2 620080d2 430082d2 04008092 050080d2 b01880d2 011000d4;b.hs heap_failed;" +
-        // Store (base,bytes) in one aligned stack entry. Zero marks a released entry.
-        "hex 1f0000f1;b.eq heap_failed;hex e027bfa9 c0035fd6;label heap_failed;lit1 runtime: out of memory\n;hex 400080d2 e20280d2;bl sys_write;b bad;" +
-        // X3 distinguishes move from release. Scan only the current frame.
-        "label heap_move;hex 230080d2;b heap_scan;label heap_release;hex 030080d2;label heap_scan;hex e9030091;" +
-        // X9 advances past the pair. Leave an empty entry at the old depth.
-        "label heap_find;hex 3f011deb;b.hs heap_absent;hex 2205c1a8 5f0000eb;b.ne heap_find;hex 3f011ff8 7f0000f1;b.eq heap_unmap;" +
-        // STP X0,X1,[SP,#-16]! reuses the original pointer and byte count.
-        // Only release may name a frame array with no mapping to find.
-        "hex e007bfa9 c0035fd6;label heap_absent;hex 7f0000f1;b.ne bad;b heap_done;" +
-        // A normal lexical exit pops exactly one entry, even after release.
-        "label heap_drop;hex ff633deb;b.hs bad;hex e007c1a8 1f0000f1;b.eq heap_done;" +
-        // munmap(base,bytes). All failures take the existing fault path.
-        "label heap_unmap;hex 300980d2 011000d4;b.hs bad;label heap_done;hex c0035fd6;" +
-        // Save the result in X10. On return, discard all remaining entries up to FP.
-        "label heap_return;hex ea0300aa;label heap_walk;hex ff633deb;b.hs heap_exit;hex e007c1a8 1f0000f1;b.eq heap_walk;" +
-        // Restore X0 before the usual epilogue.
-        "hex 300980d2 011000d4;b.hs bad;b heap_walk;label heap_exit;hex e0030aaa bf030891 fd7bc1a8 c0035fd6;";
+        // X0 length, X1 capacity, X2 prior owner or zero. Only heap_try may return null.
+        "label heap_alloc;hex e10300aa 020080d2 080080d2;b heap_begin;label heap_try;hex 280080d2;" +
+        // Unsigned length <= capacity <= 2^20. X6 and X7 survive Darwin mmap and munmap.
+        "label heap_begin;hex 0302a0d2 3f0003eb;b.hi heap_refuse;hex 1f0001eb;b.hi heap_refuse;hex e60300aa e70301aa ea0302aa 5f0000f1;b.eq heap_map;" +
+        // Find the live source record in this frame, never in a caller.
+        "hex e9030091;label heap_lookup;hex 3f011deb;b.hs bad;hex 230140f9 5f0103eb;b.eq heap_prior;hex 29810091;b heap_lookup;" +
+        // Neither visible length nor capacity may shrink. Equal capacity reuses the mapping.
+        "label heap_prior;hex 2b3141a9 7f0106eb;b.hi heap_refuse;hex 9f0107eb;b.hi heap_refuse;hex e0030aaa;b.eq heap_replace;" +
+        // Allocate max(capacity,1) cells. Keep the original live until the new allocation succeeds.
+        "label heap_map;hex ff0000f1 e1149f9a e10f018b;hex 000080d2 620080d2 430082d2 04008092 050080d2 b01880d2 011000d4;b.hs heap_refuse;hex 1f0000f1;b.eq heap_refuse;hex 5f0100f1;b.eq heap_track;" +
+        // Copy only the visible prefix. The remaining pages are already zero.
+        "hex ed0300aa 7f0100f1;b.eq heap_old;label heap_copy;hex 4e8540f8 0e8400f8 6b0500f1;b.ne heap_copy;" +
+        // Unmap the old storage on growth only. Retire its record on either successful path.
+        "label heap_old;hex 200540a9;hex 300980d2 011000d4;b.hs bad;hex e0030daa;label heap_replace;hex 3f0100f9;" +
+        // One record per live declaration: base, mapped bytes, visible count and capacity.
+        "label heap_track;hex ff0000f1 e1149f9a e10f018b;label heap_push;hex e61fbfa9 e007bfa9 c0035fd6;" +
+        // A fallible request leaves SP and every old record unchanged on failure.
+        "label heap_refuse;hex 1f0100f1;b.eq heap_failed;hex 000080d2 c0035fd6;label heap_failed;lit1 runtime: out of memory\n;hex 400080d2 e20280d2;bl sys_write;b bad;" +
+        // X3 distinguishes a move from release. Advance by one complete record per test.
+        "label heap_move;hex 230080d2;b heap_scan;label heap_release;hex 030080d2;label heap_scan;hex e9030091;label heap_find;hex 3f011deb;b.hs heap_absent;hex 2205c2a8 5f0000eb;b.ne heap_find;" +
+        // A move preserves capacity and visible length. A frame array needs no unmap.
+        "hex 3f011ef8 7f0000f1;b.eq heap_unmap;hex 261d7fa9;b heap_push;label heap_absent;hex 7f0000f1;b.ne bad;b heap_done;" +
+        // Lexical exit always pops one record, including cleared ones.
+        "label heap_drop;hex ff633deb;b.hs bad;hex e007c2a8 1f0000f1;b.eq heap_done;label heap_unmap;hex 300980d2 011000d4;b.hs bad;label heap_done;hex c0035fd6;" +
+        // Keep the checked return value in X10 while unwinding up to FP.
+        "label heap_return;hex ea0300aa;label heap_walk;hex ff633deb;b.hs heap_exit;hex e007c2a8 1f0000f1;b.eq heap_walk;hex 300980d2 011000d4;b.hs bad;b heap_walk;label heap_exit;hex e0030aaa bf030891 fd7bc1a8 c0035fd6;" +
+        // The command owns its zeroed output until process exit. It consumes no argument.
+        "label heap_output;hex b52610d1 b57b75f8 0202a0d2 bf0202eb;b.hi bad;hex bf0200f1 a1169f9a e10f018b;hex 000080d2 620080d2 430082d2 04008092 050080d2 b01880d2 011000d4;b.hs heap_failed;hex 1f0000f1;b.eq heap_failed;hex 200300f9 150700f9 c0035fd6;" +
+        // Only the last descriptor can be an owner. Print its saved length, never a pointer.
+        "label heap_answer;hex f6031baa f7031aaa;hex ff633deb;b.hs heap_done;hex a1035ef8 21fc42d3 3f2410f1;b.lo heap_done;hex a0835ef8 c0035fd6;" +
+        // Reserve 21 bytes for the next space and decimal cell. Flush only at a cell boundary.
+        "label heap_space;hex c2560091 5f0017eb;b.ls heap_done;hex 200080d2 e1031baa c2021bcb f6031baa;b sys_write;";
 }
 
 // B.cond uses native AArch64 condition codes. The assembler reserves

@@ -203,22 +203,6 @@ proc assembleText implements AssembleText {
     [a,b,c] return (a + b) + c;
 }
 
-// Specify complete output for both C targets. The implementation
-// assembles the shared prefix and suffix around the native-only guard.
-// The C checker independently verifies the two loops and terminator.
-intent EmitJoin(needed: 0..1, module: 0..1) -> string {
-    uses [];
-    ensures result == (needed == 0 ? "" : module == 1 ?
-        "#ifndef CL_STRING_DEFINED\n#define CL_STRING_DEFINED\nstruct cl_string { char data[4097]; };\n#endif\n#ifndef CL_JOIN_DEFINED\n#define CL_JOIN_DEFINED\nstatic inline struct cl_string cl_text_join(const char *a, const char *b) {\n    struct cl_string out = {{0}};\n    int n = 0;\n    while (n < 4096 && *a) out.data[n++] = *a++;\n    while (n < 4096 && *b) out.data[n++] = *b++;\n    out.data[n] = 0;\n    return out;\n}\n#endif\n" :
-        "#ifndef CL_STRING_DEFINED\n#define CL_STRING_DEFINED\nstruct cl_string { char data[4097]; };\n#endif\n#ifndef CL_JOIN_DEFINED\n#define CL_JOIN_DEFINED\nstatic inline struct cl_string cl_text_join(const char *a, const char *b) {\n    struct cl_string out = {{0}};\n    int n = 0;\n    while (n < 4096 && *a) out.data[n++] = *a++;\n    while (n < 4096 && *b) out.data[n++] = *b++;\n    if (*a || *b) abort();\n    out.data[n] = 0;\n    return out;\n}\n#endif\n");
-}
-proc emitJoin implements EmitJoin {
-    [needed] if (needed == 0) { [] return ""; }
-    [module] return "#ifndef CL_STRING_DEFINED\n#define CL_STRING_DEFINED\nstruct cl_string { char data[4097]; };\n#endif\n#ifndef CL_JOIN_DEFINED\n#define CL_JOIN_DEFINED\nstatic inline struct cl_string cl_text_join(const char *a, const char *b) {\n    struct cl_string out = {{0}};\n    int n = 0;\n    while (n < 4096 && *a) out.data[n++] = *a++;\n    while (n < 4096 && *b) out.data[n++] = *b++;\n"
-        + (module == 0 ? "    if (*a || *b) abort();\n" : "")
-        + "    out.data[n] = 0;\n    return out;\n}\n#endif\n";
-}
-
 // Intersect the legal start interval with both end constraints
 // shifted by the literal's width. Choose the last feasible start.
 // This only suggests a concrete input. It cannot certify a path.
@@ -263,18 +247,6 @@ intent SpanText(text: string, begin: 0..4096, end: 0..4096) -> string {
 }
 proc spanText implements SpanText {
     [text,begin,end] return text[begin:end];
-}
-
-// The endpoints are exclusive at the right, so empty ranges at
-// either boundary never read a byte. The native loop has a separate
-// induction proof over its source cursor and destination prefix.
-intent EmitSpan(needed: 0..1) -> string {
-    uses [];
-    ensures result == (needed == 1 ? "#ifndef CL_SPAN_DEFINED\n#define CL_SPAN_DEFINED\nstatic inline struct cl_string cl_text_span(const char *s, long long start, long long end) {\n    struct cl_string out = {{0}};\n    int n = 0;\n    while (start < end) out.data[n++] = s[start++];\n    out.data[n] = 0;\n    return out;\n}\n#endif\n" : "");
-}
-proc emitSpan implements EmitSpan {
-    [needed] if (needed == 0) { [] return ""; }
-    [] return "#ifndef CL_SPAN_DEFINED\n#define CL_SPAN_DEFINED\nstatic inline struct cl_string cl_text_span(const char *s, long long start, long long end) {\n    struct cl_string out = {{0}};\n    int n = 0;\n    while (start < end) out.data[n++] = s[start++];\n    out.data[n] = 0;\n    return out;\n}\n#endif\n";
 }
 
 // Exact matches (-1 and 1) require both endpoints. A search hint

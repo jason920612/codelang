@@ -46,6 +46,7 @@ project [
     "trace_sites.cl",
     "machine/modules.cl",
     "machine/proof_pass.cl",
+    "admission.cl",
     "cli.cl",
     "interpreter_body.cl",
     "interpreter_argument.cl",

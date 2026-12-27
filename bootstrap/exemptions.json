@@ -41,7 +41,7 @@
     "emitProcs": {"statements": 33, "expressions": 99, "dependencySlots": 110},
     "emitUnit": {"statements": 14, "expressions": 46, "dependencySlots": 50},
     "emitWaves": {"statements": 40, "expressions": 121, "dependencySlots": 111},
-    "enforce": {"statements": 19, "expressions": 83, "dependencySlots": 77},
+    "enforce": {"statements": 19, "expressions": 79, "dependencySlots": 77},
     "entryWitness": {"statements": 167, "expressions": 889, "dependencySlots": 684},
     "error": {"statements": 1, "expressions": 7, "dependencySlots": 11},
     "evaluateGuard": {"statements": 42, "expressions": 238, "dependencySlots": 182},

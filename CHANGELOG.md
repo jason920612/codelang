@@ -2,6 +2,12 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.389
+
+Apple Silicon 的 `clarm` 可直接編譯[整數堆積陣列建構](examples/heap_builder.cl)、[具名回傳](examples/heap_return.cl)和[可失敗的預留與擴容](examples/heap_capacity.cl)。回傳陣列的命令列程式會分批寫出長度與元素。擴容失敗時，原陣列仍可用。
+
+[共用驗證規則](compiler/admission.cl)在 Mac 產碼前拒絕略過驗證的契約實作。`--strict` 同時禁止豁免和多解。三個平台都可由套件內的種子重建。[驗收方式](bootstrap/SELF.md#mac-變長整數切片)與[豁免清單](AUDIT.md#1389-mac-整數堆積回傳與擴容)。
+
 ## 1.388
 
 Apple Silicon 套件新增 `clarm`，可把[變長整數切片](examples/dynamic_views.cl)直接編成有簽章的 ARM64 程式。空切片、相鄰借用、逐格寫回及增量驗證共用單檔前端。`clself` 繼續負責專案與自舉。`clarm` 的全部 126 個豁免程序都來自既有來源，五個程序的豁免上限下降。詳見[重建方式](bootstrap/SELF.md#mac-變長整數切片)及[驗證範圍](AUDIT.md#1388-mac-變長整數切片)。

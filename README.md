@@ -76,7 +76,7 @@ ensures result * boxes == boxes * (base + bonus);
 
 ## 在 Apple Silicon Mac 上編譯
 
-下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.388/codelang-1.388-macos-arm64.tar.gz)。以下三代比對請使用套件隨附的原始碼。執行前比對[該套件的種子摘要](https://github.com/jason920612/codelang/blob/v1.388/bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
+下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.389/codelang-1.389-macos-arm64.tar.gz)。以下三代比對請使用套件隨附的原始碼。執行前比對[該套件的種子摘要](https://github.com/jason920612/codelang/blob/v1.389/bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
 
 ```sh
 shasum -a 256 clself
@@ -89,15 +89,18 @@ cmp clself next && cmp next third
 
 折抵範例應印出 `50`。相同版本的來源和種子會產生逐位元組一致的三代編譯器。`-o` 只建立新檔。Mac 版預設目標為 `macos-arm64`。`--self` 會逐一核對契約、副作用及豁免程序的基準。一般程式請使用 `--strict`，需要重複驗證時可加上 `--incremental`。
 
-在 Mac 編譯[變長整數切片](examples/dynamic_views.cl)時，使用套件中的 `clarm`。下例的第一個數字是陣列長度，後面是寫回的四個元素。輸入長度為零時，程式只輸出 `0`。
+在 Mac 編譯[變長整數切片](examples/dynamic_views.cl)與[具名堆積回傳](examples/heap_return.cl)時，使用套件中的 `clarm`。下例的 `reflect` 逐格寫回，`create` 自行配置陣列並設定最後一格。兩者先印出長度，再列出元素。
 
 ```sh
 ./clarm build examples/dynamic_views.cl reflect --strict -o reflect
 ./reflect 4 1 2 3 4
 # 4 99 98 97 96
+./clarm build examples/heap_return.cl create --strict -o create
+./create 4 73
+# 4 0 0 0 73
 ```
 
-`clarm` 接受單檔受檢程式或第一版程式圖，直接產出有簽章的 ARM64 執行檔。專案、自舉與含豁免程序的程式請使用 `clself`。[使用範圍與重建方式](bootstrap/SELF.md#mac-變長整數切片)
+`clarm` 接受單檔受檢程式或第一版程式圖，直接產出有簽章的 ARM64 執行檔。整數陣列可以[預留容量與擴容](examples/heap_capacity.cl)。專案、自舉與含豁免程序的程式請使用 `clself`。[使用範圍與重建方式](bootstrap/SELF.md#mac-變長整數切片)
 
 套件內的 `clref` 可在 Mac [直接驗證和直譯堆積陣列、浮點與向量](tests/BACKENDS.md#在-apple-silicon-執行)。用 `./clref run examples/f64.cl tenths --strict` 可取得 `0.30000000000000004`。用 `./clself build examples/heap.cl heapBack --strict -o back` 直接編譯區域整數堆積陣列，執行 `./back 1000000 999999 42` 可取得 `42`。固定長度的整數向量可直接用 `./clself build examples/integer_lanes.cl prefixSum --strict -o lanes` 編成獨立的 ARM64 程式。執行 `./lanes 5` 可取得 `26`。每一道都會讀到前一道已寫入的值。
 
@@ -111,7 +114,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.388/codelang-1.388-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.388/codelang-1.388-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.389/codelang-1.389-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.389/codelang-1.389-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
 
 Windows PowerShell
 

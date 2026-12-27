@@ -1,3 +1,76 @@
+// The end cursor is valid for planning, never for an emitted access.
+intent TempSlot<i64>(position: -9223372036854775808..9223372036854775807, allocated: 0..64) -> -1..63 {
+    uses [];
+    ensures result == (position >= 0 && position < allocated ? position : -1);
+}
+proc tempSlot implements TempSlot {
+    [position,allocated] if (position < 0 || allocated <= position) { [] return -1; }
+    [position] return position;
+}
+
+// C decimal subscripts must have no leading zero. A position is a live
+// slot, never the one-past cursor permitted by AdvanceTemp.
+intent Tmp<i64>(digits: string, position: 0..63, allocated: 1..64) -> string {
+    uses [TempSlot];
+    requires digits == "0123456789" && position < allocated;
+    ensures result == "t[" + (position/10 == 0 ? "" : digits[position/10:position/10+1]) +
+        digits[position%10:position%10+1] + "]" && #result == (position/10 == 0 ? 4 : 5);
+}
+proc tmp implements Tmp {
+    [tempSlot,position,allocated] var index: 0..63 = tempSlot(position,allocated);
+    // A scalar binary operation at the root always uses slots 0 and 1.
+    // Avoid constructing those two references from substrings.
+    [index] if (index < 2) { [index] return index == 0 ? "t[0]" : "t[1]"; }
+    [digits,index] return "t[" + (index/10 == 0 ? "" : digits[index/10:index/10+1]) +
+        digits[index%10:index%10+1] + "]";
+}
+
+// cl_index has checked both starts. Adding the first width stays
+// within its buffer. Adjacent half-open slices may share an endpoint.
+intent EmitBefore<i64>(digits: string, allocated: 1..64, left: 0..63,
+                       width: 1..1024, right: 0..63) -> string {
+    uses [Tmp,WidthText];
+    requires digits == "0123456789" && left < allocated && right < allocated;
+    ensures result ==
+        "t[" + (left/10 == 0 ? "" : digits[left/10:left/10+1]) + digits[left%10:left%10+1] + "]" + "+" +
+        (digits[1:1+width/1000] + digits[width/100%10:width/100%10+(width+924)/1024] +
+         digits[width/10%10:width/10%10+(width+1014)/1024] + digits[width%10:width%10+1]) + "<=" +
+        ("t[" + (right/10 == 0 ? "" : digits[right/10:right/10+1]) + digits[right%10:right%10+1] + "]") &&
+        #result >= 12 && #result <= 17;
+}
+proc emitBefore implements EmitBefore {
+    [tmp,digits,left,allocated,widthText,width,right] return tmp(digits,left,allocated) + "+" +
+        widthText(digits,width) + "<=" + tmp(digits,right,allocated);
+}
+
+// Specify complete output for both C targets. The implementation
+// assembles the shared prefix and suffix around the native-only guard.
+// The C checker independently verifies the two loops and terminator.
+intent EmitJoin(needed: 0..1, module: 0..1) -> string {
+    uses [];
+    ensures result == (needed == 0 ? "" : module == 1 ?
+        "#ifndef CL_STRING_DEFINED\n#define CL_STRING_DEFINED\nstruct cl_string { char data[4097]; };\n#endif\n#ifndef CL_JOIN_DEFINED\n#define CL_JOIN_DEFINED\nstatic inline struct cl_string cl_text_join(const char *a, const char *b) {\n    struct cl_string out = {{0}};\n    int n = 0;\n    while (n < 4096 && *a) out.data[n++] = *a++;\n    while (n < 4096 && *b) out.data[n++] = *b++;\n    out.data[n] = 0;\n    return out;\n}\n#endif\n" :
+        "#ifndef CL_STRING_DEFINED\n#define CL_STRING_DEFINED\nstruct cl_string { char data[4097]; };\n#endif\n#ifndef CL_JOIN_DEFINED\n#define CL_JOIN_DEFINED\nstatic inline struct cl_string cl_text_join(const char *a, const char *b) {\n    struct cl_string out = {{0}};\n    int n = 0;\n    while (n < 4096 && *a) out.data[n++] = *a++;\n    while (n < 4096 && *b) out.data[n++] = *b++;\n    if (*a || *b) abort();\n    out.data[n] = 0;\n    return out;\n}\n#endif\n");
+}
+proc emitJoin implements EmitJoin {
+    [needed] if (needed == 0) { [] return ""; }
+    [module] return "#ifndef CL_STRING_DEFINED\n#define CL_STRING_DEFINED\nstruct cl_string { char data[4097]; };\n#endif\n#ifndef CL_JOIN_DEFINED\n#define CL_JOIN_DEFINED\nstatic inline struct cl_string cl_text_join(const char *a, const char *b) {\n    struct cl_string out = {{0}};\n    int n = 0;\n    while (n < 4096 && *a) out.data[n++] = *a++;\n    while (n < 4096 && *b) out.data[n++] = *b++;\n"
+        + (module == 0 ? "    if (*a || *b) abort();\n" : "")
+        + "    out.data[n] = 0;\n    return out;\n}\n#endif\n";
+}
+
+// The endpoints are exclusive at the right, so empty ranges at
+// either boundary never read a byte. The native loop has a separate
+// induction proof over its source cursor and destination prefix.
+intent EmitSpan(needed: 0..1) -> string {
+    uses [];
+    ensures result == (needed == 1 ? "#ifndef CL_SPAN_DEFINED\n#define CL_SPAN_DEFINED\nstatic inline struct cl_string cl_text_span(const char *s, long long start, long long end) {\n    struct cl_string out = {{0}};\n    int n = 0;\n    while (start < end) out.data[n++] = s[start++];\n    out.data[n] = 0;\n    return out;\n}\n#endif\n" : "");
+}
+proc emitSpan implements EmitSpan {
+    [needed] if (needed == 0) { [] return ""; }
+    [] return "#ifndef CL_SPAN_DEFINED\n#define CL_SPAN_DEFINED\nstatic inline struct cl_string cl_text_span(const char *s, long long start, long long end) {\n    struct cl_string out = {{0}};\n    int n = 0;\n    while (start < end) out.data[n++] = s[start++];\n    out.data[n] = 0;\n    return out;\n}\n#endif\n";
+}
+
 // The result starts with a failure status. Keep one zero initializer per
 // writable parameter in addition to the returned value.
 intent ResultDeclaration(name: string, asText: 0..1, writes: 0..8, fill: string) -> string {

@@ -42,6 +42,7 @@ project [
     "machine/graph.cl",
     "machine/modules.cl",
     "machine/proof_pass.cl",
+    "admission.cl",
     "cli.cl",
     "machine/reference.cl",
     "machine/storage.cl",
