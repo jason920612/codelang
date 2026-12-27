@@ -254,6 +254,19 @@ reject_change() {
 reject_change '/^fn mBssSlot/,/^}/s/? request\/2147483648/? 1/' 'proof-required MachineBssSlot'
 reject_change 's/if (symbolCell\[0\]!=0/if (symbolCell[0]>1/' 'precondition MachineDefine'
 reject_change 's/if (request<2147483648) {/if (request>=2147483648) {/' 'update-value cursors'
+# The BSS cursor advances by usable bytes plus LF. Decode the LEA
+# packet independently, including the seven-byte width marker.
+native "$seed" build "$work/slots.cl" mBegin --strict -o "$work/begin"
+for width in 20 24 4096 65536; do
+    packet=$((0x100000000bf8d4c+width*16777216))
+    test "$(native "$work/begin" 3 0 "$width")" = "$packet $((9+width)) 34"
+done
+test "$(native "$work/begin" 3 17 20)" = '0 3 17'
+test "$(native "$work/begin" 2147483624 0 22)" = "$((0x100000016bf8d4c)) 2147483647 8589934498"
+test "$(native "$work/begin" 2147483624 0 23)" = '0 2147483624 0'
+test "$(native "$work/begin" 2147483647 0 20)" = '0 2147483647 0'
+reject_change '/^proc mBegin /,/^}/s/=start+window+1/=start+window/' 'assertion proof required'
+reject_change '/^proc mBegin /,/^}/s/191\*65536/190*65536/' 'proof-required MachineBegin'
 # Text symbols consume a label and preserve the BSS cursor.
 native "$seed" build "$work/slots.cl" mInsertText --strict -o "$work/text"
 test "$(native "$work/text" 0 0 0 0 80000 17 0 0 1)" = '80000 80000 0 1 1 80001 17 3'

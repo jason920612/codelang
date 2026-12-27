@@ -56,6 +56,16 @@ native "$seed" build "$src" mark --strict -o "$work/mark"
 test "$(native "$work/mark" 2 17 18 42 43)" = '0 17 42'
 native "$seed" build examples/heap_return.cl create --strict -o "$work/create"
 test "$(native "$work/create" 4 73)" = '4 0 0 0 73'
+# A full text result precedes a writeback large enough to force a
+# flush. No terminator or intermediate LF may appear in the output.
+native "$seed" build tests/amd64_command_views.cl tagged --strict -o "$work/tagged"
+tag=$(printf '%04095dZ' 1)
+# Build the argument vector in one expansion of decimal tokens.
+# shellcheck disable=SC2046
+native "$work/tagged" 16384 $(awk 'BEGIN{for(i=0;i<16384;i++) print 0}') "$tag" > "$work/out"
+awk -v tag="$tag" 'BEGIN{printf "%s",tag; for(i=0;i<16384;i++) printf " 100"; print ""}' | cmp - "$work/out"
+native "$work/tagged" 2 27 100 '' > "$work/out"
+printf ' 73 0\n' | cmp - "$work/out"
 # Only the returned mapping and the bounded write window need to fit.
 (ulimit -v 12000; native "$work/create" 1048576 93) > "$work/maximum"
 awk 'NR!=1 || NF!=1048577 || $1!=1048576 || $NF!=93 {exit 1}

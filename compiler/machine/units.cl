@@ -142,83 +142,80 @@ unverified proc measureBlock(i,f) uses [heapResult,ownedText,issue,action,measur
     }
     [] return 0;
 }
-// Integer, binary64 and binary32 have tags 0, 1 and 2. Tag floating
-// operations once so the proof and native paths see the same precision.
-unverified proc classifyNode(e,f) uses [realExpr,realResultKind,realSpelling,realCast,op,loc,val,realText,spec,target,count,child,classify,parameterRow,extent,realVar,realOutLow,issue,slot,arity,realNode,realRename,operatorClass,byte] {
+// Integer, binary64 and binary32 have tags 0, 1 and 2. Visit operands
+// before publishing the enclosing kind, including non-floating results.
+unverified proc classifyNode(e,f) uses [realExpr,realUse,wide,realResultKind,realSpelling,realCast,realConversion,realCastName,op,loc,val,realText,spec,target,count,child,classifyNode,classify,parameterRow,extent,realVar,realOutLow,issue,slot,arity,realNode,realRename,operatorClass,byte] {
     [op,e] var k = op[e];
     [loc,e] var at = loc[e];
-    [k] if (k=="text") { [] return 0; }
-    [k] if (k=="num") { [realText,e] return realText[e]!=0; }
+    [] var kind=0;
     [k] if (k=="call") {
-        [target,e] if (!target[e]) { [] return 0; }
-        [spec,target,e] var s = spec[target[e]];
-        [] var j = 0;
-        [j,count,e] while (j<count[e]) {
-            [child,e,j] var argExpr = child[e*8+j];
-            [classify,argExpr,f,realVar,parameterRow,s,j] if (classify(argExpr,f)!=realVar[parameterRow(s*8+j)]) {
-                [issue,loc,argExpr,realVar,parameterRow,s,j,realExpr] issue(loc[argExpr],"type",
-                    realVar[parameterRow(s*8+j)]==2 || realExpr[argExpr]==2 ? "f32 argument" : "f64 argument");
+        [target,e] if (target[e]) {
+            [spec,target,e] var s = spec[target[e]];
+            [] var j = 0;
+            [j,count,e] while (j<count[e]) {
+                [child,e,j] var argExpr = child[e*8+j];
+                [classifyNode,argExpr,f] var actual=classifyNode(argExpr,f);
+                [realVar,parameterRow,s,j] var expected=realVar[parameterRow(s*8+j)];
+                [actual,expected] if (actual!=expected) {
+                    [issue,loc,argExpr,actual,expected] issue(loc[argExpr],"type",
+                        expected==2 || actual==2 ? "f32 argument" : "f64 argument");
+                }
+                [j] j = j+1;
             }
-            [j] j = j+1;
+            [j,arity,target,e,realVar,parameterRow,s,realResultKind,realOutLow] kind =
+                j<arity[target[e]] ? realVar[parameterRow(s*8+j)] : realResultKind(realOutLow[s]);
         }
-        [j,arity,target,e] if (j<arity[target[e]]) { [realVar,parameterRow,s,j] return realVar[parameterRow(s*8+j)]; }
-        [realResultKind,realOutLow,s] return realResultKind(realOutLow[s]);
     }
-    [k,classify,child,e,f] var a = k=="id" ? 0 : classify(child[e*8],f);
-    [k] if (k=="id" || k=="at" || k=="slice" || k=="span") {
-        [a] if (a) { [issue,at,a] issue(at,"type",a==2 ? "f32 index" : "f64 index"); }
-        [k,classify,child,e,f] if (k=="span" && classify(child[e*8+1],f)) { [issue,at] issue(at,"type","f64 index"); }
-        [k,extent,target,e] if (k=="span" || k=="at" && !extent[target[e]]) { [] return 0; }
-        [k] if (k!="id") { [realVar,target,e] return realVar[target[e]]; }
+    [k] if (k=="num") { [realText,e] kind=realText[e]!=0; }
+    [k] if (k=="id") {
         [slot,e] var idx = slot[e];
-        [realResultKind,val,e,realOutLow,spec,f,idx,arity,realVar,parameterRow,target,realNode] return
+        [realResultKind,val,e,realOutLow,spec,f,idx,arity,realVar,parameterRow,target,realNode] kind =
             val[e]=="result" ? realResultKind(realOutLow[spec[f]]) : idx<arity[f] ? realVar[parameterRow(spec[f]*8+idx)] :
             target[e] ? realVar[target[e]] : realNode[f*32+idx-arity[f]];
     }
-    [realCast,k] var cast=realCast(k);
-    [cast] if (cast) {
-        [cast,a] if (cast==19 && a==2) { [] return 0; }
-        [cast,a] if (cast==20 && !a) { [] return 2; }
-        [cast,a] if ((cast==17 || cast==18) && a==2) { [op,e] op[e]="s:sqrt"; [] return 2; }
-        [cast,a] if (cast==17 && a==1) { [] return 1; }
-        [cast,a] if (cast==7 && a!=0) { [] return 0; }
-        [cast,a] if (cast==6 && !a) { [] return 1; }
-        [cast,a] if ((cast==6 || cast==10) && a==2) { [op,e] op[e]="s:f64"; [] return 1; }
-        [cast,a] if (cast==8 && a==1) { [] return 2; }
-        [cast,a] if ((cast==8 || cast==9) && !a) { [op,e] op[e]="i:f32"; [] return 2; }
-        [issue,at,k] return issue(at,"type",k);
+    [k] if (k!="num" && k!="text" && k!="call" && k!="id") {
+        [classifyNode,child,e,f] var a = classifyNode(child[e*8],f);
+        [k] if (k=="at" || k=="slice" || k=="span") {
+            [a] if (a) { [issue,at,a] issue(at,"type",a==2 ? "f32 index" : "f64 index"); }
+            [k,classifyNode,child,e,f] if (k=="span" && classifyNode(child[e*8+1],f)) { [issue,at] issue(at,"type","f64 index"); }
+            [k,extent,target,e] if (k=="slice" || k=="at" && extent[target[e]]) {
+                [realVar,target,e] kind=realVar[target[e]];
+            }
+        } else {
+            [realCast,k] var cast=realCast(k);
+            [cast] if (cast) {
+                [realConversion,cast,a] kind=realConversion(cast,a);
+                [kind] if (kind<0) { [issue,at,k] return issue(at,"type",k); }
+                [op,e,realCastName,k,a] op[e]=realCastName(k,a);
+            }
+            [k,a] if (k=="!" && a) { [issue,at,k] issue(at,"type",k); }
+            [cast,k] if (!cast && k!="!" && k!="#") {
+                // A negation has one operand, standing for both sides below.
+                [k,a,classifyNode,child,e,f] var b = k=="neg" || k=="fneg" || k=="sneg" ? a : classifyNode(child[e*8+1],f);
+                [k] if (k=="?:") {
+                    [classifyNode,child,e,f] var c = classifyNode(child[e*8+2],f);
+                    [a,b,c] if (a || b!=c) { [issue,at,a,b,c] issue(at,"type",a==2 || b==2 || c==2 ? "f32 operand" : "f64 operand"); }
+                    [b] kind=b;
+                } else {
+                    [a,b] if (a!=b) { [issue,at,a,b] issue(at,"type",a==2 || b==2 ? "f32 operand" : "f64 operand"); }
+                    [a,operatorClass,byte,k] if (a && operatorClass(byte(k,0),byte(k,1))!=3) {
+                        [realRename,realSpelling,k,a] var renamed = realRename(realSpelling(k),a);
+                        [renamed] if (renamed=="") { [issue,at,k] issue(at,"type",k); }
+                        [op,e,renamed] op[e] = renamed;
+                        [a] kind=a;
+                    }
+                }
+            }
+        }
     }
-    [k] if (k=="#") { [] return 0; }
-    [k] if (k=="!") {
-        [a] if (a) { [issue,at,k] issue(at,"type",k); }
-        [] return 0;
-    }
-    // Negation has one operand, which stands for both sides below.
-    [k,a,classify,child,e,f] var b = k=="neg" || k=="fneg" || k=="sneg" ? a : classify(child[e*8+1],f);
-    [k] if (k=="?:") {
-        [classify,child,e,f] var c = classify(child[e*8+2],f);
-        [a,b,c] if (a || b!=c) { [issue,at,a,b,c] issue(at,"type",a==2 || b==2 || c==2 ? "f32 operand" : "f64 operand"); }
-        [b] return b;
-    }
-    [a,b] if (a!=b) { [issue,at,a,b] issue(at,"type",a==2 || b==2 ? "f32 operand" : "f64 operand"); }
-    [a] if (!a) { [] return 0; }
-    [operatorClass,byte,k] if (operatorClass(byte(k,0),byte(k,1))==3) { [] return 0; }
-    [realRename,realSpelling,k,a] var renamed = realRename(realSpelling(k),a);
-    [renamed] if (renamed=="") { [issue,at,k] issue(at,"type",k); }
-    [op,e,renamed] op[e] = renamed;
-    [a] return a;
+    [classify,realExpr,e,realUse,f,kind,wide,spec] var published=classify(realExpr[e,1],realUse[f,1],kind,wide[spec[f]]);
+    [published] if (published<0) { [issue,at] return issue(at,"f64-width","i64 intent required"); }
+    [published] return published;
 }
-unverified proc classify(e,f) uses [realUse,classifyNode,realExpr,wide,spec,issue,loc] {
-    [classifyNode,e,f] var kind = classifyNode(e,f);
-    [kind,wide,spec,f] if (kind && !wide[spec[f]]) { [issue,loc,e] issue(loc[e],"f64-width","i64 intent required"); }
-    [kind] if (kind) { [realUse,f] realUse[f] = 1; }
-    [realExpr,e,kind] realExpr[e] = kind;
-    [kind] return kind;
-}
-unverified proc classifyBlock(i,f) uses [varLo,varHi,realLocal,realResultKind,op,val,heapResult,mEnumIndex,varUnit,lengthName,lengthSlot,parameterRow,action,classify,rhs,stLine,realTyped,realVar,lhs,realOutLow,spec,invExpr,rankExpr,issue,yes,no,classifyBlock,after,wide] {
+unverified proc classifyBlock(i,f) uses [varLo,varHi,realLocal,realResultKind,op,val,heapResult,mEnumIndex,varUnit,lengthName,lengthSlot,parameterRow,action,classifyNode,rhs,stLine,realTyped,realVar,lhs,realOutLow,spec,invExpr,rankExpr,issue,yes,no,classifyBlock,after,wide] {
     [i] while (i) {
         [action,i] var k = action[i];
-        [classify,rhs,i,f] var kind = classify(rhs[i],f);
+        [classifyNode,rhs,i,f] var kind = classifyNode(rhs[i],f);
         [stLine,i] var at = stLine[i];
         [k] if (k=="var") {
             // A subnormal binary64 key can fit the integer capacity range.
@@ -238,12 +235,12 @@ unverified proc classifyBlock(i,f) uses [varLo,varHi,realLocal,realResultKind,op
             }
             [realVar,i,kind] realVar[i] = kind;
         }
-        [k,classify,lhs,i,f,kind] if (k=="set" && classify(lhs[i],f)!=kind) { [issue,at,kind] issue(at,"type",kind==2 ? "f32 value" : "f64 value"); }
+        [k,classifyNode,lhs,i,f,kind] if (k=="set" && classifyNode(lhs[i],f)!=kind) { [issue,at,kind] issue(at,"type",kind==2 ? "f32 value" : "f64 value"); }
         [k,heapResult,realOutLow,spec,f,kind,realResultKind] if (k=="return" && !heapResult[spec[f]] && realResultKind(realOutLow[spec[f]])!=kind) { [issue,at,kind] issue(at,"type",kind==2 ? "f32 value" : "f64 value"); }
         [k,kind] if ((k=="if" || k=="while") && kind) { [issue,at] issue(at,"type","f64 value"); }
         [k] if (k=="while") {
-            [classify,invExpr,i,f] classify(invExpr[i],f);
-            [classify,rankExpr,i,f] if (classify(rankExpr[i],f)) { [issue,at] issue(at,"type","decreases"); }
+            [classifyNode,invExpr,i,f] classifyNode(invExpr[i],f);
+            [classifyNode,rankExpr,i,f] if (classifyNode(rankExpr[i],f)) { [issue,at] issue(at,"type","decreases"); }
         }
         [yes,i] if (yes[i]) { [classifyBlock,yes,i,f] classifyBlock(yes[i],f); }
         [no,i] if (no[i]) { [classifyBlock,no,i,f] classifyBlock(no[i],f); }
@@ -251,7 +248,7 @@ unverified proc classifyBlock(i,f) uses [varLo,varHi,realLocal,realResultKind,op
     }
     [] return 0;
 }
-unverified proc classifyFn(f,s) uses [realResultKind,mLive,mEnumIndex,nodeUnit,exempt,wide,fnLine,realUse,arity,pre,classify,post,updateSize,updateParam,updateIndex,updateValue,updateLine,parameterRow,realVar,issue,body,classifyBlock,nodeCount,order,nodeExpr,nodeName,nodeLine,realNode,realOutLow] {
+unverified proc classifyFn(f,s) uses [realResultKind,mLive,mEnumIndex,nodeUnit,exempt,wide,fnLine,realUse,arity,pre,classifyNode,post,updateSize,updateParam,updateIndex,updateValue,updateLine,parameterRow,realVar,issue,body,classifyBlock,nodeCount,order,nodeExpr,nodeName,nodeLine,realNode,realOutLow] {
     [] var k = 0;
     [realUse,f] realUse[f] = 0;
     [k,arity,f] while (k<arity[f]) {
@@ -259,12 +256,12 @@ unverified proc classifyFn(f,s) uses [realResultKind,mLive,mEnumIndex,nodeUnit,e
         [k] k = k+1;
     }
     [realUse,f,realOutLow,s,wide] if ((realUse[f] || realOutLow[s]) && !wide[s]) { [issue,fnLine,f] issue(fnLine[f],"f64-width","i64 intent required"); }
-    [pre,s] if (pre[s]) { [classify,pre,s,f] classify(pre[s],f); }
+    [pre,s] if (pre[s]) { [classifyNode,pre,s,f] classifyNode(pre[s],f); }
     [] k = 0;
     [k,updateSize,s] while (k<updateSize[s]) {
         [s,k] var u = s*16+k;
-        [classify,updateIndex,u,f,updateValue,realVar,parameterRow,updateParam] if (classify(updateIndex[u],f) ||
-            classify(updateValue[u],f)!=realVar[parameterRow(updateParam[u])]) {
+        [classifyNode,updateIndex,u,f,updateValue,realVar,parameterRow,updateParam] if (classifyNode(updateIndex[u],f) ||
+            classifyNode(updateValue[u],f)!=realVar[parameterRow(updateParam[u])]) {
             [issue,updateLine,u] issue(updateLine[u],"type","f64 value");
         }
         [k] k = k+1;
@@ -273,14 +270,14 @@ unverified proc classifyFn(f,s) uses [realResultKind,mLive,mEnumIndex,nodeUnit,e
     [] var j = 0;
     [j,nodeCount,f,body,mLive] while (f>mLive[0] && !body[f] && j<nodeCount[f]) {
         [order,f,j] var i = order[f*32+j];
-        [classify,nodeExpr,i,f] var kind = classify(nodeExpr[i],f);
+        [classifyNode,nodeExpr,i,f] var kind = classifyNode(nodeExpr[i],f);
         [nodeName,i,realOutLow,s,kind,realResultKind] if (nodeName[i]=="result" && realResultKind(realOutLow[s])!=kind) { [issue,nodeLine,i,realOutLow,s,kind] issue(nodeLine[i],"type",realOutLow[s]<0 || kind==2 ? "f32 value" : "f64 value"); }
         [kind,mEnumIndex,nodeUnit,i] if (kind && mEnumIndex[nodeUnit[i]]) { [issue,nodeLine,i,nodeUnit] issue(nodeLine[i],"enum-range",nodeUnit[i]); }
         [realNode,i,kind] realNode[i] = kind;
         [j] j = j+1;
     }
     // The contract is last: an ensures may name the classified result.
-    [classify,post,s,f] if (classify(post[s],f)) { [issue,fnLine,f] issue(fnLine[f],"type","f64 value"); }
+    [classifyNode,post,s,f] if (classifyNode(post[s],f)) { [issue,fnLine,f] issue(fnLine[f],"type","f64 value"); }
     // An exempt body has no declared kinds for binary64 to be checked against.
     [exempt,f,realUse] if (exempt[f] && realUse[f]) { [issue,fnLine,f] issue(fnLine[f],"type","f64 in unverified definition"); }
     [] return 0;

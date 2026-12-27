@@ -141,6 +141,46 @@ for entry in singlePattern singleImage singleAdjacent; do
     native "$seed" build "$work/grid.cl" "$entry" --strict -o "$work/$entry"
 done
 bad="$work/bad.cl"
+# Inspect both pieces of classification state. An integer result
+# keeps any earlier floating use, even if it clears an old f32 tag.
+sed -n '/^intent Classify(/,/^\/\/ The integer interval is exact/p' compiler/machine/real.cl > "$work/kinds.cl"
+for entry in classify realConversion realCastName; do
+    native "$seed" build "$work/kinds.cl" "$entry" --strict -o "$work/$entry"
+done
+expect '0 0 1' classify 2 1 0 0
+expect '2 2 1' classify 0 0 2 1
+expect '1 1 1' classify 2 0 1 1
+expect '-1 2 0' classify 2 0 1 0
+expect '-1 1 1' classify 1 1 2 0
+# Include the normalized aliases used on a second classification pass.
+# Unassigned codes and invalid operand types both return -1.
+for code in $(seq 1 20); do
+    for operand in 0 1 2; do
+        case "$code.$operand" in
+            6.0|6.2|10.2|17.1) answer=1 ;;
+            7.1|7.2|19.2) answer=0 ;;
+            8.0|8.1|9.0|17.2|18.2|20.0) answer=2 ;;
+            *) answer=-1 ;;
+        esac
+        expect "$answer" realConversion "$code" "$operand"
+    done
+done
+sed 's/floating\[0\]=kind==0 ? floating\[0\] : 1/floating[0]=kind==0 ? 0 : 1/' "$work/kinds.cl" > "$bad"
+reject 'update-value floating' "$bad"
+expect i:f32 realCastName toF32 0
+expect toF32 realCastName toF32 1
+expect s:f64 realCastName toF64 2
+expect toF64 realCastName toF64 0
+expect s:sqrt realCastName sqrt 2
+expect sqrt realCastName sqrt 1
+expect i:f32 realCastName i:f32 0
+expect s:sqrt realCastName s:sqrt 2
+expect s:f64 realCastName s:f64 2
+sed '/^proc realConversion /,/^}/s/code==7 || code==19/code==7/' "$work/kinds.cl" > "$bad"
+reject 'proof-required RealConversion' "$bad"
+sed '/^proc realCastName /,/^}/s/"s:sqrt"/"sqrt"/' "$work/kinds.cl" > "$bad"
+reject 'proof-required RealCastName' "$bad"
+
 sed 's/half-1+s\/(2\*half)%2/half-1/' "$work/grid.cl" > "$bad"
 reject 'proof-required SinglePattern' "$bad"
 sed '/^fn singleImage /,$s/1-2\*(word\/2147483648)/1-1*(word\/2147483648)/' "$work/grid.cl" > "$bad"

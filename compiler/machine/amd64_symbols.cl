@@ -113,6 +113,36 @@ proc mReserve implements MachineReserve {
     proof { split request at 2147483648; }
 }
 
+// Borrow only the byte cursor and the named output binding. Keep a
+// separate byte for LF outside [RDI,R15). LEA R15,[RDI+disp32] encodes
+// the usable length in the same transition that reserves the storage.
+// A zero packet reports a collision or overflow without either write.
+intent MachineBegin<i64>(endPos[1]:0..2147483647, binding[1]:0..8589934591,
+        window:20..65536) -> 0..144115188075855871 {
+    uses [MachineAlignment,MachineDefine];
+    updates endPos[0] = binding[0]!=0 || (endPos[0]+7)/8*8>2147483646-window ?
+        endPos[0] : (endPos[0]+7)/8*8+window+1;
+    updates binding[0] = binding[0]!=0 || (endPos[0]+7)/8*8>2147483646-window ?
+        binding[0] : (endPos[0]+7)/8*8*4+2;
+    ensures result==(binding[0]!=0 || (endPos[0]+7)/8*8>2147483646-window ? 0 :
+        (4294967296+window)*16777216+12553548) &&
+        (result==0 || result/72057594037927936==1 && result/16777216==4294967296+window && result%16777216==12553548);
+}
+proc mBegin implements MachineBegin {
+    [endPos] var start = (endPos[0]+7)/8*8;
+    [mAlignment,endPos,start] assert mAlignment(endPos[0],start,(endPos[0]+7)%8)==1;
+    [start] assert start%8==0;
+    [binding,start,window] if (binding[0]!=0 || start>2147483646-window) {
+        [binding] binding[0]=binding[0];
+        [endPos] endPos[0]=endPos[0];
+        [] return 0;
+    }
+    [mDefine,binding,start] var status=mDefine(binding,start*4+2);
+    [endPos,start,window] endPos[0]=start+window+1;
+    [binding,endPos,window] assert binding[0]/4+window+1==endPos[0];
+    [window] return (4294967296+window)*16777216+(191*65536+141*256+76);
+}
+
 // Keep the text lookup, output order, data cursor and label binding
 // consistent. Length includes the terminating NUL even for empty text.
 intent MachineInsertText<i64>(lookup[1]:0..262143, valueCell[1]:0..65535,

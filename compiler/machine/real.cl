@@ -652,6 +652,58 @@ fn realCast implements RealCast {
         kind=="f32Bits" ? 19 : kind=="fromBitsF32" ? 20 : 0;
 }
 
+// The tag belongs to this expression. Floating use accumulates for the
+// whole function even when a later comparison or cast returns an integer.
+// A rejected narrow expression must leave both entries untouched.
+intent Classify(expression[1]:0..2, floating[1]:0..1, kind:0..2, wideMode:0..1) -> -1..2 {
+    uses [];
+    updates expression[0] = kind!=0 && wideMode==0 ? expression[0] : kind;
+    updates floating[0] = kind!=0 && wideMode==1 ? 1 : floating[0];
+    ensures result==(kind!=0 && wideMode==0 ? -1 : kind);
+}
+proc classify implements Classify {
+    [kind,wideMode] if (kind!=0 && wideMode==0) {
+        [expression] expression[0]=expression[0];
+        [floating] floating[0]=floating[0];
+        [] return -1;
+    }
+    [expression,kind] expression[0]=kind;
+    [floating,kind] floating[0]=kind==0 ? floating[0] : 1;
+    [kind] return kind;
+}
+
+// Classify by input precision, including already normalized operators.
+// Codes 6..10 are conversions, 17 and 18 are roots, 19 and 20 are
+// binary32 bit transfers. Reject all other codes and operand pairs.
+intent RealConversion(code:1..20, operand:0..2) -> -1..2 {
+    uses [];
+    ensures result==(operand==0 ? (code==6 ? 1 : code==8 || code==9 || code==20 ? 2 : -1) :
+        operand==1 ? (code==7 ? 0 : code==8 ? 2 : code==17 ? 1 : -1) :
+        code==6 || code==10 ? 1 : code==7 || code==19 ? 0 : code==17 || code==18 ? 2 : -1);
+}
+proc realConversion implements RealConversion {
+    [operand] if (operand==0) {
+        [code] return code==6 ? 1 : code==8 || code==9 || code==20 ? 2 : -1;
+    }
+    [operand] if (operand==1) { [code] return code==7 ? 0 : code==8 ? 2 : code==17 ? 1 : -1; }
+    [code] return code==6 || code==10 ? 1 : code==7 || code==19 ? 0 : code==17 || code==18 ? 2 : -1;
+}
+
+// Select a spelling before interning it. On a repeated pass the
+// normalized form already has the right spelling.
+intent RealCastName(kind:string, operand:0..2) -> string {
+    uses [];
+    ensures result==(kind=="toF32" && operand==0 ? "i:f32" :
+        kind=="toF64" && operand==2 ? "s:f64" : kind=="sqrt" && operand==2 ? "s:sqrt" : kind);
+}
+proc realCastName implements RealCastName {
+    [operand] if (operand==0) { [kind] return kind=="toF32" ? "i:f32" : kind; }
+    [operand] if (operand==2) {
+        [kind] return kind=="sqrt" ? "s:sqrt" : kind=="toF64" ? "s:f64" : kind;
+    }
+    [kind] return kind;
+}
+
 // The integer interval is exact through 2^24 in binary32 and 2^53 in binary64.
 intent RealExact<i64>(single:0..1, lowerKey:-9223372036854775808..9223372036854775807,
                       upperKey:-9223372036854775808..9223372036854775807) -> 0..1 {

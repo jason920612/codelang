@@ -194,17 +194,16 @@ proc mOutputRoom implements MachineOutputRoom {
 
 // A command with updates streams through one bounded window, regardless
 // of how many million-cell arrays are live. Numeric cells reserve one
-// separator plus 24 bytes. A standalone string keeps 24 bytes in hand
-// so the room check cannot split a legal 4096-byte payload.
+// separator plus 24 bytes. The first text result fits in its entirety.
 intent MachineOutputWindow(text:0..1, realResult:0..1, events:0..1, writers:0..8) -> 20..65536 {
     uses [MachineOutputRoom];
     requires text==0 || realResult==0;
-    ensures result==(events==0 && writers>0 ? 65536 : text==1 ? 4120 : realResult==1 ? 24 : 20)
-        && (text==0 || result>=4096+24) && (events==1 || writers==0 || result>=25);
+    ensures result==(events==0 && writers>0 ? 65536 : text==1 ? 4096 : realResult==1 ? 24 : 20)
+        && (text==0 || result>=4096) && (events==1 || writers==0 || result>=25);
 }
 proc mOutputWindow implements MachineOutputWindow {
     [events,writers] if (events==0 && writers>0) { [] return 65536; }
-    [mOutputRoom,text,realResult] return mOutputRoom(text,realResult,0,0)+24*text;
+    [mOutputRoom,text,realResult] return mOutputRoom(text,realResult,0,0);
 }
 
 // Load RAX (0), store RAX (1), or store the input status in RDX (2).
@@ -982,7 +981,7 @@ unverified proc mElements(j,p,isReal,reading) uses [mViewSetup,mEmit,mFresh,mMar
         [mRaw] mRaw("49894500");
     } else {
         [mRaw] mRaw("498b4500");
-        [mAppend,isReal] mAppend(0,1,isReal);
+        [mAppend,isReal] mAppend(0,0,isReal);
     }
     [mRaw] mRaw("4983c508 49ffce");
     [mRip,again] mRip("jne",again);
@@ -1010,7 +1009,7 @@ unverified proc mCheckedCall(f,fault,startup) uses [mLinkId,mLinkSlot,mEmit,mEve
     [mEmit,mCallFrame,j] return mEmit(mCallFrame(j,0));
 }
 
-unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrameProbe,mFrameTail,mFrameBranch,mFrameResult,mSaveStatus,mAbiArgs,mProviderTest,mProviderFault,mCallbackPart,mGrowTransfer,mParamLoad,mAbiTarget,mMandatory,heapResult,writeCount,mCString,len,mWindows,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputWindow,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords,fnIndex,arg,mSpvDomain,body,pre,outLo,outHi,realUse,mShaderParameter,flowMemory,mShaderBase,eTop,lower,issue,fnLine,mShaderError,mExpr,mSpvSection,mShaderOpen,mPos,mShaderEnd] {
+unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrameProbe,mFrameTail,mFrameBranch,mFrameResult,mSaveStatus,mAbiArgs,mProviderTest,mProviderFault,mCallbackPart,mGrowTransfer,mParamLoad,mAbiTarget,mMandatory,heapResult,writeCount,mCString,len,mWindows,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputWindow,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords,fnIndex,arg,mSpvDomain,body,pre,outLo,outHi,realUse,mShaderParameter,flowMemory,mShaderBase,eTop,lower,issue,fnLine,mShaderError,mExpr,mSpvSection,mShaderOpen,mPos,mShaderEnd] {
     [spec,f] var s = spec[f];
     [s] var base=s*8;
     [outUnit,s,byte] if (outUnit[s] && byte(outUnit[s],0)==64) {
@@ -1281,9 +1280,8 @@ unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrame
         [mEmit,mLocal,lengthSlot,parameterRow,owned] mEmit(mLocal(lengthSlot[parameterRow(owned)],0));
     }
     [realOutLow,s] var isReal=realOutLow[s]!=0;
-    [mBegin,mOutputWindow,isText,isReal,events,writeCount,s] mBegin(
-        mOutputWindow(isText,isReal,events,writeCount[s]));
-    [mAppend,isText,isReal] mAppend(isText,0,isReal);
+    [mAppend,mOutputWindow,isText,isReal,events,writeCount,s] mAppend(
+        isText,mOutputWindow(isText,isReal,events,writeCount[s]),isReal);
     [events] if (events) { [mFinish,reported,n] return mFinish(reported ? n-1 : 0); }
     [] j=0;
     [j,n] while (j<n) {

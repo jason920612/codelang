@@ -49,16 +49,6 @@ fn mCharacterWidth implements MachineCharacterWidth {
     return [fromLine,windows] = fromLine==0 ? 1+windows : 1;
 }
 
-// STOSB copies the current character. A cell separator stores a space
-// and advances RDI without disturbing the signed value in RAX.
-intent MachineOutputByte(cell:0..1) -> string {
-    uses [];
-    ensures result==(cell==1 ? "c60720 48ffc7" : "aa");
-}
-proc mOutputByte implements MachineOutputByte {
-    [cell] return cell==1 ? "c60720 48ffc7" : "aa";
-}
-
 // Each row emits one nonempty packet, optionally preceded by a
 // label and followed by one relative branch. The leading 1 bounds
 // the number of emitted bytes. Only the three reads depend on width.
@@ -307,6 +297,31 @@ proc mTextCode implements MachineTextCode {
     [step] if (step==4) { [] return "48c785f8fdffff00000000"; }
     [step] return (step==2 ? "4c89c7 f3a4 4c89ce 4889c1 48ffc1 f3a4 " : "4801d6 4889ca f3a4 c60700 ")+
         "4c89c0 488995f0fdffff 488985f8fdffff c3";
+}
+
+// A separator precedes a numeric update without disturbing RAX.
+// A string starts in a fresh window. Save the output cursor in RDX
+// and the source in RSI, both preserved by length. Forget any old
+// entry before measuring a returned line or reused scratch address.
+intent MachineOutputSetup(window:0..65536) -> string {
+    uses [MachineTextCode];
+    requires window==0 || window>=4096;
+    ensures result==(window==0 ? "c60720 48ffc7" : "48c785f8fdffff00000000 4889fa 4889c6");
+}
+proc mOutputSetup implements MachineOutputSetup {
+    [window] if (window==0) { [] return "c60720 48ffc7"; }
+    [window] assert window>=4096;
+    [mTextCode] return mTextCode(4)+" 4889fa 4889c6";
+}
+
+// Only a successful bounded scan reaches this copy. Restore RDI,
+// take the count from RAX, and leave the terminator out of stdout.
+intent MachineOutputCopy() -> string {
+    uses [];
+    ensures result=="4889d7 4889c1 f3a4";
+}
+fn mOutputCopy implements MachineOutputCopy {
+    return [] = "4889d7 4889c1 f3a4";
 }
 
 // CMP AL,byte then JNE rel32. Bundle the test with the branch.
@@ -846,27 +861,22 @@ unverified proc mArgument(asText,asReal,fromLine) uses [mRaw,mRip,mBss,mWindows,
     }
     [mRip,width] return mRip("call",width==2 ? "wide_integer" : "io_integer");
 }
-unverified proc mBegin(maxBytes) uses [mNamed,mBss,mRip,mImm,mRaw] {
-    [mNamed,mBss,maxBytes] mBss(mNamed("io_buffer",maxBytes+1));
-    [mRip] mRip("lea rdi","io_buffer"); [mImm,maxBytes] mImm(15,maxBytes); [mRaw] return mRaw("4901ff");
-}
-unverified proc mAppend(asText,cell,asReal) uses [mReal,mRip,mFresh,mRaw,mMark,mNext,mOutputByte] {
-    [] var nextByte = 0;
-    [] var stopCopy = 0;
-    [asText] if (asText) {
-        [mFresh,mNext] nextByte = mFresh(mNext);
-        [mFresh,mNext] stopCopy = mFresh(mNext);
-        [mRaw] mRaw("4889c6"); [mMark,nextByte] mMark(nextByte);
-        [mRaw] mRaw("ac 84c0"); [mRip,stopCopy] mRip("je",stopCopy);
-    }
-    // Each changed cell starts with one space, for either number type.
-    [asText,cell] if (asText || cell) {
+// A nonzero window starts the result. Later cells reuse the same
+// allocation, flushing before each separator if necessary.
+unverified proc mAppend(asText,window,asReal) uses [mReal,mRip,mRaw,mNext,mSymbols,mBegin,mEmit,mError,mOutputSetup,mOutputCopy] {
+    [window] if (window) {
+        [mBegin,mNext,mSymbols,window] var limit=mBegin(mNext[1,1],mSymbols["io_buffer",1],window);
+        [limit] if (!limit) { [mError] return mError("invalid BSS reservation"); }
+        [mRip] mRip("lea rdi","io_buffer");
+        [mEmit,limit] mEmit(limit);
+        [asText] if (asText) {
+            [mRaw,mOutputSetup,window] mRaw(mOutputSetup(window));
+            [mRip] mRip("call","length");
+            [mRaw,mOutputCopy] return mRaw(mOutputCopy());
+        }
+    } else {
         [mRip] mRip("call","io_room");
-        [mRaw,mOutputByte,cell] mRaw(mOutputByte(cell));
-    }
-    [asText] if (asText) {
-        [mRip,nextByte] mRip("jmp",nextByte);
-        [mMark,stopCopy] return mMark(stopCopy);
+        [mRaw,mOutputSetup] mRaw(mOutputSetup(0));
     }
     [asReal] if (asReal) {
         [mReal] mReal[0] = 1;
