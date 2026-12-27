@@ -21,7 +21,7 @@ native() { PATH='' "$@"; }
     ' compiler/machine/bookkeeping.cl compiler/machine/syntax.cl compiler/machine/lowering.cl \
       compiler/image_layout.cl compiler/machine/images.cl
 } > "$work/ops.cl"
-for entry in mIncoming mTracksDepth mReturn mOsExit mRR mPush mPop mBool mBranch mRipHead mMoveHead mMoveStart mMoveTail mPacketSize mPacketRoom mImageIndex mImageStep mLocal mSlotLoad mHeapBind mHeapLeave mViewSetup mIndexGuard mPushParam mTextExit mViewEnd mMandatory mConsoleStart mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mRel8 mParseNumber mEscapeProbe mEscapeText; do
+for entry in mIncoming mTracksDepth mReturn mOsExit mRR mPush mPop mBool mBranch mRipHead mMoveHead mMoveStart mMoveTail mPacketSize mPacketRoom mImageIndex mLocal mSlotLoad mHeapBind mHeapLeave mViewSetup mIndexGuard mPushParam mTextExit mViewEnd mMandatory mConsoleStart mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mRel8 mParseNumber mEscapeProbe mEscapeText; do
     native "$seed" build "$work/ops.cl" "$entry" --strict -o "$work/$entry"
 done
 
@@ -629,39 +629,63 @@ test "$(native "$work/mHexStep" 5 103)" = -2
 test "$(native "$work/mWriteOctet" 255 2097151 256)" = '1 0 2097152'
 test "$(native "$work/mWriteOctet" 0 1048575 144115188075855871)" = '562949953421311 255 1048576'
 
-# Each plane replaces just its own byte, even when later planes are full.
+# Each plane replaces just its own byte at both ends, even when later planes are full.
 word=72057594037927935
 scale=1
 for plane in 1 2 3 4 5 6 7; do
-    at=$(((plane+1)*1048576-1))
     expected=$((word-(255-plane)*scale))
-    test "$(native "$work/mWritePlane" "$word" "$at" "$((256+plane))" "$plane")" = "1 $expected $((at+1))"
-    test "$(native "$work/mImageStep" 221 "$word" "$at" "$((256+plane))")" = "1 221 $expected $((at+1))"
+    for at in "$((plane*1048576))" "$(((plane+1)*1048576-1))"; do
+        test "$(native "$work/mWritePlane" 221 "$word" "$at" "$((256+plane))")" = "1 221 $expected $((at+1))"
+    done
     word=$expected
     scale=$((scale*256))
 done
 for plane in 1 2 3 4 5 6 7; do
     test "$(native "$work/mReadPlane" "$word" "$plane")" = "$plane"
 done
-if native "$work/mWritePlane" 0 8388608 256 7 > "$work/out" 2> "$work/err"; then exit 1; fi
-if native "$work/mWritePlane" 0 1048576 256 2 > "$work/out" 2> "$work/err"; then exit 1; fi
-
-test "$(native "$work/mImageStep" 3 511 1048575 65604)" = '256 68 511 1048576'
-if native "$work/mImageStep" 0 0 8388608 256 > "$work/out" 2> "$work/err"; then exit 1; fi
-sed '/^proc mImageStep /,/^}/s/packed\[0\]=packed\[0\]/packed[0]=0/' "$work/ops.cl" > "$work/broken.cl"
-if native "$seed" check "$work/broken.cl" --strict > "$work/out" 2> "$work/err"; then exit 1; fi
-grep -Fq 'update-value packed' "$work/err"
+test "$(native "$work/mWritePlane" 3 511 1048575 65604)" = '256 68 511 1048576'
+if native "$work/mWritePlane" 0 0 8388608 256 > "$work/out" 2> "$work/err"; then exit 1; fi
+for edit in 's/packed\[0\]=packed\[0\]/packed[0]=0/' 's/at\[0\]<2097152/at[0]<2097151/'; do
+    sed "/^proc mWritePlane /,/^}/$edit" "$work/ops.cl" > "$work/broken.cl"
+    if native "$seed" check "$work/broken.cl" --strict > "$work/out" 2> "$work/err"; then exit 1; fi
+    grep -Fq 'update-value packed' "$work/err"
+done
 
 # Use the real writer with a returning error handler so we can inspect
 # the buffers at failure. The compiler normally exits on this path.
 sed -n '/^intent MachineTextPacket/,/^}/p; /^fn mTextPacket /,/^}/p' compiler/machine/images.cl > "$work/replay.cl"
+sed '/^unverified proc mMark(/,$d' compiler/machine/amd64_symbols.cl >> "$work/replay.cl"
 sed '/^unverified proc mEmit(/,$d' compiler/machine/assembler.cl >> "$work/replay.cl"
 sed -n '/^buffer mFlags\[/p' compiler/machine/entry.cl >> "$work/replay.cl"
+sed -n '/^unverified proc mPatch(/,$p' compiler/machine/amd64_symbols.cl >> "$work/replay.cl"
 sed -n '/^unverified proc mEmit(/,/^unverified proc mRip(/{ /^unverified proc mRip(/!p; }' compiler/machine/assembler.cl >> "$work/replay.cl"
 sed -n '/^unverified proc mCString(/,/^}/p' compiler/machine/images.cl >> "$work/replay.cl"
 cat >> "$work/replay.cl" <<'EOF'
 unverified proc mError(message) uses [] { [] return 1; }
-unverified proc replay() uses [mEmit,mImm,mPos,mImage,mImage2,mFlags,mCString] {
+unverified proc checkReplay() uses [mEmit,mImm,mPos,mImage,mImage2,mFlags,mCString,mRefCount,mBias,mRefs,mSymbols,mPatch] {
+    // Patch in reverse order so a direct write cannot shorten the image.
+    [mRefCount] mRefCount[0]=2;
+    [mBias] mBias[0]=7168;
+    [mRefs] mRefs[0]=(131071*8388608+1048574)*262144+262143;
+    [mSymbols] mSymbols[262143]=(1048574+7168+4+16909060)*4+1;
+    [mRefs] mRefs[1]=1048570*262144+1;
+    [mSymbols] mSymbols[1]=(1048570+7168+3)*4+1;
+    [mPos] mPos[0]=1048578;
+    [mImage] mImage[0]=99;
+    [mImage] mImage[1048569]=88;
+    [mImage2] mImage2[0]=511;
+    [mImage2] mImage2[1]=1023;
+    [mPatch] if (mPatch()) { [] return 1; }
+    [mPos,mImage,mImage2] if (mPos[0]!=1048578 || mImage[0]!=99 || mImage[1048569]!=88 ||
+        mImage[1048570]!=255 || mImage[1048571]!=255 || mImage[1048572]!=255 || mImage[1048573]!=255 ||
+        mImage[1048574]!=4 || mImage[1048575]!=3 || mImage2[0]!=258 || mImage2[1]!=769) { [] return 1; }
+    [mRefCount] mRefCount[0]=1;
+    [mRefs] mRefs[0]=1048572*262144+1;
+    [mSymbols] mSymbols[1]=4;
+    [mPatch] if (!mPatch()) { [] return 1; }
+    [mPos,mImage,mImage2] if (mPos[0]!=1048578 || mImage[1048572]!=255 || mImage[1048573]!=255 ||
+        mImage[1048574]!=4 || mImage[1048575]!=3 || mImage2[0]!=258) { [] return 1; }
+    [mImage2] mImage2[1]=0;
     // Crossing the first bank must not disturb the adjacent byte plane.
     [mFlags] mFlags[4]=3;
     [mPos] mPos[0]=1048574;
@@ -715,7 +739,7 @@ unverified proc replay() uses [mEmit,mImm,mPos,mImage,mImage2,mFlags,mCString] {
     [mPos,mImage2] return mPos[0]!=8388608 || mImage2[1048575]!=77+255*281474976710656;
 }
 EOF
-native "$seed" build "$work/replay.cl" replay --allow-procedures -o "$work/replay"
+native "$seed" build "$work/replay.cl" checkReplay --allow-procedures -o "$work/replay"
 native "$work/replay"
 
 # Read the same mnemonic through all three tables. Branches and memory

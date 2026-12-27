@@ -22,35 +22,6 @@ proc mWriteOctet implements MachineWriteOctet {
     [packet] return packet/256;
 }
 
-// The first MiB contains the headers and uses a byte per cell. Each
-// following MiB selects one of seven bytes in a positive 56-bit word.
-// Preserve all higher and lower planes, including on relocation writes.
-intent MachineWritePlane<i64>(cell[1]:0..72057594037927935, cursorCell[1]:0..8388608,
-        packet:256..144115188075855871, plane:1..7) -> 1..562949953421311 {
-    uses [];
-    requires cursorCell[0]>=1048576 && cursorCell[0]<8388608 && cursorCell[0]/1048576==plane;
-    updates cell[0] = plane==1 ? cell[0]/256*256 + packet%256 :
-        plane==2 ? cell[0]/65536*65536 + cell[0]%256 + packet%256*256 :
-        plane==3 ? cell[0]/16777216*16777216 + cell[0]%65536 + packet%256*65536 :
-        plane==4 ? cell[0]/4294967296*4294967296 + cell[0]%16777216 + packet%256*16777216 :
-        plane==5 ? cell[0]/1099511627776*1099511627776 + cell[0]%4294967296 + packet%256*4294967296 :
-        plane==6 ? cell[0]/281474976710656*281474976710656 + cell[0]%1099511627776 + packet%256*1099511627776 :
-        cell[0]%281474976710656 + packet%256*281474976710656;
-    updates cursorCell[0] = cursorCell[0]+1;
-    ensures result==packet/256 && result*256+packet%256==packet;
-}
-proc mWritePlane implements MachineWritePlane {
-    [cell,packet,plane] cell[0] = plane==1 ? cell[0]/256*256 + packet%256 :
-        plane==2 ? cell[0]/65536*65536 + cell[0]%256 + packet%256*256 :
-        plane==3 ? cell[0]/16777216*16777216 + cell[0]%65536 + packet%256*65536 :
-        plane==4 ? cell[0]/4294967296*4294967296 + cell[0]%16777216 + packet%256*16777216 :
-        plane==5 ? cell[0]/1099511627776*1099511627776 + cell[0]%4294967296 + packet%256*4294967296 :
-        plane==6 ? cell[0]/281474976710656*281474976710656 + cell[0]%1099511627776 + packet%256*1099511627776 :
-        cell[0]%281474976710656 + packet%256*281474976710656;
-    [cursorCell] cursorCell[0] = cursorCell[0]+1;
-    [packet] return packet/256;
-}
-
 // The high three bits of the file offset choose the byte plane.
 // Recombining them with the common index must recover the same byte.
 intent MachineImageIndex(position:0..8388607) -> 0..1048575 {
@@ -61,12 +32,14 @@ fn mImageIndex implements MachineImageIndex {
     return [position] = position%1048576;
 }
 
+// Derive the plane from the cursor. Earlier self-hosting generations
+// also use the name mWritePlane to select the eight-MiB publisher.
 // The two borrowed cells are at the same offset in their banks.
 // Write only the selected byte. All other bits of both banks survive a
 // relocation, even when the image has reached the seventh plane.
-intent MachineImageStep<i64>(head[1]:0..255, packed[1]:0..72057594037927935,
+intent MachineWritePlane<i64>(head[1]:0..255, packed[1]:0..72057594037927935,
         at[1]:0..8388608, packet:256..144115188075855871) -> 1..562949953421311 {
-    uses [MachineWriteOctet,MachineWritePlane];
+    uses [MachineWriteOctet];
     requires at[0]<8388608;
     updates head[0] = at[0]<1048576 ? packet%256 : head[0];
     updates packed[0] = at[0]<1048576 ? packed[0] :
@@ -80,13 +53,21 @@ intent MachineImageStep<i64>(head[1]:0..255, packed[1]:0..72057594037927935,
     updates at[0] = at[0]+1;
     ensures result==packet/256 && result*256+packet%256==packet;
 }
-proc mImageStep implements MachineImageStep {
+proc mWritePlane implements MachineWritePlane {
     [at] if (at[0]<1048576) {
         [packed] packed[0]=packed[0];
         [mWriteOctet,head,at,packet] return mWriteOctet(head,at,packet);
     }
     [head] head[0]=head[0];
-    [mWritePlane,packed,at,packet] return mWritePlane(packed,at,packet,at[0]/1048576);
+    [packed,packet,at] packed[0] = at[0]<2097152 ? packed[0]/256*256 + packet%256 :
+        at[0]<3145728 ? packed[0]/65536*65536 + packed[0]%256 + packet%256*256 :
+        at[0]<4194304 ? packed[0]/16777216*16777216 + packed[0]%65536 + packet%256*65536 :
+        at[0]<5242880 ? packed[0]/4294967296*4294967296 + packed[0]%16777216 + packet%256*16777216 :
+        at[0]<6291456 ? packed[0]/1099511627776*1099511627776 + packed[0]%4294967296 + packet%256*4294967296 :
+        at[0]<7340032 ? packed[0]/281474976710656*281474976710656 + packed[0]%1099511627776 + packet%256*1099511627776 :
+        packed[0]%281474976710656 + packet%256*281474976710656;
+    [at] at[0]=at[0]+1;
+    [packet] return packet/256;
 }
 
 // A marker by itself is the empty packet. A larger packet must have a
@@ -605,14 +586,14 @@ buffer mPage[1];
 
 // Check the complete packet once. Splitting a packet across a bank or
 // plane boundary is legal. The same index selects both borrowed cells.
-unverified proc mEmit(packet) uses [mPacketRoom,mPacketSize,mImageStep,mImageIndex,mPos,mImage,mImage2,mError] {
+unverified proc mEmit(packet) uses [mPacketRoom,mPacketSize,mWritePlane,mImageIndex,mPos,mImage,mImage2,mError] {
     [mPacketRoom,mPacketSize,mPos,packet] if (!mPacketRoom(mPos[0],mPacketSize(packet))) {
         [mError] return mError("invalid instruction or image too large");
     }
     [packet] while (packet!=1) {
         [mImageIndex,mPos] var index=mImageIndex(mPos[0]);
-        [mImageStep,mImage,mImage2,mPos,packet,index] packet =
-            mImageStep(mImage[index,1],mImage2[index,1],mPos,packet);
+        [mWritePlane,mImage,mImage2,mPos,packet,index] packet =
+            mWritePlane(mImage[index,1],mImage2[index,1],mPos,packet);
     }
     [] return 0;
 }

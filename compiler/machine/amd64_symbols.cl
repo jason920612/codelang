@@ -180,6 +180,16 @@ fn mRefPlace implements MachineReferencePlace {
     return [record] = record/262144%8388608;
 }
 
+// A resource hint and the patch offset must never participate in the
+// symbol lookup. The full label range fits the current symbol table.
+intent MachineRefLabel<i64>(record:0..288230376151711743) -> 0..262143 {
+    uses [];
+    ensures result==record%262144;
+}
+fn mRefLabel implements MachineRefLabel {
+    return [record] = record%262144;
+}
+
 // Only anonymous data symbols carry a hint. Its meaning follows the
 // symbol's binding: allocation size for BSS, expression ID for text.
 intent MachineResource<i64>(symbol:80000..262143, hint:1..131071) -> 342144..34359738367 {
@@ -192,7 +202,7 @@ proc mResource implements MachineResource {
 
 intent MachineRelative<i64>(position[1]:0..8388608, total[1]:0..524288,
                              record[1]:0..288230376151711743, reference:0..34359738367) -> 0..0 {
-    uses [MachineReferencePlace];
+    uses [MachineReferencePlace,MachineRefLabel];
     requires position[0]<=8388604 && total[0]<524288 && record[0]==0 &&
         (reference<262144 || reference%262144>=80000);
     updates record[0] = (reference/262144*8388608+position[0])*262144+reference%262144;
@@ -204,7 +214,7 @@ proc mRel implements MachineRelative {
     [reference] var hint = reference/262144;
     [reference] var label = reference%262144;
     [record,position,hint,label] record[0] = (hint*8388608+position[0])*262144+label;
-    [record,label] assert record[0]%262144==label;
+    [record,label,mRefLabel] assert mRefLabel(record[0])==label;
     [mRefPlace,record,position] assert mRefPlace(record[0])==position[0];
     [record,hint] assert record[0]/262144/8388608==hint;
     [total] total[0] = total[0]+1;
@@ -212,26 +222,16 @@ proc mRel implements MachineRelative {
     [] return 0;
 }
 
-// A RIP-relative address uses the byte after the displacement as its
-// origin. The most negative possible delta is -(8388608+7168). Reserve
-// INT32_MAX+1 for the only remaining failure, a distant positive target.
-intent MachineDestination<i64>(binding:1..8589934591, page:0..8396800, data:0..8388608) -> 0..2164269055 {
+// Tag 1 is a code RVA. Literals start at page, BSS starts at page+data.
+// Tag zero is unresolved, including a nonempty binding with no kind.
+// It must not be interpreted as a literal address.
+intent MachineDestination<i64>(binding:0..8589934591, page:0..8396800, data:0..8388608) -> -1..2164269055 {
     uses [];
-    requires binding%4!=0;
-    ensures result == binding/4 + (binding%4==1 ? 0 : binding%4==2 ? page+data : page);
+    ensures result == (binding%4==0 ? -1 : binding/4 + (binding%4==1 ? 0 : binding%4==2 ? page+data : page));
 }
 fn mDestination implements MachineDestination {
     let base [binding,page,data] = binding%4==1 ? 0 : page+(binding%4==2 ? data : 0);
-    return [binding,base] = binding/4+base;
-}
-
-intent MachineDelta<i64>(address:0..2164269055, place:0..8388604, bias:0..7168) -> -8395776..2147483648 {
-    uses [];
-    ensures result == (address>2147483647+place+bias+4 ? 2147483648 : address-(place+bias+4));
-}
-proc mDelta implements MachineDelta {
-    [address,place,bias] var displacement = address-place-bias-4;
-    [displacement] return displacement>2147483647 ? 2147483648 : displacement;
+    return [binding,base] = binding%4==0 ? -1 : binding/4+base;
 }
 
 // Code labels use virtual addresses. Unlike data and BSS their
@@ -249,33 +249,109 @@ proc mBindCode implements MachineBindCode {
     [status] return status;
 }
 
-// Keep the file cursor separate from the biased virtual address.
-// A four-byte patch must fit completely in the emitted code. Both a
-// truncated site and a distant target leave the write cursor unchanged.
-intent MachinePatchSite<i64>(position[1]:0..8388608, site:0..8388607,
-        end:0..8388608, address:0..2164269055, bias:0..7168) -> -8395776..2147483649 {
-    uses [MachineDelta];
-    updates position[0] = site+4>end || address>2147483647+site+bias+4 ? position[0] : site;
-    ensures result==(site+4>end ? 2147483649 :
+// A RIP-relative displacement starts after its four-byte field. The
+// most negative possible value is -(8388608+7168). The three values
+// above INT32_MAX distinguish a distant target, a short field and an
+// unresolved symbol. No failure may commit bytes or a new cursor.
+intent MachinePatchSite<i64>(site:0..8388607,
+        end:0..8388608, address:-1..2164269055, bias:0..7168) -> -8395776..2147483650 {
+    uses [];
+    ensures (result>2147483647 || site+4<=end) && result==(address<0 ? 2147483650 : site+4>end ? 2147483649 :
         address>2147483647+site+bias+4 ? 2147483648 : address-(site+bias+4));
 }
 proc mPatchSite implements MachinePatchSite {
-    [site,end] if (site+4>end) { [position] position[0]=position[0]; [] return 2147483649; }
+    [address] if (address<0) { [] return 2147483650; }
+    [site,end] if (site+4>end) { [] return 2147483649; }
     [site] assert site<=8388604;
-    [mDelta,address,site,bias] var disp = mDelta(address,site,bias);
-    [disp] if (disp==2147483648) { [position] position[0]=position[0]; [] return 2147483648; }
-    [position,site] position[0]=site;
-    [position,end] assert position[0]+4<=end;
-    [position,bias,disp,address] assert position[0]+bias+4+disp==address;
+    [address,site,bias] var disp = address-site-bias-4;
+    [disp] if (disp>2147483647) { [] return 2147483648; }
+    [site,bias,disp,address] assert site+bias+4+disp==address;
     [disp] return disp;
 }
 
-intent MachinePatchError<i64>(failure:2147483648..2147483649) -> string {
+// Preserve the bound when decoding the full reference, including a
+// possible resource hint. The cursor is committed by mPatchBytes.
+intent MachinePatchRecord<i64>(record:0..288230376151711743,
+        end:0..8388608, address:-1..2164269055, bias:0..7168) -> -8395776..2147483650 {
+    uses [MachinePatchSite];
+    ensures (result>2147483647 || record/262144%8388608+4<=end) &&
+        result==(address<0 ? 2147483650 : record/262144%8388608+4>end ? 2147483649 :
+        address>2147483647+record/262144%8388608+bias+4 ? 2147483648 : address-(record/262144%8388608+bias+4));
+}
+proc mPatchRecord implements MachinePatchRecord {
+    [mPatchSite,record,end,address,bias] return mPatchSite(record/262144%8388608,end,address,bias);
+}
+
+intent MachinePatchError(failure:-3..-1) -> string {
     uses [];
-    ensures result==(failure==2147483648 ? "displacement out of range" : "invalid relocation site");
+    ensures result==(failure== -1 ? "displacement out of range" :
+        failure== -2 ? "invalid relocation site" : "unresolved label");
 }
 fn mPatchError implements MachinePatchError {
-    return [failure] = failure==2147483649 ? "invalid relocation site" : "displacement out of range";
+    return [failure] = failure== -3 ? "unresolved label" :
+        failure== -2 ? "invalid relocation site" : "displacement out of range";
+}
+
+// The first MiB stores one byte per cell. A four-byte field ending
+// exactly at that boundary fits. For every other plane, borrow the
+// first four cells without changing their values and replay a packet.
+intent MachinePatchIndex<i64>(record:0..288230376151711743) -> 0..1048572 {
+    uses [];
+    ensures result==(record/262144%8388608+4<=1048576 ? record/262144%8388608 : 0) && result+4<=1048576;
+}
+fn mPatchIndex implements MachinePatchIndex {
+    let site [record] = record/262144%8388608;
+    return [site] = site<=1048572 ? site : 0;
+}
+
+// Negative results select a diagnostic. Zero commits all four bytes,
+// and a positive result leaves the borrowed cells intact for replay.
+intent MachinePatchBytes<i64>(position[1]:0..8388608, cells[4]:0..255, record:0..288230376151711743,
+        disp:-8395776..2147483650) -> -3..8589934591 {
+    uses [MachinePatchIndex];
+    requires disp>2147483647 || record/262144%8388608<=8388604;
+    updates position[0] = disp>2147483647 ? position[0] :
+        record/262144%8388608+(record/262144%8388608<=1048572 ? 4 : 0);
+    updates cells[0] = disp<=2147483647 && record/262144%8388608<=1048572 ?
+        (disp<0 ? disp+4294967296 : disp)%256 : cells[0];
+    updates cells[1] = disp<=2147483647 && record/262144%8388608<=1048572 ?
+        (disp<0 ? disp+4294967296 : disp)/256%256 : cells[1];
+    updates cells[2] = disp<=2147483647 && record/262144%8388608<=1048572 ?
+        (disp<0 ? disp+4294967296 : disp)/256/256%256 : cells[2];
+    updates cells[3] = disp<=2147483647 && record/262144%8388608<=1048572 ?
+        (disp<0 ? disp+4294967296 : disp)/256/256/256 : cells[3];
+    ensures result==(disp>2147483647 ? 2147483647-disp : record/262144%8388608<=1048572 ? 0 :
+        4294967296+(disp<0 ? disp+4294967296 : disp));
+}
+proc mPatchBytes implements MachinePatchBytes {
+    [record] var site=record/262144%8388608;
+    [site,disp] if (site>1048572 || disp>2147483647) {
+        [position,disp,site] position[0] = disp>2147483647 ? position[0] : site;
+        [disp,position] assert disp>2147483647 || position[0]+4<=8388608;
+        [cells] cells[0]=cells[0];
+        [cells] cells[1]=cells[1];
+        [cells] cells[2]=cells[2];
+        [cells] cells[3]=cells[3];
+        [disp] if (disp>2147483647) { [disp] return 2147483647-disp; }
+        [disp] var replay = disp<0 ? 8589934592+disp : 4294967296+disp;
+        [replay] assert replay/4294967296==1;
+        [replay,disp] assert (replay>=6442450944 ? replay-8589934592 : replay-4294967296)==disp;
+        [replay] return replay;
+    }
+    [position,site] position[0] = site+4;
+    [site,mPatchIndex,record] assert mPatchIndex(record)==site;
+    [disp] var bits = disp<0 ? disp+4294967296 : disp;
+    [bits,disp] assert (bits>=2147483648 ? bits-4294967296 : bits)==disp;
+    [bits] var a = bits/256;
+    [a] var b = a/256;
+    [b] var c = b/256;
+    [cells,bits] cells[0]=bits%256;
+    [cells,a] cells[1]=a%256;
+    [cells,b] cells[2]=b%256;
+    [cells,c] cells[3]=c;
+    [cells,bits] assert ((cells[3]*256+cells[2])*256+cells[1])*256+cells[0]==bits;
+    [] return 0;
+    proof { split disp at 2147483648; }
 }
 
 unverified proc mMark(label) uses [mBindCode,mPos,mBias,mSymbols] {
@@ -296,17 +372,16 @@ unverified proc mLit(text) uses [mLiteral,mValues,mValueCount,mDataBytes,mInsert
         mLiteral[text,1],mValues[mValueCount[0],1],mValueCount,mDataBytes,mNext,mSymbols[mNext[0],1],text,n);
 }
 
-unverified proc mPatch() uses [mRefPlace,mRefs,mRefCount,mSymbols,mPage,mDataBytes,mBias,mPatchSite,mPatchError,mDestination,mEmit,mWordPacket,mPos,mError] {
+unverified proc mPatch() uses [mRefLabel,mRefs,mRefCount,mSymbols,mPage,mDataBytes,mBias,mPatchError,mDestination,mImage,mPatchIndex,mPatchRecord,mPatchBytes,mEmit,mPos,mError] {
     [mPos] var saved = mPos[0];
     [] var i = 0;
     [i,mRefCount] while (i<mRefCount[0]) {
         [mRefs,i] var ref = mRefs[i];
-        [mSymbols,ref] var sym = mSymbols[ref%262144];
-        [sym] if (!sym) { [mError] return mError("unresolved label"); }
-        [mPatchSite,mPos,mRefPlace,ref,saved,mDestination,sym,mPage,mDataBytes,mBias] var deltaBytes =
-            mPatchSite(mPos,mRefPlace(ref),saved,mDestination(sym,mPage[0],mDataBytes[0]),mBias[0]);
-        [deltaBytes] if (deltaBytes>2147483647) { [mError,mPatchError,deltaBytes] return mError(mPatchError(deltaBytes)); }
-        [mEmit,mWordPacket,deltaBytes] mEmit(mWordPacket(deltaBytes));
+        [mPatchBytes,mImage,mPatchIndex,ref,mPatchRecord,mPos,saved,mDestination,mSymbols,mRefLabel,mPage,mDataBytes,mBias] var packet =
+            mPatchBytes(mPos,mImage[mPatchIndex(ref),4],ref,
+                mPatchRecord(ref,saved,mDestination(mSymbols[mRefLabel(ref)],mPage[0],mDataBytes[0]),mBias[0]));
+        [packet] if (packet<0) { [mError,mPatchError,packet] return mError(mPatchError(packet)); }
+        [packet] if (packet) { [mEmit,packet] mEmit(packet); }
         [i] i = i+1;
     }
     [mPos,saved] mPos[0] = saved;

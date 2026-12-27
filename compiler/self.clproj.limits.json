@@ -142,7 +142,7 @@
 "mMark":{"statements":1,"expressions":8,"dependencySlots":11},
 "mBss":{"statements":2,"expressions":15,"dependencySlots":15},
 "mLit":{"statements":6,"expressions":33,"dependencySlots":34},
-"mPatch":{"statements":14,"expressions":47,"dependencySlots":58},
+"mPatch":{"statements":12,"expressions":46,"dependencySlots":57},
 "mRecord":{"statements":6,"expressions":15,"dependencySlots":18},
 "mCString":{"statements":6,"expressions":18,"dependencySlots":22},
 "mImports":{"statements":36,"expressions":134,"dependencySlots":132},

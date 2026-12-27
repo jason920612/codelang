@@ -276,23 +276,51 @@ test "$(native "$work/text" 0 0 65535 8384511 262143 2147483647 0 65535 4097)" =
 # must all survive packing. Check both extreme signed text offsets.
 native "$seed" build "$work/slots.cl" mRel --strict -o "$work/relative"
 test "$(native "$work/relative" 8388604 524287 0 34359738367)" = '0 8388608 524288 288230376150925311'
-# Code labels store RVAs. The patch cursor stays at the file offset.
+# Code labels store RVAs. Patch positions are file offsets.
 native "$seed" build "$work/slots.cl" mBindCode --strict -o "$work/bind"
-native "$seed" build "$work/slots.cl" mPatchSite --strict -o "$work/site"
+for fn in RefLabel Destination PatchSite PatchRecord PatchIndex PatchBytes; do
+    native "$seed" build "$work/slots.cl" "m$fn" --strict -o "$work/$fn"
+done
 test "$(native "$work/bind" 0 4096 0)" = '0 16385'
 test "$(native "$work/bind" 0 8388608 7168)" = '0 33583105'
-test "$(native "$work/site" 37 1048574 1048578 1048578 0)" = '0 1048574'
-test "$(native "$work/site" 8388608 8388604 8388608 0 7168)" = '-8395776 8388604'
-# INT32_MAX fits. An extra byte of distance or a truncated field leaves
-# the previous cursor untouched, with a distinct reason for each failure.
+test "$(native "$work/Destination" 0 4096 16)" = -1
+test "$(native "$work/Destination" 4 4096 16)" = -1
+test "$(native "$work/PatchSite" 1048574 1048578 1048578 0)" = 0
+test "$(native "$work/PatchSite" 8388604 8388608 0 7168)" = -8395776
 limit=$((1024+7168+4+2147483647))
-test "$(native "$work/site" 37 1024 1028 "$limit" 7168)" = '2147483647 1024'
-test "$(native "$work/site" 37 1024 1028 "$((limit+1))" 7168)" = '2147483648 37'
-test "$(native "$work/site" 37 1024 1027 8192 7168)" = '2147483649 37'
-test "$(native "$work/site" 37 8388605 8388608 0 0)" = '2147483649 37'
+test "$(native "$work/PatchSite" 1024 1028 "$limit" 7168)" = 2147483647
+test "$(native "$work/PatchSite" 1024 1028 "$((limit+1))" 7168)" = 2147483648
+test "$(native "$work/PatchSite" 1024 1027 8192 7168)" = 2147483649
+test "$(native "$work/PatchSite" 8388605 8388608 0 0)" = 2147483649
+test "$(native "$work/PatchSite" 8388605 8388608 -1 0)" = 2147483650
+# A maximum resource hint and label must not change the field offset.
+for site in 0 1048572 1048573 1048574 1048575 1048576 2097150 8388604; do
+    record=$(((131071*8388608+site)*262144+262143))
+    test "$(native "$work/RefLabel" "$record")" = 262143
+    disp=$(native "$work/PatchRecord" "$record" "$((site+4))" "$((site+7168+4+16909060))" 7168)
+    test "$disp" = 16909060
+    if [ "$site" -le 1048572 ]; then
+        index=$site
+        expected="0 $((site+4)) 4 3 2 1"
+    else
+        index=0
+        expected="$((4294967296+disp)) $site 11 22 33 44"
+    fi
+    test "$(native "$work/PatchIndex" "$record")" = "$index"
+    test "$(native "$work/PatchBytes" 37 11 22 33 44 "$record" "$disp")" = "$expected"
+done
+test "$(native "$work/PatchBytes" 37 11 22 33 44 "$record" -8395776)" = "$((8589934592-8395776)) 8388604 11 22 33 44"
+test "$(native "$work/PatchBytes" 37 11 22 33 44 0 -1)" = '0 4 255 255 255 255'
+test "$(native "$work/PatchBytes" 37 11 22 33 44 0 2147483647)" = '0 4 255 255 255 127'
+for error in 1 2 3; do
+    test "$(native "$work/PatchBytes" 37 11 22 33 44 0 "$((2147483647+error))")" = "-$error 37 11 22 33 44"
+done
 reject_change '/^proc mBindCode /,/^}/s/address\*4+1/address*4+2/' 'assertion proof required'
-reject_change '/^proc mPatchSite /,/^}/s/mDelta(address,site,bias)/mDelta(address,site,bias*0)/' 'assertion proof required'
-reject_change '/^proc mPatchSite /,/^}/s/position\[0\]=position\[0\]/position[0]=0/' 'update-value position'
+reject_change '/^proc mPatchSite /,/^}/s/address-site-bias-4/address-site-bias*0-4/' 'assertion proof required'
+reject_change '/^proc mPatchRecord /,/^}/s/262144%8388608/262144%4194304/' 'proof-required MachinePatchRecord'
+reject_change '/^fn mPatchIndex /,/^}/s/site<=1048572/site<1048572/' 'proof-required MachinePatchIndex'
+reject_change '/^proc mPatchBytes /,/^}/s/? position\[0\] : site/? 0 : site/' 'update-value position'
+reject_change '/^proc mPatchBytes /,/^}/s/\[cells,b\] cells\[2\]=b%256/[cells,a] cells[2]=a%256/' 'assertion proof required'
 sed -n '/^intent MachineCacheStart/,/^intent MachineCondition/{ /^intent MachineCondition/!p; }' \
     compiler/machine/lowering.cl > "$work/markers.cl"
 # Each of these boundary errors must fail its contract, even when the
