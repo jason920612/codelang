@@ -47,14 +47,22 @@ public sealed partial class CodelangBuffers {
         }
     }
 
-    Entry meshRange, imageBytes, texelRegion, samplerPlan, camera, quad, curve, revolve;
-    CodelangOpenGL renderer;
+    Entry meshRange, imageBytes, texelRegion, samplerPlan, camera, quad, curve, revolve, vertexLimit;
+    internal interface Renderer {
+        Allocation NewImage(int width,int height,bool target);
+        void Patch(Allocation texture,int x,int y,int width,int height,byte[] rgba);
+        Sampler GetSampler(int slot,int filter,int u,int v);
+        bool Owns(Sampler sampler);
+        void Draw(Frame target,float[] matrix,Model[] models);
+    }
+    Renderer renderer;
     public void EnableGraphics(IntPtr rangeEntry, IntPtr imageBytesEntry, IntPtr regionEntry, IntPtr samplerEntry,
             IntPtr cameraEntry, IntPtr quadEntry,
-            IntPtr curveEntry, IntPtr revolveEntry, string vertex, string fragment) {
+            IntPtr curveEntry, IntPtr revolveEntry, string vertex, string fragment, IntPtr barrier=default,
+            IntPtr limit=default) {
         Check();
-        if (!(driver is CodelangOpenGL gl) || renderer!=null || kernel!=null)
-            throw new InvalidOperationException("Need a dedicated OpenGL graphics queue");
+        if (!(driver is Renderer selected) || renderer!=null || kernel!=null)
+            throw new InvalidOperationException("Need a dedicated graphics queue");
         meshRange=Marshal.GetDelegateForFunctionPointer<Entry>(rangeEntry);
         imageBytes=Marshal.GetDelegateForFunctionPointer<Entry>(imageBytesEntry);
         texelRegion=Marshal.GetDelegateForFunctionPointer<Entry>(regionEntry);
@@ -63,12 +71,16 @@ public sealed partial class CodelangBuffers {
         quad=Marshal.GetDelegateForFunctionPointer<Entry>(quadEntry);
         curve=Marshal.GetDelegateForFunctionPointer<Entry>(curveEntry);
         revolve=Marshal.GetDelegateForFunctionPointer<Entry>(revolveEntry);
-        gl.EnableGraphics(vertex,fragment);
-        renderer=gl;
+        if (driver is CodelangOpenGL gl) gl.EnableGraphics(vertex,fragment);
+        else {
+            vertexLimit=Marshal.GetDelegateForFunctionPointer<Entry>(limit);
+            ((CodelangVulkan)driver).EnableGraphics(barrier);
+        }
+        renderer=selected;
     }
     void Graphics() {
         Check();
-        if (renderer==null) throw new InvalidOperationException("Use -Graphics with OpenGL");
+        if (renderer==null) throw new InvalidOperationException("Use -Graphics with OpenGL or Vulkan");
     }
     static int Invoke(Entry entry, params long[] args) {
         int status=entry(1,(ulong)args.Length,args);
@@ -138,6 +150,7 @@ public sealed partial class CodelangBuffers {
         uint greatest=0;
         if (isIndex) {
             foreach (uint value in MemoryMarshal.Cast<byte,uint>(data)) greatest=Math.Max(greatest,value);
+            if (driver is CodelangVulkan vk) vertices=Invoke(vertexLimit,vertices,vk.fullIndices ? 1 : 0,0);
         } else {
             foreach (float value in MemoryMarshal.Cast<byte,float>(data))
                 if (!float.IsFinite(value)) throw new ArgumentException("Nonfinite vertex");
@@ -194,7 +207,7 @@ public sealed partial class CodelangBuffers {
         bool target=pixels==null;
         int bytes=Invoke(imageBytes,width,height,target ? 1 : 0,0,0,Completed,0);
         if (pixels!=null && pixels.Length!=bytes) throw new ArgumentException("Expected RGBA8 pixels");
-        // Frames allocate and clear both RGBA8 and DEPTH24_STENCIL8.
+        // Frames allocate and clear RGBA8 plus a four-byte depth attachment.
         // Only the first (color) plane is visible on readback.
         var b=CreateBuffer(bytes,Usage.Staging,()=>renderer.NewImage(width,height,target));
         try {
@@ -263,6 +276,7 @@ public sealed partial class CodelangBuffers {
         if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z) || !float.IsFinite(scale) ||
             !(scale>0 && r>=0 && r<=1 && g>=0 && g<=1 && b>=0 && b<=1))
             throw new ArgumentException("Invalid transform or material");
+        sampler??=CreateSampler(TextureFilter.Linear,TextureWrap.Repeat,TextureWrap.Repeat);
         return new Model(mesh,texture,sampler,new[]{x,y,z,scale},new[]{r,g,b});
     }
     float[] Camera(int width, int height, double yaw, double pitch) {
@@ -292,6 +306,7 @@ public sealed partial class CodelangBuffers {
         foreach (var item in models) {
             if (item==null) throw new ArgumentException("Missing model");
             RequireMesh(item.mesh);
+            if (item.sampler!=null && !renderer.Owns(item.sampler)) throw new ArgumentException("Foreign sampler");
             Include(item.mesh.vertex);
             Include(item.mesh.index);
             Include(item.texture.image);

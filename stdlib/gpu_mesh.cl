@@ -28,7 +28,7 @@ fn gpuSurface implements GpuSurface {
     return [width,height] = width*height*4;
 }
 
-// Color is RGBA8. A draw target additionally owns one DEPTH24_STENCIL8
+// Color is RGBA8. A draw target additionally owns one D24S8 or D32
 // plane, charged on allocation and written on every clear.
 intent GpuImageBytes<i64>(width:1..4096, height:1..4096, depth:0..1,
         previous:0..2147483647, after:0..2147483647, completed:0..2147483647) -> 4..134217728 {

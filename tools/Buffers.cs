@@ -195,7 +195,7 @@ public sealed partial class CodelangBuffers : IDisposable {
     public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, Backend backend, int device,
             IntPtr geometry, IntPtr reference, byte[] shader, IntPtr glPlan, IntPtr dxPlan,
             IntPtr metalPlan, string[] metalCommand, IntPtr scheduling, IntPtr planner, bool preferParallel,
-            IntPtr budgetPlan,long bufferBudgetBytes) {
+            IntPtr budgetPlan,long bufferBudgetBytes,bool graphics=false) {
         if (bufferBudgetBytes<0 || (budgetPlan==0 && bufferBudgetBytes!=0))
             throw new ArgumentOutOfRangeException(nameof(bufferBudgetBytes));
         if (budgetPlan!=0) {
@@ -215,7 +215,7 @@ public sealed partial class CodelangBuffers : IDisposable {
         if (backend==Backend.OpenGL) choice.Select(1,false,"OpenGL requires one queue");
         if (backend==Backend.Replay) choice.Select(2,true);
         driver=backend switch {
-            Backend.Vulkan => new CodelangVulkan(device,shader,choice),
+            Backend.Vulkan => new CodelangVulkan(device,shader,choice,graphics),
             Backend.OpenGL => new CodelangOpenGL(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(glPlan)),
             Backend.DirectX12 => new CodelangDirectX12(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(dxPlan),choice.Select(2,true)),
             Backend.Metal => new CodelangMetal(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(metalPlan),metalCommand,choice),

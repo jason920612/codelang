@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Buffers = CodelangBuffers;
 
-internal sealed partial class CodelangOpenGL {
+internal sealed partial class CodelangOpenGL : Buffers.Renderer {
     const uint Fbo=0x8D40, Rbo=0x8D41, Texture2D=0x0DE1, Rgba=0x1908, UByte=0x1401;
     Graphics graphics;
 
@@ -270,14 +270,14 @@ internal sealed partial class CodelangOpenGL {
         context.Check();
         graphics=new Graphics(this,vertex,fragment);
     }
-    internal Buffers.Allocation NewImage(int width, int height, bool target) => new Image(this,width,height,target);
-    internal void Patch(Buffers.Allocation texture, int x, int y, int width, int height, byte[] rgba) =>
+    public Buffers.Allocation NewImage(int width, int height, bool target) => new Image(this,width,height,target);
+    public void Patch(Buffers.Allocation texture, int x, int y, int width, int height, byte[] rgba) =>
         ((Image)texture).Patch(x,y,width,height,rgba);
 
     // Queue-owned immutable objects live until Drain, so repeated requests
     // and queued draws can always share the same native name.
-    internal bool Owns(Buffers.Sampler sampler) => graphics.samplers[sampler.slot]==sampler;
-    internal Buffers.Sampler GetSampler(int slot, int filter, int u, int v) {
+    public bool Owns(Buffers.Sampler sampler) => graphics.samplers[sampler.slot]==sampler;
+    public Buffers.Sampler GetSampler(int slot, int filter, int u, int v) {
         context.Check();
         var cached=graphics.samplers[slot];
         if (cached!=null) return cached;
@@ -295,7 +295,7 @@ internal sealed partial class CodelangOpenGL {
             throw;
         }
     }
-    internal void Draw(Buffers.Frame target, float[] matrix, Buffers.Model[] models) {
+    public void Draw(Buffers.Frame target, float[] matrix, Buffers.Model[] models) {
         context.Check();
         pending.EnsureCapacity(pending.Count+1);
         graphics.Render(target,matrix,models);

@@ -25,10 +25,10 @@ if ($ClearCache) {
 if ($Backend -eq 'Metal' -and !$MetalCommand) { throw 'Specify -MetalCommand to start MetalHost.swift --queue' }
 if ($Backend -ne 'Metal' -and $MetalCommand) { throw '-MetalCommand requires -Backend Metal' }
 if (-not ('CodelangBuffers' -as [type])) {
-    $files='GpuBuild.cs','Buffers.cs','Vulkan.cs','VulkanCompute.cs','DirectX12.cs','Metal.cs','GlContext.cs','OpenGL.cs','Mesh.cs','OpenGLDraw.cs'
+    $files='GpuBuild.cs','Buffers.cs','Vulkan.cs','VulkanCompute.cs','VulkanDraw.cs','VulkanMeshShaders.cs','DirectX12.cs','Metal.cs','GlContext.cs','OpenGL.cs','Mesh.cs','OpenGLDraw.cs'
     Add-Type -Path ($files | ForEach-Object { Join-Path $PSScriptRoot $_ })
 }
-if (-not ('CodelangGpuBuild' -as [type]) -or ![CodelangBuffers].GetProperty('BufferBudgetBytes') -or ($Graphics -and ![CodelangBuffers].GetMethod('EditTexture'))) {
+if (-not ('CodelangGpuBuild' -as [type]) -or ![CodelangBuffers].GetProperty('BufferBudgetBytes') -or ![CodelangBuffers].GetNestedType('Renderer','NonPublic')) {
     throw 'Start a new PowerShell process to use the updated GPU host'
 }
 if ($List) {
@@ -39,7 +39,8 @@ if ($List) {
 if ($Parallel -and $PreferParallel) { throw 'Choose either -Parallel or -PreferParallel' }
 if ($Parallel -and $Backend -eq 'OpenGL') { throw 'OpenGL requires one queue' }
 if ([bool]$Source -ne [bool]$Kernel) { throw 'Specify both -Source and -Kernel' }
-if ($Graphics -and ($Backend -ne 'OpenGL' -or $Source)) { throw 'Use -Graphics with -Backend OpenGL and no compute kernel' }
+if ($Graphics -and ($Backend -notin 'OpenGL','Vulkan' -or $Source)) { throw 'Use -Graphics with OpenGL or Vulkan and no compute kernel' }
+if ($Graphics -and $Parallel) { throw 'Graphics requires one queue' }
 $target=if ($Backend -eq 'DirectX12') { 'hlsl-compute' } elseif ($Backend -eq 'Metal') { 'metal-compute' } else { 'spirv-compute' }
 $gpuRoot=Join-Path (Split-Path -Parent $PSScriptRoot) 'stdlib'
 $names='gpuAllocate','gpuHost','gpuTransfer'
@@ -49,7 +50,11 @@ if ($Source) { $names+='gpuDispatch' }
 if ($Backend -eq 'OpenGL') { $names+='gpuGlPlan' }
 if ($Backend -eq 'DirectX12') { $names+='gpuDxPlan' }
 if ($Backend -eq 'Metal') { $names+='gpuMetalPlan' }
-if ($Graphics) { $names+='gpuMeshRange','gpuImageBytes','gpuTexelRegion','gpuSampler','gpuCamera','gpuQuad','gpuCurve','gpuRevolve' }
+if ($Graphics) {
+    $names+='gpuMeshRange','gpuImageBytes','gpuTexelRegion','gpuCamera','gpuQuad','gpuCurve','gpuRevolve'
+    if ($Backend -eq 'Vulkan') { $names+='gpuVkVertices','gpuVkSampler','gpuVkBarrier' }
+    else { $names+='gpuSampler' }
+}
 $kernelPath=if ($Source) { (Resolve-Path -LiteralPath $Source).ProviderPath } else { '' }
 $compilerPath=if ([IO.Path]::GetDirectoryName($Compiler)) {
     (Resolve-Path -LiteralPath $Compiler).ProviderPath
@@ -70,6 +75,8 @@ $ext=if ($IsWindows) { '.dll' } else { '.so' }
 $libs=@{}
 $entry=@{gpuQueuePlan=[IntPtr]::Zero;gpuSchedule=[IntPtr]::Zero;gpuDispatch=[IntPtr]::Zero;reference=[IntPtr]::Zero;gpuGlPlan=[IntPtr]::Zero;gpuDxPlan=[IntPtr]::Zero;gpuMetalPlan=[IntPtr]::Zero}
 $entry.gpuBudget=[IntPtr]::Zero
+$entry.gpuVkBarrier=[IntPtr]::Zero
+$entry.gpuVkVertices=[IntPtr]::Zero
 $queue=$null
 try {
     foreach ($name in $names) {
@@ -81,12 +88,17 @@ try {
     }
     $queue=[CodelangBuffers]::new($entry.gpuAllocate,$entry.gpuHost,$entry.gpuTransfer,$Backend,$Device,
         $entry.gpuDispatch,$entry.reference,$binary,$entry.gpuGlPlan,$entry.gpuDxPlan,$entry.gpuMetalPlan,$MetalCommand,$entry.gpuSchedule,
-        $entry.gpuQueuePlan,$PreferParallel.IsPresent,$entry.gpuBudget,$BufferBudgetBytes)
+        $entry.gpuQueuePlan,$PreferParallel.IsPresent,$entry.gpuBudget,$BufferBudgetBytes,$Graphics.IsPresent)
     if ($Graphics) {
-        $queue.EnableGraphics($entry.gpuMeshRange,$entry.gpuImageBytes,$entry.gpuTexelRegion,$entry.gpuSampler,
-            $entry.gpuCamera,$entry.gpuQuad,$entry.gpuCurve,$entry.gpuRevolve,
-            (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mesh.vert') -Raw),
-            (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mesh.frag') -Raw))
+        $vertex=$fragment=''
+        $sampler=$entry.gpuVkSampler
+        if ($Backend -eq 'OpenGL') {
+            $vertex=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mesh.vert') -Raw
+            $fragment=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mesh.frag') -Raw
+            $sampler=$entry.gpuSampler
+        }
+        $queue.EnableGraphics($entry.gpuMeshRange,$entry.gpuImageBytes,$entry.gpuTexelRegion,$sampler,
+            $entry.gpuCamera,$entry.gpuQuad,$entry.gpuCurve,$entry.gpuRevolve,$vertex,$fragment,$entry.gpuVkBarrier,$entry.gpuVkVertices)
     }
     & $Run $queue
 } finally {

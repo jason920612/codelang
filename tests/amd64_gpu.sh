@@ -8,6 +8,10 @@ trap 'exit 1' HUP INT TERM
 native() { PATH='' "$@"; }
 project=stdlib/gpu.clproj
 native "$seed" check "$project" --strict --separate
+native "$seed" context "$project" gpuVkBarrier plan --links > "$work/links"
+grep -Fq '"variable":"plan","unverified":false' "$work/links"
+grep -Fq '"kind":"updates"' "$work/links"
+grep -Fq '"kind":"set"' "$work/links"
 native "$seed" context "$project" gpuStep vertex --links > "$work/links"
 grep -Fq '"kind":"requires"' "$work/links"
 native "$seed" context "$project" gpuSchedule written --links > "$work/links"
@@ -16,7 +20,7 @@ grep -Fq '"kind":"requires"' "$work/links"
 native "$seed" context "$project" gpuTransfer after --links > "$work/links"
 grep -Fq '"variable":"after","unverified":false' "$work/links"
 grep -Fq '"kind":"requires"' "$work/links"
-for entry in gpuStep gpuCamera gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuImageBytes gpuTexelRegion gpuSampler gpuQuad gpuCurve gpuRevolve; do
+for entry in gpuStep gpuCamera gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuImageBytes gpuTexelRegion gpuSampler gpuVkVertices gpuVkBarrier gpuVkSampler gpuQuad gpuCurve gpuRevolve; do
     for target in windows-amd64 linux-amd64; do
         native "$seed" build "$project" "$entry" --strict --library --separate --target "$target" -o "$work/$entry-$target"
     done
@@ -67,7 +71,7 @@ step 5 0 0 '4 4 0 0'
 echo 'GPU layout, exclusive submission, completion, resize, device loss and close passed'
 
 # Run the actual queue contracts without PowerShell, a loader or a GPU.
-for entry in gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuImageBytes gpuTexelRegion gpuSampler gpuQuad; do
+for entry in gpuAllocate gpuBudget gpuHost gpuTransfer gpuQueuePlan gpuSchedule gpuDispatch gpuGlPlan gpuDxPlan gpuMetalPlan gpuMeshRange gpuSurface gpuImageBytes gpuTexelRegion gpuSampler gpuVkVertices gpuVkBarrier gpuVkSampler gpuQuad; do
     native "$seed" build "$project" "$entry" --strict --separate -o "$work/$entry"
 done
 check_access() {
@@ -205,6 +209,37 @@ check_access reject gpuTexelRegion 0 4 4 3 1 2 1 8
 check_access reject gpuTexelRegion 0 4 4 0 3 1 2 8
 check_access reject gpuTexelRegion 0 4 4 0 0 2 2 24
 check_access reject gpuTexelRegion 0 4 4 0 0 0 4 4
+check_access 3 gpuVkVertices 3 0
+check_access 16777216 gpuVkVertices 16777216 0
+check_access 16777216 gpuVkVertices 16777217 0
+check_access 16777216 gpuVkVertices 67108863 0
+check_access 67108863 gpuVkVertices 67108863 1
+check_access reject gpuVkVertices 2 1
+check_access reject gpuVkVertices 67108864 1
+check_access reject gpuVkVertices 3 2
+check_access 0 gpuMeshRange 16777216 3 1 0 3 16777215 0 0
+check_access reject gpuMeshRange 16777216 3 1 0 3 16777216 0 0
+# All six admitted image barriers, including a complete replacement
+# after sampling. Only the first full upload can start from undefined.
+barrier() {
+    check_access "$1" gpuVkBarrier 0 0 0 0 "$2" "$3" "$4"
+}
+barrier '1 1 4096 0 4096' 0 7 1
+barrier '1 4096 128 4096 32' 7 5 0
+barrier '1 4224 4096 4128 4096' 5 7 0
+barrier '1 4224 4096 4128 4096' 5 7 1
+barrier '1 4224 4096 4128 2048' 5 6 0
+barrier '1 4096 128 2048 32' 6 5 0
+barrier '1 1024 4096 256 2048' 2 6 0
+barrier reject 0 7 0
+barrier reject 0 6 1
+barrier reject 0 5 1
+barrier reject 2 5 0
+barrier reject 7 6 0
+barrier reject 6 7 0
+vk_wrap() {
+    case "$1" in 0) echo 0 ;; 1) echo 2 ;; 2) echo 1 ;; esac
+}
 wrap_value() {
     case "$1" in 0) echo 10497 ;; 1) echo 33071 ;; 2) echo 33648 ;; esac
 }
@@ -212,6 +247,7 @@ for filter in 0 1; do
     for u in 0 1 2; do
         for v in 0 1 2; do
             check_access "$((filter*9+u*3+v)) $((9728+filter)) $(wrap_value "$u") $(wrap_value "$v")" gpuSampler 0 0 0 "$filter" "$u" "$v"
+            check_access "$((filter*9+u*3+v)) $filter $(vk_wrap "$u") $(vk_wrap "$v")" gpuVkSampler 0 0 0 "$filter" "$u" "$v"
         done
     done
 done
@@ -286,7 +322,7 @@ check_access reject gpuPair 65 1
 check_access reject gpuPair 4194241 2
 
 # Reject broken callers during compilation, before any driver exists.
-cp "$project" stdlib/gpu.cl stdlib/gpu_camera.cl stdlib/gpu_access.cl stdlib/gpu_schedule.cl stdlib/gpu_gl.cl stdlib/gpu_dx.cl stdlib/gpu_metal.cl stdlib/gpu_mesh.cl "$work/"
+cp "$project" stdlib/gpu.cl stdlib/gpu_camera.cl stdlib/gpu_access.cl stdlib/gpu_schedule.cl stdlib/gpu_gl.cl stdlib/gpu_vk.cl stdlib/gpu_dx.cl stdlib/gpu_metal.cl stdlib/gpu_mesh.cl "$work/"
 reject_sequence() {
     sed "$1" stdlib/gpu_sequence.cl > "$work/gpu_sequence.cl"
     status=0
@@ -313,7 +349,8 @@ reject_sequence 's/upload,BufferOp.Release,0,submitted+1)/upload,BufferOp.Releas
 # Keep the contracts intact, then independently break each implementation.
 cp stdlib/gpu_sequence.cl "$work/"
 reject_image_rule() {
-    sed "$1" stdlib/gpu_mesh.cl > "$work/gpu_mesh.cl"
+    source_file=${3:-gpu_mesh.cl}
+    sed "$1" "stdlib/$source_file" > "$work/$source_file"
     status=0
     native "$seed" check "$work/gpu.clproj" --strict --separate >"$work/out" 2>"$work/error" || status=$?
     if [ "$status" != 1 ] || ! grep -Fq "$2" "$work/error"; then
@@ -325,5 +362,12 @@ reject_image_rule() {
 reject_image_rule '/return depth==0/s/color\*2/color/' 'proof-required GpuImageBytes'
 reject_image_rule '/return ((height/s/(height-1)\*columns+width/(height-1)*width+columns/' 'proof-required GpuTexelRegion'
 reject_image_rule '/\[settings,v\]/s/33071/10497/' 'update-value settings'
+cp stdlib/gpu_mesh.cl "$work/"
+reject_image_rule '/if (full==0/s/return 16777216/return 16777217/' 'proof-required GpuVkVertices' gpu_vk.cl
+reject_image_rule '/plan\[0\]=before==5/s/4096+128/128/' 'update-value plan' gpu_vk.cl
+reject_image_rule '/plan\[2\]=before==5/s/4096+32/32/' 'update-value plan' gpu_vk.cl
+reject_image_rule '/plan\[3\]=after==7/s/2048/4096/' 'update-value plan' gpu_vk.cl
+reject_image_rule '/\[settings,v\]/s/Clamp ? 2/Clamp ? 1/' 'update-value settings' gpu_vk.cl
+echo 'Vulkan image transitions and sampler settings passed'
 echo 'GPU image capacity, texture region and sampler contracts passed'
 echo 'GPU transfer replay, RAW/WAR/WAW, bounds, serial and ownership checks passed'

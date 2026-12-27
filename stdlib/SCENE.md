@@ -1,22 +1,37 @@
 # 動態網格與多畫格繪圖
 
-[陶器場景](../tools/Scene.ps1)在 Windows 和 Linux AMD64 的桌面 OpenGL 上繪製七個物件。每件陶器用一條二次貝茲曲線組成的輪廓繞 Y 軸旋轉。三種釉色和三種底座材質共用方向光、環境光、鏡面高光和距離霧。底座貼圖包含接觸陰影。以 `-Yaw` 和 `-Pitch` 指定相機角度，單位為弧度。畫格之間改變水平角度。
+[陶器場景](../tools/Scene.ps1)在 Windows 和 Linux AMD64 的 Vulkan 或桌面 OpenGL 上繪製七個物件。每件陶器用一條二次貝茲曲線組成的輪廓繞 Y 軸旋轉。三種釉色和三種底座材質共用方向光、環境光、鏡面高光和距離霧。底座貼圖包含接觸陰影。以 `-Yaw` 和 `-Pitch` 指定相機角度，單位為弧度。畫格之間改變水平角度。
 
-[檢視 960 × 640 的百萬頂點畫面](https://github.com/jason920612/codelang/releases/download/v1.343/ceramics.png)
+[檢視 960 × 640 的OpenGL 百萬頂點畫面](https://github.com/jason920612/codelang/releases/download/v1.343/ceramics.png) · [檢視 Vulkan 畫面](https://github.com/jason920612/codelang/releases/download/v1.362/ceramics-vulkan.png)
 
 ## 執行
 
-請使用 PowerShell 7.4 或更新版本、桌面 OpenGL 4.3 以上及原生 Codelang 編譯器。Windows 把 `./clself` 換成 `./clself.exe`。Linux 使用 EGL，在沒有桌面的 Mesa 環境可設定 `EGL_PLATFORM=surfaceless`。宿主需要專用程序和預設裝置，使用離屏畫格，不會彈出視窗。輸出須指定新檔案。
+請使用 PowerShell 7.4 或更新版本、Vulkan 1.0 或桌面 OpenGL 4.3 以上及原生 Codelang 編譯器。Windows 把 `./clself` 換成 `./clself.exe`。Linux 的 OpenGL 路徑使用 EGL，在沒有桌面的 Mesa 環境可設定 `EGL_PLATFORM=surfaceless`。宿主在 PowerShell 程序內運作，使用離屏畫格，不會彈出視窗。輸出須指定新檔案。
 
 ```powershell
 ./tools/Buffers.ps1 -List -Backend OpenGL
+./tools/Buffers.ps1 -List -Backend Vulkan
+./tools/Scene.ps1 -Compiler ./clself -Backend Vulkan -Million -Frames 36 -Png vk.png
 ./tools/Scene.ps1 -Compiler ./clself -Yaw 0.08 -Pitch 0.21 -Png still.png
 ./tools/Scene.ps1 -Compiler ./clself -Million -Frames 36 -Png dense.png
 ./tests/amd64_mesh.ps1 -Compiler ./clself
 ./tests/amd64_texture.ps1 -Compiler ./clself
+./tests/amd64_mesh.ps1 -Compiler ./clself -Backend Vulkan
+./tests/amd64_texture.ps1 -Compiler ./clself -Backend Vulkan
+./tests/amd64_graphics.ps1 -Compiler ./clself
 ```
 
 `-Million` 提高中央花瓶的取樣密度。每一個輪廓段分成 128 份，每個圓環有 1,024 個頂點，包含 UV 接縫的兩端。其餘物件保持原密度。可另指定 `-Width` 和 `-Height`，各為 1 至 4,096。
+
+## Vulkan 繪圖
+
+`tools/Scene.ps1` 預設使用 OpenGL。指定 `-Backend Vulkan -Device 0` 選取 Vulkan 清單的第一張裝置。用 `-Readback ([ref]$image)` 可以取得最後一幀的 RGBA8 陣列。呼叫前先設 `$image=$null`。下文的 `Buffers.ps1 -Graphics` 範例只需改用 `-Backend Vulkan`。兩者皆可與同一佇列的緩衝區複製交錯。繪圖限一條佇列，`-Parallel` 會拒絕，`-PreferParallel` 可由 `QueueFallback` 讀取降級原因。
+
+- 裝置需支援繪圖佇列、可映射的一致性緩衝區、裝置本地影像、RGBA8 顏色附件與線性取樣。深度優先使用 D24S8，缺少時選用 D32。建立影像前按格式、用途和大小核對驅動限制。
+- 裝置支援時啟用 [fullDrawIndexUint32](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceFeatures.html)。否則 [gpuVkVertices](gpu_vk.cl) 將可索引頂點數限制在 16,777,216 以內。`gpuMeshRange` 要求實際上傳的最大索引小於此值及網格頂點數。新增與局部修改採用同一規則。
+- [繪圖介面](../tools/VulkanDraw.cs)共用一條管線。每個物件綁定獨立的貼圖與取樣器描述集，推送 96 位元組的相機矩陣、變換和材質。每幀的描述池和命令緩衝區都保留到該筆提交完成。[固定著色器](../tools/VulkanMeshShaders.cs)直接組成 SPIR-V 1.0。頂點階段將裁切空間深度轉為 `(z+w)/2`，維持兩條路徑的讀回列序。使用者不必安裝 Vulkan SDK。目前只提供這組內建繪圖著色器。
+- [gpuVkBarrier](gpu_vk.cl)約束六種顯式影像轉移。初次上傳必須填滿整張貼圖。局部更新保留先前的內容，讀回後恢復取樣布局。畫格在繪完後轉成可讀回布局。貼圖操作及畫格讀回是同步傳輸，會等待本次複製的圍欄，可能受同一佇列較早的工作影響。這些內部複製不推進公開的完成序號。使用者仍須呼叫 `Wait` 或 `Poll`。可參考 Khronos 的[同步範例](https://docs.vulkan.org/guide/latest/synchronization_examples.html)。
+- [跨後端驗收](../tests/amd64_graphics.ps1)在 320 × 224、水平角 0.08 及 −0.59 弧度下比對七件物件。每幀要求 Alpha 全部為 255、足夠的亮像素、RGB 通道平均絕對誤差至多 2，且任一通道誤差大於 24 的像素比例至多 2%。Windows RTX 4060 兩個視角的所有位元組相同。Linux WSL 的兩個視角平均絕對誤差均約 0.00005，兩者皆無像素超過 24。若有 `spirv-val`，驗收會額外檢查實際送給 Vulkan 的兩個模組。
 
 ## 修改一個正在使用的網格
 
@@ -55,7 +70,7 @@
 | `ReadTexture(texture,after)` | 讀回整張 RGBA8 貼圖。第一列對應 y = 0。 |
 | `CreateSampler(filter,u,v)` | 濾波方式為 `Nearest` 或 `Linear`，U 與 V 可分別選擇 `Repeat`、`Clamp` 或 `Mirror`。 |
 | `Place(mesh,texture,x,y,z,scale,r,g,b)` | 以平移、正的等比縮放、0 至 1 的材質色建立物件。可在貼圖後加上取樣器。不同物件可以共用網格、貼圖和取樣器。 |
-| `CreateFrame(w,h)`、`Draw(target,after,yaw,pitch,models)` | 每個目標有獨立的 RGBA8 和深度模板附件。指定上一次使用的序號，新目標填 0。一次提交可畫多個物件。 |
+| `CreateFrame(w,h)`、`Draw(target,after,yaw,pitch,models)` | 每個目標有獨立的 RGBA8 和深度附件。指定上一次使用的序號，新目標填 0。一次提交可畫多個物件。 |
 | `ReadFrame(target)` | 必須已完成繪製。僅在明確要求時將畫面讀回 CPU。 |
 | `RetireMesh`、`RetireTexture`、`RetireFrame` | 立即停止接受新使用，等最後一次使用完成再回收。離開區塊時清理其餘資源。 |
 
@@ -89,13 +104,13 @@
 
 ## 同步與驗證
 
-場景使用三個畫格目標輪替。每幀會送出一個圍欄。重用目標前先看完成序號，需要時輪詢，仍未完成才等該目標的序號。不同畫格可同時讀取網格和貼圖。繪圖入口不呼叫 `glFinish`。三筆未確認完成的提交可並存，實際硬體排程由驅動決定。
+場景使用三個畫格目標輪替。每幀會送出一個圍欄。重用目標前先看完成序號，需要時輪詢，仍未完成才等該目標的序號。不同畫格可同時讀取網格和貼圖。繪圖入口不呼叫 `glFinish` 或 `vkDeviceWaitIdle`。三筆未確認完成的提交可並存，實際硬體排程由驅動決定。
 
 - [網格契約](gpu_mesh.cl)驗證位移、位元組上界、畫格尺寸與重用條件、方格索引、曲線及旋轉後的頂點公式。[相機矩陣](gpu_camera.cl)沿用既有契約。動態值在原生函式庫入口檢查。
-- `gpuImageBytes` 根據附件數計算[容量預算](TRANSFERS.md#緩衝區容量預算)。`gpuTexelRegion` 驗證矩形、資料長度、起始位移和跨列範圍，`gpuHost` 再核對整段範圍與已配置容量。`gpuSampler` 決定取樣器位置和三個 OpenGL 設定值。宿主和驅動負責實際傳輸及繪圖。
+- `gpuImageBytes` 根據附件數計算[容量預算](TRANSFERS.md#緩衝區容量預算)。`gpuTexelRegion` 驗證矩形、資料長度、起始位移和跨列範圍，`gpuHost` 再核對整段範圍與已配置容量。`gpuSampler` 和 `gpuVkSampler` 分別決定兩個後端的取樣設定，使用相同的位置編號。宿主和驅動負責實際傳輸及繪圖。
 - [宿主](../tools/Mesh.cs)先複製網格修改資料，再從同一份快照取最大索引。底層緩衝區不對外暴露。頂點數不變，未修改的索引仍有效。每筆繪圖都對三類讀取和一個寫入套用[傳輸契約](gpu_access.cl)。驗證全部通過才送出。使用者不能在同一繪圖佇列指定運算核心。
-- [驗收](../tests/amd64_mesh.ps1)會讀回不同位置的像素，檢查修改索引和頂點、材質、深度遮蔽與相機角度。另涵蓋未初始化、缺少前序、錯誤長度、越界、非有限數、過早覆寫與延遲釋放。[貼圖驗收](../tests/amd64_texture.ps1)檢查跨列更新、取樣器切換、預算與回收。無 OpenGL 時可執行 `sh tests/amd64_gpu.sh ./clself` 驗收契約。
-- 幾何輸入快照、取最大值、浮點轉換、資源與物件的對應、[OpenGL 驅動呼叫](../tools/OpenGLDraw.cs)、[頂點](../tools/mesh.vert)和[片段](../tools/mesh.frag)著色器、實際成像和同步仍須信任。這兩個 GLSL 檔案由驅動載入。Codelang 編譯器本身沒有 OpenGL 或 PowerShell 依賴。可查閱 Khronos 的[索引繪製](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glDrawElements.xml)、[畫格完整性](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glCheckFramebufferStatus.xml)與[圍欄語義](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glFenceSync.xml)。
+- [驗收](../tests/amd64_mesh.ps1)會讀回不同位置的像素，檢查修改索引和頂點、材質、深度遮蔽與相機角度。另涵蓋未初始化、缺少前序、錯誤長度、越界、非有限數、過早覆寫與延遲釋放。[貼圖驗收](../tests/amd64_texture.ps1)檢查跨列更新、取樣器切換、預算與回收。無 GPU 時可執行 `sh tests/amd64_gpu.sh ./clself` 驗收契約。
+- 幾何輸入快照、取最大值、浮點轉換、資源與物件的對應、[OpenGL 驅動呼叫](../tools/OpenGLDraw.cs)、[頂點](../tools/mesh.vert)和[片段](../tools/mesh.frag)著色器、Vulkan 影像布局的選擇、SPIR-V 指令、驅動呼叫、實際成像和同步仍須信任。這兩個 GLSL 檔案由驅動載入。Codelang 編譯器本身沒有 Vulkan、OpenGL 或 PowerShell 依賴。可查閱 Khronos 的[索引繪製](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glDrawElements.xml)、[畫格完整性](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glCheckFramebufferStatus.xml)與[圍欄語義](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glFenceSync.xml)。
 
 ## 百萬頂點量測
 
@@ -105,5 +120,7 @@
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Windows，RTX 4060，OpenGL 4.6，NVIDIA 610.47 | 1,200 | 1,787.05 | 407.33 ms | 34.68 ms | 2.48 ms |
 | Linux WSL，Mesa llvmpipe 26.0.8，OpenGL 4.5，軟體繪製 | 36 | 3.49 | 474.55 ms | 7.10 ms | 2.10 ms |
+| Windows，RTX 4060，Vulkan 1.4.341 | 1,200 | 1,798.91 | 373.59 ms | 38.97 ms | 3.01 ms |
+| Linux WSL，llvmpipe LLVM 21.1.8，Vulkan 1.4.335，軟體繪製 | 36 | 4.20 | 467.60 ms | 77.68 ms | 5.79 ms |
 
-網格上傳共 59,639,904 位元組。上傳時間為八次受檢主機寫入從呼叫到返回的累計，驅動可延後實際傳輸。畫格讀回為 2,457,600 位元組。兩邊的網格、六張貼圖與三對畫格附件合計要求 74,584,164 位元組。容量由資源布局計算，不含 CPU 副本、驅動內部配置或額外對齊。另以獨立的 `pwsh -NoProfile` 程序在讀回後、編碼前取得 `PeakWorkingSet64`，Windows 峰值為 493,289,472 位元組，Linux 為 685,891,584 位元組。此數字包含宿主、編譯介面、暫存陣列和驅動在程序內的用量。實體顯示記憶體駐留量未量測。Vulkan 目前支援[運算和傳輸](COMPUTE.md)，此繪圖路徑使用 OpenGL。
+網格上傳共 59,639,904 位元組。上傳時間為八次受檢主機寫入從呼叫到返回的累計，驅動可延後實際傳輸。畫格讀回為 2,457,600 位元組。兩邊的網格、六張貼圖與三對畫格附件合計要求 74,584,164 位元組。容量由資源布局計算，不含 CPU 副本、驅動內部配置或額外對齊。另以獨立的 `pwsh -NoProfile` 程序在讀回後、編碼前取得 `PeakWorkingSet64`，OpenGL 的 Windows 峰值為 493,289,472 位元組，Linux 為 685,891,584 位元組。Vulkan 的 Windows 峰值為 435,277,824 位元組，Linux 為 632,344,576 位元組。兩次 Vulkan 量測的 `AllocatedBytes` 含配置對齊，分別為 74,615,392 和 74,615,136 位元組。程序峰值包含宿主、編譯介面、暫存陣列和驅動在程序內的用量。實體顯示記憶體駐留量未量測。

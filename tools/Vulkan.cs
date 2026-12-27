@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Buffers = CodelangBuffers;
 
-internal sealed partial class CodelangVulkan : Buffers.Device {
+internal sealed partial class CodelangVulkan : Buffers.Device, Buffers.Renderer {
     const string Lib="codelang-vulkan";
     static CodelangVulkan() {
         if (RuntimeInformation.ProcessArchitecture!=Architecture.X64)
@@ -82,6 +82,7 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
     [DllImport(Lib)] static extern void vkDestroyInstance(IntPtr instance, IntPtr alloc);
     [DllImport(Lib)] static extern int vkEnumeratePhysicalDevices(IntPtr instance, ref uint count, [Out] IntPtr[] devices);
     [DllImport(Lib)] static extern void vkGetPhysicalDeviceProperties(IntPtr device, [Out] byte[] properties);
+    [DllImport(Lib)] static extern void vkGetPhysicalDeviceFeatures(IntPtr device, [Out] uint[] features);
     [DllImport(Lib)] static extern void vkGetPhysicalDeviceMemoryProperties(IntPtr device, [Out] uint[] properties);
     [DllImport(Lib)] static extern void vkGetPhysicalDeviceQueueFamilyProperties(IntPtr device, ref uint count, [Out] QueueFamily[] families);
     [DllImport(Lib)] static extern int vkCreateDevice(IntPtr physical, in DeviceInfo info, IntPtr alloc, out IntPtr device);
@@ -162,73 +163,95 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
             $"type={BitConverter.ToUInt32(info,16)} Vulkan={(api>>22)&127}.{(api>>12)&1023}.{api&4095} "+
             $"driver={BitConverter.ToUInt32(info,4)}";
     }
-    static uint Family(IntPtr physical, bool compute=false, uint queues=1) {
+    static uint Family(IntPtr physical, bool compute=false, uint queues=1, bool graphics=false) {
         uint count=0;
         vkGetPhysicalDeviceQueueFamilyProperties(physical,ref count,null);
         var families=new QueueFamily[count];
         vkGetPhysicalDeviceQueueFamilyProperties(physical,ref count,families);
         for (uint i=0;i<count;i++)
-            if (families[i].count>=queues && (families[i].flags & (compute ? 2u : 7u))!=0) return i;
+            if (families[i].count>=queues && (families[i].flags & (graphics ? 1u : compute ? 2u : 7u))!=0) return i;
         return uint.MaxValue;
     }
-    static (uint coherent,uint cached,uint local) MemoryTypes(IntPtr physical) {
+    static (uint coherent,uint cached,uint local,uint images) MemoryTypes(IntPtr physical) {
         // memoryTypeCount, 32 pairs of flags and heap index, memoryHeapCount,
         // 16 aligned heaps. Only the memory types are used.
         uint[] properties=new uint[130];
         vkGetPhysicalDeviceMemoryProperties(physical,properties);
-        uint coherent=0, cached=0, local=0;
+        uint coherent=0, cached=0, local=0, images=0;
         for (int i=0;i<properties[0];i++) {
             uint flags=properties[1+i*2];
+            // Images need DEVICE_LOCAL, excluding lazy and protected allocations.
+            if ((flags&0x31)==1) images|=1u<<i;
             if ((flags&6)!=6) continue;
             coherent|=1u<<i;
             if ((flags&8)!=0) cached|=1u<<i;
             if ((flags&1)!=0) local|=1u<<i;
         }
-        return (coherent,cached,local);
+        return (coherent,cached,local,images);
     }
     internal static string[] ListDevices() {
         using var instance=new Instance();
         return Array.ConvertAll(instance.devices,p =>
             $"{Describe(p)} transferQueue={Family(p)!=uint.MaxValue} computeQueue={Family(p,true)!=uint.MaxValue} "+
+            $"graphicsQueue={Family(p,graphics:true)!=uint.MaxValue} fullDrawIndexUint32={FullIndices(p)} "+
             $"transferPair={Family(p,false,2)!=uint.MaxValue} computePair={Family(p,true,2)!=uint.MaxValue} coherent={MemoryTypes(p).coherent!=0}");
     }
 
     readonly Instance instance;
     readonly IntPtr device, queue, second, pool;
     readonly IntPtr[] timelines=new IntPtr[2];
-    readonly (uint coherent,uint cached,uint local) memoryTypes;
+    readonly (uint coherent,uint cached,uint local,uint images) memoryTypes;
     public string Name { get; }
-    static int OpenDevice(IntPtr physical,uint family,bool parallel,out IntPtr handle) {
+    static bool FullIndices(IntPtr physical) {
+        var features=new uint[64];
+        vkGetPhysicalDeviceFeatures(physical,features);
+        return features[1]!=0;
+    }
+    static int OpenDevice(IntPtr physical,uint family,bool parallel,bool fullIndices,out IntPtr handle) {
         var priority=GCHandle.Alloc(new float[]{1,1},GCHandleType.Pinned);
-        GCHandle queues=default,feature=default;
+        GCHandle queues=default,feature=default,enabled=default;
         try {
             var info=new QueueInfo{type=2,family=family,count=parallel ? 2u : 1u,priority=priority.AddrOfPinnedObject()};
             queues=GCHandle.Alloc(info,GCHandleType.Pinned);
             var create=new DeviceInfo{type=3,count=1,queues=queues.AddrOfPinnedObject()};
+            if (fullIndices) {
+                var fields=new uint[64];
+                fields[1]=1;
+                enabled=GCHandle.Alloc(fields,GCHandleType.Pinned);
+                create.features=enabled.AddrOfPinnedObject();
+            }
             if (parallel) {
                 feature=GCHandle.Alloc(new TimelineFeature{type=1000207000,enabled=1},GCHandleType.Pinned);
                 create.next=feature.AddrOfPinnedObject();
             }
             return vkCreateDevice(physical,create,0,out handle);
         } finally {
+            if (enabled.IsAllocated) enabled.Free();
             if (feature.IsAllocated) feature.Free();
             if (queues.IsAllocated) queues.Free();
             priority.Free();
         }
     }
 
-    internal CodelangVulkan(int index,byte[] shader,Buffers.QueueChoice choice) {
-        instance=new Instance(choice);
+    readonly bool graphics;
+    internal readonly bool fullIndices;
+    readonly IntPtr physical;
+    internal CodelangVulkan(int index,byte[] shader,Buffers.QueueChoice choice,bool graphics) {
+        this.graphics=graphics;
+        if (graphics && shader!=null) throw new ArgumentException("Use a dedicated graphics queue");
+        if (graphics) choice.Select(1,false,"Graphics requires one queue");
+        instance=new Instance(graphics ? null : choice);
         try {
             if ((uint)index>=instance.devices.Length) throw new ArgumentOutOfRangeException(nameof(index));
-            var physical=instance.devices[index];
+            physical=instance.devices[index];
             Name=Describe(physical);
             memoryTypes=MemoryTypes(physical);
-            uint family=Family(physical,shader!=null);
-            if (family==uint.MaxValue) throw new NotSupportedException(shader==null ? "Need transfer queue" : "Need compute queue");
+            uint family=Family(physical,shader!=null,graphics:graphics);
+            if (family==uint.MaxValue) throw new NotSupportedException(graphics ? "Need graphics queue" :
+                shader==null ? "Need transfer queue" : "Need compute queue");
             if (memoryTypes.coherent==0) throw new NotSupportedException("Need host coherent memory");
             bool parallel=false;
-            if (choice.Requested) {
+            if (!graphics && choice.Requested) {
                 uint pair=Family(physical,shader!=null,2);
                 var info=new byte[4096];
                 vkGetPhysicalDeviceProperties(physical,info);
@@ -239,11 +262,12 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
                 parallel=choice.Select(pair==uint.MaxValue ? 1 : 2,api,reason);
                 if (parallel) family=pair;
             }
-            int result=OpenDevice(physical,family,parallel,out var opened);
+            fullIndices=graphics && FullIndices(physical);
+            int result=OpenDevice(physical,family,parallel,fullIndices,out var opened);
             if (parallel && result==FeatureNotPresent) {
                 // The timeline semaphore is the only requested optional feature.
                 parallel=choice.Select(2,false,"Need Vulkan timeline semaphores");
-                result=OpenDevice(physical,family,parallel,out opened);
+                result=OpenDevice(physical,family,parallel,fullIndices,out opened);
             }
             Check(result,"vkCreateDevice");
             device=opened;
@@ -309,21 +333,20 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
         vkCmdPipelineBarrier(command,sourceStage,targetStage,0,0,0,1,barrier,0,0);
     }
     const int DeviceLost=-4;
-    readonly Queue<(IntPtr cmd,IntPtr fence,IntPtr descriptors)> pending=new Queue<(IntPtr,IntPtr,IntPtr)>();
+    sealed class Work {
+        internal IntPtr cmd, fence, descriptors;
+        internal Mapped staging;
+    }
+    readonly Queue<Work> pending=new Queue<Work>();
     public void Submit(Buffers.Allocation src, int start, Buffers.Allocation dst, int offset, int bytes, int hazards, int groups, Buffers.Order order) {
         var source=((Mapped)src).buffer;
         var destination=((Mapped)dst).buffer;
-        pending.EnsureCapacity(pending.Count+1);
-        var alloc=new CommandInfo{type=40,pool=pool,count=1};
-        Check(vkAllocateCommandBuffers(device,alloc,out var cmd),"vkAllocateCommandBuffers");
-        IntPtr fence=0, descriptors=0;
-        bool queued=false;
-        try {
-            Check(vkBeginCommandBuffer(cmd,new EmptyInfo{type=42}),"vkBeginCommandBuffer");
+        bool compute=pipeline!=0 && !graphics;
+        Execute(order,groups==0 ? 0 : -1,(cmd,descriptors,_) => {
             // A partial write can leave earlier data from either stage.
-            uint stages=pipeline==0 ? Transfer : Transfer|Compute;
-            uint reads=pipeline==0 ? Read : Read|ShaderRead;
-            uint writes=pipeline==0 ? Write : Write|ShaderWrite;
+            uint stages=!compute ? Transfer : Transfer|Compute;
+            uint reads=!compute ? Read : Read|ShaderRead;
+            uint writes=!compute ? Write : Write|ShaderWrite;
             uint stage=groups==0 ? Transfer : Compute;
             uint write=groups==0 ? Write : ShaderWrite;
             if ((hazards&1)!=0) Sync(cmd,source,stages,writes,stage,groups==0 ? Read : ShaderRead);
@@ -333,29 +356,46 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
                 var region=new CopyRegion{source=(ulong)start,destination=(ulong)offset,size=(ulong)bytes};
                 vkCmdCopyBuffer(cmd,source,destination,1,region);
             } else {
-                descriptors=CreateDescriptors();
                 Dispatch(cmd,descriptors,source,destination,bytes,groups);
             }
             // Make the result available for a host read after its fence.
             Sync(cmd,destination,stage,write,Host,HostRead);
+        });
+    }
+
+    // Negative sets means a compute dispatch. A draw uses one set per
+    // object. Synchronous image transfers wait on their own fence and
+    // never advance the public completion cursor.
+    void Execute(Buffers.Order order,int sets,Action<IntPtr,IntPtr,Mapped> record,
+            int bytes=0,Action<Mapped> receive=null) {
+        pending.EnsureCapacity(pending.Count+1);
+        var job=new Work();
+        bool submitted=false;
+        try {
+            var alloc=new CommandInfo{type=40,pool=pool,count=1};
+            Check(vkAllocateCommandBuffers(device,alloc,out var cmd),"vkAllocateCommandBuffers");
+            job.cmd=cmd;
+            if (sets!=0) job.descriptors=sets<0 ? CreateDescriptors() : DrawDescriptors((uint)sets);
+            if (bytes!=0) job.staging=(Mapped)Allocate(bytes,Buffers.Usage.Staging);
+            Check(vkBeginCommandBuffer(cmd,new EmptyInfo{type=42}),"vkBeginCommandBuffer");
+            record(cmd,job.descriptors,job.staging);
             Check(vkEndCommandBuffer(cmd),"vkEndCommandBuffer");
-            Check(vkCreateFence(device,new EmptyInfo{type=8},0,out var created),"vkCreateFence");
-            fence=created;
-            var pin=GCHandle.Alloc(cmd,GCHandleType.Pinned);
-            try {
-                var submit=new SubmitInfo{type=4,count=1,commands=pin.AddrOfPinnedObject()};
-                int result=order.Ticket==0 ? vkQueueSubmit(queue,1,submit,fence) : SubmitParallel(submit,fence,order);
-                // VK_ERROR_DEVICE_LOST counts as success for in-use tracking.
-                queued=result==0 || result==DeviceLost;
-                if (queued) pending.Enqueue((cmd,fence,descriptors));
-                Check(result,"vkQueueSubmit");
-            } finally { pin.Free(); }
-        } finally {
-            if (!queued) {
-                if (fence!=0) vkDestroyFence(device,fence,0);
-                vkFreeCommandBuffers(device,pool,1,cmd);
-                if (descriptors!=0) vkDestroyDescriptorPool(device,descriptors,0);
+            Check(vkCreateFence(device,new EmptyInfo{type=8},0,out var fence),"vkCreateFence");
+            job.fence=fence;
+            using var pin=new Pin(cmd);
+            var submit=new SubmitInfo{type=4,count=1,commands=pin.Address};
+            int result=order.Ticket==0 ? vkQueueSubmit(queue,1,submit,fence) : SubmitParallel(submit,fence,order);
+            // Device loss also retains every referenced resource until Drain.
+            submitted=result==0 || result==DeviceLost;
+            Check(result,"vkQueueSubmit");
+            if (bytes!=0) {
+                Check(vkWaitForFences(device,1,fence,1,ulong.MaxValue),"vkWaitForFences(image)");
+                submitted=false;
+                receive?.Invoke(job.staging);
             }
+        } finally {
+            if (submitted) pending.Enqueue(job);
+            else Release(job);
         }
     }
     int SubmitParallel(SubmitInfo submit,IntPtr fence,Buffers.Order order) {
@@ -384,24 +424,24 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
             } finally { pin.Free(); }
         } finally { data.Free(); }
     }
-    void ReleaseFirst() {
-        var job=pending.Dequeue();
-        vkDestroyFence(device,job.fence,0);
-        vkFreeCommandBuffers(device,pool,1,job.cmd);
+    void Release(Work job) {
+        if (job.fence!=0) vkDestroyFence(device,job.fence,0);
+        if (job.cmd!=0) vkFreeCommandBuffers(device,pool,1,job.cmd);
         if (job.descriptors!=0) vkDestroyDescriptorPool(device,job.descriptors,0);
+        job.staging?.Dispose();
     }
     public bool FinishFirst(bool wait) {
         var job=pending.Peek();
         int result=vkWaitForFences(device,1,job.fence,1,wait ? ulong.MaxValue : 0);
         if (!wait && result==2) return false;
         Check(result,"vkWaitForFences");
-        ReleaseFirst();
+        Release(pending.Dequeue());
         return true;
     }
     public bool Drain() {
         int result=vkDeviceWaitIdle(device);
         if (result!=DeviceLost) Check(result,"vkDeviceWaitIdle");
-        while (pending.Count>0) ReleaseFirst();
+        while (pending.Count>0) Release(pending.Dequeue());
         return result==0;
     }
     public void Dispose() {
@@ -409,6 +449,7 @@ internal sealed partial class CodelangVulkan : Buffers.Device {
             if (semaphore!=0) vkDestroySemaphore(device,semaphore,0);
         if (pool!=0) vkDestroyCommandPool(device,pool,0);
         DestroyPipeline();
+        DestroyGraphics();
         if (device!=0) vkDestroyDevice(device,0);
         instance.Dispose();
     }

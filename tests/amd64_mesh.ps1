@@ -1,6 +1,7 @@
-param([Parameter(Mandatory)][string]$Compiler)
+param([Parameter(Mandatory)][string]$Compiler,
+    [ValidateSet('OpenGL','Vulkan')][string]$Backend='OpenGL',[int]$Device=0)
 $ErrorActionPreference='Stop'
-& (Join-Path $PSScriptRoot '../tools/Buffers.ps1') -Compiler $Compiler -Backend OpenGL -Graphics -Run {
+& (Join-Path $PSScriptRoot '../tools/Buffers.ps1') -Compiler $Compiler -Backend $Backend -Device $Device -Graphics -Run {
     param($q)
     function Reject([scriptblock]$Action,[string]$Reason='GPU contract rejected') {
         try { $null=& $Action }

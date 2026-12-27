@@ -1,8 +1,9 @@
-# Desktop OpenGL. Constant UVs make the expected texel independent of the viewport.
-param([Parameter(Mandatory)][string]$Compiler)
+# Constant UVs make the expected texel independent of the viewport.
+param([Parameter(Mandatory)][string]$Compiler,
+    [ValidateSet('OpenGL','Vulkan')][string]$Backend='OpenGL',[int]$Device=0)
 $ErrorActionPreference='Stop'
 $run=Join-Path $PSScriptRoot '../tools/Buffers.ps1'
-$opts=@{Compiler=$Compiler;Backend='OpenGL';Graphics=$true}
+$opts=@{Compiler=$Compiler;Backend=$Backend;Device=$Device;Graphics=$true}
 function Reject([scriptblock]$Action,[string]$Reason='GPU contract rejected') {
     try { $null=& $Action }
     catch {
