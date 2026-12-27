@@ -561,6 +561,88 @@ proc mRealText implements MachineRealText {
     [common,parseCode,printCode] return common+parseCode+printCode;
 }
 
+// RCX holds the cell count. The system gets 8*cells+8 bytes so even
+// an empty array has storage. A failed try returns zero. A failed alloc or
+// release writes to stderr and jumps to the program's failure exit.
+// Reserve the five final JMP bytes and all bindings before committing.
+intent MachineHeap<i64>(allocSlot[1]:0..8589934591, trySlot[1]:0..8589934591,
+        freeSlot[1]:0..8589934591, pos[1]:0..8388608, windows:0..1) -> string {
+    uses [MachineBindCode,MachineRel8];
+    updates allocSlot[0]=allocSlot[0]+trySlot[0]+freeSlot[0]!=0 || pos[0]<4096-3072*windows || pos[0]+166+30*windows>8388608 ?
+        allocSlot[0] : 4*(pos[0]+7168*windows)+1;
+    updates trySlot[0]=allocSlot[0]+trySlot[0]+freeSlot[0]!=0 || pos[0]<4096-3072*windows || pos[0]+166+30*windows>8388608 ?
+        trySlot[0] : 4*(pos[0]+7168*windows+11)+1;
+    updates freeSlot[0]=allocSlot[0]+trySlot[0]+freeSlot[0]!=0 || pos[0]<4096-3072*windows || pos[0]+166+30*windows>8388608 ?
+        freeSlot[0] : 4*(pos[0]+7168*windows+(windows==1 ? 90 : 100))+1;
+    ensures result==(allocSlot[0]+trySlot[0]+freeSlot[0]!=0 || pos[0]<4096-3072*windows || pos[0]+166+30*windows>8388608 ?
+        "!" : windows==1 ?
+        "e8060000004885c0747ec34150415141524153554889e54883e4f04883ec20488d14cd0800000031c941b8003000006a044159000000000000c9415b415a41594158c372756e74696d653a206f7574206f66206d656d6f72790a4885c074e34150415141524153554889e54883e4f04883ec204889c131d241b80080000000000000000085c075b14883e4f04883ec40b9f4ffffff0000000000004889c1488d159effffff41b8170000004c8d4c242848c744242000000000000000000000" :
+        "e8060000004885c0747fc356574150415141524153488d34cd0800000031ffba0300000041ba220000004983c8ff4531c9b8090000000f05483d00f0ffff760231c0415b415a415941585f5ec372756e74696d653a206f7574206f66206d656d6f72790a4885c074e3565741534889c7488d34cd08000000b80b0000000f054885c07505415b5f5ec3b801000000bf02000000488d35b3ffffffba170000000f05");
+}
+proc mHeap implements MachineHeap {
+    [allocSlot,trySlot,freeSlot,pos,windows] if (allocSlot[0]+trySlot[0]+freeSlot[0]!=0 ||
+            pos[0]<4096-3072*windows || pos[0]>8388442-30*windows) {
+        [allocSlot] allocSlot[0]=allocSlot[0];
+        [trySlot] trySlot[0]=trySlot[0];
+        [freeSlot] freeSlot[0]=freeSlot[0];
+        [] return "!";
+    }
+    [] var digits: string="0123456789abcdef";
+    // The CALL skips TEST, JZ and RET. Error text is read-only and
+    // cannot be reached by fallthrough. The null free goes to RET.
+    [] var callTry: string="e8060000004885c074";
+    [] var message: string="72756e74696d653a206f7574206f66206d656d6f72790a";
+    [callTry] var afterTest=#callTry/2+1;
+    [afterTest] var tryAt=afterTest+1;
+    [tryAt,message] assert tryAt==5+6 && #message==2*23;
+    [] var skipNull: string="4885c074";
+    [] var frame: string="4150415141524153554889e54883e4f04883ec20";
+    // Windows reserves six bytes per indirect call. The free path
+    // shares the LEAVE and saved-register pops with VirtualAlloc.
+    // Linux keeps mmap errors in [-4095,-1] out of the success path.
+    [windows,frame] var acquire: string=windows==1 ?
+        frame+"488d14cd0800000031c941b8003000006a044159"+"000000000000" :
+        "56574150415141524153488d34cd0800000031ffba0300000041ba220000004983c8ff4531c9b8090000000f05483d00f0ffff760231c0";
+    [windows] var restoreCode: string=windows==1 ? "c9415b415a41594158" : "415b415a415941585f5e";
+    [tryAt,acquire] var restoreAt=tryAt+#acquire/2;
+    [restoreAt,restoreCode] var done=restoreAt+#restoreCode/2;
+    [done] var messageAt=done+1;
+    [messageAt,message] var freeAt=messageAt+#message/2;
+    [freeAt,windows] assert freeAt==100-10*windows;
+    [freeAt,skipNull] var afterNull=freeAt+#skipNull/2+1;
+    [windows,frame] var releaseCode: string=windows==1 ?
+        frame+"4889c131d241b800800000"+"000000000000"+"85c075" :
+        "565741534889c7488d34cd08000000b80b0000000f054885c075";
+    [afterNull,releaseCode] var afterFree=afterNull+#releaseCode/2+1;
+    [windows] var success: string=windows==1 ? "" : "415b5f5ec3";
+    [afterFree,success] var failure=afterFree+#success/2;
+    [windows] var report: string=windows==1 ? "4883e4f04883ec40b9f4ffffff"+"000000000000"+"4889c1488d15" :
+        "b801000000bf02000000488d35";
+    [failure,report] var afterLea=failure+#report/2+4;
+    [windows] var writeCode: string=windows==1 ?
+        "41b8170000004c8d4c242848c744242000000000"+"000000000000" : "ba170000000f05";
+    [afterLea,writeCode,windows,messageAt] assert
+        afterLea+#writeCode/2+5==166+30*windows && messageAt<afterLea;
+    [windows] if (windows==1) {
+        [restoreAt,afterFree,failure,afterLea] assert restoreAt-6==51 && afterFree-10==126 &&
+            failure+13==149 && afterLea+20==185;
+    }
+    [callTry,mRel8,failure,afterTest,digits,acquire,restoreCode,message,skipNull,done,afterNull]
+        var prefixCode: string=callTry+mRel8(failure-afterTest,digits)+"c3"+acquire+restoreCode+"c3"+
+            message+skipNull+mRel8(done-afterNull,digits);
+    [windows,restoreAt,failure] var targetAt=windows==1 ? restoreAt : failure;
+    [releaseCode,mRel8,targetAt,afterFree,digits,success,report,messageAt,afterLea,writeCode]
+        var suffixCode: string=releaseCode+mRel8(targetAt-afterFree,digits)+success+
+            report+mRel8(messageAt-afterLea,digits)+"ffffff"+writeCode;
+    [prefixCode,suffixCode,windows] assert #prefixCode+#suffixCode==2*(161+30*windows);
+    [windows] var bias=7168*windows;
+    [mBindCode,allocSlot,pos,bias] var allocStatus=mBindCode(allocSlot,pos[0],bias);
+    [mBindCode,trySlot,pos,tryAt,bias] var tryStatus=mBindCode(trySlot,pos[0]+tryAt,bias);
+    [mBindCode,freeSlot,pos,freeAt,bias] var freeStatus=mBindCode(freeSlot,pos[0]+freeAt,bias);
+    [allocStatus,tryStatus,freeStatus] assert allocStatus==0 && tryStatus==0 && freeStatus==0;
+    [prefixCode,suffixCode] return prefixCode+suffixCode;
+}
+
 // One synchronous transfer. RBX = file, RSI = address, RDI = remaining.
 // Linux may interrupt a syscall before transferring a single byte.
 unverified proc mTransfer(mode) uses [mWindows,mRaw,mApi,mRip,mFresh,mMark,mImm,mNext] {
@@ -1070,65 +1152,4 @@ unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mSymbol
         [mRaw,realCode] mRaw(realCode);
     }
     [] return 0;
-}
-
-// alloc takes RCX = cells and returns zero-filled storage in RAX. free
-// takes RAX = storage, or zero after an early release, and RCX = cells.
-// Every array is one mapping of 8*cells+8 bytes, so even an empty array
-// has an address and the system returns each mapping when it is freed.
-// Both entries preserve all registers other than RAX, RCX and RDX.
-unverified proc mHeap() uses [mWindows,mImports,mMark,mRaw,mApi,mRip,mLit] {
-    [mWindows] if (mWindows[0]) { [mImports] mImports(1); }
-    // Both entries share the same mapping code. Only an unconditional
-    // allocation treats a null result as fatal.
-    [mMark] mMark("alloc");
-    [mRip] mRip("call","try_heap");
-    [mRip] mRip("test rax je","heap_fail");
-    [mRaw] mRaw("c3");
-    [mMark] mMark("try_heap");
-    [mWindows] if (mWindows[0]) {
-        [mRaw] mRaw("4150 4151 4152 4153 55 4889e5 4883e4f0 4883ec40");
-        // VirtualAlloc(NULL, bytes, MEM_COMMIT|MEM_RESERVE, PAGE_READWRITE)
-        [mRaw] mRaw("488d14cd08000000 31c9 41b800300000 41b904000000");
-        [mApi] mApi("VirtualAlloc");
-        [mRaw] mRaw("4889ec 5d 415b 415a 4159 4158 c3");
-        [mMark] mMark("free");
-        [mRaw] mRaw("4885c0"); [mRip] mRip("je","heap_done");
-        [mRaw] mRaw("4150 4151 4152 4153 55 4889e5 4883e4f0 4883ec40");
-        // VirtualFree(storage, 0, MEM_RELEASE)
-        [mRaw] mRaw("4889c1 31d2 41b800800000");
-        [mApi] mApi("VirtualFree");
-        [mRaw] mRaw("85c0"); [mRip] mRip("je","heap_fail");
-        [mRaw] mRaw("4889ec 5d 415b 415a 4159 4158");
-        [mMark] mMark("heap_done"); [mRaw] mRaw("c3");
-        // No return. Report on the standard error handle, then leave
-        // through the failure exit of the surrounding program.
-        [mMark] mMark("heap_fail");
-        [mRaw] mRaw("4883e4f0 4883ec40 b9f4ffffff");
-        [mApi] mApi("GetStdHandle");
-        [mRaw] mRaw("4889c1");
-        [mRip,mLit] mRip("lea rdx",mLit("runtime: out of memory\n"));
-        [mRaw] mRaw("41b817000000 4c8d4c2428 48c744242000000000");
-        [mApi] mApi("WriteFile");
-        [mRip] return mRip("jmp","bad");
-    }
-    // mmap(NULL, bytes, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
-    [mRaw] mRaw("56 57 4150 4151 4152 4153 488d34cd08000000 31ff ba03000000");
-    [mRaw] mRaw("41ba22000000 4983c8ff 4531c9 b809000000 0f05 483d00f0ffff");
-    [mRip] mRip("jbe","heap_ok");
-    [mRaw] mRaw("31c0");
-    [mMark] mMark("heap_ok");
-    [mRaw] mRaw("415b 415a 4159 4158 5f 5e c3");
-    [mMark] mMark("free");
-    [mRaw] mRaw("4885c0"); [mRip] mRip("je","heap_done");
-    // munmap(storage, bytes)
-    [mRaw] mRaw("56 57 4153 4889c7 488d34cd08000000 b80b000000 0f05 4885c0");
-    [mRip] mRip("jne","heap_fail");
-    [mRaw] mRaw("415b 5f 5e");
-    [mMark] mMark("heap_done"); [mRaw] mRaw("c3");
-    [mMark] mMark("heap_fail");
-    [mRaw] mRaw("b801000000 bf02000000");
-    [mRip,mLit] mRip("lea rsi",mLit("runtime: out of memory\n"));
-    [mRaw] mRaw("ba17000000 0f05");
-    [mRip] return mRip("jmp","bad");
 }

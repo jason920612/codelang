@@ -1,14 +1,15 @@
 // Offsets relative to the first DLL name. The kernel32 list terminator
 // has no hint/name record. Reuse its row to place the second DLL name.
-// The row past the last function is the start of the relocation block.
-intent MachineImportOffset(index:0..12, extra:0..1) -> 14..208 {
+// The heap layout appends two 16-byte records before relocation.
+intent MachineImportOffset(index:0..13, extra:0..1) -> 14..224 {
     uses [];
+    requires index<=12+extra;
     ensures result==(index==0 ? 14 : index==1 ? 26 : index==2 ? 42 :
         index==3 ? 56 : index==4 ? 74 : index==5 ? 96 : index==6 ? 118 :
         index==7 ? 132 : index==8 ? 144 : index==9 ? 158 :
-        index==9+extra ? 173 : index==10+extra ? 170+16*extra : 192+16*extra)
+        index==9+extra ? 173 : index==10+extra ? 170+16*extra : 16*(index+1))
         && (index==9+extra || result%2==0)
-        && (index<11+extra ? result<=186 : result==192+16*extra);
+        && (index<11+extra ? result<=186 : result==16*(index+1));
 }
 match mImportOffset implements MachineImportOffset {
     [index]
@@ -24,7 +25,8 @@ match mImportOffset implements MachineImportOffset {
     9 { [] return 158; }
     10 { [extra] return extra==1 ? 173 : 170; }
     11 { [extra] return extra==1 ? 186 : 192; }
-    12 { [extra] return extra==1 ? 208 : 192; }
+    12 { [] return 208; }
+    13 { [] return 224; }
 }
 
 // No import can use a null terminator. The optional GetLastError
@@ -51,16 +53,25 @@ fn mApiSlot implements MachineApiSlot {
         name=="GetLastError" ? (extra==1 ? 9 : -1) : name=="CommandLineToArgvW" ? 10+extra : -1;
 }
 
-intent MachineImportName(index:0..11, extra:0..1, fileSource:0..1) -> string {
+intent MachineImportName(index:0..13, extra:0..1, fileSource:0..1) -> string {
     uses [MachineApiSlot,MachineImportOffset];
-    requires index<11+extra;
-    ensures result==(index==0 ? "WriteFile" : index==1 ? "GetStdHandle" :
+    requires index<=12+extra;
+    ensures result==(index==12+extra ? "VirtualFree" : index==11+extra ? "VirtualAlloc" :
+        index==0 ? "WriteFile" : index==1 ? "GetStdHandle" :
         index==2 ? "ExitProcess" : index==3 ? "GetCommandLineW" :
         index==4 ? "WideCharToMultiByte" : index==5 ? (fileSource==1 ? "SetFilePointerEx" : "MultiByteToWideChar") :
         index==6 ? "CreateFileW" : index==7 ? "ReadFile" : index==8 ? "CloseHandle" :
         index==9+extra ? "shell32.dll" : index==9 ? "GetLastError" : "CommandLineToArgvW");
 }
 proc mImportName implements MachineImportName {
+    // Two extra hint/name records fill the last 32 bytes before the
+    // relocation block. The intervening shell32 terminator has no name.
+    [index,extra] if (index>=11+extra) {
+        [index,extra] var apiName:string=index==11+extra ? "VirtualAlloc" : "VirtualFree";
+        [index,extra,mImportOffset,apiName] assert mImportOffset(index,extra)+2+#apiName+1<=
+            16*(index+2);
+        [apiName] return apiName;
+    }
     [index,extra,fileSource] var name:string = index==0 ? "WriteFile" : index==1 ? "GetStdHandle" :
         index==2 ? "ExitProcess" : index==3 ? "GetCommandLineW" :
         index==4 ? "WideCharToMultiByte" : index==5 ? (fileSource==1 ? "SetFilePointerEx" : "MultiByteToWideChar") :
@@ -148,6 +159,60 @@ proc mApiCall implements MachineApiCall {
     [displacement] assert displacement>= -2147483648 && displacement<0;
     [displacement,index,position] assert position+7168+6+displacement==4096+8*index;
     [displacement] return ((8589934592+displacement)*256+21)*256+255;
+}
+
+// The heap layout has only one address table. The two memory
+// imports start after shell32's terminator. The DLL name occupies a
+// zero thunk and, unlike an imported function, needs no hint bytes.
+intent MachineHeapEntry(tables[128]:0..255, index:0..13, extra:0..1, offset:14..224) -> 726..960 {
+    uses [MachineImportRow];
+    requires index<=12+extra;
+    updates tables[8*(index<11+extra ? index : index+1)] = index==9+extra ? 0 : (4296+8*extra+offset)%256;
+    updates tables[8*(index<11+extra ? index : index+1)+1] = index==9+extra ? 0 : (4296+8*extra+offset)/256;
+    updates tables[8*(index<11+extra ? index : index+1)+2] = 0;
+    updates tables[8*(index<11+extra ? index : index+1)+3] = 0;
+    updates tables[8*(index<11+extra ? index : index+1)+4] = 0;
+    updates tables[8*(index<11+extra ? index : index+1)+5] = 0;
+    updates tables[8*(index<11+extra ? index : index+1)+6] = 0;
+    updates tables[8*(index<11+extra ? index : index+1)+7] = 0;
+    ensures result==712+8*extra+offset+(index==9+extra ? 0 : 2);
+}
+proc mHeapEntry implements MachineHeapEntry {
+    [index,extra] var slotId=index<11+extra ? index : index+1;
+    [extra,slotId] assert slotId<15+extra && slotId!=11+extra;
+    [extra,offset] var start=712+8*extra+offset;
+    [start,index,extra] var rva=index==9+extra ? 0 : 3584+start;
+    [mImportRow,tables,slotId,rva] var stored=mImportRow(tables[8*slotId,8],rva);
+    [stored,rva] assert stored==rva;
+    [start,index,extra] return index==9+extra ? start : start+2;
+}
+
+// Patch exactly the four six-byte holes in the PE heap body. The last
+// ends at the external JMP. Each step accepts only its predecessor's end.
+intent MachineHeapCall<i64>(pos[1]:0..8388608, start:1024..8388412, extra:0..1,
+        step:0..3) -> 281474976710656..562949953421311 {
+    uses [MachineApiCall];
+    requires pos[0]==start+(step==0 ? 191 : step==1 ? 57 : step==2 ? 132 : 155);
+    updates pos[0]=start+(step==0 ? 51 : step==1 ? 126 : step==2 ? 149 : 185);
+    ensures result==(8589934592+4096+8*(step==0 ? 12+extra : step==1 ? 13+extra : step==2 ? 1 : 0)-
+        (start+7168+(step==0 ? 57 : step==1 ? 132 : step==2 ? 155 : 191)))*65536+21*256+255;
+}
+proc mHeapCall implements MachineHeapCall {
+    [step] var begin=step==0 ? 51 : step==1 ? 126 : step==2 ? 149 : 185;
+    [step,extra] var slotId=step==0 ? 12+extra : step==1 ? 13+extra : step==2 ? 1 : 0;
+    [pos,start,begin] pos[0]=start+begin;
+    [pos,start] assert pos[0]+6<=start+191;
+    [mApiCall,slotId,pos] return mApiCall(slotId,pos[0]);
+}
+
+// The PE base relocation block starts at RVA 8192, has size twelve
+// and contains two zero padding entries. Both import layouts use it.
+intent MachineRelocation() -> string {
+    uses [];
+    ensures result=="002000000c00000000000000";
+}
+fn mRelocation implements MachineRelocation {
+    return [] = "00200000"+"0c000000"+"00000000";
 }
 
 // The IAT and ILT each end both DLL lists with a zero entry. Reading
@@ -399,63 +464,59 @@ unverified proc mCString(s) uses [mEmit,mTextPacket,mPos,mFlags,len] {
     [] return 0;
 }
 
-// For .idata only, RVA = file offset + 4096 - 512.
-// Heap support is decided after emitting or replaying every body.
-// Retain the ordinary import slots and replace only the PE header page.
-unverified proc mImports(heap) uses [mEventPolicy,mEmit,mFlags,bufIndex,mImportLayout,mHeapImportLayout,mImportSizes,mWords,mRecord,mPos,mImportEntry,mImportRow,mImage,mImportName,mImportOffset,mCString,mWordPacket] {
-    [mFlags,bufIndex] var extra = mFlags[9] || mFlags[3] && bufIndex["mNextOutput"];
-    [mPos] var saved = mPos[0];
+// Install the optional allocator and the final import layout only
+// after all bodies, including reused bodies, have declared their needs.
+// Both targets reach this point. Libraries use their own export table.
+unverified proc mImports(heap) uses [mWindows,mFlags,bufIndex,mHeap,mSymbols,mPos,mRaw,mHeapCall,mEmit,mRip,mHeapImportLayout,mImportSizes,mWords,mImportLayout,mRecord,mCString,mImportOffset,mHeapEntry,mImage,mImportEntry,mImportName,mEventPolicy,mRelocation] {
+    [mFlags,bufIndex] var extra=mFlags[9] || mFlags[3] && bufIndex["mNextOutput"];
     [heap] if (heap) {
-        [mPos] mPos[0] = 512;
-        [mPos] while (mPos[0]<1024) { [mEmit,mWordPacket] mEmit(mWordPacket(0)); }
+        [mPos] var start=mPos[0];
+        [mHeap,mSymbols,mPos,mWindows] var code=mHeap(mSymbols["alloc",1],mSymbols["try_heap",1],mSymbols["free",1],mPos,mWindows[0]);
+        [mRaw,code] mRaw(code);
+        [mWindows] if (mWindows[0]) {
+            [] var step=0;
+            [step] while (step<4) {
+                [mHeapCall,mPos,start,extra,step] var packet=mHeapCall(mPos,start,extra,step);
+                [mEmit,packet] mEmit(packet);
+                [step] step=step+1;
+            }
+        }
+        [mRip] mRip("jmp","bad");
+    }
+    [mWindows] if (!mWindows[0]) { [] return 0; }
+    [mPos] var saved=mPos[0];
+    [heap] if (heap) {
         [mHeapImportLayout,mImportSizes,mWords,extra] mHeapImportLayout(mImportSizes,mWords[0,15],extra);
     } else {
         [mImportLayout,mImportSizes,mWords,extra] mImportLayout(mImportSizes,mWords[0,10],extra);
     }
-    [mPos,mImportSizes] mPos[0] = mImportSizes[1];
+    [mPos,mImportSizes] mPos[0]=mImportSizes[1];
     [mRecord,heap] mRecord(heap ? 15 : 10);
-    [mPos,mImportSizes] mPos[0] = mImportSizes[2];
+    [mPos,mImportSizes] mPos[0]=mImportSizes[2];
     [mCString] mCString("kernel32.dll");
-    [] var i = 0;
-    [i,extra] while (i<11+extra) {
-        [mImportOffset,i,extra] var offset = mImportOffset(i,extra);
+    [] var i=0;
+    [i,extra,heap] while (i<11+extra+2*heap) {
+        [mImportOffset,i,extra] var offset=mImportOffset(i,extra);
         [heap] if (heap) {
-            [mPos,mImportSizes,offset] mPos[0] = mImportSizes[2]+offset;
-            [i,extra] if (i!=9+extra) {
-                [mImportRow,mImage,i,mPos] mImportRow(mImage[512+8*i,8],3584+mPos[0]);
-                [mPos] mPos[0] = mPos[0]+2;
-            }
+            [mHeapEntry,mImage,i,extra,offset] var heapText=mHeapEntry(mImage[512,128],i,extra,offset);
+            [mPos,heapText] mPos[0]=heapText;
         } else {
-            [mImportEntry,mImage,i,extra,offset] var textOffset = mImportEntry(mImage[512,208],i,extra,offset);
-            [mPos,textOffset] mPos[0] = textOffset;
+            [mImportEntry,mImage,i,extra,offset] var textOffset=mImportEntry(mImage[512,208],i,extra,offset);
+            [mPos,textOffset] mPos[0]=textOffset;
         }
         [mCString,mImportName,i,extra,mEventPolicy] mCString(mImportName(i,extra,mEventPolicy[10]));
-        [i] i = i+1;
+        [i] i=i+1;
     }
-    [heap] if (heap) {
-        // Each additional entry fits two hint bytes, a name and its NUL.
-        [] var j = 0;
-        [j] while (j<2) {
-            [mPos,mImportSizes,j] mPos[0] = mImportSizes[3]-32+16*j;
-            [mImportRow,mImage,j,extra,mPos] mImportRow(mImage[512+8*(12+extra+j),8],3584+mPos[0]);
-            [mPos] mPos[0] = mPos[0]+2;
-            [mCString,j] mCString(j ? "VirtualFree" : "VirtualAlloc");
-            [j] j = j+1;
-        }
-    }
-    [mPos,mImportSizes] mPos[0] = mImportSizes[3];
-    [mEmit,mWordPacket] mEmit(mWordPacket(8192));
-    [mEmit,mWordPacket] mEmit(mWordPacket(12));
-    [mEmit,mWordPacket] mEmit(mWordPacket(0));
-    [mPos,saved] mPos[0] = saved;
+    [mPos,mImportSizes] mPos[0]=mImportSizes[3];
+    [mRaw,mRelocation] mRaw(mRelocation());
+    [mPos,saved] mPos[0]=saved;
     [] return 0;
 }
 
-// The heap layout holds three more table rows than the default one.
-unverified proc mApi(name) uses [mEventPolicy,mApiSlot,mImportSizes,mWindows,mPos,mEmit,mApiCall,mError] {
-    [mImportSizes] var extra = mImportSizes[0]==104 || mImportSizes[0]==128;
-    [mApiSlot,name,extra,mEventPolicy] var i = name=="VirtualAlloc" ? 12+extra :
-        name=="VirtualFree" ? 13+extra : mApiSlot(name,extra,mEventPolicy[10]);
+// Ordinary import slots are independent of the later heap decision.
+unverified proc mApi(name) uses [mFlags,bufIndex,mEventPolicy,mApiSlot,mWindows,mPos,mEmit,mApiCall,mError] {
+    [mApiSlot,name,mFlags,bufIndex,mEventPolicy] var i=mApiSlot(name,
+        mFlags[9] || mFlags[3] && bufIndex["mNextOutput"],mEventPolicy[10]);
     [mWindows,i] if (!mWindows[0] || i<0) { [mError] return mError("invalid API"); }
     [mPos] if (mPos[0]>8388602) { [mError] return mError("image too large"); }
     [mEmit,mApiCall,i,mPos] return mEmit(mApiCall(i,mPos[0]));
@@ -555,7 +616,7 @@ unverified proc mELF(codeSize) uses [mFlags,mElfExport,mCString,len,mError,mPos,
     [mPos,mDataBytes] return mPos[0]+mDataBytes[0];
 }
 
-unverified proc mLink() uses [mHistory,mEmit,mWordPacket,mMapEntry,mWords,mRecord,mSourcePages,files,mModuleName,mFileModule,mRaw,mHeapUse,mHeap,incremental,warn,warnNum,emitted,codeHits,mFlags,mInteractive,mSymbols,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,mSeal,mStrings,mBias,mRip] {
+unverified proc mLink() uses [mHistory,mEmit,mWordPacket,mMapEntry,mWords,mRecord,mSourcePages,files,mModuleName,mFileModule,mRaw,mHeapUse,mImports,incremental,warn,warnNum,emitted,codeHits,mFlags,mInteractive,mSymbols,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,mSeal,mStrings,mBias,mRip] {
     // The shared assembly pass reserves a final scratch word to mark
     // the reset boundary. The original self ABI has no reset loop.
     [mFlags,mInteractive] if (mFlags[3] && !mInteractive[0]) {
@@ -571,9 +632,8 @@ unverified proc mLink() uses [mHistory,mEmit,mWordPacket,mMapEntry,mWords,mRecor
             mSymbols["join",1],mSymbols["span",1],mSymbols["length",1],mPos,mBias);
         [mRaw,text] mRaw(text);
         [mRip] mRip("jmp","bad");
+        [mImports,mHeapUse] mImports(mHeapUse[0]);
     }
-    // The allocator follows the last body, and only when one needs it.
-    [mHeapUse] if (mHeapUse[0]) { [mHeap] mHeap(); }
     [mSeal,mNext,mDataBytes,mPage,mPos,mWindows] var codeSize=mSeal(mNext[0,1],mDataBytes,mPage,mPos,mWindows);
     [codeSize] if (!codeSize) { [mError] return mError("empty or already linked image"); }
     [mPatch] mPatch();
@@ -626,12 +686,11 @@ unverified proc mError(msg) uses [failAt] {
     [failAt,msg] return failAt(0,"amd64",msg);
 }
 
-unverified proc mInit(windows) uses [incremental,mCacheStart,mHistory,mFlags,mNext,mWindows,mImports,mPos,mBias,mError] {
+unverified proc mInit(windows) uses [incremental,mCacheStart,mHistory,mFlags,mNext,mWindows,mPos,mBias,mError] {
     [mNext,windows] if (mNext[0] || windows<0 || windows>1) { [mError] return mError("invalid initialization"); }
     [incremental,mFlags] if (incremental[0] && !mFlags[20]) { [mCacheStart,mHistory] mCacheStart(mHistory[0,2]); }
     [mNext] mNext[0] = 80000;
     [mWindows,windows] mWindows[0] = windows;
-    [windows,mFlags] if (windows && !mFlags[21]) { [mImports] mImports(0); }
     [mPos,windows] mPos[0] = windows ? 1024 : 4096;
     [mBias,windows] mBias[0] = windows ? 7168 : 0;
     [] return 0;

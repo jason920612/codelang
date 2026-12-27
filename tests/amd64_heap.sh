@@ -33,6 +33,14 @@ reject() {
 # original disjointness predicate over the entire heap domain.
 cat compiler/checked.cl tests/window_equivalence.cl > "$work/windows.cl"
 native "$seed" check "$work/windows.cl" --strict > "$work/windows-proof"
+sed -n '/^intent RefReserve</,/^}/p; /^proc refReserve /,/^}/p' compiler/machine/reference_heap.cl > "$work/extent.cl"
+cat tests/heap_equivalence.cl >> "$work/extent.cl"
+native "$seed" check "$work/extent.cl" --strict > "$work/extent-proof"
+grep -Fq 'VERIFIED heapExtent implements HeapExtent' "$work/extent-proof"
+grep -Fq 'VERIFIED mapResult implements MapResult' "$work/extent-proof"
+sed 's/var mapping=8\*room+8/var mapping=8*room/' "$work/extent.cl" > "$work/short.cl"
+if native "$seed" check "$work/short.cl" --strict > "$work/out" 2> "$work/error"; then exit 1; fi
+grep -Fq 'assertion proof required' "$work/error"
 
 # Exercise binary64 declarations through the AMD64 heap range reader.
 cat > "$work/mixed.cl" <<'SOURCE'
@@ -152,6 +160,7 @@ test "$(printf 'a\nb\nc\n' | native "$work/tick" 0 50000 | tr '\n' ' ')" = '1 2 
 for target in linux-amd64 windows-amd64; do
     native "$seed" build "$work/events.cl" tick --events --target "$target" -o "$work/tick-$target"
     native "$seed" build examples/heap.cl churn --target "$target" -o "$work/churn-$target"
+    native "$seed" build examples/heap_capacity.cl resize --target "$target" -o "$work/resize-$target"
     native "$seed" build examples/length.cl readBack --target "$target" -o "$work/plain-$target"
 done
 for name in VirtualAlloc VirtualFree; do
@@ -161,6 +170,65 @@ for name in VirtualAlloc VirtualFree; do
         echo "plain image imports $name" >&2
         exit 1
     fi
+done
+
+# Decode the linked allocator rather than relying on the presence of
+# import names. PE calls must reach the actual IAT entry for each API
+# with or without the event reader. The final jump exits with status 2.
+for target in linux-amd64 windows-amd64; do
+    for entry in tick churn resize plain; do
+        od -An -tu1 -v "$work/$entry-$target" | awk -v entry="$entry" -v arch="$target" '
+            {for(i=1;i<=NF;i++) {b[n++]=$i; hex=hex sprintf("%02x",$i)}}
+            function word(p) {
+                if(p<0 || p+4>n) exit 1
+                return b[p]+256*b[p+1]+65536*b[p+2]+16777216*b[p+3]
+            }
+            function target(p,    d) {
+                d=word(p)
+                return p+4+(d>=2147483648 ? d-4294967296 : d)
+            }
+            function jump(at,to,    d) {
+                d=b[base+at-1]
+                if(at+(d>127 ? d-256 : d)!=to) exit 1
+            }
+            function api(at,slot,name,    p,rva,hint,k) {
+                p=base+at
+                if(b[p]!=255 || b[p+1]!=21) exit 1
+                rva=target(p+2)+7168
+                if(rva!=4096+8*slot || word(rva-3584+4)!=0) exit 1
+                hint=word(rva-3584)-3584
+                if(hint<512 || hint+length(name)+3>1024 || b[hint]!=0 || b[hint+1]!=0) exit 1
+                for(k=1;k<=length(name);k++) if(sprintf("%c",b[hint+1+k])!=substr(name,k,1)) exit 1
+                if(b[hint+2+length(name)]!=0) exit 1
+            }
+            END {
+                win=(arch=="windows-amd64")
+                p=index(hex,"e8060000004885c074")
+                if(entry=="plain") {if(p) exit 1; exit 0}
+                if(p%2!=1) exit 1
+                base=(p-1)/2
+                freeAt=win ? 90 : 100
+                end=base+(win ? 191 : 161)
+                if(target(base+1)!=base+11 || b[base+10]!=195) exit 1
+                jump(10,win ? 136 : 137)
+                jump(freeAt+5,freeAt-24)
+                if(b[base+freeAt-24]!=195 || target(base+(win ? 161 : 150))!=base+freeAt-23) exit 1
+                if(substr(hex,2*(base+freeAt-23)+1,46)!="72756e74696d653a206f7574206f66206d656d6f72790a") exit 1
+                for(i=0;i<base-4;i++) if(b[i]==232) calls[target(i+1)-base]++
+                if(!calls[entry=="resize" ? 11 : 0] || !calls[freeAt]) exit 1
+                if(win) {
+                    extra=(entry=="tick")
+                    jump(136,57)
+                    api(51,12+extra,"VirtualAlloc"); api(126,13+extra,"VirtualFree")
+                    api(149,1,"GetStdHandle"); api(185,0,"WriteFile")
+                    if(word(512+8*(11+extra)) || word(512+8*(14+extra))) exit 1
+                } else {
+                    jump(64,66); jump(132,137)
+                    if(index(hex,"488d34cd08000000")==0 || index(hex,"0f05483d00f0ffff760231c0")==0) exit 1
+                }
+                if(b[end]!=233 || substr(hex,2*target(end+1)+1,14)!=(win ? "48c7c102000000" : "48c7c702000000")) exit 1
+            }'
+    done
 done
 
 # A session keeps the heap function's machine code while its callee's
@@ -192,6 +260,7 @@ proc limit implements Limit {
 }
 END
 }
+cp "$work/consumer.cl" "$work/consumer.heap"
 mkfifo "$work/go" "$work/log"
 for target in linux-amd64 windows-amd64; do
     provider '[] var spare: 0..1 = 0;'
@@ -199,10 +268,17 @@ for target in linux-amd64 windows-amd64; do
         --incremental -o "$work/$target-first" < "$work/go" 2> "$work/log" &
     pid=$!
     exec 3> "$work/go" 4< "$work/log"
-    for step in first second; do
-        if [ "$step" = second ]; then
-            provider '[] var spare: 0..2 = 1;'
-            printf '%s\n' "$work/$target-second" >&3
+    # Changing the last heap user must also switch the PE import layout.
+    # Reintroduce it without restarting the compiler or clearing a file.
+    for step in first second plain restored; do
+        case "$step" in
+            second) provider '[] var spare: 0..2 = 1;';;
+            plain) sed '/var data\[heap/d; /data\[n-1\] = kept/d; s/\[data,n\] return data\[n-1\]/[kept] return kept/' \
+                "$work/consumer.heap" > "$work/consumer.cl";;
+            restored) cp "$work/consumer.heap" "$work/consumer.cl";;
+        esac
+        if [ "$step" != first ]; then
+            printf '%s\n' "$work/$target-$step" >&3
         fi
         counts=
         while IFS= read -r line <&4; do
@@ -222,5 +298,10 @@ for target in linux-amd64 windows-amd64; do
     done
     exec 3>&- 4<&-
     wait "$pid"
+    cmp "$work/$target-second" "$work/$target-restored"
+    if grep -q 'VirtualAlloc' "$work/$target-plain"; then exit 1; fi
 done
 expect 7 "$work/linux-amd64-second" 100000 7
+expect 7 "$work/linux-amd64-plain" 100000 7
+expect 7 "$work/linux-amd64-restored" 100000 7
+echo 'AMD64 heap bindings, mappings, imports and incremental replay passed'

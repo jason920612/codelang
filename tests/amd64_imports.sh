@@ -72,7 +72,7 @@ check_pe "$work/file" 1 SetFilePointerEx
 
 # Exercise the actual checked constructors at the call site bounds.
 sed '/^intent MachineSeal/,$d' compiler/machine/images.cl > "$work/imports.cl"
-for entry in mApiSlot mApiCall mTakeWord mTextPacket; do
+for entry in mApiSlot mApiCall mTakeWord mTextPacket mHeapCall mHeapEntry mImportName; do
     native "$seed" build "$work/imports.cl" "$entry" --strict -o "$work/$entry"
 done
 # Hex digits after the marker are the output bytes in reverse order.
@@ -140,6 +140,69 @@ for index in 0 11; do
         test "$((position+7168+6+disp))" = "$((4096+8*index))"
     done
 done
+
+# Reconstruct each call from the selected thunk, including the last
+# legal allocator placement. Patching the fourth returns to the JMP.
+for extra in 0 1; do
+    for start in 1024 8388412; do
+        cursor=$((start+191))
+        step=0
+        for site in 51 126 149 185; do
+            case $step in
+                0) slot=$((12+extra));;
+                1) slot=$((13+extra));;
+                2) slot=1;;
+                3) slot=0;;
+            esac
+            answer=$(native "$work/mHeapCall" "$cursor" "$start" "$extra" "$step")
+            set -- $answer
+            test "$#" = 2 && test "$2" = "$((start+site))" || exit 1
+            test "$(($1%65536))" = "$((0x15ff))"
+            test "$(($1/65536/4294967296))" = 1
+            disp=$(($1/65536%4294967296-4294967296))
+            cursor=$(($2+6))
+            test "$((cursor+7168+disp))" = "$((4096+8*slot))"
+            step=$((step+1))
+        done
+        test "$cursor" = "$((start+191))"
+    done
+    # Poison all 128 bytes to detect writes outside the selected row,
+    # including the terminator immediately before VirtualAlloc.
+    for i in "$((9+extra))" "$((11+extra))" "$((12+extra))"; do
+        case $((i-extra)) in
+            9) slot=$i; rva=0; offset=$((158+15*extra)); name=shell32.dll; hint=0;;
+            11) name=VirtualAlloc;;
+            12) name=VirtualFree;;
+        esac
+        if [ "$name" != shell32.dll ]; then
+            slot=$((i+1)); offset=$((16*(i+1))); rva=$((4296+8*extra+offset)); hint=2
+        fi
+        test "$(native "$work/mImportName" "$i" "$extra" 0)" = "$name"
+        set --
+        while [ "$#" -lt 128 ]; do set -- "$@" 255; done
+        answer=$(native "$work/mHeapEntry" "$@" "$i" "$extra" "$offset")
+        set -- $answer
+        test "$#" = 129 && test "$1" = "$((712+8*extra+offset+hint))" || exit 1
+        shift
+        j=0
+        for byte do
+            want=255
+            if [ "$((j/8))" = "$slot" ]; then
+                case $((j%8)) in 0) want=$((rva%256));; 1) want=$((rva/256));; *) want=0;; esac
+            fi
+            test "$byte" = "$want"
+            j=$((j+1))
+        done
+    done
+done
+for args in '1214 1024 0 0' '1081 1024 1 2' '8388604 8388413 1 0'; do
+    status=0
+    native "$work/mHeapCall" $args > "$work/out" || status=$?
+    test "$status" = 2 && test ! -s "$work/out" || exit 1
+done
+sed '/^proc mHeapCall /,/^}/s/13+extra/12+extra/' "$work/imports.cl" > "$work/wrong.cl"
+if native "$seed" check "$work/wrong.cl" --strict > /dev/null 2>"$work/log"; then exit 1; fi
+grep -Eq '(proof-required|postcondition) MachineHeapCall' "$work/log"
 
 # A different slot must be caught even when the set of names is unchanged.
 sed 's/var displacement = 4096+8\*index/var displacement = 4104+8*index/' "$work/imports.cl" > "$work/wrong.cl"

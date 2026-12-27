@@ -116,6 +116,42 @@ reject_binding 's/reader\[0\]=reader\[0\]/reader[0]=0/' reader
 reject_binding 's/+#common\/2/+#common\/2+1/' reader
 reject_binding 's/parseCode)\/2/parseCode)\/2-1/' writer
 
+# The allocator has three public entries. Reserve the final jump even
+# when the rest would fit exactly. Neither a collision nor a bad start
+# may leave a partially published set of bindings.
+native "$seed" build "$work/ops.cl" mHeap --strict -o "$work/heap"
+for windows in 0 1; do
+    first=$((4096-3072*windows))
+    last=$((8388608-166-30*windows))
+    for pos in "$first" "$last"; do
+        base=$((pos+7168*windows))
+        native "$work/heap" 0 0 0 "$pos" "$windows" > "$work/allocator"
+        awk -v win="$windows" -v base="$base" '
+            NF!=4 || length($1)!=2*(161+30*win) || $1!~/^[0-9a-f]+$/ {exit 1}
+            $2!=4*base+1 || $3!=4*(base+11)+1 || $4!=4*(base+100-10*win)+1 {exit 1}
+            END {if(NR!=1) exit 1}
+        ' "$work/allocator"
+    done
+    for pos in "$((first-1))" "$((last+1))"; do
+        test "$(native "$work/heap" 0 0 0 "$pos" "$windows")" = '! 0 0 0'
+    done
+    for slots in '1 0 0' '0 2 0' '0 0 3' '8589934591 8589934591 8589934591'; do
+        test "$(native "$work/heap" $slots "$first" "$windows")" = "! $slots"
+    done
+done
+reject_encoding mHeap '488d14cd08' '488d14cd00' MachineHeap
+reject_encoding mHeap '483d00f0ffff' '483d01f0ffff' MachineHeap
+reject_encoding mHeap 'done-afterNull' 'done-afterNull+1' MachineHeap
+reject_encoding mHeap '41b800800000' '41b800400000' MachineHeap
+for change in '8388442/8388443' 'pos\[0\]+tryAt,bias/pos[0]+tryAt+1,bias' 'pos\[0\]+freeAt,bias/pos[0]+freeAt-1,bias'; do
+    sed "/^proc mHeap /,/^}/s/$change/" "$work/ops.cl" > "$work/broken.cl"
+    status=0
+    native "$seed" check "$work/broken.cl" --strict >"$work/out" 2>"$work/err" || status=$?
+    test "$status" = 1 && grep -Eq 'update-value (allocSlot|trySlot|freeSlot)' "$work/err" || {
+        cat "$work/err" >&2; exit 1
+    }
+done
+
 # Compare every entry with the block's start in both address spaces.
 # The last five bytes belong to the external error jump.
 native "$seed" build "$work/ops.cl" mStrings --strict -o "$work/strings"
