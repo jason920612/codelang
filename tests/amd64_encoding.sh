@@ -11,9 +11,9 @@ native() { PATH='' "$@"; }
     sed '/^buffer mImage\[/,$d' compiler/machine/assembler.cl
     cat compiler/machine/spirv.cl
     sed '/^buffer mHost/,$d' compiler/machine/entry.cl
-    sed '/^unverified proc mOsExit/,$d' compiler/machine/runtime.cl
+    sed '/^unverified proc mTransfer/,$d' compiler/machine/runtime.cl
 } > "$work/ops.cl"
-for entry in mRR mPush mPop mBool mBranch mRipHead mMoveHead mLocal mParamLoad mViewSetup mMandatory mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
+for entry in mIncoming mTracksDepth mReturn mOsExit mRR mPush mPop mBool mBranch mRipHead mMoveHead mLocal mParamLoad mViewSetup mMandatory mAbiTarget mInputProbe mOutputSize mOutputRoom mOutputWindow mCharacterWidth mUpperWord mOctetPacket mWordPacket mHexStep mWriteOctet mWritePlane mReadPlane mControl mMemoryOp mProbeOp mRipRoom mRipPacket mNumberPacket mNumberTarget mNumberBranch mEscapeProbe mEscapeText; do
     native "$seed" build "$work/ops.cl" "$entry" --strict -o "$work/$entry"
 done
 
@@ -28,6 +28,45 @@ check() {
         exit 1
     fi
 }
+# One packet binds the positive displacement to the declared arity.
+# Even in an eight-argument frame the offset must fit a signed byte.
+check 1c3c9 mReturn
+check 1 mTracksDepth 0
+check 0 mTracksDepth 1
+check 0 mTracksDepth 1408
+count=1
+while [ "$count" -le 8 ]; do
+    position=0
+    while [ "$position" -lt "$count" ]; do
+        check "$(printf '1%02x458b48' "$((16+8*(count-position-1)))")" mIncoming "$count" "$position"
+        position=$((position+1))
+    done
+    if native "$work/mIncoming" "$count" "$count" >"$work/out" 2>"$work/err"; then exit 1; fi
+    count=$((count+1))
+done
+test "$(native "$work/mOsExit" 0 0)" = '48c7c03c000000 0f05'
+test "$(native "$work/mOsExit" 0 1)" = '4889c7 48c7c03c000000 0f05'
+test "$(native "$work/mOsExit" 1 0)" = '4883e4f0 4883ec20'
+test "$(native "$work/mOsExit" 1 1)" = '4889c1 4883e4f0 4883ec20'
+
+# Mutate implementations only. No instruction with a changed register,
+# offset or return opcode may pass the original contract.
+reject_frame() {
+    sed "/^fn $1 /,/^}/s/$2/$3/" "$work/ops.cl" > "$work/broken.cl"
+    status=0
+    native "$seed" check "$work/broken.cl" --strict >"$work/out" 2>"$work/err" || status=$?
+    if [ "$status" != 1 ] || ! grep -Eq "(postcondition|proof-required) $4$" "$work/err"; then
+        cat "$work/err" >&2
+        exit 1
+    fi
+}
+reject_frame mIncoming '1+params-position' '2+params-position' MachineIncoming
+reject_frame mTracksDepth 'signature>0' 'signature>1' MachineTracksDepth
+reject_frame mReturn '256+195' '256+194' MachineReturn
+reject_frame mOsExit '4889c1' '4889c7' MachineOsExit
+reject_frame mIoReturn '4889d0' '4889f8' MachineIoReturn
+reject_frame mWideArgs 'c744242801100000' 'c744242800100000' MachineWideArgs
+
 # A leading 1 marks the end after the high byte. Read pairs from right
 # to left. Exercise REX.R and REX.B together and on opposite sides of R7.
 check 1f9894d mRR 137 9 15
@@ -201,6 +240,7 @@ packet 'load rax' 3 1058b48
 packet 'store rax' 3 1058948
 packet 'cmp rax' 3 1053b48
 packet dec 3 10dff48
+packet 'test r15 je' 5 1840fff854d
 packet 'test eax je' 4 1840fc085
 packet 'test rax jne' 5 1850fc08548
 packet 'cmp rax rcx jl' 5 18c0fc83948

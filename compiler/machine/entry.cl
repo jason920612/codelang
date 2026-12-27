@@ -22,10 +22,12 @@ intent MachineEventGroup(first:0..1048575, last:0..1048575, reported:0..1) -> 0.
             first>0 && last/16==first/16 && last%16==2) ? 1 : 0);
 }
 proc mEventGroup implements MachineEventGroup {
-    [first] if (first!=0 && (first/16==0 || first%16!=1)) { [] return 0; }
+    [first] if (first!=0 && (first<16 || first%16!=1)) { [] return 0; }
     [reported] if (reported==0) { [first,last] return last==first ? 1 : 0; }
-    [last] if (last==0 || last/16>0 && last%16==1) { [] return 1; }
+    [last] if (last==0 || last>=16 && last%16==1) { [] return 1; }
     [first,last] return first!=0 && first/16==last/16 && last%16==2 ? 1 : 0;
+    // Zero denotes a scalar. All valid record indices start at 16.
+    proof { split first at 1; }
 }
 
 // Reserve a trailing line and, when declared, a tagged input status.
@@ -44,8 +46,8 @@ proc mStartup implements MachineStartup {
     [events] if (events==0) { [params] return params; }
     [lastWidth,params,reported,mEventGroup,first,last] if (lastWidth!=0 || params<=reported || mEventGroup(first,last,reported)==0) { [] return -1; }
     [params,reported] return params-1-reported;
-    // Only a scalar suffix can supply the event input.
-    proof { split lastWidth at 1; }
+    // The high bits identify the record. Below 16 only zero is valid.
+    proof { split first at 16; }
 }
 
 // Reserve every scalar and fixed array before consuming variable input.
@@ -875,6 +877,39 @@ fn mBuiltin implements MachineBuiltin {
     return [name] = "rt_"+name;
 }
 
+// Signature zero denotes a raw procedure. Entry and exit must make
+// the same decision even when a checked caller crosses a raw boundary.
+intent MachineTracksDepth(signature:0..1408) -> 0..1 {
+    uses [];
+    ensures result==(signature==0 ? 1 : 0);
+}
+fn mTracksDepth implements MachineTracksDepth {
+    return [signature] = signature>0 ? 0 : 1;
+}
+
+// MOV RAX,[RBP+disp8]. Arguments are pushed left to right. The first
+// parameter follows all later ones and the saved frame and return PC.
+intent MachineIncoming<i64>(params:1..8,position:0..7) -> 4294967296..8589934591 {
+    uses [];
+    requires position<params;
+    ensures result==4294967296+4557640+8*(1+params-position)*16777216 &&
+        8*(1+params-position)>=16 && 8*(1+params-position)<=72;
+}
+fn mIncoming implements MachineIncoming {
+    return [params,position] = (((256+8*(1+params-position))*256+69)*256+139)*256+72;
+}
+
+// LEAVE (C9), RET (C3). The high byte is mEmit's packet terminator.
+// Only raw procedures own a depth slot. Their block exit releases it
+// before emitting this same two-byte tail.
+intent MachineReturn() -> 65536..131071 {
+    uses [];
+    ensures result%256==201 && result/256%256==195 && result/65536==1 && result==115657;
+}
+fn mReturn implements MachineReturn {
+    return [] = (256+195)*256+201;
+}
+
 // Arguments are pushed in source order. Negative displacements keep the
 // 64 writable local cells separate from the caller's evaluation stack.
 buffer mHost[1];
@@ -883,8 +918,8 @@ buffer mFlags[22];
 buffer mNextOutput[1];
 buffer mInteractive[1];
 
-unverified proc mPrologue(f) uses [heapResult,lengthSlot,mHeapUse,mFresh,mNext,mRR,mMark,mEmit,spec,mRip,mRaw,arity,mOctetPacket,mLocal] {
-    [spec,f] if (!spec[f]) {
+unverified proc mPrologue(f) uses [heapResult,lengthSlot,mHeapUse,mFresh,mNext,mRR,mMark,mEmit,spec,mRip,mRaw,arity,mIncoming,mLocal,mTracksDepth] {
+    [mTracksDepth,spec,f] if (mTracksDepth(spec[f])) {
         [mRip] mRip("load rax","depth");
         [mRaw] mRaw("483d80010000");
         [mRip] mRip("jae","fault:call depth");
@@ -894,8 +929,7 @@ unverified proc mPrologue(f) uses [heapResult,lengthSlot,mHeapUse,mFresh,mNext,m
     [mRaw] mRaw("55 4889e5 4881ec00020000");
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
-        [mRaw] mRaw("488b45");
-        [mEmit,mOctetPacket,arity,f,j] mEmit(mOctetPacket(8*(1+arity[f]-j)));
+        [mEmit,mIncoming,arity,f,j] mEmit(mIncoming(arity[f],j));
         [mEmit,mLocal,j] mEmit(mLocal(j,1));
         [j] j = j+1;
     }
@@ -914,12 +948,6 @@ unverified proc mPrologue(f) uses [heapResult,lengthSlot,mHeapUse,mFresh,mNext,m
         [mHeapUse] mHeapUse[0]=1;
     }
     [] return 0;
-}
-unverified proc mReturn(f) uses [spec,mRaw,mRip] {
-    [spec,f] if (!spec[f]) {
-        [mRip] mRip("dec","depth");
-    }
-    [mRaw] return mRaw("c9c3");
 }
 
 // RAX holds the candidate. Use signed comparisons up to the i64 endpoints.
@@ -1352,7 +1380,7 @@ unverified proc mBoundary(f) uses [mEmit,spec,outUnit,mFresh,mMark,mImm,mRip,mPr
         [mRip] mRip("jne","stream");
         [mRip] return mRip("jmp","cstr");
     }
-    [mReturn,f] return mReturn(f);
+    [mEmit,mReturn] return mEmit(mReturn());
 }
 
 // Only --self installs the binary output convention. Values 0..2 are

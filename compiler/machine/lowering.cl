@@ -845,7 +845,7 @@ unverified proc mVector(f,a,b) uses [mPairMemory,mEmit,op,child,val,mExpr,mRaw,m
 
 // Both arms start at the same lexical slot. Declarations in a nested
 // block cannot advance the parent's cursor. Proof statements emit no code.
-unverified proc mBlock(f,i,n) uses [mFlags,mHistory,mPos,mBias,mSourcePoint,stLine,heapResult,memOffset,spec,updateSize,updateIndex,mPairMemory,mPairCounter,mLane,mVector,heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapLeave,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mNext] {
+unverified proc mBlock(f,i,n) uses [mFlags,mHistory,mPos,mBias,mSourcePoint,stLine,heapResult,memOffset,spec,updateSize,updateIndex,mPairMemory,mPairCounter,mLane,mVector,heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapLeave,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mTracksDepth,mNext] {
     // Heap arrays declared from this slot on belong to this block.
     [n] var first = n;
     [i] while (i) {
@@ -944,84 +944,83 @@ unverified proc mBlock(f,i,n) uses [mFlags,mHistory,mPos,mBias,mSourcePoint,stLi
             [lhs,i] var l = lhs[i];
             [after,i] var pair = after[i];
             [lhs,pair] var m = lhs[pair];
-            [k,l,op,m,action,pair,target,mLane,e,rhs] var packed = k=="set" && l && pair && m &&
-                action[pair]=="set" && op[l]=="at" && mLane(l,m,target[l],l) && mLane(e,rhs[pair],target[l],l);
-            [packed] if (packed) {
+            [k,l,op,m,action,pair,target,mLane,e,rhs] if (k=="set" && l && pair && m &&
+                action[pair]=="set" && op[l]=="at" && mLane(l,m,target[l],l) && mLane(e,rhs[pair],target[l],l)) {
                 [mVector,f,e,rhs,pair] mVector(f,e,rhs[pair]);
                 [mRaw] mRaw("48 83 ec 10 f3 0f 7f 04 24");
                 [mAddress,f,m] mAddress(f,m);
                 [mAddress,f,l] mAddress(f,l);
                 [mRaw] mRaw("f3 0f 6f 04 24 48 83 c4 10 f3 0f 7f 00");
                 [pair] i = pair;
-            }
-            [packed,l,op] if (!packed && l && op[l]=="at") {
-                [mAddress,f,l] mAddress(f,l);
-                [mEmit,mPush] mEmit(mPush(0));
-                [mExpr,f,e] mExpr(f,e);
-                [mEmit,mPop] mEmit(mPop(1));
-                [mRaw] mRaw("48 89 01");
-            }
-            [packed,l,op] if (!packed && !(l && op[l]=="at")) {
-                [l,extent,i] if (!l && extent[i]) {
-                    [heapCells,i] if (heapCells[i]) {
-                        [op,e] if (op[e]=="id") {
-                            // Other paths may still own the source. Clear
-                            // only the pointer on this path, so every exit
-                            // can run the same zero-aware cleanup.
-                            [memOffset,i] if (memOffset[i]%2) {
-                                // Copy the old prefix. Both operating systems
-                                // supply zero-filled pages for the extension.
-                                [mEmit,mLocal,n] mEmit(mLocal(n,0));
-                                [mEmit,mRR] mEmit(mRR(137,7,0));
-                                [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],0));
-                                [mEmit,mRR] mEmit(mRR(137,6,0));
-                                // The same mapping needs neither a copy nor a free.
-                                [mFresh,mNext] var retained = mFresh(mNext);
-                                [mEmit,mRR] mEmit(mRR(57,7,6));
-                                [mRip,retained] mRip("je",retained);
-                                [mEmit,mLocal,lengthSlot,target,e] mEmit(mLocal(lengthSlot[target[e]],0));
-                                [mEmit,mRR] mEmit(mRR(137,1,0));
-                                [mRaw] mRaw("f3 48 a5");
-                                [mHeapLeave,slot,e] mHeapLeave(slot[e],slot[e]+1);
-                                [mMark,retained] mMark(retained);
-                            } else {
-                                [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],0));
-                                [mEmit,mLocal,n] mEmit(mLocal(n,1));
-                            }
-                            [mImm] mImm(0,0);
-                            [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],1));
-                        } else {
-                            [op,e,heapResult,spec,target] var returned=op[e]=="call" && heapResult[spec[target[e]]];
-                            [memOffset,i] if (!(memOffset[i]%2)) {
-                                [returned] if (returned) { [mImm] mImm(0,0); }
-                                else {
-                                    [mEmit,mLocal,lengthSlot,i] mEmit(mLocal(lengthSlot[i],0));
-                                    [mEmit,mRR] mEmit(mRR(137,1,0));
-                                    [mRip] mRip("call","alloc");
-                                }
-                                [mEmit,mLocal,n] mEmit(mLocal(n,1));
-                            }
-                            [op,e] if (op[e]=="call") { [mExpr,f,e] mExpr(f,e); }
-                            [returned] if (returned) { [mEmit,mLocal,n] mEmit(mLocal(n,1)); }
-                        }
-                        [mHeapLive,n,i] mHeapLive[n] = i;
-                        [mHeapUse] mHeapUse[0] = 1;
-                    } else {
-                        // Checked calls are acyclic. Each local array owns
-                        // one backing region, cleared on every declaration.
-                        [mRip,mResource,mBss,extent,i] mRip("lea rax",mResource(mBss(8*extent[i]),8*extent[i]));
-                        [mEmit,mLocal,n] mEmit(mLocal(n,1));
-                        [mEmit,mRR] mEmit(mRR(137,7,0));
-                        [mImm,extent,i] mImm(1,extent[i]);
-                        [mRaw] mRaw("31 c0 f3 48 ab");
-                    }
-                } else {
+            } else {
+                [l,op] if (l && op[l]=="at") {
+                    [mAddress,f,l] mAddress(f,l);
+                    [mEmit,mPush] mEmit(mPush(0));
                     [mExpr,f,e] mExpr(f,e);
-                    [varUnit,l,target,i] if (varUnit[l ? target[l] : i]=="$string") {
-                        [mRip,mResource,mBss] mRip("lea rdi",mResource(mBss(4097),4097));
-                        [mRip] mRip("call","copy");
+                    [mEmit,mPop] mEmit(mPop(1));
+                    [mRaw] mRaw("48 89 01");
+                } else {
+                    [l,extent,i] if (!l && extent[i]) {
+                        [heapCells,i] if (heapCells[i]) {
+                            [op,e] if (op[e]=="id") {
+                                // Other paths may still own the source. Clear
+                                // only the pointer on this path, so every exit
+                                // can run the same zero-aware cleanup.
+                                [memOffset,i] if (memOffset[i]%2) {
+                                    // Copy the old prefix. Both operating systems
+                                    // supply zero-filled pages for the extension.
+                                    [mEmit,mLocal,n] mEmit(mLocal(n,0));
+                                    [mEmit,mRR] mEmit(mRR(137,7,0));
+                                    [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],0));
+                                    [mEmit,mRR] mEmit(mRR(137,6,0));
+                                    // The same mapping needs neither a copy nor a free.
+                                    [mFresh,mNext] var retained = mFresh(mNext);
+                                    [mEmit,mRR] mEmit(mRR(57,7,6));
+                                    [mRip,retained] mRip("je",retained);
+                                    [mEmit,mLocal,lengthSlot,target,e] mEmit(mLocal(lengthSlot[target[e]],0));
+                                    [mEmit,mRR] mEmit(mRR(137,1,0));
+                                    [mRaw] mRaw("f3 48 a5");
+                                    [mHeapLeave,slot,e] mHeapLeave(slot[e],slot[e]+1);
+                                    [mMark,retained] mMark(retained);
+                                } else {
+                                    [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],0));
+                                    [mEmit,mLocal,n] mEmit(mLocal(n,1));
+                                }
+                                [mImm] mImm(0,0);
+                                [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],1));
+                            } else {
+                                [op,e,heapResult,spec,target] var returned=op[e]=="call" && heapResult[spec[target[e]]];
+                                [memOffset,i] if (!(memOffset[i]%2)) {
+                                    [returned] if (returned) { [mImm] mImm(0,0); }
+                                    else {
+                                        [mEmit,mLocal,lengthSlot,i] mEmit(mLocal(lengthSlot[i],0));
+                                        [mEmit,mRR] mEmit(mRR(137,1,0));
+                                        [mRip] mRip("call","alloc");
+                                    }
+                                    [mEmit,mLocal,n] mEmit(mLocal(n,1));
+                                }
+                                [op,e] if (op[e]=="call") { [mExpr,f,e] mExpr(f,e); }
+                                [returned] if (returned) { [mEmit,mLocal,n] mEmit(mLocal(n,1)); }
+                            }
+                            [mHeapLive,n,i] mHeapLive[n] = i;
+                            [mHeapUse] mHeapUse[0] = 1;
+                        } else {
+                            // Checked calls are acyclic. Each local array owns
+                            // one backing region, cleared on every declaration.
+                            [mRip,mResource,mBss,extent,i] mRip("lea rax",mResource(mBss(8*extent[i]),8*extent[i]));
+                            [mEmit,mLocal,n] mEmit(mLocal(n,1));
+                            [mEmit,mRR] mEmit(mRR(137,7,0));
+                            [mImm,extent,i] mImm(1,extent[i]);
+                            [mRaw] mRaw("31 c0 f3 48 ab");
+                        }
+                    } else {
+                        [mExpr,f,e] mExpr(f,e);
+                        [varUnit,l,target,i] if (varUnit[l ? target[l] : i]=="$string") {
+                            [mRip,mResource,mBss] mRip("lea rdi",mResource(mBss(4097),4097));
+                            [mRip] mRip("call","copy");
+                        }
+                        [mEmit,mLocal,l,slot,n] mEmit(mLocal(l ? slot[l] : n,1));
                     }
-                    [mEmit,mLocal,l,slot,n] mEmit(mLocal(l ? slot[l] : n,1));
                 }
             }
             [k] if (k=="var") { [n] n = n+1; }
@@ -1030,22 +1029,19 @@ unverified proc mBlock(f,i,n) uses [mFlags,mHistory,mPos,mBias,mSourcePoint,stLi
             [mExpr,f,e] mExpr(f,e);
             // A named output occupies the final formal slot, outside
             // local cleanup. Preserve it or the scalar result in RAX.
-            [] var owned = 0;
             [arity,f] var j = arity[f];
-            [j,n,owned] while (j<n && !owned) {
-                [mHeapLive,j] owned = mHeapLive[j];
-                [j] j = j+1;
-            }
-            [owned] if (owned) {
+            [j,n,mHeapLive] while (j<n && !mHeapLive[j]) { [j] j = j+1; }
+            [j,n] if (j<n) {
                 [mEmit,mPush] mEmit(mPush(0));
-                [mHeapLeave,arity,f,n] mHeapLeave(arity[f],n);
+                [mHeapLeave,j,n] mHeapLeave(j,n);
                 [mEmit,mPop] mEmit(mPop(0));
             }
             [first,n] while (first<n) {
                 [mHeapLive,first] mHeapLive[first] = 0;
                 [first] first = first+1;
             }
-            [mReturn,f] return mReturn(f);
+            [mTracksDepth,spec,f] if (mTracksDepth(spec[f])) { [mRip] mRip("dec","depth"); }
+            [mEmit,mReturn] return mEmit(mReturn());
         }
         // An early release returns the mapping at once and clears the
         // slot, so the exits above and below skip it.
@@ -1205,7 +1201,8 @@ unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mL
                     [mEmit,mLocal,dataSlot,arity,f,rowId,nodeCount] mEmit(mLocal(dataSlot(0,arity[f],f,rowId,nodeCount[f]),1));
                 }
             }
-            [mReturn,f] mReturn(f);
+            // Only checked expression bodies reach this exit.
+            [mEmit,mReturn] mEmit(mReturn());
         }
         [mFlags] if (mFlags[20]) {
             [mSourcePoint,mFlags,mHistory,mPos,mBias] mSourcePoint(

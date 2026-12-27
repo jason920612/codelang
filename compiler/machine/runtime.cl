@@ -306,12 +306,42 @@ proc mEscapeText implements MachineEscapeText {
     [step] return step==3 ? "\\\"" : "\\\\";
 }
 
-unverified proc mOsExit() uses [mWindows,mRaw,mApi] {
-    [mWindows] if (mWindows[0]) {
-        [mRaw] mRaw("4883e4f0 4883ec20");
-        [mApi] return mApi("ExitProcess");
-    }
-    [mRaw] return mRaw("48c7c03c000000 0f05");
+// The command already holds its status in RCX (Windows) or RDI
+// (Linux). A raw program supplies RAX. Windows needs an aligned frame
+// and shadow space before ExitProcess. Linux exits via syscall 60.
+intent MachineOsExit(windows:0..1,fromAccumulator:0..1) -> string {
+    uses [];
+    ensures result==(windows==1 ?
+        (fromAccumulator==1 ? "4889c1 4883e4f0 4883ec20" : "4883e4f0 4883ec20") :
+        (fromAccumulator==1 ? "4889c7 48c7c03c000000 0f05" : "48c7c03c000000 0f05"));
+}
+fn mOsExit implements MachineOsExit {
+    return [windows,fromAccumulator] = (fromAccumulator==0 ? "" : windows==1 ? "4889c1 " : "4889c7 ")+
+        (windows==1 ? "4883e4f0 4883ec20" : "48c7c03c000000 0f05");
+}
+
+// sys_read returns R14. The argument converter returns the start of
+// the destination, kept in RDI on Windows and RDX on Linux.
+intent MachineIoReturn(windows:0..1,readingFile:0..1) -> string {
+    uses [MachineFrameCode];
+    ensures result==(windows==1 ?
+        (readingFile==1 ? "4c89f0 4889ec 5d c3" : "4889f8 4889ec 5d c3") :
+        (readingFile==1 ? "4c89f0 c3" : "4889d0 c3"));
+}
+fn mIoReturn implements MachineIoReturn {
+    return [readingFile,windows,mFrameCode] = (readingFile==1 ? "4c89f0 " : windows==1 ? "4889f8 " : "4889d0 ")+
+        mFrameCode(windows,1);
+}
+
+// WideCharToMultiByte with a UTF-8 destination (65001), invalid
+// UTF-16 rejected (128) and room for 4096 bytes plus the terminator.
+intent MachineWideArgs() -> string {
+    uses [MachineFrameCode];
+    ensures result=="55 4889e5 4883e4f0 4883ec40 4889c7 b9e9fd0000 ba80000000 4989f0 49c7c1ffffffff 4889442420 c744242801100000 31c0 4889442430 4889442438";
+}
+fn mWideArgs implements MachineWideArgs {
+    return [mFrameCode] = mFrameCode(1,0)+" 4889c7 b9e9fd0000 ba80000000 4989f0 49c7c1ffffffff"+
+        " 4889442420 c744242801100000 31c0 4889442430 4889442438";
 }
 
 // One synchronous transfer. RBX = file, RSI = address, RDI = remaining.
@@ -335,7 +365,7 @@ unverified proc mTransfer(mode) uses [mWindows,mRaw,mApi,mRip,mFresh,mMark,mImm,
 
 // sys_init is the first call on the process stack. Linux already provides
 // byte strings. Convert the Windows UTF-16 vector once, rejecting bad UTF-16.
-unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mApi,mRip,mBss,mImm,mTransfer,mBool,mLit,mOsExit] {
+unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mApi,mRip,mBss,mImm,mTransfer,mBool,mLit,mOsExit,mIoReturn] {
     [mMark] mMark("sys_init"); [mRaw] mRaw("fc");
     [mWindows] if (mWindows[0]) {
         [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
@@ -347,7 +377,7 @@ unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mA
         [mRip] mRip("store rax","argc"); [mRaw] mRaw("4989c5");
         // Three bytes per UTF-16 command unit, including terminators.
         [mRip,mSymbols,mBss] mRip("lea r14",mSymbols["argvText"] ? "argvText" : mBss(98304)); [mImm] mImm(15,98304);
-        [mMark] mMark("sys_arg"); [mRaw] mRaw("4d85ff"); [mRip] mRip("je","bad");
+        [mMark] mMark("sys_arg"); [mRip] mRip("test r15 je","bad");
         [mImm] mImm(1,65001); [mImm] mImm(2,128);
         [mRaw] mRaw("4d8b0424 49c7c1ffffffff 4c89742420 4c897c2428 31c0 4889442430 4889442438");
         [mApi] mApi("WideCharToMultiByte");
@@ -417,7 +447,7 @@ unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mA
     } else {
         [mRaw] mRaw("4889df"); [mImm] mImm(0,3); [mRaw] mRaw("0f05 4885c0"); [mRip] mRip("js","sys_file_error");
     }
-    [mRaw] mRaw("4c89f0"); [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],1));
+    [mRaw,mIoReturn,mWindows] mRaw(mIoReturn(mWindows[0],1));
 
     // R12 retains the original UTF-8 path, even after conversion.
     [mMark] mMark("sys_file_error"); [mRaw] mRaw("4c89e1"); [mImm] mImm(2,0);
@@ -427,8 +457,9 @@ unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mA
     [mRip,mLit] mRip("lea rcx",mLit(": cannot read file\n"));
     [mImm] mImm(2,19); [mImm] mImm(0,2); [mRip] mRip("call","sys_write");
     [mRip] mRip("call","flush"); [mImm] mImm(0,2); [mRip] mRip("jmp","sys_exit");
-    [mMark] mMark("sys_exit"); [mRaw,mWindows] mRaw(mWindows[0] ? "4889c1" : "4889c7");
-    [mOsExit] return mOsExit();
+    [mMark] mMark("sys_exit");
+    [mRaw,mOsExit,mWindows] mRaw(mOsExit(mWindows[0],1));
+    [mWindows,mApi] return mWindows[0] ? mApi("ExitProcess") : 0;
 }
 
 // Accept ASCII whitespace, an optional sign, then at least one decimal
@@ -817,7 +848,7 @@ unverified proc mAppend(asText,cell,asReal) uses [mReal,mRip,mFresh,mRaw,mMark,m
     }
     [mRip] return mRip("call","io_decimal");
 }
-unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mEmit,mLocal,mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mOsExit,mFrameCode,mParseNumber,mStrings,mFlags] {
+unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mEmit,mLocal,mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mOsExit,mIoReturn,mWideArgs,mParseNumber,mStrings,mFlags] {
     // The newline has its own reserved slot.
     [mRaw] mRaw("c6070a 48ffc7"); [mRip] mRip("call","io_flush");
     [mFlags] if (mFlags[9]) {
@@ -845,7 +876,9 @@ unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mEmit,m
         [mRip] mRip("jmp","io_exit");
     }
     [mMark] mMark("bad"); [mImm,statusReg] mImm(statusReg,2);
-    [mMark] mMark("io_exit"); [mOsExit] mOsExit();
+    [mMark] mMark("io_exit");
+    [mRaw,mOsExit,mWindows] mRaw(mOsExit(mWindows[0],0));
+    [mWindows] if (mWindows[0]) { [mApi] mApi("ExitProcess"); }
 
     // Reserve one separator and the longest signed binary64 spelling.
     // Preserve the pending value, string cursor and outer call frame.
@@ -870,18 +903,15 @@ unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mEmit,m
     // in the conversion limit on both operating systems.
     [mMark] mMark("io_string");
     [mWindows] if (mWindows[0]) {
-        [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
-        // UTF-8 (65001), reject malformed UTF-16 (128), capacity 4097.
-        [mRaw] mRaw("4889c7 b9e9fd0000 ba80000000 4989f0 49c7c1ffffffff 4889442420 c744242801100000 31c0 4889442430 4889442438");
+        [mRaw,mWideArgs] mRaw(mWideArgs());
         [mApi] mApi("WideCharToMultiByte"); [mRip] mRip("test eax je","bad");
-        [mRaw] mRaw("4889f8");
     } else {
         [mRaw] mRaw("4889c2 4889c7 b901100000");
         [mMark] mMark("io_more"); [mRaw] mRaw("ac aa 84c0"); [mRip] mRip("je","io_copied");
         [mRaw] mRaw("ffc9"); [mRip] mRip("jne","io_more"); [mRip] mRip("jmp","bad");
-        [mMark] mMark("io_copied"); [mRaw] mRaw("4889d0");
+        [mMark] mMark("io_copied");
     }
-    [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],1));
+    [mRaw,mIoReturn,mWindows] mRaw(mIoReturn(mWindows[0],0));
     [mParseNumber,mWindows] mParseNumber(mWindows[0],"bad");
     [mWindows,mFlags] if (mWindows[0] && mFlags[9]) {
         [mParseNumber] mParseNumber(0,"bad");

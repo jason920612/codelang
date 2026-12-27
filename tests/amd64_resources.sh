@@ -215,7 +215,7 @@ reject_change() {
     fi
 }
 reject_change '/^fn mBssSlot/,/^}/s/? request\/2147483648/? 1/' 'proof-required MachineBssSlot'
-reject_change 's/if (symbolCell\[0\]!=0 || nbytes<1/if (symbolCell[0]>1 || nbytes<1/' 'precondition MachineDefine'
+reject_change 's/if (symbolCell\[0\]!=0/if (symbolCell[0]>1/' 'precondition MachineDefine'
 reject_change 's/if (request<2147483648) {/if (request>=2147483648) {/' 'update-value cursors'
 # Text symbols consume a label and preserve the BSS cursor.
 native "$seed" build "$work/slots.cl" mInsertText --strict -o "$work/text"

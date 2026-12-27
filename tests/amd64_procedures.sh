@@ -84,6 +84,32 @@ cmp "$d/cold" "$d/warm"
 cmp "$d/cold" "$d/from-graph"
 test "$(native "$d/cold")" = 7
 
+# The entry and 383 recursive frames fill the raw depth counter.
+# A checked call at that depth is legal. A second descent needs every
+# previous frame to have returned its slot. One more raw call must fail.
+cat > "$d/depth.cl" <<'EOF'
+intent Echo(v:0..8) -> 0..8 { uses []; ensures result==v; }
+fn echo implements Echo { return [v] = v; }
+unverified proc descend(n) uses [descend,echo] {
+    [n] if (n==0) { [echo] return echo(7); }
+    [descend,n] return descend(n-1);
+}
+unverified proc machine() uses [descend,num] {
+    [num,descend] num(descend(382));
+    [num,descend] num(descend(382));
+    [] return 0;
+}
+EOF
+native "$seed" build "$d/depth.cl" machine --allow-procedures -o "$d/edge"
+test "$(native "$d/edge")" = 77
+sed 's/descend(382)/descend(383)/g' "$d/depth.cl" > "$d/over.cl"
+native "$seed" build "$d/over.cl" machine --allow-procedures -o "$d/over"
+rc=0
+native "$d/over" > "$d/out" 2>"$d/err" || rc=$?
+test "$rc" = 1
+test ! -s "$d/out"
+grep -Fxq 'runtime: call depth' "$d/err"
+
 # The first excess declaration must not enter any table. Retain the
 # independent limits of 1,024 contracts and 1,024 raw procedures.
 sed 's/\[h,r382\]/[h]/' "$d/max.cl" > "$d/bad.cl"

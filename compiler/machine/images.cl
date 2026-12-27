@@ -10,31 +10,45 @@ intent MachineImportOffset(index:0..12, extra:0..1) -> 14..208 {
         && (index==9+extra || result%2==0)
         && (index<11+extra ? result<=186 : result==192+16*extra);
 }
-fn mImportOffset implements MachineImportOffset {
-    return [index,extra] = index==0 ? 14 : index==1 ? 26 : index==2 ? 42 :
-        index==3 ? 56 : index==4 ? 74 : index==5 ? 96 : index==6 ? 118 :
-        index==7 ? 132 : index==8 ? 144 : index==9 ? 158 :
-        index==9+extra ? 173 : index==10+extra ? 170+16*extra : 192+16*extra;
-    proof { split extra at 1; }
+match mImportOffset implements MachineImportOffset {
+    [index]
+    0 { [] return 14; }
+    1 { [] return 26; }
+    2 { [] return 42; }
+    3 { [] return 56; }
+    4 { [] return 74; }
+    5 { [] return 96; }
+    6 { [] return 118; }
+    7 { [] return 132; }
+    8 { [] return 144; }
+    9 { [] return 158; }
+    10 { [extra] return extra==1 ? 173 : 170; }
+    11 { [extra] return extra==1 ? 186 : 192; }
+    12 { [extra] return extra==1 ? 208 : 192; }
 }
 
 // No import can use a null terminator. The optional GetLastError
 // changes both the end of the first list and the base of the second.
+// Only the two names sharing slot 5 depend on the file source.
 intent MachineApiSlot(name:string, extra:0..1, fileSource:0..1) -> -1..11 {
     uses [];
     ensures result==(name=="WriteFile" ? 0 : name=="GetStdHandle" ? 1 :
         name=="ExitProcess" ? 2 : name=="GetCommandLineW" ? 3 :
-        name=="WideCharToMultiByte" ? 4 : name==(fileSource==1 ? "SetFilePointerEx" : "MultiByteToWideChar") ? 5 :
+        name=="WideCharToMultiByte" ? 4 :
+        name=="SetFilePointerEx" ? (fileSource==1 ? 5 : -1) :
+        name=="MultiByteToWideChar" ? (fileSource==0 ? 5 : -1) :
         name=="CreateFileW" ? 6 : name=="ReadFile" ? 7 : name=="CloseHandle" ? 8 :
-        name=="GetLastError" && extra==1 ? 9 : name=="CommandLineToArgvW" ? 10+extra : -1)
+        name=="GetLastError" ? (extra==1 ? 9 : -1) : name=="CommandLineToArgvW" ? 10+extra : -1)
         && result!=9+extra && result<=10+extra;
 }
 fn mApiSlot implements MachineApiSlot {
     return [name,extra,fileSource] = name=="WriteFile" ? 0 : name=="GetStdHandle" ? 1 :
         name=="ExitProcess" ? 2 : name=="GetCommandLineW" ? 3 :
-        name=="WideCharToMultiByte" ? 4 : name==(fileSource==1 ? "SetFilePointerEx" : "MultiByteToWideChar") ? 5 :
+        name=="WideCharToMultiByte" ? 4 :
+        name=="SetFilePointerEx" ? (fileSource==1 ? 5 : -1) :
+        name=="MultiByteToWideChar" ? (fileSource==0 ? 5 : -1) :
         name=="CreateFileW" ? 6 : name=="ReadFile" ? 7 : name=="CloseHandle" ? 8 :
-        name=="GetLastError" && extra==1 ? 9 : name=="CommandLineToArgvW" ? 10+extra : -1;
+        name=="GetLastError" ? (extra==1 ? 9 : -1) : name=="CommandLineToArgvW" ? 10+extra : -1;
 }
 
 intent MachineImportName(index:0..11, extra:0..1, fileSource:0..1) -> string {
@@ -51,13 +65,13 @@ proc mImportName implements MachineImportName {
         index==2 ? "ExitProcess" : index==3 ? "GetCommandLineW" :
         index==4 ? "WideCharToMultiByte" : index==5 ? (fileSource==1 ? "SetFilePointerEx" : "MultiByteToWideChar") :
         index==6 ? "CreateFileW" : index==7 ? "ReadFile" : index==8 ? "CloseHandle" :
-        index==9+extra ? "shell32.dll" : index==9 ? "GetLastError" : "CommandLineToArgvW";
+        index==9 ? (extra==1 ? "GetLastError" : "shell32.dll") :
+        index==10 && extra==1 ? "shell32.dll" : "CommandLineToArgvW";
     [mApiSlot,name,extra,index,fileSource] assert mApiSlot(name,extra,fileSource)==(index==9+extra ? -1 : index);
     // Two hint bytes precede every function. Every name includes a NUL.
     [mImportOffset,index,extra,name] assert mImportOffset(index,extra)+
         (index==9+extra ? 0 : 2)+#name+1<=mImportOffset(index+1,extra);
     [name] return name;
-    proof { split extra at 1; }
 }
 
 // A PE32+ thunk is a complete 64-bit little-endian entry. An RVA
@@ -121,7 +135,6 @@ proc mImportEntry implements MachineImportEntry {
     [mImportRow,tables,second,mirror] var stored = mImportRow(tables[second,8],mirror);
     [stored,rva] assert stored==rva;
     [at,index,extra] return index==9+extra ? at : at+2;
-    proof { split extra at 1; }
 }
 
 // FF 15 disp32 calls through the selected IAT entry. Its signed RIP

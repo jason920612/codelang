@@ -96,7 +96,7 @@ proc mReserve implements MachineReserve {
     [cursors] var base = (cursors[1]+7)/8*8;
     [mAlignment,cursors,base] assert mAlignment(cursors[1],base,(cursors[1]+7)%8)==1;
     [base] assert base%8==0;
-    [symbolCell,nbytes,base,mBssSlot,cursors,request] if (symbolCell[0]!=0 || nbytes<1 ||
+    [symbolCell,nbytes,base,mBssSlot,cursors,request] if (symbolCell[0]!=0 || nbytes==0 ||
             base>2147483647-nbytes || mBssSlot(cursors,request)==0) {
         [cursors] cursors[0] = cursors[0];
         [cursors] cursors[1] = cursors[1];
