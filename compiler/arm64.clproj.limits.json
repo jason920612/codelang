@@ -100,7 +100,7 @@
 "showEffects":{"statements":16,"expressions":94,"dependencySlots":76},
 "showExpr":{"statements":109,"expressions":467,"dependencySlots":363},
 "showContract":{"statements":38,"expressions":184,"dependencySlots":166},
-"showSource":{"statements":50,"expressions":210,"dependencySlots":228},
+"showSource":{"statements":46,"expressions":206,"dependencySlots":223},
 "applyValue":{"statements":53,"expressions":310,"dependencySlots":242},
 "graphBlock":{"statements":49,"expressions":166,"dependencySlots":167},
 "showBlock":{"statements":48,"expressions":223,"dependencySlots":200},

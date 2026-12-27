@@ -240,20 +240,36 @@ fn mCacheSlot implements MachineCacheSlot {
     return [bank,id,previous] = (previous==1 ? 524288-bank : bank)+1+id;
 }
 
-// Clear any stale directory entry before writing to this bank.
-// Allow one three-cell header per fragment. Do not subtract it
-// until checking that even a single packet would fit. The same
-// allowance applies to fresh packets and copies from the last bank.
-intent MachineCacheRoom(slotCell[1]:0..1048575, writeAt:4098..524288) -> 0..16382 {
+// Each bank reserves two cursor slots and 4096 directory entries.
+// Its final four cells can hold one header and one packet. Never
+// count the other bank, the directory or a partial header as room.
+intent MachineCacheCapacity(base:0..1048575) -> 0..16382 {
     uses [];
+    ensures result==(base<524288 ? (base<4098 || base>=524285 ? 0 :
+        base<=507903 ? 16382 : 524285-base) :
+        (base<528386 || base>=1048573 ? 0 : base<=1032191 ? 16382 : 1048573-base)) &&
+        (result==0 || (base<524288 ? base>=4098 && base+3+result<=524288 :
+            base>=528386 && base+3+result<=1048576));
+}
+proc mCacheCapacity implements MachineCacheCapacity {
+    [base] var offset=base<524288 ? base : base-524288;
+    [offset] if (offset<4098 || offset>=524285) { [] return 0; }
+    [offset] return offset<=507903 ? 16382 : 524285-offset;
+    proof { split base at 524288; }
+}
+
+// The writer cursor is relative to the current bank. At 524288 it
+// aliases offset zero of the upper bank, which also has zero room.
+// Clear the old directory entry even when we cannot retain a fragment.
+intent MachineCacheRoom(slotCell[1]:0..1048575, writeAt:4098..524288) -> 0..16382 {
+    uses [MachineCacheCapacity];
     updates slotCell[0]=0;
     ensures result==(writeAt>=524285 ? 0 : writeAt+16385<=524288 ? 16382 : 524285-writeAt) &&
         (result==0 || writeAt+3+result<=524288);
 }
 proc mCacheRoom implements MachineCacheRoom {
     [slotCell] slotCell[0]=0;
-    [writeAt] if (writeAt>=524285) { [] return 0; }
-    [writeAt] return writeAt<=507903 ? 16382 : 524285-writeAt;
+    [mCacheCapacity,writeAt] return mCacheCapacity(writeAt);
 }
 
 // Read the bytes in reverse address order. The leading 1 survives
@@ -428,6 +444,21 @@ intent MachineCacheSize<i64>(start:0..8388608,
 }
 fn mCacheSize implements MachineCacheSize {
     return [n,sizeBytes,start] = sizeBytes<n || sizeBytes>7*n || start+sizeBytes>8388608 ? 0 : n;
+}
+
+// Accept a packet count only if the published byte length agrees with
+// its encoding, the remaining bank space and the current image cursor.
+intent MachineCacheAdmit<i64>(header[3]:-2114674..144115188075855871,
+        room:0..16382, start:0..8388608) -> 0..16382 {
+    uses [MachineCacheSize];
+    ensures result==(header[2]>=1 && header[2]<=room &&
+        header[0]>=header[2] && header[0]<=7*header[2] && start+header[0]<=8388608 ? header[2] : 0);
+}
+proc mCacheAdmit implements MachineCacheAdmit {
+    [header] var nPackets=header[2];
+    [nPackets,room] if (nPackets<1 || nPackets>room) { [] return 0; }
+    [mCacheSize,start,nPackets,header] return mCacheSize(start,nPackets,header[0]);
+    proof { split room at 1; }
 }
 
 // Publish the byte length, label budget and packet count together.
@@ -1063,7 +1094,7 @@ unverified proc mBlock(f,i,n) uses [mFlags,mHistory,mPos,mBias,mSourcePoint,stLi
 // Source maps use this same bank only when native reuse is disabled.
 buffer mHistory[1048576];
 
-unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mLive,mCacheSlot,mCacheRoom,mCachePublish,mCacheByte,mCacheStep,mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheBase,mCacheSpan,mCacheSize,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
+unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mLive,mCacheSlot,mCacheRoom,mCachePublish,mCacheByte,mCacheStep,mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheBase,mCacheCapacity,mCacheAdmit,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     // Raw procedures are local to a single unit. They have no module
     // slot and must never index the checked link table, even on a miss.
     [mLinkId,f,spec,mLinkSlot] var objectId = mLinkId(f,spec[f] ? mLinkSlot[f] : 0);
@@ -1094,7 +1125,9 @@ unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mL
             [num,mBodyForm,globalId] num(mBodyForm[globalId]);
             [put] put(":");
         }
-        [showSource,f] showSource(f,4);
+        // Verification already checked the split in mode 4. It creates
+        // no expressions, frame slots, labels or runtime instructions.
+        [showSource,f] showSource(f,5);
         // An expanded assignment can share a proof with handwritten
         // statements. The original slice nodes still precede its copies,
         // shifting later string references. Keep the displacement of
@@ -1133,9 +1166,9 @@ unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mL
         [mCacheBase,bank,cacheGet,objectId,same,mHistory,mCacheSlot] var base =
             mCacheBase(bank,cacheGet(3,objectId,0),same,mHistory[mCacheSlot(bank,objectId,1)]);
         [base] if (base) {
-            [mReuseLabels,mNext,mHistory,base,mCacheSize,start,mCacheSpan] total =
+            [mReuseLabels,mNext,mHistory,base,mCacheAdmit,mCacheCapacity,start] total =
                 mReuseLabels(mNext,mHistory[base+1],
-                    mCacheSize(start,mCacheSpan(base,mHistory[base+2]),mHistory[base]));
+                    mCacheAdmit(mHistory[base,3],mCacheCapacity(base),start));
         }
         [total] if (total) {
             [room,total] var retain=total<=room;

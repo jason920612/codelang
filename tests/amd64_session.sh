@@ -11,7 +11,7 @@ src=$work/input.cl
 source_for() {
     cat > "$src" <<EOF
 intent Leaf(x:0..9) -> 0..9 { uses []; ensures result == x; }
-fn leaf implements Leaf { return [x] = $1; }
+fn leaf implements Leaf { return [x] = $1; ${4-} }
 intent Middle(x:0..9) -> 0..9 { uses [Leaf]; ensures result == x; }
 fn middle implements Middle { return [leaf,x] = leaf(x); }
 intent Root(x:0..9) -> 0..9 { uses [$2]; ensures result == x; }
@@ -35,6 +35,12 @@ round() {
         echo "$target $1 unexpected code counts '$counts'" >&2
         exit 1
     fi
+    if [ "$#" -eq 4 ]; then
+        case "$line" in
+            "incremental verified=$4 proof_hits=$((3-$4)) "*) ;;
+            *) echo "$target $1 unexpected proof counts '$line'" >&2; exit 1 ;;
+        esac
+    fi
     PATH='' "$seed" build "$src" root --target "$target" --strict -o "$out.cold"
     cmp "$out" "$out.cold"
     if [ "$target" = linux-amd64 ]; then
@@ -51,6 +57,19 @@ for target in linux-amd64 windows-amd64; do
     exec 3> "$work/request" 4< "$work/log"
     round first 3 0
     round repeat 0 3
+    # Adding, moving and removing a proof split must reverify only the
+    # leaf. Its code and both callers remain eligible for relocation.
+    source_for x Middle middle 'proof { split x at 3; }'
+    round divided 0 3 1
+    source_for x Middle middle 'proof { split x at 6; }'
+    round shifted 0 3 1
+    PATH='' "$seed" graph "$src" > "$work/graph"
+    grep -Fq '"split":["x",6]' "$work/graph"
+    PATH='' "$seed" source "$work/graph" > "$work/source"
+    grep -Fq 'proof { split x at 6; }' "$work/source"
+    round unchanged 0 3 0
+    source_for x Middle middle
+    round undivided 0 3 1
     # Moving both callers must not leave the old call displacements.
     source_for 'x == 5 ? 5 : x + 0' Middle middle
     round moved 1 2

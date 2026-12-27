@@ -300,6 +300,11 @@ sed -n '/^intent MachineCacheStart/,/^intent MachineCondition/{ /^intent Machine
 reject_change '/^fn mCacheBase /,/^}/s/528386-bank/528385-bank/' 'proof-required MachineCacheBase' markers
 reject_change '/^fn mCacheSpan /,/^}/s/+3+n/+2+n/' 'proof-required MachineCacheSpan' markers
 reject_change '/^fn mCacheSize /,/^}/s/7\*n/8*n/' 'proof-required MachineCacheSize' markers
+reject_change '/^proc mCacheCapacity /,/^}/s/offset<4098/offset<4097/' 'proof-required MachineCacheCapacity' markers
+reject_change '/^proc mCacheCapacity /,/^}/s/524285-offset/524286-offset/' 'proof-required MachineCacheCapacity' markers
+reject_change '/^proc mCacheAdmit /,/^}/s/header\[2\]/header[1]/' 'proof-required MachineCacheAdmit' markers
+reject_change '/^proc mCacheAdmit /,/^}/s/nPackets>room/nPackets>=room/' 'proof-required MachineCacheAdmit' markers
+reject_change '/^proc mCacheAdmit /,/^}/s/header\[0\]/header[1]/' 'proof-required MachineCacheAdmit' markers
 reject_change '/^proc mReuseLabels /,/^}/s/packets>0/packets>=0/' 'update-value nextLabel' markers
 reject_change '/^proc mMarker /,/^}/s/label<first/label<=first/' 'proof-required MachineMarker' markers
 # The key value, directory, cursor and header must describe one decision.
@@ -320,7 +325,7 @@ test "$(native "$work/reuse" 262143 17 2 12)" = '0 262143 17'
 test "$(native "$work/reuse" 80000 17 1 0)" = '0 80000 17'
 test "$(native "$work/reuse" 80000 17 -1 1)" = '0 80000 17'
 test "$(native "$work/reuse" 262144 17 0 16382)" = '16382 262144 17'
-for fn in Start Slot Room Publish Byte Step Base Span Size; do
+for fn in Start Slot Room Publish Byte Step Base Span Size Capacity Admit; do
     native "$seed" build "$work/markers.cl" "mCache$fn" --strict -o "$work/$fn"
 done
 # Both directions of a bank swap, including the very last directory slot.
@@ -345,7 +350,27 @@ for bank in 0 524288; do
     test "$(native "$work/Span" "$last" 2)" = 0
     test "$(native "$work/Span" "$first" 16382)" = 16382
     test "$(native "$work/Span" "$first" 16383)" = 0
+    test "$(native "$work/Capacity" "$((first-1))")" = 0
+    test "$(native "$work/Capacity" "$first")" = 16382
+    test "$(native "$work/Capacity" "$last")" = 1
+    test "$(native "$work/Capacity" "$((last+1))")" = 0
+    # The two independent checks (publication and replay) must agree
+    # at the exact packet limit and immediately beyond it.
+    for slot in "$first" "$((last-16381))" "$((last-16380))" "$last"; do
+        room=$(native "$work/Capacity" "$slot")
+        for packets in "$room" "$((room+1))"; do
+            span=$(native "$work/Span" "$slot" "$packets")
+            test "$(native "$work/Admit" "$packets" 211 "$packets" "$room" 0)" = "$span"
+        done
+    done
 done
+test "$(native "$work/Admit" 7 0 1 1 8388601)" = 1
+test "$(native "$work/Admit" 7 0 1 1 8388602)" = 0
+test "$(native "$work/Admit" 1 0 1 0 0)" = 0
+test "$(native "$work/Admit" 2 1 -1 5 0)" = 0
+test "$(native "$work/Admit" 1 2 2 2 0)" = 0
+test "$(native "$work/Admit" 15 2 2 2 0)" = 0
+test "$(native "$work/Admit" 114674 0 16382 16382 0)" = 16382
 test "$(native "$work/Span" 4098 -1)" = 0
 test "$(native "$work/Span" 4098 0)" = 0
 test "$(native "$work/Size" 0 16382 114674)" = 16382

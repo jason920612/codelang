@@ -25,6 +25,18 @@ fail_with 2 check examples/square.cl --proof-costs --proof-costs
 fail_with 2 graph examples/square.cl --proof-costs
 fail_with 2 check examples/square.cl --proof-steps
 
+# A proof needs the split even when its native fragment can be reused.
+sed -n '/^intent MachineSplitVisible/,/^}/p; /^fn mSplitVisible /,/^}/p' compiler/machine/emit.cl > "$work/keys.cl"
+native "$seed" build "$work/keys.cl" mSplitVisible --strict -o "$work/visible"
+for mode in 0 1 2 3 4 5; do
+    case $mode in 0|1|4) visible=1 ;; *) visible=0 ;; esac
+    test "$(native "$work/visible" "$mode" 65535)" = "$visible"
+    test "$(native "$work/visible" "$mode" 0)" = 0
+done
+sed '/^fn mSplitVisible /,/^}/s/mode==5/mode==4/' "$work/keys.cl" > "$work/bad.cl"
+fail_with 1 check "$work/bad.cl" --strict
+grep -Eq '(postcondition|proof-required) MachineSplitVisible' "$work/err"
+
 # Exhaust a real expression on its own line, without claiming a witness.
 cat > "$work/value.cl" <<'EOF'
 intent Value(x:0..9) -> 0..11 { uses []; ensures result==x+2; }
@@ -366,6 +378,7 @@ cp "$work/current" "$work/text.cl"
 printf '%s\n' "$work/offset" >&3
 read_round 1 0
 grep 'function=mTextPacket kind=fresh' "$work/round" > "$work/offset.cost"
+grep -Fxq 'native compiled=0 code_hits=1' "$work/round"
 actual=$(awk '{split($5,x,"=");print x[2]}' "$work/offset.cost")
 test "$actual" -lt "$baseline"
 cmp "$work/platform" "$work/offset"

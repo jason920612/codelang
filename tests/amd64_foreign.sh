@@ -15,6 +15,11 @@ native "$seed" events "$project" | cmp "$work/lock" -
 grep -Fq '"source":"foreign","abi":2,"symbol":"readWeights","trust":"host"' "$work/lock"
 native "$seed" contracts "$project" --separate > "$work/interface"
 grep -Fq '"provider":{"symbol":"readWeights","abi":2,"parameter":"weights"}' "$work/interface"
+sed -n '/^intent MachineProviderContract/,/^}/p; /^fn mProviderContract /,/^}/p' compiler/machine/emit.cl > "$work/provider.cl"
+native "$seed" check "$work/provider.cl" --strict > "$work/verified"
+sed '/^fn mProviderContract /,/^}/s/:2,/:3,/' "$work/provider.cl" > "$work/bad.cl"
+if native "$seed" check "$work/bad.cl" --strict > "$work/out" 2> "$work/err"; then exit 1; fi
+grep -Eq '(postcondition|proof-required) MachineProviderContract' "$work/err"
 native "$seed" context "$project" --links > "$work/graph"
 grep -Fq '"foreign":{"handler":"weightedPoint","symbol":"readWeights","reads":[1,2],"writes":[3]}' "$work/graph"
 for target in linux-amd64 windows-amd64; do

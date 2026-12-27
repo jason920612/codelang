@@ -1,3 +1,25 @@
+// Source and graph must round-trip the split. A proof consumes the
+// entire split, including its value. Native code never reads either.
+// Modes 2 and 3 stop after the interface, before visiting the body.
+intent MachineSplitVisible(mode:0..5, name:0..65535) -> 0..1 {
+    uses [];
+    ensures result==(name!=0 && (mode==0 || mode==1 || mode==4) ? 1 : 0);
+}
+fn mSplitVisible implements MachineSplitVisible {
+    return [mode,name] = name==0 || mode==5 || mode==2 || mode==3 ? 0 : 1;
+}
+
+// Both fields are identifiers checked by readWord(-2). Their alphabet
+// excludes JSON delimiters, escapes and control characters.
+intent MachineProviderContract(symbol:string, inputName:string) -> string {
+    uses [];
+    requires #symbol>0 && #symbol<=63 && #inputName>0 && #inputName<=63;
+    ensures result==",\"provider\":{\"symbol\":\""+symbol+"\",\"abi\":2,\"parameter\":\""+inputName+"\"}";
+}
+fn mProviderContract implements MachineProviderContract {
+    return [symbol,inputName] = ",\"provider\":{\"symbol\":\""+symbol+"\",\"abi\":2,\"parameter\":\""+inputName+"\"}";
+}
+
 // Print source (0), graph (1), a C expression (2) or an owned C string (3).
 unverified proc showExpr(e,mode) uses [realCast,mRecords,mVariantMember,mVariantNote,realSpelling,realText,callHead,operatorText,graphTag,operatorClass,byte,outUnit,spec,extent,target,len,literalCode,literalRun,literalEnd,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
     [realSpelling,op,e] var k = realSpelling(op[e]);
@@ -174,12 +196,13 @@ unverified proc showContract(f,s,json,includeUses) uses [mRecordSymbol,mRecordMa
     [showRange,s,json] return showRange(0,s,json);
 }
 
-// 0 source, 1 graph, 2 public contract, 3 proof interface, 4 imports and implementation.
-unverified proc showSource(f,mode) uses [mEventId,mEventPolicy,quote,spec,showContract,put,effectRecord,uses,pre,showExpr,requiresHead,updateSize,updateHeader,parameter,updateParam,updateIndex,updateValue,outcomeHead,multiResult,post,implementationHead,fnName,intentName,exempt,body,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
+// 0 source, 1 graph, 2 public contract, 3 proof interface, 4 proof body,
+// 5 native body. Both body keys include explicit imports.
+unverified proc showSource(f,mode) uses [mEventId,mEventPolicy,mProviderContract,mSplitVisible,spec,showContract,put,effectRecord,uses,pre,showExpr,requiresHead,updateSize,updateHeader,parameter,updateParam,updateIndex,updateValue,outcomeHead,multiResult,post,implementationHead,fnName,intentName,exempt,body,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
     [mode] var json = mode!=0;
     [spec,f] var s = spec[f];
     // A proof lookup keys direct imports separately from the interface.
-    [s,mode] if (s && mode==4) { [effectRecord,uses,s] effectRecord(uses[s],1); }
+    [s,mode] if (s && mode>=4) { [effectRecord,uses,s] effectRecord(uses[s],1); }
     else {
         [showContract,f,s,json,mode] showContract(f,s,json,mode!=3);
         [s] if (s) {
@@ -199,8 +222,7 @@ unverified proc showSource(f,mode) uses [mEventId,mEventPolicy,quote,spec,showCo
             [put,outcomeHead,json,n,multiResult,s] stream put(outcomeHead(json,n,multiResult[s]));
             [showExpr,post,s,json] showExpr(post[s],json);
             [mode,mEventPolicy,mEventId,f] if (mode==2 && mEventPolicy[13] && mEventId[0]==f) {
-                [put] put(",\"provider\":{\"symbol\":"); [quote,mEventPolicy] quote(mEventPolicy[13]);
-                [put] put(",\"abi\":2,\"parameter\":"); [quote,mEventPolicy] quote(mEventPolicy[2]); [put] put("}");
+                [put,mProviderContract,mEventPolicy] stream put(mProviderContract(mEventPolicy[13],mEventPolicy[2]));
             }
             [mode] if (mode>=2) { [put] return put("}"); }
         }
@@ -223,7 +245,7 @@ unverified proc showSource(f,mode) uses [mEventId,mEventPolicy,quote,spec,showCo
         }
         [json] if (json) { [put] put("]"); }
     }
-    [split,f] if (split[f]) {
+    [split,f,mode,mSplitVisible] if (mSplitVisible(mode,split[f])) {
         [put,splitHead,split,f,json] stream put(splitHead(split[f],json));
         [put,showNumber,cut,f,json] stream put(showNumber(cut[f],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
         [put,json] put(json ? "]" : "; }\n");
