@@ -97,7 +97,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.351/codelang-1.351-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.351/codelang-1.351-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.352/codelang-1.352-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.352/codelang-1.352-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
 
 Windows PowerShell
 

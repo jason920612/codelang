@@ -2,6 +2,15 @@
 
 下表的參考欄使用 [AMD64 原生參考前端](../compiler/reference.clproj)，共用 [clself](../compiler/self.clproj) 的單檔解析、驗證和向量展開，接到既有 C 產生器與直譯器。macOS 欄以[交叉編譯器](../compiler/macos.clproj)驗收。
 
+參考前端的單檔解析器無法直接讀取 `match`。可先用 `clself` 匯出程式圖，或從程式圖還原含有分支斷言的 `proc`。下列兩次執行都會輸出 `partial`。
+
+```sh
+./clself graph examples/input_result.cl > input.graph
+./clref run input.graph inputResult data 2 --strict
+./clself source input.graph > expanded.cl
+./clref run expanded.cl inputResult data 2 --strict
+```
+
 | 輸入 | Windows / Linux AMD64 | macOS ARM64 | `clref emit-c` | `clref run` |
 | --- | --- | --- | --- | --- |
 | [heap.cl](../examples/heap.cl) 的堆積陣列 | 已執行 | 讀取長度時拒絕 | 已在 Windows 與 Linux 執行，核對配置及回收次數 | 已執行 `heapBack` 和 `churn` |

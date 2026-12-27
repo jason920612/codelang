@@ -434,21 +434,29 @@ proc mMatchBranch implements MatchBranch {
     [path] var here = path[0];
     [path] var rank = path[1];
     [path] var width = path[2];
+    // Decide the pivot from the incoming ordinal, before the paths split.
+    [rank,half] var pivot:0..1 = rank+1==half ? 1 : 0;
     [left,here] left[0] = here+1;
     [right,here,half] right[0] = here+2*half;
     [rank,half] if (rank<half) {
         [path,here] path[0] = here+1;
         [path,rank] path[1] = rank;
         [path,half] path[2] = half;
+        // The next row after the left subtree starts the right subtree.
+        [path,right] assert path[0]+2*path[2]-1==right[0];
     } else {
         [path,here,half] path[0] = here+2*half;
         [path,rank,half] path[1] = rank-half;
         [path,width,half] path[2] = width-half;
+        // The right subtree ends at the parent's last row.
+        [path,here,width] assert (path[0]-here)==2*(width-path[2]);
     }
-    [path,width] assert path[1]<path[2] && path[2]<width;
+    [path,half] assert path[2]>=half && path[2]<=half+1;
+    [path] assert path[1]<path[2];
+    [path,width] assert path[2]<width;
     [path,here] assert path[0]>here;
     [path,here,width] assert (path[0]-here)<=2*(width-path[2]);
-    [rank,half] return rank+1==half ? 1 : 0;
+    [pivot] return pivot;
 }
 
 // Every leaf has a proof obligation preserved by source and graph

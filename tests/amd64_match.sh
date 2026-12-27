@@ -18,6 +18,18 @@ reject() {
     fi
     test ! -e "$work/rejected"
 }
+# Independently check cursor writeback on both sides of a split, at the
+# maximum even and odd widths and the last legal statement row.
+sed -n '/^intent MatchBranch(/,/^\/\/ Every leaf/p' compiler/machine/modules.cl > "$work/branch.cl"
+native "$seed" build "$work/branch.cl" mMatchBranch --strict -o "$work/branch"
+test "$(native "$work/branch" 1 4095 8192 0 0 4096)" = '1 2 4095 4096 2 8193'
+test "$(native "$work/branch" 1 4096 8192 0 0 4096)" = '0 8193 0 4096 2 8193'
+test "$(native "$work/branch" 3 8190 8191 0 0 4095)" = '0 8193 4095 4096 4 8193'
+test "$(native "$work/branch" 16381 1 2 0 0 1)" = '0 16383 0 1 16382 16383'
+sed 's/rank+1==half/rank==half/' "$work/branch.cl" > "$work/wrong.cl"
+reject 'proof-required MatchBranch' check "$work/wrong.cl" --strict
+sed 's/2\*path\[2\]-1==right/2*path[2]==right/' "$work/branch.cl" > "$work/wrong.cl"
+reject 'assertion proof required' check "$work/wrong.cl" --strict
 sample=examples/input_result.cl
 native "$seed" build examples/input_result.clproj inputResult -o "$work/stream"
 printf 'a\n\nb\r\n' | native "$work/stream" > "$work/out"
