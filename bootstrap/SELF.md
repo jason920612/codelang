@@ -178,6 +178,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself check stdlib/gpu.clproj --strict --separate` 檢查繪圖契約。Windows AMD64 可用 `pwsh -File tools/Gpu.ps1 -Compiler .\clself.exe -Png cube.png` 產生[離屏畫格](stdlib/GPU.md)。
 
+[緩衝區傳輸](stdlib/TRANSFERS.md)可用 `./clself build stdlib/gpu.clproj gpuSequence --strict --separate -o sequence` 建置，`./sequence 25165824 2` 回傳 1。若已安裝 PowerShell 7.4 或更新版本，可執行 `pwsh -File tests/amd64_transfers.ps1 -Compiler ./clself -Backend Replay`。有 Vulkan 驅動時可改用 `-Backend Vulkan`。
+
 Windows AMD64 可用 `pwsh -File tools/Inspector.ps1 -Compiler .\clself.exe` 開啟[場景與屬性欄](tools/INSPECTOR.md)。兩平台可用 `examples/inspector_replay.clproj` 重播相同的事件。
 
 用 `./clself check stdlib/jobs.clproj --strict --separate` 驗證[分區工作與匯合](stdlib/JOBS.md)。Windows AMD64 可用 `pwsh -File tools/Jobs.ps1 -Compiler .\clself.exe` 執行批次頂點變換。

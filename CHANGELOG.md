@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.340
+
+[GPU 緩衝區](stdlib/TRANSFERS.md)支援 Windows 與 Linux AMD64 的 Vulkan 裝置列舉、選擇、動態配置、非同步複製、讀回和延遲釋放。三個嚴格入口檢查讀寫前序、初始化範圍和生命週期。無 GPU 時可直接用 Codelang 驗證操作順序，或以 CPU 重播資料傳輸。提供百萬頂點網格的傳輸與局部更新量測。
+
 ## 1.339
 
 `clref run` 與 `clref emit-c` 支援[命令列的變長陣列與具名堆積回傳](tests/BACKENDS.md#命令列的變長陣列與具名堆積回傳)。可直接執行 `reflect`、`shift` 和 `create`。依宣告順序傳入各個陣列的元素，具名輸出由程式配置。長度為零不消耗輸入元素。Windows 的浮點及變長入口產生的 C 程式統一使用 LF 結尾。

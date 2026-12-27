@@ -1,7 +1,11 @@
 project modules [
     Device "gpu.cl" uses [] exports [gpuStep],
-    Projection "gpu_camera.cl" uses [] exports [gpuCamera]
+    Projection "gpu_camera.cl" uses [] exports [gpuCamera],
+    Transfers "gpu_access.cl" uses [] exports [gpuAllocate,gpuHost,gpuTransfer],
+    Sequence "gpu_sequence.cl" uses [Transfers] exports [gpuSequence]
 ];
 enum GpuState [Empty, Idle, Busy, Lost, Closed];
 enum GpuOp [Upload, Resize, Draw, Finish, Lose, Close];
+enum BufferOp [Create, Resize, Release];
+enum BufferMode [Read, Write];
 strict;
