@@ -1011,17 +1011,26 @@ def check_definition_rules(functions):
         return reduce(lambda a, b: ["||", a, b], terms)
 
     pair, width, pending = [["a", row], ["b", row]], ["width", [0, 8]], [-1, 131070]
-    rejected = any_of(["==", "equal", 0], [">", "remaining", "a"], [">", "remaining", "b"])
-    rule("matchOperands", [*pair, ["remaining", row], ["equal", bit]], pending,
-         bounded(["?:", rejected, -1, ["-", "remaining", 1]]), full_post=True)
-    invalid = any_of(["<", "covered", 0], [">=", "covered", "a"], [">=", "covered", "b"])
-    distance = ["-", "a", "x"]
-    aligned = both([">", "x", 0], ["<", "x", "a"], ["<", distance, "b"], ["==", distance, ["-", "b", "y"]])
-    furthest = ["?:", [">", distance, "covered"], distance, "covered"]
-    active = ["?:", aligned, furthest, -1]
-    rule("extendMatch", [*pair, ["x", optional], ["y", optional], width,
-                         ["position", [0, 2]], ["covered", pending]], pending,
-         bounded(["?:", invalid, -1, ["?:", [">=", "position", "width"], "covered", active]]), full_post=True)
+    span, target = [-1, 131071], [-1, 65535]
+    synthetic = both(["==", "eachIndex", 1], ["==", "targetA", 0],
+                     [">", "targetB", 0], ["<", "targetB", 16384])
+    mismatch = both(["!=", "targetA", "targetB"], ["!", synthetic])
+    rejected = any_of(["==", "equal", 0], [">", "remaining", "a"], [">", "remaining", "b"],
+                      ["<", "span", 0], [">=", "span", "a"], [">=", "span", "b"], mismatch)
+    reach = ["?:", [">=", "span", "remaining"], "span", ["-", "remaining", 1]]
+    rule("matchOperands", [*pair, ["remaining", row], ["equal", bit], ["span", span],
+                           ["targetA", target], ["targetB", target], ["eachIndex", bit]], pending,
+         bounded(["?:", rejected, -1, reach]), full_post=True)
+    left = [at("left", i) for i in range(3)]
+    distances = [["-", "a", x] for x in left]
+    errors = [both([">", "width", i], any_of([">=", x, "a"],
+                   ["!=", distances[i], ["-", "b", at("right", i)]])) for i, x in enumerate(left)]
+    invalid = any_of([">", "width", 3], *errors)
+    last = both([">", "width", 2], ["<", left[2], left[1]], ["<", left[2], left[0]])
+    middle = both([">", "width", 1], ["<", left[1], left[0]])
+    furthest = ["?:", last, distances[2], ["?:", middle, distances[1], distances[0]]]
+    rule("extendMatch", [*pair, width, ["left", optional, [3]], ["right", optional, [3]]], span,
+         ["?:", invalid, -1, ["?:", ["==", "width", 0], 0, furthest]])
     slot = [0, 63]
     matched = ["||", both(["==", "leftOp", ["text", "id"]], ["==", "leftSlot", "ret"], ["==", "right", "solved"]),
                both(["==", "rightOp", ["text", "id"]], ["==", "rightSlot", "ret"], ["==", "left", "solved"])]
@@ -6123,10 +6132,11 @@ def check_identity(bodies):
 
     fields = [at(t, n) for t in ("op", "val", "slot", "count") for n in ("a", "b")]
     width = at("count", "a")
-    match = call("matchOperands", "a", "b", "remaining", call("sameNode", *fields))
-    for position in range(3):
-        left, right = (at("child", call("childEdge", row, position)) for row in ("a", "b"))
-        match = call("extendMatch", "a", "b", left, right, width, position, match)
+    each = ["&&", leaf("a", "id"), ["==", at("val", "a"), ["text", "each"]]]
+    span = call("extendMatch", "a", "b", width, ["slice", "child", ["*", "a", 8], 3],
+                ["slice", "child", ["*", "b", 8], 3])
+    match = call("matchOperands", "a", "b", "remaining", call("sameNode", *fields), span,
+                 at("target", "a"), at("target", "b"), each)
     # At both roots one row is available. The checked result is strictly
     # smaller than both current row numbers. A positive result therefore
     # keeps both decremented cursors valid. Only zero closes the scan.

@@ -33,6 +33,58 @@ reject() {
         test ! -e "$work/rejected"
     done
 }
+# Change one input after a successful build in the same compiler process.
+reject_warm() {
+    entry=$1
+    message=$2
+    input=$3
+    edit=$4
+    expected=$5
+    shift 5
+    mkfifo "$work/request.$entry" "$work/logpipe.$entry"
+    native "$seed" build "$app" "$entry" --strict --separate --incremental -o "$work/cold.$entry" \
+        < "$work/request.$entry" 2> "$work/logpipe.$entry" &
+    pid=$!
+    exec 3> "$work/request.$entry" 4< "$work/logpipe.$entry"
+    while IFS= read -r line <&4; do
+        case "$line" in incremental*) break ;; esac
+    done
+    test "$(native "$work/cold.$entry" "$@")" = "$expected"
+    sed -i "$edit" "$input"
+    printf '%s\n' "$work/wrong" >&3
+    exec 3>&-
+    cat <&4 > "$work/error"
+    exec 4<&-
+    code=0
+    wait "$pid" || code=$?
+    test "$code" = 1
+    grep -Fq "$message" "$work/error"
+    test ! -e "$work/wrong"
+}
+# The same case name and offset do not imply equal payload domains.
+# The postcondition must check its own constructor even if the body is safe.
+cat > "$app" <<'EOF'
+project modules [P "test.cl" uses [] exports [f]];
+enum E [A,B];
+variant Small(tag:0..1 @E,value:0..3) [A(x),B(y)];
+variant Big(tag:0..1 @E,value:0..3) [A(x),B(y)];
+EOF
+cat > "$work/test.cl" <<'EOF'
+intent F(x:0..3) -> 0..1 {
+    uses [];
+    ensures result==(Small{A:x}==Small{A:x} ? 1 : 0);
+}
+proc f implements F {
+    [x] return Big{A:x}==Big{A:x} ? 1 : 0;
+}
+EOF
+reject_warm f 'variant-range Small' "$app" '/^variant Small/s/value:0\.\.3/value:0..1/' 1 3
+reject 'variant-range Small' f
+sed -i 's/x:0\.\.3/x:0..1/' "$work/test.cl"
+for flag in '' --separate; do
+    native "$seed" build "$app" f --strict $flag -o "$work/safe$flag"
+    test "$(native "$work/safe$flag" 1)" = 1
+done
 for report in records contracts; do
     native "$seed" "$report" "$project" > "$work/$report"
     native "$seed" "$report" "$project" --separate > "$work/$report.separate"
@@ -145,23 +197,6 @@ native "$seed" build "$app" handle --strict --separate --require-records "$work/
 test "$(native "$work/batch" 8 255 1)" = -65792
 # A changed producer with a stale postcondition must fail on a warm build.
 reset_input
-mkfifo "$work/request" "$work/logpipe"
-native "$seed" build "$app" handle --strict --separate --incremental -o "$work/cold" \
-    < "$work/request" 2> "$work/logpipe" &
-pid=$!
-exec 3> "$work/request" 4< "$work/logpipe"
-while IFS= read -r line <&4; do
-    case "$line" in incremental*) break ;; esac
-done
-test "$(native "$work/cold" 8 1 9)" = 9
-sed -i 's/return ImportResult{Loaded:mesh}/return ImportResult{Truncated:mesh}/' "$reader"
-printf '%s\n' "$work/wrong" >&3
-exec 3>&-
-cat <&4 > "$work/error"
-exec 4<&-
-code=0
-wait "$pid" || code=$?
-test "$code" = 1
-grep -Fq 'proof-required ReadMesh' "$work/error"
-test ! -e "$work/wrong"
+reject_warm handle 'proof-required ReadMesh' "$reader" \
+    's/return ImportResult{Loaded:mesh}/return ImportResult{Truncated:mesh}/' 9 8 1 9
 echo 'AMD64 variant returns, type boundaries and single evaluation passed'

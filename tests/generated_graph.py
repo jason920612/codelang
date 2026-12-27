@@ -3059,9 +3059,11 @@ def check(source, graph, effects):
                 rejects(lambda: check_frame_access(changed), name + ": redirected array access")
         for name, before, after in [
             ("identical", ["at", "slot", "b"], ["at", "slot", "a"]),
-            ("identical", ["call", "childEdge", "a", 0], ["call", "childEdge", "b", 0]),
-            ("identical", ["call", "childEdge", "b", 1], ["call", "childEdge", "b", 0]),
-            ("identical", ["call", "childEdge", "b", 2], ["call", "childEdge", "b", 1]),
+            ("identical", ["slice", "child", ["*", "a", 8], 3], ["slice", "child", ["*", "b", 8], 3]),
+            ("identical", ["slice", "child", ["*", "b", 8], 3], ["slice", "child", ["*", "b", 7], 3]),
+            ("identical", ["slice", "child", ["*", "b", 8], 3], ["slice", "child", ["*", "b", 8], 2]),
+            ("identical", ["at", "target", "b"], ["at", "target", "a"]),
+            ("identical", ["text", "each"], ["text", "index"]),
             ("identical", ["at", "op", "a"], ["at", "op", "b"]),
             ("identical", ["at", "count", "b"], ["at", "count", "a"]),
             ("checkBox", ["at", "rhs", "head"], ["at", "rhs", 1]),

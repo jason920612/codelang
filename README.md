@@ -6,6 +6,8 @@ Codelang 是一門以 AI 為主要程式碼作者的語言，編譯器可自舉�
 
 自舉編譯器 `clself` 以 Codelang 撰寫。[Apple Silicon Mac](compiler/macos.clproj) 和 [Windows、Linux AMD64](compiler/self.clproj) 都能從一顆可信任的同平台種子直接驗證、產生機器碼、連結和重建編譯器。Mac 版還會自行簽署 Mach-O。整個流程無須 MSVC、GCC、Clang、CMake 或 Python。編譯器仍有豁免程序，尚不適合用於金融實盤。
 
+**若契約與實作使用同名分支、不同型別的 `variant`，請用 1.380 或更新版本從原始碼重新驗證和建置。** 舊版可能漏掉契約中較窄的資料範圍。詳見[重現條件](AUDIT.md#1380-運算式身分與變體範圍)。
+
 **若在 1.259 的同一次 AMD64 增量建置中，曾將含字串的 `match` 與展開的 `proc` 或程式圖互換，請升級至 1.260 或更新版本，開新程序從原始碼重新建置。** 舊版可能取錯字串。詳見[重現條件與處理方式](CHANGELOG.md#1260)。
 
 **使用 1.95 至 1.153 驗證過字串排序迴圈的專案，請升級至 1.154 或更新版本，從原始碼重新驗證、產生程式並建置。** 舊版可能把會執行的迴圈判定為零次。詳見[受影響條件與處理方式](CHANGELOG.md#1154)。
@@ -74,7 +76,7 @@ ensures result * boxes == boxes * (base + bonus);
 
 ## 在 Apple Silicon Mac 上編譯
 
-下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.378/codelang-1.378-macos-arm64.tar.gz)。以下三代比對請使用套件隨附的原始碼。執行前比對[該套件的種子摘要](https://github.com/jason920612/codelang/blob/v1.378/bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
+下載並解開 [macOS ARM64 離線套件](https://github.com/jason920612/codelang/releases/download/v1.380/codelang-1.380-macos-arm64.tar.gz)。以下三代比對請使用套件隨附的原始碼。執行前比對[該套件的種子摘要](https://github.com/jason920612/codelang/blob/v1.380/bootstrap/macos-arm64.sha256)。也可以[從既有的 AMD64 種子產生 Mac 種子](bootstrap/SELF.md#從-amd64-產生第一顆-mac-種子)。
 
 ```sh
 shasum -a 256 clself
@@ -99,7 +101,7 @@ cmp clself next && cmp next third
 
 ### 只用 Codelang 重建編譯器
 
-下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.379/codelang-1.379-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.379/codelang-1.379-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
+下載 [Windows AMD64](https://github.com/jason920612/codelang/releases/download/v1.380/codelang-1.380-windows-amd64.zip) 或 [Linux AMD64](https://github.com/jason920612/codelang/releases/download/v1.380/codelang-1.380-linux-amd64.tar.gz) 離線套件，解壓後在根目錄執行。若已有 Git 工作目錄，只要把套件中的 `clself.exe` 或 `clself` 放在根目錄，就能用目前的原始碼編譯。自舉來源已超過 1,024 個實作。從舊版重建可先核對 [1.331 種子](https://github.com/jason920612/codelang/releases/tag/v1.331)的[摘要](bootstrap/amd64-stage2.sha256)，用本版來源連續建置兩次，再比對[重建摘要](bootstrap/rebuilt.sha256)。若只有 1.262 或更早版本，請按[自舉步驟](bootstrap/SELF.md)分段升級。
 
 Windows PowerShell
 

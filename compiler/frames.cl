@@ -130,37 +130,52 @@ fn sameNode implements SameNode {
         arityA != arityB || slotA != slotB || valueA != valueB ? 0 : 1;
 }
 
-// Consume one row. A negative result rejects the comparison, zero
-// means the scan is complete unless an operand extends it.
-intent MatchOperands(a: 1..131071, b: 1..131071, remaining: 1..131071, equal: 0..1) -> -1..131070 {
+// Consume one row and keep the longest outstanding distance. A zero
+// child yields a distance at least as large as one parent, so it cannot
+// authorize a match. The sole synthetic binding is the contract's
+// "each" cursor on the left and its loop-local declaration on the right.
+// The identifier, slot and both arities must already agree in SameNode.
+intent MatchOperands(a: 1..131071, b: 1..131071, remaining: 1..131071, equal: 0..1,
+        span: -1..131071, targetA: -1..65535, targetB: -1..65535, eachIndex: 0..1) -> -1..131070 {
     uses [];
-    ensures result == (equal == 0 || remaining > a || remaining > b ?
-        -1 : remaining - 1) && result < a && result < b;
+    ensures result == (equal == 0 || remaining > a || remaining > b ||
+        span < 0 || span >= a || span >= b ||
+        targetA != targetB && !(eachIndex == 1 && targetA == 0 && targetB > 0 && targetB < 16384) ?
+        -1 : span >= remaining ? span : remaining - 1) && result < a && result < b;
 }
 proc matchOperands implements MatchOperands {
     [equal] if (equal == 0) { [] return -1; }
     [remaining,a,b] if (remaining > a || remaining > b) { [] return -1; }
+    [span,a,b] if (span < 0 || span >= a || span >= b) { [] return -1; }
+    [targetA,targetB,eachIndex] if (targetA != targetB &&
+            !(eachIndex == 1 && targetA == 0 && targetB > 0 && targetB < 16384)) { [] return -1; }
+    [span,remaining] if (span >= remaining) { [span] return span; }
     [remaining] return remaining - 1;
 }
 
-// An active edge extends both scans by the same positive distance.
-// Since 0 < a - x < b, equality with b - y also implies 0 < y < b.
-// Unused slots preserve a valid count. A mismatch cannot be undone.
-intent ExtendMatch(a: 1..131071, b: 1..131071, x: 0..131071, y: 0..131071,
-                   width: 0..8, position: 0..2, covered: -1..131070) -> -1..131070 {
+// Both readonly windows start at the first child of their parent.
+// Compare every active edge at its own position. The smallest child
+// index gives the longest distance, even with shared or reordered edges.
+// MatchOperands checks that distance against BOTH cursors before moving.
+intent ExtendMatch(a:1..131071, b:1..131071, width:0..8,
+        left[3]:0..131071, right[3]:0..131071) -> -1..131071 {
     uses [];
-    ensures result == (covered < 0 || covered >= a || covered >= b ? -1 :
-        position >= width ? covered :
-        x > 0 && x < a && a - x < b && a - x == b - y ?
-        (a - x > covered ? a - x : covered) : -1) &&
-        result < a && result < b;
+    ensures result==(width>3 ||
+        width>0 && (left[0]>=a || a-left[0]!=b-right[0]) ||
+        width>1 && (left[1]>=a || a-left[1]!=b-right[1]) ||
+        width>2 && (left[2]>=a || a-left[2]!=b-right[2]) ? -1 :
+        width==0 ? 0 :
+        width>2 && left[2]<left[1] && left[2]<left[0] ? a-left[2] :
+        width>1 && left[1]<left[0] ? a-left[1] : a-left[0]);
 }
-proc extendMatch implements ExtendMatch {
-    [covered,a,b] if (covered < 0 || covered >= a || covered >= b) { [] return -1; }
-    [position,width] if (position >= width) { [covered] return covered; }
-    [x,a,b] if (x == 0 || x >= a || a - x >= b) { [] return -1; }
-    [a,x,b,y] if (a - x != b - y) { [] return -1; }
-    [a,x,covered] return a - x > covered ? a - x : covered;
+fn extendMatch implements ExtendMatch {
+    return [width,left,right,a,b] = (width>3 ||
+        width>0 && (left[0]>=a || a-left[0]!=b-right[0]) ||
+        width>1 && (left[1]>=a || a-left[1]!=b-right[1]) ||
+        width>2 && (left[2]>=a || a-left[2]!=b-right[2]) ? -1 :
+        width==0 ? 0 :
+        width>2 && left[2]<left[1] && left[2]<left[0] ? a-left[2] :
+        width>1 && left[1]<left[0] ? a-left[1] : a-left[0]);
 }
 
 // Variadic nodes keep eight slots per enclosing operator until their

@@ -129,6 +129,8 @@ Linux 可另以 `sh tests/amd64_encoding.sh ./clself` 核對暫存器、條件�
 
 執行 `sh tests/amd64_scale.sh ./clself` 可核對整數乘法證明。這個腳本會直接編譯共用的縮放契約，檢查正負倍率、整列十六個係數、超限時保留完整數值，以及編譯器能否拒絕錯誤的寫入。
 
+Linux 和 macOS 可執行 `sh tests/match_rows.sh ./clself`，核對運算式的綁定來源、子節點順序和掃描範圍。腳本也會修改實作並確認原契約能拒絕這些改動。
+
 ## AMD64 帶資料的列舉
 
 直接回傳可用 `./clself build examples/handle.clproj handle --strict --separate --require-records examples/handle.records.json -o handle`。執行 `./handle 8 1 42` 輸出 `42`，執行 `./handle 7 1 42` 輸出 `-8`。Linux 可用 `sh tests/amd64_variant_return.sh ./clself` 驗收。

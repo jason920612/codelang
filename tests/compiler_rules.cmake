@@ -1056,21 +1056,22 @@ reject("${broken}" "update-value levelCell")
 string(REPLACE "slotA != slotB || valueA != valueB ? 0 : 1"
   "slotA != slotB && valueA != valueB ? 0 : 1" broken "${original}")
 reject("${broken}" "proof-required SameNode")
-string(REPLACE "[a,x,b,y] if (a - x != b - y)"
-               "[a,x,b,y] if (a - x < b - y)" broken "${original}")
-reject("${broken}" "proof-required ExtendMatch")
-string(REPLACE "[a,x,covered] return a - x > covered ? a - x : covered;"
-               "[a,x,covered] return a - x < covered ? a - x : covered;" broken "${original}")
-reject("${broken}" "proof-required ExtendMatch")
-string(REPLACE "[position,width] if (position >= width)"
-               "[position,width] if (position > width)" broken "${original}")
-reject("${broken}" "proof-required ExtendMatch")
-string(REPLACE "[covered,a,b] if (covered < 0 || covered >= a || covered >= b)"
-               "[covered,a,b] if (covered < -1 || covered >= a || covered >= b)" broken "${original}")
-reject("${broken}" "proof-required ExtendMatch")
-string(REPLACE "[x,a,b] if (x == 0 || x >= a || a - x >= b)"
-               "[x,a,b] if (x == 0 || x >= a || a - x > b)" broken "${original}")
-reject("${broken}" "proof-required ExtendMatch")
+# Keep the contract intact when mutating the matching implementation.
+function(alter_match marker from to expected)
+  string(FIND "${original}" "${marker}" offset)
+  string(SUBSTRING "${original}" 0 ${offset} prefix)
+  string(SUBSTRING "${original}" ${offset} -1 tail)
+  string(REPLACE "${from}" "${to}" broken "${tail}")
+  reject("${prefix}${broken}" "(proof-required|postcondition) ${expected}")
+endfunction()
+alter_match("fn extendMatch implements" "width>3" "width>2" ExtendMatch)
+alter_match("fn extendMatch implements" "left[1]>=a" "left[1]>a" ExtendMatch)
+alter_match("fn extendMatch implements" "b-right[2]" "b-right[1]" ExtendMatch)
+alter_match("fn extendMatch implements" "left[2]<left[0]" "left[2]<left[1]" ExtendMatch)
+alter_match("proc matchOperands implements" "span >= a" "span > a" MatchOperands)
+alter_match("proc matchOperands implements" "span >= b" "span > b" MatchOperands)
+alter_match("proc matchOperands implements" "targetA != targetB" "targetA == targetB" MatchOperands)
+alter_match("proc matchOperands implements" "targetB < 16384" "targetB <= 16384" MatchOperands)
 string(REPLACE [=[kindA == "call" || arityA > 3]=]
                [=[kindA == "id" || arityA > 3]=] broken "${original}")
 reject("${broken}" "proof-required SameNode")

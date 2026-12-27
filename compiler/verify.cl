@@ -289,17 +289,14 @@ unverified proc checked(v,at) uses [activeWidth,lo,hi,issue,inRange] {
 // Scan the two postorder ranges together. Compare all fields and each
 // ordered edge, so even a gap or a shared subtree cannot hide a mismatch.
 // An equal call site is not evidence for equality of two calls.
-unverified proc identical(a,b) uses [op,sameNode,val,slot,count,extendMatch,matchOperands,child,childEdge] {
-    // Count the current row plus all rows down to the furthest child.
-    // A positive next count fits both sides after decrementing a and b.
+unverified proc identical(a,b) uses [op,sameNode,val,slot,count,extendMatch,matchOperands,child,target] {
     [] var remaining = 1;
     [remaining] while (remaining>0) {
-        [extendMatch,a,b,child,childEdge,count,matchOperands,remaining,sameNode,op,val,slot] remaining =
-            extendMatch(a,b,child[childEdge(a,2)],child[childEdge(b,2)],count[a],2,
-                extendMatch(a,b,child[childEdge(a,1)],child[childEdge(b,1)],count[a],1,
-                    extendMatch(a,b,child[childEdge(a,0)],child[childEdge(b,0)],count[a],0,
-                        matchOperands(a,b,remaining,
-                            sameNode(op[a],op[b],val[a],val[b],slot[a],slot[b],count[a],count[b])))));
+        [matchOperands,a,b,remaining,sameNode,op,val,slot,count,extendMatch,child,target] remaining =
+            matchOperands(a,b,remaining,
+                sameNode(op[a],op[b],val[a],val[b],slot[a],slot[b],count[a],count[b]),
+                extendMatch(a,b,count[a],child[a*8,3],child[b*8,3]),
+                target[a],target[b],op[a]=="id" && val[a]=="each");
         [a] a = a-1;
         [b] b = b-1;
     }
