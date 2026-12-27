@@ -3560,20 +3560,17 @@ static long long f_regionParent(long long v0) {
     long long v1 = ((v0 / (2199023255552LL)) - (16384LL));
     return v1;
 }
-static V z_regionParent(V v0){
-if(v0<2199023255552LL||v0>324226187821842431LL) cl_stop("argument-range");
-return f_regionParent(v0);}
-static long long f_outsideWindow(long long v0, long long v1, long long v2) {
-    long long v3 = (v2 % (2199023255552LL));
-    long long v4 = (((v1 < (v3 / (2097152LL))) || (v0 >= (v3 % (2097152LL)))) ? (1LL) : (0LL));
-    return v4;
+static long long f_maskMatch(long long v0, long long v1, long long v2) {
+if((((v0 < (0LL)) || (v1 > (1048575LL))) || (v0 > v1))){
+return (-1LL);
 }
-static V z_outsideWindow(V v0,V v1,V v2){
-if(v0<0LL||v0>1048575LL) cl_stop("argument-range");
-if(v1<0LL||v1>1048575LL) cl_stop("argument-range");
+long long v3=(v2 % (2199023255552LL));
+return (((v1 < (v3 / (2097152LL))) || (v0 >= (v3 % (2097152LL)))) ? (0LL) : (-1LL));
+}
+static V z_maskMatch(V v0,V v1,V v2){
 if(v2<2199023255552LL||v2>324226187821842431LL) cl_stop("argument-range");
-if(!((((v0 <= v1) && (((v2 % (2199023255552LL)) / (2097152LL)) < ((v2 % (2199023255552LL)) % (2097152LL)))) && (((v2 % (2199023255552LL)) % (2097152LL)) <= (1048576LL))))) cl_stop("precondition");
-return f_outsideWindow(v0,v1,v2);}
+if(!(((((v2 % (2199023255552LL)) / (2097152LL)) < ((v2 % (2199023255552LL)) % (2097152LL))) && (((v2 % (2199023255552LL)) % (2097152LL)) <= (1048576LL))))) cl_stop("precondition");
+return f_maskMatch(v0,v1,v2);}
 static long long f_declareWrite(long long v0[1], long long v1[1], long long v2[1], long long v3) {
 long long v4=((v3 * (16LL)) + v0[(0LL)]);
 v1[(0LL)]=((v2[(0LL)] == (0LL)) ? (v1[(0LL)] + (1LL)) : v1[(0LL)]);
@@ -3610,9 +3607,6 @@ static long long f_historyPrevious(long long v0) {
     long long v1 = (((v0 / (32768LL)) / (32768LL)) - (16384LL));
     return v1;
 }
-static V z_historyPrevious(V v0){
-if(v0<1073741824LL||v0>158313568272383LL) cl_stop("argument-range");
-return f_historyPrevious(v0);}
 static long long f_historyFirst(long long v0) {
     long long v1 = ((v0 / (32768LL)) % (32768LL));
     return v1;
@@ -3627,6 +3621,59 @@ static long long f_historySecond(long long v0) {
 static V z_historySecond(V v0){
 if(v0<1073741824LL||v0>158313568272383LL) cl_stop("argument-range");
 return f_historySecond(v0);}
+static long long f_historyWindow(long long v0, long long v1) {
+    long long v2 = ((v0 * (32768LL)) + v1);
+    return v2;
+}
+static long long f_chargeSteps(long long v0[1], long long v1) {
+long long v2=f_withinBudget(v0[(0LL)], v1);
+v0[(0LL)]=((v2 == (1LL)) ? (v0[(0LL)] + v1) : v0[(0LL)]);
+return v2;
+}
+static V z_chargeSteps(V v0[1],V v1){
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1000000LL) cl_stop("argument-range");
+if(v1<0LL||v1>1000000LL) cl_stop("argument-range");
+return f_chargeSteps(v0,v1);}
+static long long f_takeHistory(long long v0[1], long long v1, long long v2, long long v3) {
+long long v4=f_chargeSteps(v0, (1LL));
+if((v4 == (0LL))){
+return (-1LL);
+}
+if((v3 > (0LL))){
+if((v3 > v2)){
+return (-1LL);
+}
+return f_historyWindow(v1, (v3 - (1LL)));
+}
+if(((v3 == (0LL)) || (-(v3) > v1))){
+return (-1LL);
+}
+return f_historyWindow(((-1LL) - v3), v2);
+}
+static long long f_walkStep(long long v0[1], long long v1, const long long v2[3], long long v3) {
+if((v1 == (-1LL))){
+return f_takeHistory(v0, v2[(0LL)], v2[(1LL)], v3);
+}
+return f_takeHistory(v0, (v1 / (32768LL)), (v1 % (32768LL)), v3);
+}
+static V z_walkStep(V v0[1],V v1,const V v2[3],V v3){
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1000000LL) cl_stop("argument-range");
+if(v1<-1LL||v1>268435455LL) cl_stop("argument-range");
+for(int j=0;j<3;++j) if(v2[j]<0LL||v2[j]>32767LL) cl_stop("argument-range");
+if(v3<-16383LL||v3>131056LL) cl_stop("argument-range");
+if(!((v2[(0LL)] <= (8191LL)))) cl_stop("precondition");
+return f_walkStep(v0,v1,v2,v3);}
+static long long f_historyParent(long long v0, long long v1) {
+if((v0 > (0LL))){
+return f_historyPrevious(v1);
+}
+return f_regionParent(v1);
+}
+static V z_historyParent(V v0,V v1){
+if(v0<-8191LL||v0>32767LL) cl_stop("argument-range");
+if(v1<1073741824LL||v1>324226187821842431LL) cl_stop("argument-range");
+if(!((((v0 < (0LL)) && (v1 >= (2199023255552LL))) || ((v0 > (0LL)) && (v1 <= (158313568272383LL)))))) cl_stop("precondition");
+return f_historyParent(v0,v1);}
 static long long f_writeBorrow(long long v0, long long v1, long long v2, long long v3) {
 if(((v0 == (0LL)) || (v2 < (33LL)))){
 return (0LL);
@@ -3947,15 +3994,6 @@ for(int j=0;j<2;++j) if(v2[j]<0LL||v2[j]>65535LL) cl_stop("argument-range");
 if(v3<0LL||v3>65535LL) cl_stop("argument-range");
 if(v4<0LL||v4>65535LL) cl_stop("argument-range");
 return f_baselinePath(v0,v1,v2,v3,v4);}
-static long long f_chargeSteps(long long v0[1], long long v1) {
-long long v2=f_withinBudget(v0[(0LL)], v1);
-v0[(0LL)]=((v2 == (1LL)) ? (v0[(0LL)] + v1) : v0[(0LL)]);
-return v2;
-}
-static V z_chargeSteps(V v0[1],V v1){
-for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1000000LL) cl_stop("argument-range");
-if(v1<0LL||v1>1000000LL) cl_stop("argument-range");
-return f_chargeSteps(v0,v1);}
 static long long f_packProof(long long v0, long long v1, long long v2) {
     long long v3 = ((v0 * (1000001LL)) + (v2 - v1));
     return v3;
@@ -4810,7 +4848,7 @@ static long long f_liveHistory(long long v0) {
     return v1;
 }
 static V z_liveHistory(V v0){
-if(v0<-16383LL||v0>32767LL) cl_stop("argument-range");
+if(v0<-1000000LL||v0>131056LL) cl_stop("argument-range");
 return f_liveHistory(v0);}
 static long long f_copyRead(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
 if((v0 == v1)){
@@ -7521,7 +7559,7 @@ static V z_separateIndices(V v_n);
 static V z_entryWitness(V v_n,V v_s);
 static V z_showRange(V v_i,V v_json);
 static V z_bindFlow(V v_f,V v_i,V v_n,V v_depth,V v_used,V v_tail);
-static V z_storedCell(V v_d,V v_x,V v_i,V v_at,V v_fallback);
+static V z_storedCell(V v_d,V v_x,V v_i,V v_at,V v_fallback,V v_window);
 static V z_havocBlock(V v_i,V v_n,V v_site);
 static V z_checkStore(V v_i,V v_v,V v_e,V v_d,V v_x,V v_binding);
 static V z_proveLoop(V v_i);
@@ -11129,10 +11167,10 @@ static V z_resolveRead(V v_v,V v_at,V v_retain){V t[6];cl_enter();
 V v_source=v_v;
 V v_j=((AT(b_readCount,(0LL))&&((!v_retain)||AT(b_facts,(0LL))))?(t[0]=AT(b_formA,AT(b_identity,v_v)),t[1]=AT(b_readCount,(0LL)),z_readSlot(t[0],t[1])):(-1LL));
 while(((t[0]=v_j,t[1]=(0LL),t[0]>=t[1])&&(t[0]=AT(b_readHead,v_j),z_liveHistory(t[0])))){
-v_source=(t[0]=AT(b_readOwner,v_j),t[1]=AT(b_readIndex,v_j),t[2]=AT(b_readHead,v_j),t[3]=v_at,t[4]=v_source,z_storedCell(t[0],t[1],t[2],t[3],t[4]));
+v_source=(t[0]=AT(b_readOwner,v_j),t[1]=AT(b_readIndex,v_j),t[2]=AT(b_readHead,v_j),t[3]=v_at,t[4]=v_source,t[5]=(-1LL),z_storedCell(t[0],t[1],t[2],t[3],t[4],t[5]));
 v_j=(t[0]=AT(b_formA,AT(b_identity,v_source)),t[1]=v_j,z_readSlot(t[0],t[1]));
 }
-if(((v_retain&&(t[0]=v_source,t[1]=v_v,t[0]!=t[1]))&&(t[0]=AT(b_identity,v_v),t[1]=AT(b_identity,v_source),t[2]=AT(b_lo,v_v),t[3]=AT(b_hi,v_v),t[4]=AT(b_lo,v_source),t[5]=AT(b_hi,v_source),z_copyRead(t[0],t[1],t[2],t[3],t[4],t[5])))){
+if((v_retain&&(t[0]=AT(b_identity,v_v),t[1]=AT(b_identity,v_source),t[2]=AT(b_lo,v_v),t[3]=AT(b_hi,v_v),t[4]=AT(b_lo,v_source),t[5]=AT(b_hi,v_source),z_copyRead(t[0],t[1],t[2],t[3],t[4],t[5])))){
 v_source=(t[0]=v_source,t[1]=(0LL),z_copyVal(t[0],t[1]));
 (t[0]=cl_index(v_source,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_source,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=AT(b_lo,v_v),t[3]=AT(b_hi,v_v),z_narrow(b_lo+t[0],b_hi+t[1],t[2],t[3]));
 }
@@ -11288,7 +11326,7 @@ if((((t[0]=v_sequence,t[1]=(0LL),t[0]>t[1])&&(t[0]=AT(b_lo,v_sizeInBytes),t[1]=(
 }
 (t[0]=cl_index(v_sizeInBytes,sizeof(b_lo)/sizeof(b_lo[0])-1+1),t[1]=cl_index(v_sizeInBytes,sizeof(b_hi)/sizeof(b_hi[0])-1+1),t[2]=(t[2]=v_sequence,t[3]=(-1LL),t[2]==t[3]),t[3]=AT(b_hi,v_width),z_narrow(b_lo+t[0],b_hi+t[1],t[2],t[3]));
 (t[0]=v_sizeInBytes,t[1]=v_at,z_checked(t[0],t[1]));
-if(((t[0]=v_sequence,t[1]=(0LL),t[0]==t[1])||(!AT(b_hi,v_sizeInBytes)))){
+if(((!v_sequence)||(!AT(b_hi,v_sizeInBytes)))){
 return cl_leave((t[0]=(0LL),t[1]=(0LL),t[2]=(2LL),z_interval(t[0],t[1],t[2])));
 }
 if(((!AT(b_hi,v_pos))&&(t[0]=(t[0]=v_end,t[1]=v_width,t[2]=(0LL),z_knownOrder(t[0],t[1],t[2])),t[1]=(0LL),t[0]==t[1]))){
@@ -11372,7 +11410,7 @@ v_x=(t[0]=(t[0]=v_binding,z_viewOffset(t[0])),t[1]=v_x,t[2]=(0LL),t[3]=v_at,z_ad
 }
 V v_axis=AT(b_axes,(0LL));
 V v_prior=AT(b_readCount,(0LL));
-V v_v=(t[0]=v_d,t[1]=v_x,t[2]=AT(b_lastStore,v_d),t[3]=v_at,t[4]=(0LL),z_storedCell(t[0],t[1],t[2],t[3],t[4]));
+V v_v=(t[0]=v_d,t[1]=v_x,t[2]=AT(b_lastStore,v_d),t[3]=v_at,t[4]=(0LL),t[5]=(-1LL),z_storedCell(t[0],t[1],t[2],t[3],t[4],t[5]));
 if((t[0]=AT(b_collecting,(0LL)),t[1]=v_axis,t[2]=v_prior,t[3]=AT(b_readCount,(0LL)),t[4]=AT(b_lo,v_v),t[5]=AT(b_hi,v_v),z_readAxis(t[0],t[1],t[2],t[3],t[4],t[5]))){
 V v_nextAxis=(t[0]=v_axis,t[1]=v_v,t[2]=v_e,t[3]=v_x,z_entryAxis(b_axisRow,b_axisSource,b_axisKey,t[0],t[1],t[2],t[3]));
 t[0]=CL_INDEX(b_axes,(0LL));
@@ -12026,34 +12064,28 @@ v_i=AT(b_after,v_i);
 return cl_leave(v_exits);
 }
 }
-static V z_storedCell(V v_d,V v_x,V v_i,V v_at,V v_fallback){V t[4];static V l[1];cl_enter();
+static V z_storedCell(V v_d,V v_x,V v_i,V v_at,V v_fallback,V v_window){V t[4];static V l[1];cl_enter();
 {
 V v_revisit=v_fallback;
 while((t[0]=v_i,z_liveHistory(t[0]))){
-V v_charged=(t[0]=(1LL),z_chargeSteps(b_steps,t[0]));
-if((!v_charged)){
+v_window=(t[0]=v_window,t[1]=v_i,z_walkStep(b_steps,t[0],b_regionCount,t[1]));
+if((t[0]=v_window,t[1]=(0LL),t[0]<t[1])){
 (t[0]=cl_literal(&l[0],"proof-budget"),z_error(t[0]));
 }
 V v_masked=(t[0]=v_i,t[1]=(0LL),t[0]<t[1]);
-V v_entry=(v_masked?AT(b_regionHistory,(t[0]=(-1LL),t[1]=v_i,cl_sub(t[0],t[1]))):AT(b_stores,v_i));
-V v_match=(0LL);
-if(v_masked){
-if(v_revisit){
+V v_entry=(v_masked?AT(b_regionHistory,(t[0]=v_window,t[1]=(32768LL),cl_div(t[0],t[1]))):AT(b_stores,v_i));
+if((v_masked&&v_revisit)){
 v_x=(t[0]=(t[0]=(t[0]=v_x,t[1]=(0LL),z_copyVal(t[0],t[1])),t[1]=v_at,z_refine(t[0],t[1])),t[1]=v_at,z_checked(t[0],t[1]));
 v_revisit=(0LL);
 }
-v_match=(t[0]=(t[0]=AT(b_lo,v_x),t[1]=AT(b_hi,v_x),t[2]=v_entry,z_outsideWindow(t[0],t[1],t[2])),t[1]=(1LL),cl_sub(t[0],t[1]));
-}
-else {
-v_match=(t[0]=v_x,t[1]=(t[1]=v_entry,z_historyFirst(t[1])),t[2]=v_at,z_matchCell(t[0],t[1],t[2]));
+V v_match=(v_masked?(t[0]=AT(b_lo,v_x),t[1]=AT(b_hi,v_x),t[2]=v_entry,z_maskMatch(t[0],t[1],t[2])):(t[0]=v_x,t[1]=(t[1]=v_entry,z_historyFirst(t[1])),t[2]=v_at,z_matchCell(t[0],t[1],t[2])));
 if((t[0]=v_match,t[1]=(1LL),t[0]==t[1])){
 return cl_leave((t[0]=(t[0]=(t[0]=(t[0]=v_entry,z_historySecond(t[0])),t[1]=(0LL),z_copyVal(t[0],t[1])),t[1]=v_at,z_refine(t[0],t[1])),t[1]=v_at,z_checked(t[0],t[1])));
-}
 }
 if((t[0]=v_match,t[1]=(0LL),t[0]<t[1])){
 return cl_leave((v_fallback?v_fallback:(t[0]=v_d,t[1]=v_x,t[2]=v_i,t[3]=v_at,z_snapshotCell(t[0],t[1],t[2],t[3]))));
 }
-v_i=(v_masked?(t[0]=v_entry,z_regionParent(t[0])):(t[0]=v_entry,z_historyPrevious(t[0])));
+v_i=(t[0]=v_i,t[1]=v_entry,z_historyParent(t[0],t[1]));
 }
 if(((!v_i)&&(t[0]=v_d,t[1]=(16384LL),t[0]<t[1]))){
 return cl_leave((t[0]=(0LL),t[1]=(0LL),t[2]=(2LL),z_interval(t[0],t[1],t[2])));

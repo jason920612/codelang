@@ -219,7 +219,7 @@ proc readExclusion implements ReadExclusion {
 
 // A store selects stores[head]. A loop region selects
 // regionHistory[-1-head]. Zero and whole-array masks end the chain.
-intent LiveHistory(head: -16383..32767) -> 0..1 {
+intent LiveHistory(head: -1000000..131056) -> 0..1 {
     uses [];
     ensures result == (head >= 1 || (-1-head >= 0 && -1-head < 8191) ? 1 : 0);
 }

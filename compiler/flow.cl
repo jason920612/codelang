@@ -150,30 +150,26 @@ buffer regionCount[3];
 buffer regionHistory[8192];
 buffer loopKind[16384];
 
-unverified proc storedCell(d,x,i,at,fallback) uses [liveHistory,regionHistory,stores,historyFirst,historySecond,historyPrevious,regionParent,outsideWindow,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,chargeSteps,steps,error] {
+unverified proc storedCell(d,x,i,at,fallback,window) uses [liveHistory,regionHistory,stores,historyFirst,historySecond,historyParent,maskMatch,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,walkStep,regionCount,steps,error] {
     // Never cross an unresolved write. Recheck an old index against
     // the saved version only, even if the array was later overwritten.
     [fallback] var revisit = fallback;
     [liveHistory,i] while (liveHistory(i)) {
-        [chargeSteps,steps] var charged = chargeSteps(steps,1);
-        [charged] if (!charged) { [error] error("proof-budget"); }
+        [walkStep,steps,window,regionCount,i] window = walkStep(steps,window,regionCount,i);
+        [window] if (window<0) { [error] error("proof-budget"); }
         [i] var masked = i<0;
-        [masked,i,regionHistory,stores] var entry = masked ? regionHistory[-1-i] : stores[i];
-        [] var match = 0;
-        [masked] if (masked) {
-            [revisit] if (revisit) {
-                [checked,refine,copyVal,x,at] x = checked(refine(copyVal(x,0),at),at);
-                [] revisit = 0;
-            }
-            [outsideWindow,lo,x,hi,entry] match = outsideWindow(lo[x],hi[x],entry)-1;
-        } else {
-            [matchCell,x,historyFirst,entry,at] match = matchCell(x,historyFirst(entry),at);
-            [match] if (match==1) {
-                [checked,refine,copyVal,historySecond,entry,at] return checked(refine(copyVal(historySecond(entry),0),at),at);
-            }
+        [masked,regionHistory,window,stores,i] var entry = masked ? regionHistory[window/32768] : stores[i];
+        [masked,revisit] if (masked && revisit) {
+            [checked,refine,copyVal,x,at] x = checked(refine(copyVal(x,0),at),at);
+            [] revisit = 0;
+        }
+        [masked,maskMatch,lo,x,hi,entry,matchCell,historyFirst,at] var match =
+            masked ? maskMatch(lo[x],hi[x],entry) : matchCell(x,historyFirst(entry),at);
+        [match] if (match==1) {
+            [checked,refine,copyVal,historySecond,entry,at] return checked(refine(copyVal(historySecond(entry),0),at),at);
         }
         [match] if (match<0) { [fallback,snapshotCell,d,x,i,at] return fallback ? fallback : snapshotCell(d,x,i,at); }
-        [masked,regionParent,historyPrevious,entry] i = masked ? regionParent(entry) : historyPrevious(entry);
+        [historyParent,i,entry] i = historyParent(i,entry);
     }
     [i,d] if (!i && d<16384) { [interval] return interval(0,0,2); }
     [snapshotCell,d,x,i,at] return snapshotCell(d,x,i,at);

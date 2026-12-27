@@ -318,6 +318,11 @@ def debit(cost, variable="charged", reason="proof-budget"):
             ["if", ["!", variable], [["do", call("error", ["text", reason])]], []]]
 
 
+def history_debit():
+    return [["set", "window", call("walkStep", "steps", "window", "regionCount", "i")],
+            ["if", ["<", "window", 0], [["do", call("error", ["text", "proof-budget"])]], []]]
+
+
 # Index every readWord call in graph order, including probes and zero reads.
 # A quoted word (-1) or identifier (-2) must stay at its exact grammar site.
 WORD_INPUTS = {
@@ -734,6 +739,13 @@ def check_step_meter(procedures):
             continue
         costs = STEP_COSTS[name]
         require(len(sites) == len(costs), name + ": missing or repeated step charge")
+        if name == "storedCell":
+            # The verified cursor debits one step, then returns the two
+            # decreased limits. Both table reads must follow its guard.
+            loop = operations(proc["body"])[1]
+            require(loop[:2] == ["while", call("liveHistory", "i")] and loop[2][:2] == history_debit(),
+                    name + ": unchecked history charge")
+            continue
         for stmt, cost in zip(sites, costs):
             require(stmt[1:] == ["var", stmt[2], call("chargeSteps", "steps", cost)],
                     name + ": incorrect step charge")
@@ -1329,7 +1341,7 @@ def check_windows(procedures):
         ["do", call("narrow", cell("lo", "sizeInBytes"), cell("hi", "sizeInBytes"),
                     ["==", "sequence", -1], at("hi", "width"))],
         ["do", call("checked", "sizeInBytes", "at")],
-        guard(["||", ["==", "sequence", 0], ["!", at("hi", "sizeInBytes")]], ["return", constant_row(0)]),
+        guard(["||", ["!", "sequence"], ["!", at("hi", "sizeInBytes")]], ["return", constant_row(0)]),
         guard(["&&", ["!", at("hi", "pos")], ["==", call("knownOrder", "end", "width", 0), 0]], ["return", "text"]),
         ["var", "sourceId", literal_id("text")],
         guard(exact, ["var", "literal", call("spanText", "sourceId", pos, at("lo", "end"))],
@@ -1381,7 +1393,7 @@ def check_windows(procedures):
                   ["set", "d", call("viewOwner", "binding")], ["set", "x", shift],
                   ["do", call("narrow", cell("lo", "x"), cell("hi", "x"), 0, 1048575)]),
             ["var", "axis", at("axes")], ["var", "prior", at("readCount")],
-            ["var", "v", call("storedCell", "d", "x", at("lastStore", "d"), "at", 0)],
+            ["var", "v", call("storedCell", "d", "x", at("lastStore", "d"), "at", 0, -1)],
             guard(collect, ["var", "nextAxis", call("entryAxis", "axisRow", "axisSource", "axisKey",
                                                     "axis", "v", "e", "x")],
                   ["set", at("axes"), "nextAxis"]),
@@ -1659,7 +1671,7 @@ def check_lookup_rules(functions):
          [0, 255], ["?:", readable, at("text", "least"), 0], width="i64")
     offset = ["-", -1, "head"]
     region = ["&&", [">=", offset, 0], ["<", offset, 8191]]
-    rule("liveHistory", [["head", [-16383, 32767]]], bit, ["?:", ["||", [">=", "head", 1], region], 1, 0])
+    rule("liveHistory", [["head", [-1000000, 131056]]], bit, ["?:", ["||", [">=", "head", 1], region], 1, 0])
     contained = ["&&", [">=", "newLo", "oldLo"], ["<=", "newHi", "oldHi"]]
     rule("copyRead", [["original", row], ["candidate", row]] +
          [[k, full] for k in ("oldLo", "oldHi", "newLo", "newHi")], bit,
@@ -1728,7 +1740,7 @@ def check_snapshot_lookup(procedures):
     remember = ["&&", at("readCount"), ["||", ["!", "retain"], at("facts")]]
     first = call("readSlot", at("formA", original), at("readCount"))
     head = at("readHead", "j")
-    replay = call("storedCell", at("readOwner", "j"), saved, head, "at", "source")
+    replay = call("storedCell", at("readOwner", "j"), saved, head, "at", "source", -1)
     copy = call("copyRead", original, candidate, low, high, at("lo", "source"), at("hi", "source"))
     keep = ["?:", ["==", candidate, original], "v", call("checked", "source", "at")]
     proc = reads["resolveRead"]
@@ -1736,7 +1748,7 @@ def check_snapshot_lookup(procedures):
         ["var", "source", "v"], ["var", "j", ["?:", remember, first, -1]],
         ["while", ["&&", [">=", "j", 0], call("liveHistory", head)], [
             ["set", "source", replay], ["set", "j", call("readSlot", at("formA", candidate), "j")]]],
-        ["if", ["&&", ["&&", "retain", ["!=", "source", "v"]], copy], [
+        ["if", ["&&", "retain", copy], [
             ["set", "source", call("copyVal", "source", 0)],
             ["do", call("narrow", cell("lo", "source"), cell("hi", "source"), low, high)]], []],
         ["return", ["?:", ["!", "retain"], "source", keep]]], "resolveRead: incorrect read replay")
@@ -5561,7 +5573,8 @@ def check_argument_layout(procedures, functions):
 HISTORY_FUNCTIONS = ("sameName", "writeTarget", "nextIndex", "writeBorrow", "writePosition", "recordWrite",
                      "historyPrevious", "historyFirst", "historySecond", "beginWrites", "writeDebt", "finishWrites",
                      "storeIndex", "storeStep", "updatePosition",
-                     "writeBound", "projectRegion", "encodeRegion", "maskRegion", "regionParent", "outsideWindow",
+                     "writeBound", "projectRegion", "encodeRegion", "maskRegion", "regionParent", "maskMatch",
+                     "historyWindow", "takeHistory", "walkStep", "historyParent",
                      "localProof", "loopPredicate", "loopOperands", "loopTurn")
 
 
@@ -5743,9 +5756,52 @@ def check_write_rules(functions):
     rule("regionParent", [["entry", entries]], links, parent("entry"), width="i64")
     payload = ["%", "entry", bank]
     begin, end = ["/", payload, stride], ["%", payload, stride]
-    rule("outsideWindow", [["left", cell], ["right", cell], ["entry", entries]], [0, 1],
-         ["?:", ["&&", ["<", "left", end], [">=", "right", begin]], 0, 1],
-         ["&&", ["&&", ["<=", "left", "right"], ["<", begin, end]], ["<=", end, cells]], width="i64")
+    invalid = ["||", ["||", ["<", "left", 0], [">", "right", cells - 1]], [">", "left", "right"]]
+    overlap = ["&&", ["<", "left", end], [">=", "right", begin]]
+    rule("maskMatch", [["left", wide], ["right", wide], ["entry", entries]], [-1, 0],
+         ["?:", ["||", invalid, overlap], -1, 0],
+         ["&&", ["<", begin, end], ["<=", end, cells]], width="i64")
+    # A mixed chain has two independent high-water marks. The radix,
+    # table capacities, meter and both failure paths are part of the ABI.
+    radix = 1 << 15
+    limits = [["regions", [0, 8191]], ["writes", [0, radix-1]]]
+    largest = 8192 * radix - 1
+    def unpack(value):
+        return ["/", value, radix], ["%", value, radix]
+
+    r, w = unpack("result")
+    packed = ["+", ["*", "regions", radix], "writes"]
+    rule("historyWindow", limits, [0, largest],
+         ["&&", ["&&", ["==", "result", packed], ["==", r, "regions"]], ["==", w, "writes"]], full_post=True)
+    meter = ["meter", [0, 1000000], [1]]
+    tick = ["meter", 0, ["?:", ["<", at("meter"), 1000000], ["+", at("meter"), 1], at("meter")]]
+    full = ["==", at("meter"), 1000000]
+    positive = [">", "head", 0]
+    region_index = ["-", -1, "head"]
+    store_index = ["-", "head", 1]
+
+    def consume(regions, stores):
+        valid_store = ["&&", positive, ["<=", "head", stores]]
+        valid_region = ["&&", ["<", "head", 0], ["<=", ["-", "head"], regions]]
+        return ["?:", valid_store, ["-", ["+", ["*", regions, radix], "head"], 1],
+                ["?:", valid_region, ["+", ["*", region_index, radix], stores], -1]]
+
+    progress = ["<", ["+", r, w], ["+", "regions", "writes"]]
+    store = ["&&", ["&&", ["==", r, "regions"], ["==", w, store_index]], ["<=", "head", radix-1]]
+    mask = ["&&", ["&&", ["==", w, "writes"], ["==", r, region_index]], ["<", region_index, 8191]]
+    post = ["==", "result", ["?:", full, -1, consume("regions", "writes")]]
+    safe = ["||", ["<", "result", 0], ["&&", progress, ["?:", positive, store, mask]]]
+    rule("takeHistory", [meter, *limits, ["head", links]], [-1, largest], ["&&", post, safe],
+         writes=tick, uses=["HistoryWindow", "ChargeSteps"], full_post=True)
+    fresh = consume(at("counts"), at("counts", 1))
+    rule("walkStep", [meter, ["prior", [-1, largest]], ["counts", [0, radix-1], [3]], ["head", links]],
+         [-1, largest], ["?:", full, -1, ["?:", ["==", "prior", -1], fresh, consume(*unpack("prior"))]],
+         ["<=", at("counts"), 8191], tick, ["TakeHistory"])
+    mask_layout = ["&&", ["<", "head", 0], [">=", "entry", bank]]
+    store_layout = ["&&", positive, ["<=", "entry", 158313568272383]]
+    rule("historyParent", [["head", [-8191, radix-1]], ["entry", [1 << 30, top]]], links,
+         ["-", ["?:", ["<", "head", 0], ["/", "entry", bank], ["/", upper, radix]], STATEMENT_ROWS],
+         ["||", mask_layout, store_layout], uses=["HistoryPrevious", "RegionParent"], width="i64")
 
     def action(k):
         return ["==", "k", ["text", k]]
@@ -5789,7 +5845,7 @@ def check_write_history(procedures):
     for resource, owners in (
         ("writeTarget", {"readClause"}), ("remainingWrites", {"checkPath", "checkStore", "proveUpdate"}),
         ("stores", {"checkStore", "storedCell", "proveUpdate"}),
-        ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "proveLoop"}),
+        ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "proveLoop", "storedCell"}),
         ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock"}),
         ("loopPredicate", {"symbolic"}), ("loopOperands", {"symbolic"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
@@ -5801,8 +5857,9 @@ def check_write_history(procedures):
         ("accessRow", {"bindBranches"}), ("saveAccess", {"bindBranches"}), ("mergeAccess", {"bindBranches"}),
         ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
         ("writeBound", {"havocBlock"}), ("projectRegion", {"havocBlock"}), ("maskRegion", {"havocBlock"}),
-        ("regionParent", {"storedCell"}), ("outsideWindow", {"storedCell"}), ("encodeRegion", set()),
-        ("historyFirst", {"storedCell", "proveUpdate"}), ("historyPrevious", {"storedCell"}),
+        ("regionParent", set()), ("maskMatch", {"storedCell"}), ("encodeRegion", set()),
+        ("historyParent", {"storedCell"}), ("walkStep", {"storedCell"}), ("takeHistory", set()), ("historyWindow", set()),
+        ("historyFirst", {"storedCell", "proveUpdate"}), ("historyPrevious", set()),
         ("storeIndex", {"proveUpdate"}), ("storeStep", {"proveUpdate"}), ("updatePosition", {"proveUpdate"}),
         ("historySecond", {"storedCell"}),
         ("recordWrite", {"checkStore"}), ("writeBorrow", {"checkStore"}),
@@ -6111,18 +6168,15 @@ def check_region_history(bodies):
     require(bodies["storedCell"] == [
         ["var", "revisit", "fallback"],
         ["while", call("liveHistory", "i"), [
-            ["var", "charged", call("chargeSteps", "steps", 1)],
-            when(["!", "charged"], ["do", call("error", ["text", "proof-budget"])]),
+            *history_debit(),
             ["var", "masked", region],
-            ["var", "entry", ["?:", "masked", at("regionHistory", ["-", -1, "i"]), at("stores", "i")]],
-            ["var", "match", 0],
-            ["if", "masked", [
-                when("revisit", ["set", "x", refined("x")], ["set", "revisit", 0]),
-                ["set", "match", ["-", call("outsideWindow", at("lo", "x"), at("hi", "x"), "entry"), 1]]], [
-                ["set", "match", call("matchCell", "x", call("historyFirst", "entry"), "at")],
-                when(["==", "match", 1], ["return", refined(call("historySecond", "entry"))])]],
+            ["var", "entry", ["?:", "masked", at("regionHistory", ["/", "window", 32768]), at("stores", "i")]],
+            when(["&&", "masked", "revisit"], ["set", "x", refined("x")], ["set", "revisit", 0]),
+            ["var", "match", ["?:", "masked", call("maskMatch", at("lo", "x"), at("hi", "x"), "entry"),
+                             call("matchCell", "x", call("historyFirst", "entry"), "at")]],
+            when(["==", "match", 1], ["return", refined(call("historySecond", "entry"))]),
             when(["<", "match", 0], ["return", ["?:", "fallback", "fallback", snapshot]]),
-            ["set", "i", ["?:", "masked", call("regionParent", "entry"), call("historyPrevious", "entry")]]]],
+            ["set", "i", call("historyParent", "i", "entry")]]],
         when(["&&", ["!", "i"], ["<", "d", STATEMENT_ROWS]], ["return", constant_row(0)]),
         ["return", snapshot]], "storedCell: incorrect history lookup")
 
@@ -9158,7 +9212,7 @@ def interval_sources():
                                  point(call("compareReads", "x", "y", "k", "at", "e", "demand"))]),
         "proveUnique": ("f s actual", [output]),
         "checkPath": ("f s byDefinition", [call("interval", at("low", "j"), at("high", "j"), 1)]),
-        "storedCell": ("d x i at fallback", [zero]),
+        "storedCell": ("d x i at fallback window", [zero]),
         "havocBlock": ("i n site", [call("interval", *var, 1)]),
         "proveWindow": ("e frame", [point(["-", "width", 1])]),
         "snapshotCell": ("d x head at", [call("interval", *var, 0), call("interval", *var, ["<=", "head", 0])]),

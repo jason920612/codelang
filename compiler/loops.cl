@@ -137,13 +137,19 @@ fn regionParent implements RegionParent {
     return [entry] = entry/2199023255552-16384;
 }
 
-intent OutsideWindow<i64>(left:0..1048575, right:0..1048575, entry:2199023255552..324226187821842431) -> 0..1 {
+// A mask can rule out an alias but cannot identify a stored value.
+// Stay at this version for an overlap or an unusable index interval.
+intent MaskMatch<i64>(left: -9223372036854775808..9223372036854775807,
+        right: -9223372036854775808..9223372036854775807, entry: 2199023255552..324226187821842431) -> -1..0 {
     uses [];
-    requires left<=right && entry%2199023255552/2097152<entry%2199023255552%2097152 && entry%2199023255552%2097152<=1048576;
-    ensures result==(left<entry%2199023255552%2097152 && right>=entry%2199023255552/2097152 ? 0 : 1);
+    requires entry%2199023255552/2097152 < entry%2199023255552%2097152 && entry%2199023255552%2097152 <= 1048576;
+    ensures result == (left < 0 || right > 1048575 || left > right ||
+        left < entry%2199023255552%2097152 && right >= entry%2199023255552/2097152 ? -1 : 0);
 }
-fn outsideWindow implements OutsideWindow {
-    let span [entry] = entry%2199023255552;
-    return [left,right,span] = right<span/2097152 || left>=span%2097152 ? 1 : 0;
+proc maskMatch implements MaskMatch {
+    [left,right] if (left < 0 || right > 1048575 || left > right) { [] return -1; }
+    [entry] var span = entry%2199023255552;
+    [left,right,span] return right < span/2097152 || left >= span%2097152 ? 0 : -1;
+    proof { split left at 0; }
 }
 

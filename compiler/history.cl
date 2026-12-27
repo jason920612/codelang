@@ -78,6 +78,74 @@ fn historySecond implements HistorySecond {
     return [entry] = entry % 32768;
 }
 
+// Two independent append-only tables can alternate in one chain. The
+// high field counts remaining loop regions. The low field counts stores.
+// Zero is a valid exhausted window, distinct from the initial -1.
+intent HistoryWindow(regions: 0..8191, writes: 0..32767) -> 0..268435455 {
+    uses [];
+    ensures result == regions*32768 + writes &&
+        result/32768 == regions && result%32768 == writes;
+}
+fn historyWindow implements HistoryWindow {
+    return [regions,writes] = regions*32768 + writes;
+}
+
+// A successful visit consumes its own position and all later positions
+// in that table. The other limit stays fixed. The sum strictly decreases
+// even when the next parent belongs to the other table. A rejected lookup
+// admits no array access. Charge exactly one step as for an ordinary read.
+intent TakeHistory(meter[1]: 0..1000000, regions: 0..8191, writes: 0..32767, head: -16383..131056) -> -1..268435455 {
+    uses [HistoryWindow,ChargeSteps];
+    updates meter[0] = meter[0] < 1000000 ? meter[0]+1 : meter[0];
+    ensures result == (meter[0] == 1000000 ? -1 : head > 0 && head <= writes ? regions*32768 + head-1 :
+        head < 0 && -head <= regions ? (-1-head)*32768 + writes : -1) &&
+        (result < 0 || result/32768 + result%32768 < regions+writes && (head > 0 ?
+        result/32768 == regions && result%32768 == head-1 && head <= 32767 :
+        result%32768 == writes && result/32768 == -1-head && -1-head < 8191));
+}
+proc takeHistory implements TakeHistory {
+    [chargeSteps,meter] var accepted = chargeSteps(meter,1);
+    [accepted] if (accepted == 0) { [] return -1; }
+    [head] if (head > 0) {
+        [head,writes] if (head > writes) { [] return -1; }
+        [historyWindow,regions,head] return historyWindow(regions,head-1);
+    }
+    [head,regions] if (head == 0 || -head > regions) { [] return -1; }
+    [historyWindow,head,writes] return historyWindow(-1-head,writes);
+}
+
+// Only a fresh traversal uses the published counts. A nested element
+// transform inherits the reduced window from the enclosing traversal.
+intent WalkStep(meter[1]: 0..1000000, prior: -1..268435455, counts[3]: 0..32767, head: -16383..131056) -> -1..268435455 {
+    uses [TakeHistory];
+    requires counts[0] <= 8191;
+    updates meter[0] = meter[0] < 1000000 ? meter[0]+1 : meter[0];
+    ensures result == (meter[0] == 1000000 ? -1 : prior == -1 ?
+        (head > 0 && head <= counts[1] ? counts[0]*32768 + head-1 :
+        head < 0 && -head <= counts[0] ? (-1-head)*32768 + counts[1] : -1) :
+        head > 0 && head <= prior%32768 ? prior/32768*32768 + head-1 :
+        head < 0 && -head <= prior/32768 ? (-1-head)*32768 + prior%32768 : -1);
+}
+proc walkStep implements WalkStep {
+    [prior] if (prior == -1) {
+        [takeHistory,meter,counts,head] return takeHistory(meter,counts[0],counts[1],head);
+    }
+    [takeHistory,meter,prior,head] return takeHistory(meter,prior/32768,prior%32768,head);
+    proof { split prior at 0; }
+}
+
+// Dispatch on the version tag, not on the packed data. The numerical
+// ranges of the two record layouts overlap.
+intent HistoryParent<i64>(head: -8191..32767, entry: 1073741824..324226187821842431) -> -16383..131056 {
+    uses [HistoryPrevious,RegionParent];
+    requires head < 0 && entry >= 2199023255552 || head > 0 && entry <= 158313568272383;
+    ensures result == (head < 0 ? entry/2199023255552 : entry/32768/32768) - 16384;
+}
+proc historyParent implements HistoryParent {
+    [head] if (head > 0) { [historyPrevious,entry] return historyPrevious(entry); }
+    [regionParent,entry] return regionParent(entry);
+}
+
 // Forwarded stores must name the same owner as the caller's view.
 // Only live symbolic indices can enter the history.
 intent WriteBorrow(site: 0..16383, descriptor: 0..24583, indexId: 0..32767, binding: 32736..804781823) -> 0..1 {

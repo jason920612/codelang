@@ -2097,6 +2097,7 @@ def check_symbol_writes(procedures, specs, buffers):
             require(domain_writers.pop((caller, callee), None) == writes, f"{caller}: unexpected proof domain write")
         if "steps" in writes:
             require(callee == "chargeSteps" or (caller, callee) == ("reuseProof", "restoreProof") or
+                    ((caller, callee) == ("storedCell", "walkStep") and writes == {"steps"}) or
                     ((caller, callee) == ("invoke", "enterNode") and writes == {"parentEdge", "steps"}) or
                     (caller == "runPure" and stmt[1:] == ["set", ["at", "steps", 0], 0]),
                     f"{caller}: unchecked step counter write")
@@ -2559,8 +2560,7 @@ def check(source, graph, effects):
             ("symbolic", ["slice", "orderCount", 3, 1], ["slice", "orderCount", 2, 1]),
             ("symbolic", ["call", "refineOrder", ["-", "sourceRow"]], ["call", "refineOrder", "sourceRow"]),
             ("symbolic", ["+", ["*", "sourceRow", 16], "axis"], ["*", "sourceRow", 16]),
-            ("readCell", ["call", "resolveRead", "v", ["at", "loc", "e"], 1],
-             ["call", "resolveRead", "v", ["at", "loc", "e"], 0]),
+            ("readCell", ["call", "resolveRead", "v", "at", 1], ["call", "resolveRead", "v", "at", 0]),
             ("proveUnique", ["call", "resolveRead", "actual", "at", 0],
              ["call", "resolveRead", "actual", "at", 1]),
         ]:
@@ -2663,7 +2663,11 @@ def check(source, graph, effects):
                             ("loopOperands", "inputs"), ("loopOperands", "ensures"),
                             ("loopTurn", "inputs"), ("loopTurn", "ensures"),
                             ("sameName", "ensures"), ("writeTarget", "inputs"), ("writeTarget", "ensures"),
-                            ("outsideWindow", "requires"), ("outsideWindow", "ensures")]:
+                            ("maskMatch", "requires"), ("maskMatch", "ensures"),
+                            ("historyWindow", "ensures"), ("historyParent", "requires"), ("historyParent", "ensures"),
+                            ("takeHistory", "inputs"), ("takeHistory", "uses"), ("takeHistory", "updates"),
+                            ("takeHistory", "ensures"), ("walkStep", "requires"), ("walkStep", "updates"),
+                            ("walkStep", "uses"), ("walkStep", "ensures")]:
             changed = [dict(f, **{field: None}) if f["fn"] == name else f for f in graph["functions"]]
             rejects(lambda: check_write_rules(changed), name + ": altered write history rule")
         for name, field in [("symbolicView", "requires"), ("symbolicView", "ensures"), ("viewOffset", "ensures"),
@@ -3584,8 +3588,12 @@ def check(source, graph, effects):
             ("havocBlock", ["at", "target", "key"], ["at", "target", "ref"]),
             ("havocBlock", ["/", "span", 2097152], ["%", "span", 2097152]),
             ("havocBlock", ["%", "span", 2097152], ["/", "span", 2097152]),
-            ("storedCell", ["call", "regionParent", "entry"], ["call", "historyPrevious", "entry"]),
-            ("storedCell", ["at", "regionHistory", ["-", -1, "i"]], ["at", "regionHistory", ["-", 0, "i"]]),
+            ("storedCell", ["call", "historyParent", "i", "entry"], ["call", "historyPrevious", "entry"]),
+            ("storedCell", ["at", "regionHistory", ["/", "window", 32768]], ["at", "regionHistory", 0]),
+            ("storedCell", ["at", "stores", "i"], ["at", "stores", 1]),
+            ("storedCell", ["call", "walkStep", "steps", "window", "regionCount", "i"],
+                           ["call", "walkStep", "steps", -1, "regionCount", "i"]),
+            ("storedCell", ["call", "maskMatch", ["at", "lo", "x"], ["at", "hi", "x"], "entry"], 0),
             ("storedCell", ["call", "historyFirst", "entry"], ["call", "historySecond", "entry"]),
             ("storedCell", ["<", "match", 0], [">", "match", 0]),
             ("sameTermOperand", ["==", "request", -2], ["==", "request", -1]),
@@ -3703,6 +3711,7 @@ def check(source, graph, effects):
         changed = mutate_body("propagateEntry", ["||", ["!", "descend"], "diff"], "diff")
         rejects(lambda: check_propagation(changed), "propagateEntry: repeat a nested inverse step")
         for name, needle, replacement in [
+            ("storedCell", ["<", "window", 0], ["<=", "window", 0]),
             ("knownOrder", ["call", "chargeSteps", "steps", ["at", "orderCount", 0]],
              ["call", "chargeSteps", "steps", 0]),
             ("entryWitness", ["!", "paid"], ["!", "trialCharged"]),
@@ -4639,6 +4648,7 @@ graph = json.loads(subprocess.check_output([sys.argv[1], "graph", project, "--re
                                             ROOT / "compiler/contracts.json"]))
 effects = json.loads((ROOT / "compiler/effects.json").read_text(encoding="utf-8"))
 source_path = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "bootstrap/seed.c"
+print("Generated C comparison" if len(sys.argv) > 2 else "Seed comparison and mutation checks", flush=True)
 check(source_path.read_text(encoding="utf-8"), graph, effects)
 check_builtin_calls(sys.argv[1])
 check_reserved_names(sys.argv[1])

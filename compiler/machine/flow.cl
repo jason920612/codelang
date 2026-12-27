@@ -633,68 +633,67 @@ buffer regionCount[3];
 buffer regionHistory[8192];
 buffer loopKind[16384];
 
-unverified proc storedCell(d,x,i,at,fallback) uses [freshOwner,heapResult,spec,currentFn,orderAnswer,formRow,offsetEvidence,knownOrder,storedCell,eachRegion,add,formKind,formA,formB,activeWidth,wide,symbolic,updateValue,issue,liveHistory,regionHistory,stores,historyFirst,historySecond,historyPrevious,outsideWindow,regionParent,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,chargeSteps,steps,error] {
+unverified proc storedCell(d,x,i,at,fallback,window) uses [freshOwner,heapResult,spec,currentFn,orderAnswer,formRow,offsetEvidence,knownOrder,storedCell,eachRegion,add,formKind,formA,formB,activeWidth,wide,symbolic,updateValue,issue,liveHistory,regionHistory,stores,historyFirst,historySecond,maskMatch,historyParent,lo,hi,matchCell,snapshotCell,checked,refine,copyVal,interval,walkStep,regionCount,steps,error] {
     // Never cross an unresolved write. Recheck an old index against
     // the saved version only, even if the array was later overwritten.
     // Negative fallback values count pending element transforms.
     // A positive value is an unresolved read from exactly this version.
     [fallback] var revisit = fallback>0;
     [liveHistory,i] while (liveHistory(i)) {
-        [chargeSteps,steps] var charged = chargeSteps(steps,1);
-        [charged] if (!charged) { [error] error("proof-budget"); }
-        [i,regionHistory,stores] var entry = i<0 ? regionHistory[-1-i] : stores[i];
-        [] var match = -1;
+        [walkStep,steps,window,regionCount,i] window = walkStep(steps,window,regionCount,i);
+        [window] if (window<0) { [error] error("proof-budget"); }
+        [i,regionHistory,window,stores] var entry = i<0 ? regionHistory[window/32768] : stores[i];
+        [] var match = 0;
         [i] if (i<0) {
             [revisit] if (revisit) {
                 [checked,refine,copyVal,x,at] x = checked(refine(copyVal(x,0),at),at);
                 [] revisit = 0;
             }
-            [outsideWindow,lo,x,hi,entry] if (outsideWindow(lo[x],hi[x],entry)) { [] match = 0; }
+            [maskMatch,lo,x,hi,entry] match = maskMatch(lo[x],hi[x],entry);
         } else {
+            [historyFirst,entry] var key = historyFirst(entry);
             [historySecond,entry] var item = historySecond(entry);
             [item] if (!item) {
                 // Only stores made after this boundary can affect a new
                 // cell. Earlier masks may cover more than the old length.
-                [historyFirst,entry] var edgeRow = historyFirst(entry);
-                [knownOrder,x,edgeRow] var side = knownOrder(x,edgeRow,0);
+                [knownOrder,x,key] var side = knownOrder(x,key,0);
                 [formRow,x] var shape = formRow[x];
                 [side,formKind,shape] if (side==3 && (formKind[shape]=="+" || formKind[shape]=="-")) {
-                    [offsetEvidence,formA,formB,shape,formKind,edgeRow] side =
-                        offsetEvidence(formA[shape],formB[shape],formKind[shape]=="+" ? 1 : -1,edgeRow);
+                    [offsetEvidence,formA,formB,shape,formKind,key] side =
+                        offsetEvidence(formA[shape],formB[shape],formKind[shape]=="+" ? 1 : -1,key);
                 }
-                [lo,x,hi,edgeRow,orderAnswer,side] if (lo[x]>=hi[edgeRow] || orderAnswer(6,side)==1) {
+                [lo,x,hi,key,orderAnswer,side] if (lo[x]>=hi[key] || orderAnswer(6,side)==1) {
                     [interval] return interval(0,0,2);
                 }
-                [] match=0;
-            }
-            [formKind,item] if (item && formKind[item]=="each") {
-                [formA,item] var sizeRow = formA[item];
-                [add,x,historyFirst,entry,at] var offset = add(x,historyFirst(entry),-1,at);
-                [add,offset,sizeRow,at] var past = add(offset,sizeRow,-1,at);
-                [eachRegion,hi,sizeRow,lo,offset,past] match = eachRegion(hi[sizeRow],lo[offset],hi[offset],lo[past],hi[past]);
-                [match] if (match==1) {
-                    [fallback] if (fallback<= -32) { [issue,at] issue(at,"proof-budget","nested element transforms"); }
-                    // Always replay the older version before the mapping,
-                    // never the current chain or the caller's reused frame.
-                    [storedCell,d,x,historyPrevious,entry,at,fallback] var old =
-                        storedCell(d,x,historyPrevious(entry),at,fallback<0 ? fallback-1 : -1);
-                    [formB,item] var u = formB[item];
-                    [activeWidth] var priorWidth = activeWidth[0];
-                    [activeWidth,wide,u] activeWidth[0] = wide[u/16];
-                    [symbolic,updateValue,u,old] var changed = symbolic(updateValue[u],-old,0);
-                    [activeWidth,priorWidth] activeWidth[0] = priorWidth;
-                    [changed] return changed;
-                }
-            }
-            [item,formKind] if (item && formKind[item]!="each") {
-                [matchCell,x,historyFirst,entry,at] match = matchCell(x,historyFirst(entry),at);
-                [match] if (match==1) {
-                    [checked,refine,copyVal,item,at] return checked(refine(copyVal(item,0),at),at);
+            } else {
+                [formKind,item] if (formKind[item]=="each") {
+                    [formA,item] var sizeRow = formA[item];
+                    [add,x,key,at] var offset = add(x,key,-1,at);
+                    [add,offset,sizeRow,at] var past = add(offset,sizeRow,-1,at);
+                    [eachRegion,hi,sizeRow,lo,offset,past] match = eachRegion(hi[sizeRow],lo[offset],hi[offset],lo[past],hi[past]);
+                    [match] if (match==1) {
+                        [fallback] if (fallback<= -32) { [issue,at] issue(at,"proof-budget","nested element transforms"); }
+                        // Always replay the older version before the mapping,
+                        // never the current chain or the caller's reused frame.
+                        [storedCell,d,x,historyParent,i,entry,at,fallback,window] var old =
+                            storedCell(d,x,historyParent(i,entry),at,fallback<0 ? fallback-1 : -1,window);
+                        [formB,item] var u = formB[item];
+                        [activeWidth] var priorWidth = activeWidth[0];
+                        [activeWidth,wide,u] activeWidth[0] = wide[u/16];
+                        [symbolic,updateValue,u,old] var changed = symbolic(updateValue[u],-old,0);
+                        [activeWidth,priorWidth] activeWidth[0] = priorWidth;
+                        [changed] return changed;
+                    }
+                } else {
+                    [matchCell,x,key,at] match = matchCell(x,key,at);
+                    [match] if (match==1) {
+                        [checked,refine,copyVal,item,at] return checked(refine(copyVal(item,0),at),at);
+                    }
                 }
             }
         }
         [match] if (match<0) { [fallback,snapshotCell,d,x,i,at] return fallback>0 ? fallback : snapshotCell(d,x,i,at); }
-        [i,regionParent,historyPrevious,entry] i = i<0 ? regionParent(entry) : historyPrevious(entry);
+        [historyParent,i,entry] i = historyParent(i,entry);
     }
     [i,d,freshOwner,heapResult,spec,currentFn] if (!i && (d<16384 || freshOwner(d,heapResult[spec[currentFn[0]]]))) {
         [interval] return interval(0,0,2);

@@ -268,10 +268,10 @@ unverified proc resolveRead(v,at,retain) uses [readCount,facts,readSlot,formA,id
         readSlot(formA[identity[v]],readCount[0]) : -1;
     [j,liveHistory,readHead] while (j>=0 && liveHistory(readHead[j])) {
         [storedCell,readOwner,j,readIndex,readHead,at,source] source =
-            storedCell(readOwner[j],readIndex[j],readHead[j],at,source);
+            storedCell(readOwner[j],readIndex[j],readHead[j],at,source,-1);
         [readSlot,formA,identity,source,j] j = readSlot(formA[identity[source]],j);
     }
-    [retain,source,v,copyRead,identity,lo,hi] if (retain && source!=v &&
+    [retain,source,v,copyRead,identity,lo,hi] if (retain &&
         copyRead(identity[v],identity[source],lo[v],hi[v],lo[source],hi[source])) {
         [copyVal,source] source = copyVal(source,0);
         [narrow,lo,source,hi,v] narrow(lo[source,1],hi[source,1],lo[v],hi[v]);
@@ -459,7 +459,7 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,literalId,tex
             [narrow,lo,sizeInBytes,hi,width,sequence] narrow(lo[sizeInBytes,1],hi[sizeInBytes,1],sequence== -1,hi[width]);
             [checked,sizeInBytes,at] checked(sizeInBytes,at);
             // Bounds are proved before empty and full spans simplify.
-            [hi,sizeInBytes,sequence] if (sequence==0 || !hi[sizeInBytes]) { [interval] return interval(0,0,2); }
+            [hi,sizeInBytes,sequence] if (!sequence || !hi[sizeInBytes]) { [interval] return interval(0,0,2); }
             [hi,pos,knownOrder,end,width] if (!hi[pos] && knownOrder(end,width,0)==0) { [text] return text; }
             [literalId,lo,text,hi,strings] var sourceId = literalId(lo[text],hi[text],strings[1]);
             [sourceId,lo,pos,hi,end,len,textBytes,text] if (sourceId && lo[pos]==hi[pos] && lo[end]==hi[end] &&
@@ -545,7 +545,7 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,literalId,tex
     }
     [axes] var axis = axes[0];
     [readCount] var prior = readCount[0];
-    [storedCell,d,x,lastStore,at] var v = storedCell(d,x,lastStore[d],at,0);
+    [storedCell,d,x,lastStore,at] var v = storedCell(d,x,lastStore[d],at,0,-1);
     [readAxis,collecting,axis,prior,readCount,lo,v,hi] if (readAxis(collecting[0],axis,prior,readCount[0],lo[v],hi[v])) {
         [entryAxis,axisRow,axisSource,axisKey,axis,v,e,x] var nextAxis = entryAxis(axisRow,axisSource,axisKey,axis,v,e,x);
         [axes,nextAxis] axes[0] = nextAxis;
