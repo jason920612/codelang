@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$Compiler,
-    [ValidateSet('Replay','Vulkan')][string]$Backend='Replay',[int]$Device=0)
+    [ValidateSet('Replay','Vulkan','OpenGL')][string]$Backend='Replay',[int]$Device=0)
 $ErrorActionPreference='Stop'
 $run=Join-Path $PSScriptRoot '../tools/Buffers.ps1'
 $file=Join-Path $PSScriptRoot '../examples/compute.cl'

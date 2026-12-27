@@ -182,7 +182,7 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 [緩衝區傳輸](stdlib/TRANSFERS.md)可用 `./clself build stdlib/gpu.clproj gpuSequence --strict --separate -o sequence` 建置，`./sequence 25165824 2` 回傳 1。若已安裝 PowerShell 7.4 或更新版本，可執行 `pwsh -File tests/amd64_transfers.ps1 -Compiler ./clself -Backend Replay`。有 Vulkan 驅動時可改用 `-Backend Vulkan`。
 
-用 `./clself build examples/compute.cl luminance --target spirv-compute -o luminance.spv` 直接產生 [SPIR-V](stdlib/COMPUTE.md)。用 `pwsh -File tests/amd64_compute.ps1 -Compiler ./clself -Backend Vulkan` 在選定裝置比對 CPU 與 GPU 結果。無 Vulkan 時可指定 `-Backend Replay`。
+用 `./clself build examples/compute.cl luminance --target spirv-compute -o luminance.spv` 直接產生 [SPIR-V](stdlib/COMPUTE.md)。用 `pwsh -File tests/amd64_compute.ps1 -Compiler ./clself -Backend Vulkan` 在選定裝置比對 CPU 與 GPU 結果。也可以指定 `-Backend OpenGL` 或 `-Backend Replay`。兩種圖形介面都可用時，以 `pwsh -File tests/amd64_gpu_backends.ps1 -Compiler ./clself` 逐位元組比對同一組操作。
 
 Windows AMD64 可用 `pwsh -File tools/Inspector.ps1 -Compiler .\clself.exe` 開啟[場景與屬性欄](tools/INSPECTOR.md)。兩平台可用 `examples/inspector_replay.clproj` 重播相同的事件。
 

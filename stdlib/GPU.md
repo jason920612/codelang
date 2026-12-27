@@ -1,6 +1,6 @@
 # 受檢的索引繪圖與 GPU 生命週期
 
-[Vulkan 緩衝區與無裝置重播](TRANSFERS.md)支援 Windows、Linux AMD64 上的非同步複製與顯式讀寫依賴。同一條佇列可以執行以 Codelang 編寫的 [Vulkan 運算著色器](COMPUTE.md)。
+[Vulkan、OpenGL 緩衝區與無裝置重播](TRANSFERS.md)支援 Windows、Linux AMD64 上的非同步複製與顯式讀寫依賴。同一條佇列可以執行以 Codelang 編寫的 [SPIR-V 運算著色器](COMPUTE.md)。
 
 [GPU 專案](gpu.clproj)另提供索引繪圖和相機兩個嚴格入口。Windows AMD64 的[選用示範](../tools/Gpu.ps1)需要 PowerShell 7、Windows Forms 和支援 GLSL 3.30、頂點陣列物件及離屏緩衝區的桌面 OpenGL 驅動。執行第一行可觀看旋轉，Esc 關閉。第二行建立真實隱藏視窗，驗收後寫出一張新 PNG。路徑已存在時拒絕覆寫。只帶 `-Png` 可單獨產生離屏影像。
 

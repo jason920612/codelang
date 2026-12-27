@@ -55,7 +55,7 @@ public sealed class CodelangBuffers : IDisposable {
         public void Dispose() {}
     }
 
-    delegate int Entry(ulong version, ulong slots, [In, Out] long[] frame);
+    internal delegate int Entry(ulong version, ulong slots, [In, Out] long[] frame);
     readonly Entry allocate, host, transfer, dispatch, kernel;
     readonly Device driver;
     readonly HashSet<Buffer> live = new HashSet<Buffer>();
@@ -68,22 +68,37 @@ public sealed class CodelangBuffers : IDisposable {
     public int LastHazards { get; private set; }
     public long AllocatedBytes { get; private set; }
     public int PendingReleases => deferred.Count;
-    public static string[] ListDevices() => CodelangVulkan.ListDevices();
+    public enum Backend { Vulkan, OpenGL, Replay }
+    public static string[] ListDevices() => ListDevices(Backend.Vulkan);
+    public static string[] ListDevices(Backend backend) => backend switch {
+        Backend.Vulkan => CodelangVulkan.ListDevices(),
+        Backend.OpenGL => CodelangOpenGL.ListDevices(),
+        Backend.Replay => new[]{"CPU replay"},
+        _ => throw new ArgumentOutOfRangeException(nameof(backend))
+    };
 
     // The host owns the compiled libraries until Dispose returns.
     public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, bool replay, int device)
         : this(allocation,cpu,gpu,replay,device,0,0,null) {}
     public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, bool replay, int device,
-            IntPtr geometry, IntPtr reference, byte[] shader) {
+            IntPtr geometry, IntPtr reference, byte[] shader)
+        : this(allocation,cpu,gpu,replay ? Backend.Replay : Backend.Vulkan,device,geometry,reference,shader,0) {}
+    public CodelangBuffers(IntPtr allocation, IntPtr cpu, IntPtr gpu, Backend backend, int device,
+            IntPtr geometry, IntPtr reference, byte[] shader, IntPtr glPlan) {
         allocate=Marshal.GetDelegateForFunctionPointer<Entry>(allocation);
         host=Marshal.GetDelegateForFunctionPointer<Entry>(cpu);
         transfer=Marshal.GetDelegateForFunctionPointer<Entry>(gpu);
-        if (replay && device!=0) throw new ArgumentOutOfRangeException(nameof(device));
+        if (backend==Backend.Replay && device!=0) throw new ArgumentOutOfRangeException(nameof(device));
         if (shader!=null) {
             dispatch=Marshal.GetDelegateForFunctionPointer<Entry>(geometry);
             kernel=Marshal.GetDelegateForFunctionPointer<Entry>(reference);
         }
-        driver=replay ? (Device)new Replay(kernel) : new CodelangVulkan(device,shader);
+        driver=backend switch {
+            Backend.Vulkan => new CodelangVulkan(device,shader),
+            Backend.OpenGL => new CodelangOpenGL(device,shader,Marshal.GetDelegateForFunctionPointer<Entry>(glPlan)),
+            Backend.Replay => new Replay(kernel),
+            _ => throw new ArgumentOutOfRangeException(nameof(backend))
+        };
     }
     void Check(Buffer b=null) {
         if (owner!=Environment.CurrentManagedThreadId) throw new InvalidOperationException("Wrong queue thread");
@@ -135,13 +150,15 @@ public sealed class CodelangBuffers : IDisposable {
     public void Upload(Buffer b, int offset, byte[] data) {
         if (data==null) throw new ArgumentNullException(nameof(data));
         var next=Plan(b,host,1,offset,data.Length,Completed);
-        b.Data.Access(offset,data,true);
+        try { b.Data.Access(offset,data,true); }
+        catch { failed=true; throw; }
         b.State=next;
     }
     public byte[] Read(Buffer b, int offset, int bytes) {
         var next=Plan(b,host,0,offset,bytes,Completed);
         var data=new byte[bytes];
-        b.Data.Access(offset,data,false);
+        try { b.Data.Access(offset,data,false); }
+        catch { failed=true; throw; }
         b.State=next;
         return data;
     }

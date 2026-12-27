@@ -1,7 +1,7 @@
 # Transfer a 1024 x 1024 grid of XYZ/RGB float32 vertices and edit one vertex.
 # No draw calls. Report wall time for coherent upload, two copies and readback.
 param([Parameter(Mandatory)][string]$Compiler,
-    [ValidateSet('Replay','Vulkan')][string]$Backend='Vulkan',[int]$Device=0)
+    [ValidateSet('Replay','Vulkan','OpenGL')][string]$Backend='Vulkan',[int]$Device=0)
 $ErrorActionPreference='Stop'
 & (Join-Path $PSScriptRoot 'Buffers.ps1') -Compiler $Compiler -Backend $Backend -Device $Device -Run {
     param($gpu)

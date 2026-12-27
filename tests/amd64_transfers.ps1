@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][string]$Compiler,
-    [ValidateSet('Replay','Vulkan')][string]$Backend='Replay',[int]$Device=0)
+    [ValidateSet('Replay','Vulkan','OpenGL')][string]$Backend='Replay',[int]$Device=0)
 $ErrorActionPreference='Stop'
 & (Join-Path $PSScriptRoot '../tools/Buffers.ps1') -Compiler $Compiler -Backend $Backend -Device $Device -Run {
     param($gpu)

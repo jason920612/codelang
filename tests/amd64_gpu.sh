@@ -13,7 +13,7 @@ grep -Fq '"kind":"requires"' "$work/links"
 native "$seed" context "$project" gpuTransfer after --links > "$work/links"
 grep -Fq '"variable":"after","unverified":false' "$work/links"
 grep -Fq '"kind":"requires"' "$work/links"
-for entry in gpuStep gpuCamera gpuAllocate gpuHost gpuTransfer gpuDispatch; do
+for entry in gpuStep gpuCamera gpuAllocate gpuHost gpuTransfer gpuDispatch gpuGlPlan; do
     for target in windows-amd64 linux-amd64; do
         native "$seed" build "$project" "$entry" --strict --library --separate --target "$target" -o "$work/$entry-$target"
     done
@@ -64,7 +64,7 @@ step 5 0 0 '4 4 0 0'
 echo 'GPU layout, exclusive submission, completion, resize, device loss and close passed'
 
 # Run the actual queue contracts without PowerShell, a loader or a GPU.
-for entry in gpuAllocate gpuHost gpuTransfer gpuDispatch; do
+for entry in gpuAllocate gpuHost gpuTransfer gpuDispatch gpuGlPlan; do
     native "$seed" build "$project" "$entry" --strict --separate -o "$work/$entry"
 done
 check_access() {
@@ -81,6 +81,22 @@ check_access() {
         echo "Expected $expected for $entry $*" >&2; exit 1
     fi
 }
+# Identical hazard bits, different consumers. Check both bounds on the
+# last group and on the queried implementation limits, before any GL call.
+check_access 0 gpuGlPlan 0 4 1 4 1
+check_access 0 gpuGlPlan 0 7 0 0 0
+for hazard in 1 2 3 4 5 6 7; do
+    check_access 512 gpuGlPlan "$hazard" 7 0 0 0
+    check_access 8192 gpuGlPlan "$hazard" 256 1 256 1
+done
+check_access 8192 gpuGlPlan 7 260 2 260 2
+check_access 8192 gpuGlPlan 1 16776960 65535 16776960 65535
+check_access reject gpuGlPlan 7 260 1 260 2
+check_access reject gpuGlPlan 7 260 3 260 3
+check_access reject gpuGlPlan 7 256 2 256 2
+check_access reject gpuGlPlan 7 257 2 260 2
+check_access reject gpuGlPlan 7 260 2 259 2
+check_access reject gpuGlPlan 7 260 2 260 1
 check_access '1 4' gpuDispatch 0 1 1 1
 check_access '1 256' gpuDispatch 0 64 1 1
 check_access '2 260' gpuDispatch 0 65 1 1
@@ -121,7 +137,7 @@ check_access 1 gpuSequence 25165824 2
 check_access reject gpuSequence 25165824 1
 
 # Reject broken callers during compilation, before any driver exists.
-cp "$project" stdlib/gpu.cl stdlib/gpu_camera.cl stdlib/gpu_access.cl "$work/"
+cp "$project" stdlib/gpu.cl stdlib/gpu_camera.cl stdlib/gpu_access.cl stdlib/gpu_gl.cl "$work/"
 reject_sequence() {
     sed "$1" stdlib/gpu_sequence.cl > "$work/gpu_sequence.cl"
     status=0

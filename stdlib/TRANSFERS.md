@@ -1,4 +1,4 @@
-# Vulkan 緩衝區與無裝置重播
+# Vulkan、OpenGL 緩衝區與無裝置重播
 
 [GPU 專案](gpu.clproj)以同一組嚴格契約檢查 AMD64 上的 CPU 存取與非同步緩衝區複製。只查依賴圖、驗證或重播序號時，用套件內的編譯器即可。以下指令以 Linux 為例，Windows 的執行檔加上 `.exe`。
 
@@ -15,10 +15,11 @@ sh tests/amd64_gpu.sh ./clself
 
 ## 送出複製
 
-[選用的宿主](../tools/Buffers.ps1)使用 PowerShell 7.4 或以上。Windows 和 Linux 都能使用。Vulkan 路徑需要系統 Vulkan 載入器與支援傳輸、可映射一致性記憶體的驅動。無裝置時可明確指定 `-Backend Replay`，該路徑不呼叫 Vulkan。編譯器和契約沒有 PowerShell 或 Vulkan 依賴。
+[選用的宿主](../tools/Buffers.ps1)使用 PowerShell 7.4 或以上。Windows 和 Linux 都能使用。Vulkan 路徑需要系統 Vulkan 載入器與支援傳輸、可映射一致性記憶體的驅動。OpenGL 路徑和[運算著色器](COMPUTE.md)共用宿主，傳輸需要桌面 OpenGL 4.3。無裝置時可明確指定 `-Backend Replay`，該路徑不呼叫 Vulkan。編譯器和契約沒有 PowerShell 或圖形驅動依賴。
 
 ```powershell
 ./tools/Buffers.ps1 -List
+./tools/Buffers.ps1 -List -Backend OpenGL
 ./tools/Buffers.ps1 -Compiler ./clself -Backend Vulkan -Device 0 -Run {
     param($gpu)
     $source=$gpu.Create(4,'Staging')
@@ -33,12 +34,12 @@ sh tests/amd64_gpu.sh ./clself
 }
 ```
 
-輸出 `10,20,30,40`。裝置清單列出本次列舉的索引、名稱、供應商與裝置編號、裝置類型、API 與驅動版本、傳輸和運算佇列及記憶體能力。重新列舉時順序可能變動。預設選第 0 個裝置。選不到指定裝置、找不到可用記憶體類型或配置失敗時回報錯誤。每個區塊在建立它的執行緒上使用一條佇列。離開時等待尚在執行的工作並清理所有資源。只使用傳輸時，三個臨時函式庫只在區塊執行期間存在。
+輸出 `10,20,30,40`。Vulkan 裝置清單列出本次列舉的索引、名稱、供應商與裝置編號、裝置類型、API 與驅動版本、傳輸和運算佇列及記憶體能力。重新列舉時順序可能變動。預設選第 0 個裝置。選不到指定裝置、找不到可用記憶體類型或配置失敗時回報錯誤。每個區塊在建立它的執行緒上使用一條佇列。離開時等待尚在執行的工作並清理所有資源。只使用傳輸時，Vulkan 和 CPU 重播建置三個臨時函式庫，OpenGL 額外建置一個同步契約。離開區塊後清理。
 
 | 呼叫 | 規則 |
 | --- | --- |
 | `Create(bytes, role)` | 容量為 1 至 2,147,483,647 位元組。角色為 Staging 或 Vertex、Index、Uniform、Storage 的組合。新配置沒有可讀資料。 |
-| `Upload(buffer, offset, data)` | 同步寫入可映射記憶體。允許覆蓋或緊接已初始化範圍追加，不能留下空洞。須先確認所有使用者完成。 |
+| `Upload(buffer, offset, data)` | 同步寫入緩衝區。允許覆蓋或緊接已初始化範圍追加，不能留下空洞。須先確認所有使用者完成。 |
 | `Read(buffer, offset, bytes)` | 同步取回位元組。整段必須已初始化，且先前的寫入已確認完成。允許與其他讀取重疊。 |
 | `Copy(src, start, readAfter, dst, offset, writeAfter, bytes)` | 送出一筆非同步複製，回傳從 1 開始的序號。兩個緩衝區必須不同、同屬此佇列且仍可用。分別聲明來源的最後寫入、目的地的最後使用。沒有前序時填 0。 |
 | `Poll()`、`Wait(serial)` | 查詢連續完成的序號，或等到指定序號。兩者都回收已完成的命令、圍欄和到期的延遲釋放。 |
@@ -47,7 +48,7 @@ sh tests/amd64_gpu.sh ./clself
 
 ## 顯式依賴與同步
 
-[介面版本 1](../tools/ABI.md)中每個入口的前四格都是 `storage`，依序為容量、已初始化的連續位元組數、最後一次 GPU 使用序號和最後一次 GPU 寫入序號。初始皆為 0。其餘引數依契約排序，最後一格為結果。
+[介面版本 1](../tools/ABI.md)中三個傳輸入口的前四格都是 `storage`，依序為容量、已初始化的連續位元組數、最後一次 GPU 使用序號和最後一次 GPU 寫入序號。初始皆為 0。其餘引數依契約排序，最後一格為結果。
 
 - `gpuAllocate` 接收動作、位元組數與完成序號。建立、替換、釋放的動作編號分別為 0、1、2。回傳新容量。
 - `gpuHost` 接收模式、偏移、位元組數與完成序號。讀為 0，寫為 1，回傳範圍尾端的下一個位置。
@@ -63,24 +64,30 @@ sh tests/amd64_gpu.sh ./clself
 
 [Vulkan 介面](../tools/Vulkan.cs)按整個緩衝區保守追蹤，每次複製後另加通往主機讀取的屏障。每筆提交各有一個圍欄。送出下一筆不用先等待前一筆，裝置是否並行執行由驅動決定。可參考 Khronos 的[同步範例](https://docs.vulkan.org/guide/latest/synchronization_examples.html)、[命令提交](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueueSubmit.html)、[圍欄等待](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForFences.html)與[裝置失效規則](https://docs.vulkan.org/spec/latest/chapters/devsandqueues.html#devsandqueues-lost-device)。
 
+[OpenGL 介面](../tools/OpenGL.cs)由 [gpuGlPlan](gpu_gl.cl)選擇後續存取使用的屏障。無衝突時遮罩為 0。衝突後的儲存緩衝區運算使用 `GL_SHADER_STORAGE_BARRIER_BIT`，複製和主機讀寫使用 `GL_BUFFER_UPDATE_BARRIER_BIT`。有著色器存取紀錄時，主機存取前也會保守地加入屏障。每筆命令排入圍欄並送出，輪詢採零逾時，關閉才呼叫 `glFinish`。裝置可自行決定實際排程。參照 Khronos 的 [glMemoryBarrier](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glMemoryBarrier.xml) 和 [glClientWaitSync](https://github.com/KhronosGroup/OpenGL-Refpages/blob/main/gl4/glClientWaitSync.xml)。
+
 ## 驗收與限制
 
 ```powershell
 ./tests/amd64_transfers.ps1 -Compiler ./clself -Backend Replay
 ./tests/amd64_transfers.ps1 -Compiler ./clself -Backend Vulkan -Device 0
+./tests/amd64_transfers.ps1 -Compiler ./clself -Backend OpenGL -Device 0
 ./tools/TransferGrid.ps1 -Compiler ./clself -Backend Vulkan -Device 0
+./tools/TransferGrid.ps1 -Compiler ./clself -Backend OpenGL -Device 0
 ```
 
 [傳輸驗收](../tests/amd64_transfers.ps1)在第一次等待前連續送出六次複製，檢查依賴、拒絕後的狀態、延遲釋放、讀回、改變容量和帶著未完成命令關閉佇列。重播立即複製資料，但要等查詢或等待才推進可見的完成序號。
 
-[網格量測](../tools/TransferGrid.ps1)使用 1,048,576 個頂點，每個有六個 binary32 值。每次先把 24 MiB 資料寫入暫存區，送出兩筆各 24 MiB 的複製，等待後讀回並核對每個位元組。測量含宿主呼叫、上傳、兩次複製、等待與讀回，排除準備資料、建立資源和逐位元組比對。預熱一次後取五次中位數。另修改中心頂點四個位元組，核對其他資料未變。以下是開啟 Khronos 同步驗證的一次本機量測。兩者使用三個緩衝區，共配置 75,497,472 位元組，未計驅動內部及宿主陣列。
+[網格量測](../tools/TransferGrid.ps1)使用 1,048,576 個頂點，每個有六個 binary32 值。每次先把 24 MiB 資料寫入暫存區，送出兩筆各 24 MiB 的複製，等待後讀回並核對每個位元組。測量含宿主呼叫、上傳、兩次複製、等待與讀回，排除準備資料、建立資源和逐位元組比對。預熱一次後取五次中位數。另修改中心頂點四個位元組，核對其他資料未變。以下是本機量測，Vulkan 使用 Khronos 同步驗證。各自使用三個緩衝區，緩衝區容量總計 75,497,472 位元組，未計驅動內部及宿主陣列。
 
 | 環境 | 執行方式 | 傳輸往返中位數 |
 | --- | --- | --- |
 | Windows AMD64，NVIDIA GeForce RTX 4060 | Vulkan 1.4.341，實體顯示卡 | 11.05 ms |
+| Windows AMD64，NVIDIA GeForce RTX 4060 | OpenGL 4.6，實體顯示卡 | 11.69 ms |
 | Linux AMD64，WSL，Mesa llvmpipe LLVM 21.1.8 | Vulkan 1.4.335，軟體驅動 | 34.57 ms |
+| Linux AMD64，WSL，Mesa llvmpipe LLVM 21.1.8 | OpenGL 4.5，軟體驅動 | 32.63 ms |
 | Windows 與 Linux AMD64 | CPU 重播，通過依賴與資料驗收 | 未計時 |
 
 編譯期驗證涵蓋三份契約的前提、狀態更新、衝突遮罩及[範例](gpu_sequence.cl)的呼叫順序。動態輸入在受檢入口檢查。宿主仍負責對應真實物件、佇列序號和完成訊號，並正確執行屏障、指標存取及釋放。缺少完成證據且驅動未回報裝置失效時，拒絕繼續使用並保留可能在用的資源。實體裝置失效尚未注入驗收。
 
-緩衝區傳輸可和[運算著色器](COMPUTE.md)共用單一佇列。Staging 優先使用主機快取，其他角色優先使用裝置本地記憶體，兩者皆須可映射且一致。每個緩衝區使用一份獨立配置。此處量測僅涵蓋傳輸，尚無 FPS 數據。既有的 [OpenGL 繪圖宿主](GPU.md)使用獨立介面。其他實體 GPU 廠牌及圖形後端尚待驗收。
+緩衝區傳輸可和[運算著色器](COMPUTE.md)共用單一佇列。Vulkan 的 Staging 優先使用主機快取，其他角色優先使用裝置本地記憶體，兩者皆須可映射且一致。Vulkan 每個緩衝區使用一份獨立配置。OpenGL 使用緩衝區物件，`AllocatedBytes` 回報要求的容量，驅動的實際佔用量可能不同。此處量測僅涵蓋傳輸，尚無 FPS 數據。既有的 [OpenGL 繪圖宿主](GPU.md)使用獨立介面。其他實體 GPU 廠牌及圖形後端尚待驗收。

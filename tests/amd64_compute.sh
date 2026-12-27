@@ -68,12 +68,18 @@ grep -Fq 'incremental verified=0 proof_hits=3' "$work/stats"
 cmp "$work/luminance.spv" "$work/cold"
 cmp "$work/cold" "$work/hot"
 if [ -n "${SPIRV_VAL:-}" ]; then
-    for module in "$work"/*.spv; do "$SPIRV_VAL" --target-env vulkan1.0 "$module"; done
+    for module in "$work"/*.spv; do
+        "$SPIRV_VAL" --target-env vulkan1.0 "$module"
+        "$SPIRV_VAL" --target-env opengl4.5 "$module"
+    done
 fi
 if [ -n "${SPIRV_DIS:-}" ]; then
     "$SPIRV_DIS" --raw-id "$work/luminance.spv" > "$work/assembly"
     for record in 'OpExecutionMode %1 LocalSize 64 1 1' 'OpDecorate %5 Binding 0' \
         'OpDecorate %6 Binding 1' 'OpDecorate %5 NonWritable' 'OpDecorate %6 NonReadable' \
+        '%4 = OpTypeStruct %3' '%29 = OpTypeStruct %3' \
+        '%12 = OpTypePointer Uniform %4' '%30 = OpTypePointer Uniform %29' \
+        '%5 = OpVariable %12 Uniform' '%6 = OpVariable %30 Uniform' \
         '%19 = OpArrayLength %9 %5 0' '%26 = OpArrayLength %9 %6 0' \
         '%20 = OpULessThan %14 %18 %19' '%27 = OpULessThan %14 %18 %26' \
         '%28 = OpLogicalAnd %14 %20 %27' 'OpBranchConditional %28 %22 %21'; do

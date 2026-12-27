@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory,ParameterSetName='List')][switch]$List,
     [Parameter(Mandatory,ParameterSetName='Run')][string]$Compiler,
-    [Parameter(ParameterSetName='Run')][ValidateSet('Replay','Vulkan')][string]$Backend='Vulkan',
+    [ValidateSet('Replay','Vulkan','OpenGL')][string]$Backend='Vulkan',
     [Parameter(ParameterSetName='Run')][int]$Device=0,
     [Parameter(ParameterSetName='Run')][ValidateNotNullOrEmpty()][string]$Source,
     [Parameter(ParameterSetName='Run')][ValidateNotNullOrEmpty()][string]$Kernel,
@@ -11,11 +11,12 @@ param(
 )
 $ErrorActionPreference='Stop'
 if (-not ('CodelangBuffers' -as [type])) {
-    Add-Type -Path (Join-Path $PSScriptRoot 'Buffers.cs'),(Join-Path $PSScriptRoot 'Vulkan.cs'),(Join-Path $PSScriptRoot 'VulkanCompute.cs')
+    $files='Buffers.cs','Vulkan.cs','VulkanCompute.cs','GlContext.cs','OpenGL.cs'
+    Add-Type -Path ($files | ForEach-Object { Join-Path $PSScriptRoot $_ })
 }
 if ($List) {
     $index=0
-    foreach ($description in [CodelangBuffers]::ListDevices()) { "[$index] $description"; $index++ }
+    foreach ($description in [CodelangBuffers]::ListDevices($Backend)) { "[$index] $description"; $index++ }
     return
 }
 if ([bool]$Source -ne [bool]$Kernel) { throw 'Specify both -Source and -Kernel' }
@@ -25,9 +26,10 @@ $shader=Join-Path $work 'kernel.spv'
 $project=Join-Path (Split-Path -Parent $PSScriptRoot) 'stdlib/gpu.clproj'
 $names='gpuAllocate','gpuHost','gpuTransfer'
 if ($Source) { $names+='gpuDispatch','reference' }
+if ($Backend -eq 'OpenGL') { $names+='gpuGlPlan' }
 $ext=if ($IsWindows) { '.dll' } else { '.so' }
 $libs=@{}
-$entry=@{}
+$entry=@{gpuDispatch=[IntPtr]::Zero;reference=[IntPtr]::Zero;gpuGlPlan=[IntPtr]::Zero}
 $queue=$null
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
@@ -50,12 +52,10 @@ try {
         $libs[$name]=[Runtime.InteropServices.NativeLibrary]::Load($lib)
         $entry[$name]=[Runtime.InteropServices.NativeLibrary]::GetExport($libs[$name],$symbol)
     }
-    if ($Source) {
-        $queue=[CodelangBuffers]::new($entry.gpuAllocate,$entry.gpuHost,$entry.gpuTransfer,($Backend -eq 'Replay'),$Device,
-            $entry.gpuDispatch,$entry.reference,[IO.File]::ReadAllBytes($shader))
-    } else {
-        $queue=[CodelangBuffers]::new($entry.gpuAllocate,$entry.gpuHost,$entry.gpuTransfer,($Backend -eq 'Replay'),$Device)
-    }
+    $binary=$null
+    if ($Source) { $binary=[IO.File]::ReadAllBytes($shader) }
+    $queue=[CodelangBuffers]::new($entry.gpuAllocate,$entry.gpuHost,$entry.gpuTransfer,$Backend,$Device,
+        $entry.gpuDispatch,$entry.reference,$binary,$entry.gpuGlPlan)
     & $Run $queue
 } finally {
     try { if ($queue) { $queue.Dispose() } }
