@@ -745,7 +745,8 @@ def check_step_meter(procedures):
 
 
 VALUE_PAIRS = {
-    "knownOrder": [("stepLeft", "base"), ("stepRight", "base"), ("from", "x"), ("from", "y"), ("dest", "goal")],
+    "knownOrder": [("stepLeft", "base"), ("stepRight", "base"), ("b", "x"), ("b", "y"),
+                   ("from", "x"), ("from", "y"), ("dest", "goal")],
     "compareValues": [("p", "u"), ("q", "v"), ("p", "v"), ("q", "u")],
     "sameTermOperand": [(at("form"+a, "x"), at("form"+b, "y")) for a, b in ("AA", "BB", "AB", "BA")],
     "arithmeticTerm": [(at("termA", "i"), "a"), (at("termB", "i"), "b"),
@@ -1728,7 +1729,9 @@ def check_order_search(procedures):
               ["if", ["&&", ["!", "equalityOnly"], ["!", "reverse"]], tighten, []],
               ["set", "tail", enqueue],
               ["set", "remaining", ["-", "remaining", 1]]]
-    touch = ["!=", call("orderRoute", at("identity", "b"), at("identity", "x"), at("identity", "y")), 0]
+    # Probe both endpoints using the same nonrecursive direct test as
+    # the walk. Distinct rows can hold exactly the same singleton.
+    touch = ["||", value_comparison("b", "x"), value_comparison("b", "y")]
     first = ["&&", ["&&", ["!", "head"], ["!", "reverse"]], ["!", "fromB"]]
     visit = [["var", "y", at("orderRight", "j")], ["if", first, [["set", "fromB", ["||", touch, link("b")]]], []],
              ["var", "dest", call("orderEndpoint", cell("orderSide"), "x", "y", at("orderDir", "j"),
@@ -1780,7 +1783,7 @@ def check_order_search(procedures):
                 ["while", ["&&", ["!", "equalityOnly"], ["<", "probe", 4]], inspect],
                 ["var", "linkForms", ["||", ["||", at("opaque", "a"), at("opaque", "b")], "equalityOnly"]],
                 ["var", "leftLo", at("lo", "a")], ["var", "leftHi", at("hi", "a")],
-                ["var", "fromB", ["==", at("lo", "b"), at("hi", "b")]],
+                ["var", "fromB", 0],
                 ["var", "reverse", 0],
                 ["while", ["&&", ["<", "reverse", 2], count], search], ["return", "inclusive"]]
     require([operations(p["body"]) for p in procedures if p["proc"] == "knownOrder"] == [expected],
@@ -9126,7 +9129,7 @@ def check_term_evidence(procedures):
                           ("shiftBase", {"arithmeticTerm"}), ("differentShifts", {"arithmeticTerm"}),
                           ("termBase", {"arithmeticTerm"}), ("termOffset", {"arithmeticTerm"}),
                           ("sameTerms", {"knownOrder", "multiply", "sameTermOperand"}),
-                          ("matchBases", {"knownOrder"}), ("orderRoute", {"knownOrder", "refineOrder"}),
+                          ("matchBases", {"knownOrder"}), ("orderRoute", {"refineOrder"}),
                           ("fixedEnd", {"refineOrder"})):
         require({p["proc"] for p in procedures if rule in p["uses"]} == callers, rule + ": unexpected clients")
 

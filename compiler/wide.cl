@@ -24,7 +24,7 @@ buffer orderRight[97];
 buffer orderQueue[97];
 buffer orderSide[97];
 buffer orderSeen[97];
-unverified proc knownOrder(a,b,equalityOnly) uses [sameTermOperand,sameTerms,matchBases,opaque,origin,delta,followAffine,stepOrder,formRow,formKind,formA,formB,initialOrder,orderEndpoint,nextWalk,orderRoute,mergeRange,mergeOrder,orderBound,followRange,enqueue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
+unverified proc knownOrder(a,b,equalityOnly) uses [sameTermOperand,sameTerms,matchBases,opaque,origin,delta,followAffine,stepOrder,formRow,formKind,formA,formB,initialOrder,orderEndpoint,nextWalk,mergeRange,mergeOrder,orderBound,followRange,enqueue,identity,lo,hi,orderCount,orderQueue,orderSide,orderSeen,chargeSteps,steps,error,orderLeft,orderRight,orderDir,composeOrder] {
     [initialOrder,identity,a,b,lo,hi,equalityOnly] var inclusive =
         initialOrder(identity[a],identity[b],lo[a],hi[a],lo[b],hi[b],equalityOnly);
     [inclusive] if (inclusive!=3) { [inclusive] return inclusive; }
@@ -62,9 +62,10 @@ unverified proc knownOrder(a,b,equalityOnly) uses [sameTermOperand,sameTerms,mat
     // these bounds local to the query and invert the answer on return.
     [lo,a] var leftLo = lo[a];
     [hi,a] var leftHi = hi[a];
-    // Singletons may coincide despite differing identities. Otherwise
-    // check the identity and exact form of each reverse starting point.
-    [lo,b,hi] var fromB = lo[b]==hi[b];
+    // A reverse walk needs an incident edge. Match the goal against
+    // the same live endpoints and with the same tests as the walk itself.
+    // Distinct rows may denote one constant, even without an alias.
+    [] var fromB = 0;
     [] var reverse = 0;
     [reverse,orderCount] while (reverse<2 && orderCount[0]) {
         [reverse,b,a] var root = reverse ? b : a;
@@ -91,8 +92,8 @@ unverified proc knownOrder(a,b,equalityOnly) uses [sameTermOperand,sameTerms,mat
                 [x,reverse,orderSeen,j] if (x && (reverse ? orderSeen[j]!=-2 : !orderSeen[j])) {
                     [orderRight,j] var y = orderRight[j];
                     [head,reverse,fromB] if (!head && !reverse && !fromB) {
-                        [orderRoute,identity,b,x,y,sameTerms,matchBases,opaque,origin,delta,linkForms] fromB =
-                            orderRoute(identity[b],identity[x],identity[y])!=0 ||
+                        [sameTermOperand,b,x,y,sameTerms,matchBases,opaque,origin,delta,linkForms] fromB =
+                            sameTermOperand(b,x,-1) || sameTermOperand(b,y,-1) ||
                             linkForms && !opaque[b] && (matchBases(opaque[b],opaque[x],origin[b],origin[x]) && sameTerms(delta[b*16,16],delta[x*16,16]) ||
                             matchBases(opaque[b],opaque[y],origin[b],origin[y]) && sameTerms(delta[b*16,16],delta[y*16,16]));
                     }

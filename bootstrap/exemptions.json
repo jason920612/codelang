@@ -61,7 +61,7 @@
     "invoke": {"statements": 45, "expressions": 182, "dependencySlots": 178},
     "isolate": {"statements": 68, "expressions": 468, "dependencySlots": 270},
     "issue": {"statements": 7, "expressions": 21, "dependencySlots": 33},
-    "knownOrder": {"statements": 71, "expressions": 509, "dependencySlots": 330},
+    "knownOrder": {"statements": 71, "expressions": 505, "dependencySlots": 325},
     "lex": {"statements": 60, "expressions": 237, "dependencySlots": 189},
     "link": {"statements": 30, "expressions": 178, "dependencySlots": 147},
     "loadProgram": {"statements": 49, "expressions": 175, "dependencySlots": 164},

@@ -42,6 +42,54 @@ grep -Fq '"code":"postcondition"' "$work/out"
 grep -Fq '"counterexample":{"x":0}' "$work/out"
 grep -Fq 'error=postcondition' "$work/err"
 
+# Distinct thresholds leave other edges live but give a fresh literal
+# no starting edge for the reverse scan. The old scan needed 255 steps.
+cat > "$work/bucket.cl" <<'EOF'
+intent Bucket(x:0..99) -> 0..4 {
+    uses [];
+    ensures result==(x<20 ? 0 : x<40 ? 1 : x<60 ? 2 : x<80 ? 3 : 4);
+}
+proc bucket implements Bucket {
+    [x] if (x<20) { [] return 0; }
+    [x] if (x<40) { [] return 1; }
+    [x] if (x<60) { [] return 2; }
+    [x] return x<80 ? 3 : 4;
+}
+EOF
+native "$seed" check "$work/bucket.cl" --strict --proof-costs --proof-steps 240 > "$work/out" 2> "$work/err"
+grep -Eq 'function=bucket kind=fresh steps=[0-9]+ paths=9 ' "$work/err"
+sed 's/if (x<60)/if (x<61)/' "$work/bucket.cl" > "$work/bad.cl"
+fail_with 1 diagnose "$work/bad.cl" --strict
+grep -Eq '"code":"(postcondition|proof-required)"' "$work/out"
+
+# These two equality chains need both search directions to bridge the gap.
+# Each literal appears again in a different row. Cover both endpoint orders.
+cat > "$work/gap.cl" <<'EOF'
+intent Gap<i64>(a: -9223372036854775808..9223372036854775807,
+        b: -9223372036854775808..9223372036854775807,
+        x: -9223372036854775808..9223372036854775807,
+        y: -9223372036854775808..9223372036854775807) -> 0..0 {
+    uses [];
+    ensures result == 0;
+}
+proc gap implements Gap {
+    [a,b,x,y] if (a == x && b == y && x == -20 && 50 == y) {
+        [a,b] assert a < b;
+        [a,b] assert b > a;
+        [a] assert a == -20;
+        [b] assert b == 50;
+    }
+    [] return 0;
+}
+EOF
+native "$seed" check "$work/gap.cl" --strict > "$work/out"
+for change in 's/x == -20/x < -20/' 's/50 == y/50 <= y/' 's/b > a/b < a/'; do
+    sed "$change" "$work/gap.cl" > "$work/bad.cl"
+    fail_with 1 diagnose "$work/bad.cl" --strict
+    grep -Fq '"code":"assertion"' "$work/out"
+done
+echo 'Constant comparisons and both order search directions passed'
+
 # A three-literal dispatch needs one path per match plus the default.
 # The contract repeats the tests with flipped operands and polarity.
 cat > "$work/dispatch.cl" <<'EOF'

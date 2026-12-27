@@ -39,7 +39,7 @@
 "link":{"statements":30,"expressions":178,"dependencySlots":147},
 "visit":{"statements":19,"expressions":94,"dependencySlots":94},
 "sortFn":{"statements":16,"expressions":101,"dependencySlots":89},
-"knownOrder":{"statements":71,"expressions":509,"dependencySlots":330},
+"knownOrder":{"statements":71,"expressions":505,"dependencySlots":325},
 "refineOrder":{"statements":32,"expressions":180,"dependencySlots":147},
 "compareValues":{"statements":125,"expressions":753,"dependencySlots":557},
 "sameTermOperand":{"statements":68,"expressions":350,"dependencySlots":269},

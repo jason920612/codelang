@@ -2539,7 +2539,7 @@ def check(source, graph, effects):
             changed = mutate_body(name, needle, replacement)
             rejects(lambda: check_snapshot_lookup(changed), name + ": invalid read replay")
         for needle, replacement in [
-            (["==", ["at", "lo", "b"], ["at", "hi", "b"]], 0),
+            (["!", "fromB"], 0),
             (["%", "probe", 2], 0),
             (["call", "followAffine", 0, ["at", "origin", "a"], ["at", "origin", "b"], "equalityOnly"], 0),
             (["call", "followAffine", "joined", ["at", "origin", "dest"], ["at", "origin", "goal"], "equalityOnly"],
@@ -2566,8 +2566,10 @@ def check(source, graph, effects):
             (["call", "followRange", "joined", ["at", "lo", "dest"], ["at", "hi", "dest"], "goalLo", "goalHi"],
              ["call", "followRange", "side", ["at", "lo", "dest"], ["at", "hi", "dest"], "goalLo", "goalHi"]),
             (["at", "orderSide", 0], ["at", "orderSide", "head"]),
-            (["call", "orderRoute", ["at", "identity", "b"], ["at", "identity", "x"], ["at", "identity", "y"]],
-             ["call", "orderRoute", ["at", "identity", "a"], ["at", "identity", "x"], ["at", "identity", "y"]]),
+            (value_comparison("b", "x"), value_comparison("a", "x")),
+            (value_comparison("b", "y"), ["call", "sameTermOperand", "b", "y", 0]),
+            (["||", value_comparison("b", "x"), value_comparison("b", "y")],
+             ["==", ["at", "lo", "b"], ["at", "hi", "b"]]),
         ]:
             changed = mutate_body("knownOrder", needle, replacement)
             rejects(lambda: check_order_search(changed), "knownOrder: incorrect search evidence")
