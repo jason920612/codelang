@@ -354,8 +354,7 @@ fn realQuantum implements RealQuantum {
         (1+(-offset)%2)*(1+3*((-offset)/2%2))*(1+15*((-offset)/4%2)));
 }
 
-// A plain significand for binary32 narrowing has no tag. An earlier
-// remainder or a discarded low bit breaks a tie upwards. Only an
+// A discarded bit below the midpoint breaks a tie upwards. Only an
 // exact tie uses the parity of the retained quotient.
 // bias is 1 iff there is a discarded suffix or the quotient is odd.
 // Since r is integral, adding it can change r>half only at a tie.
@@ -474,18 +473,6 @@ proc realLocal implements RealLocal {
     [] return 0;
 }
 
-// A trial strictly between two binary32 values may round onto an
-// excluded endpoint. Move from the nearest value to the other neighbour.
-// The exponent of the trial selects the spacing on the correct side
-// of a power of two. Subnormal spacing is always 2^-149.
-intent SingleStep<i64>(biased:1..1150) -> 3936146074321813504..5075556780046548992 {
-    uses [];
-    ensures result==(biased<897 ? 874 : biased-23)*4503599627370496;
-}
-fn singleStep implements SingleStep {
-    return [biased] = (biased<897 ? 874 : biased-23)*4503599627370496;
-}
-
 // Above 2^53 every binary32 rounding midpoint is a multiple of
 // 2^29. Keep the side of each midpoint even when the exact input
 // cannot be packed into binary64. A nonempty tail maps to bit 10.
@@ -497,17 +484,6 @@ intent SingleBridge<i64>(magnitude:0..9223372036854775807) -> 0..922337203685477
 proc singleBridge implements SingleBridge {
     [magnitude] if (magnitude<=9007199254740992) { [magnitude] return magnitude; }
     [magnitude] return magnitude/2048*2048+(magnitude%2048==0 ? 0 : 1024);
-}
-
-// Classify a binary64 exponent. For exponents 873..896 the quantum
-// is fixed at 2^-149. At 897 and above discard 29 fraction bits.
-// The -1 and -2 markers mean underflow to zero and definite overflow.
-intent SingleShift(biased:1..2046) -> -2..24 {
-    uses [];
-    ensures result==(biased<873 ? -1 : biased>1150 ? -2 : biased<897 ? 897-biased : 0);
-}
-fn singleShift implements SingleShift {
-    return [biased] = biased<873 ? -1 : biased>1150 ? -2 : biased<897 ? 897-biased : 0;
 }
 
 // The sign on an output spelling distinguishes f32 from f64, while
@@ -543,36 +519,124 @@ fn singleFinite implements SingleFinite {
         first>=2147483648 && last<=4286578687) ? 1 : 0;
 }
 
-// Widening a normal adds 896 to the biased exponent and 29 zero
-// fraction bits. A subnormal has fixed unit 2^-149 instead.
-// A widened binary32 subnormal with biased exponent b has a raw
-// significand divided by 2^(926-b) in units of 2^-149. For b=874..896
-// start at 2^30 and select the remaining 0..22 bits. Retain the
-// minimum divisor outside this range for non-grid endpoint keys.
-intent SinglePattern<i64>(mag:0..5183643170566569984, negative:0..1) -> 0..4286578687 {
+// Encode a signed binary64 key on the binary32 grid, including trial
+// endpoints between grid values. The first midpoint rounds to zero,
+// the last overflows. For normal binary32 the two biases differ by
+// 896 and 29 fraction bits are discarded. Below the first normal,
+// half a spacing in significand units is 2^(925-biased). For any
+// half-spacing h, floor((s+h-1+(s/(2h))%2)/(2h)) rounds ties to even.
+intent SinglePattern<i64>(key:-9223372036854775808..9223372036854775807) -> 0..9223372036854775807 {
     uses [];
-    ensures result==(mag==0 ? 0 : negative*2147483648+
-        (mag>=4039728865751334912 ? (mag-4035225266123964416)/536870912 :
-        (4503599627370496+mag%4503599627370496)/
-        (mag<3936146074321813504 ? 1073741824 :
-            ((896-mag/4503599627370496)>=16 ? 70368744177664 : (896-mag/4503599627370496)>=8 ? 274877906944 : 1073741824)*
-            (1+(896-mag/4503599627370496)%2)*(1+3*((896-mag/4503599627370496)/2%2))*(1+15*((896-mag/4503599627370496)/4%2)))));
+    ensures result==(key<= -5183643170835005440 || key>=5183643170835005440 ? 9223372036854775807 :
+        (key<0 ? -key : key)<=3931642474694443008 ? 0 :
+        (key<0 ? 2147483648 : 0)+((key<0 ? -key : key)>=4039728865751334912 ?
+        ((key<0 ? -key : key)-4035225266123964416+268435455+(key<0 ? -key : key)/536870912%2)/536870912 :
+        ((4503599627370496+(key<0 ? -key : key)%4503599627370496)+
+            (536870912*(1+65535*((896-(key<0 ? -key : key)/4503599627370496)/16%2)+255*((896-(key<0 ? -key : key)/4503599627370496)/8%2))*
+            (1+(896-(key<0 ? -key : key)/4503599627370496)%2)*(1+3*((896-(key<0 ? -key : key)/4503599627370496)/2%2))*(1+15*((896-(key<0 ? -key : key)/4503599627370496)/4%2)))-1+
+            (4503599627370496+(key<0 ? -key : key)%4503599627370496)/(2*
+            (536870912*(1+65535*((896-(key<0 ? -key : key)/4503599627370496)/16%2)+255*((896-(key<0 ? -key : key)/4503599627370496)/8%2))*
+            (1+(896-(key<0 ? -key : key)/4503599627370496)%2)*(1+3*((896-(key<0 ? -key : key)/4503599627370496)/2%2))*(1+15*((896-(key<0 ? -key : key)/4503599627370496)/4%2))))%2)/(2*
+            (536870912*(1+65535*((896-(key<0 ? -key : key)/4503599627370496)/16%2)+255*((896-(key<0 ? -key : key)/4503599627370496)/8%2))*
+            (1+(896-(key<0 ? -key : key)/4503599627370496)%2)*(1+3*((896-(key<0 ? -key : key)/4503599627370496)/2%2))*(1+15*((896-(key<0 ? -key : key)/4503599627370496)/4%2))))));
 }
-fn singlePattern implements SinglePattern {
-    return [mag,negative] = (mag==0 ? 0 : negative*2147483648+
-        (mag>=4039728865751334912 ? (mag-4035225266123964416)/536870912 :
-        (4503599627370496+mag%4503599627370496)/
-        (mag<3936146074321813504 ? 1073741824 :
-            ((896-mag/4503599627370496)>=16 ? 70368744177664 : (896-mag/4503599627370496)>=8 ? 274877906944 : 1073741824)*
-            (1+(896-mag/4503599627370496)%2)*(1+3*((896-mag/4503599627370496)/2%2))*(1+15*((896-mag/4503599627370496)/4%2)))));
+proc singlePattern implements SinglePattern {
+    [key] if (key<= -5183643170835005440 || key>=5183643170835005440) { [] return 9223372036854775807; }
+    [key] var mag=key<0 ? -key : key;
+    [mag] if (mag<=3931642474694443008) { [] return 0; }
+    [key] var signBit=key<0 ? 2147483648 : 0;
+    [mag] if (mag>=4039728865751334912) {
+        [signBit,mag] return signBit+(mag-4035225266123964416+268435455+mag/536870912%2)/536870912;
+    }
+    [mag] var d=896-mag/4503599627370496;
+    [d] var half=536870912*(1+65535*(d/16%2)+255*(d/8%2))*
+        (1+d%2)*(1+3*(d/2%2))*(1+15*(d/4%2));
+    [mag] var s=4503599627370496+mag%4503599627370496;
+    [signBit,s,half] return signBit+(s+half-1+s/(2*half)%2)/(2*half);
 }
 
-intent SingleImage<i64>(pattern:8388608..2139095039) -> 4039728865751334912..5183643170566569984 {
+// Widen an IEEE word exactly. A subnormal of n bits has magnitude
+// (word mod 2^31)*2^-149. Its biased exponent is n+873. Use
+// n+872 to remove the hidden bit. Both signs of zero share key zero.
+// Invalid words, including the overflow marker, stay invalid.
+intent SingleImage<i64>(word:-9223372036854775808..9223372036854775807) -> -5183643170566569984..9223372036854775807 {
     uses [];
-    ensures result==pattern*536870912+4035225266123964416;
+    ensures result==(word<0 || word>4286578687 || word%2147483648>=2139095040 ? 9223372036854775807 :
+        (1-2*(word/2147483648))*
+        (word%2147483648<32768 ? (word%2147483648<128 ? (word%2147483648<8 ? (word%2147483648<2 ? (word%2147483648<1 ? 0 :
+                        873*4503599627370496+word%2147483648*4503599627370496) :
+                    (word%2147483648<4 ? 874*4503599627370496+word%2147483648*2251799813685248 :
+                        875*4503599627370496+word%2147483648*1125899906842624)) :
+                (word%2147483648<32 ? (word%2147483648<16 ? 876*4503599627370496+word%2147483648*562949953421312 :
+                        877*4503599627370496+word%2147483648*281474976710656) :
+                    (word%2147483648<64 ? 878*4503599627370496+word%2147483648*140737488355328 :
+                        879*4503599627370496+word%2147483648*70368744177664))) :
+            (word%2147483648<2048 ? (word%2147483648<512 ? (word%2147483648<256 ? 880*4503599627370496+word%2147483648*35184372088832 :
+                        881*4503599627370496+word%2147483648*17592186044416) :
+                    (word%2147483648<1024 ? 882*4503599627370496+word%2147483648*8796093022208 :
+                        883*4503599627370496+word%2147483648*4398046511104)) :
+                (word%2147483648<8192 ? (word%2147483648<4096 ? 884*4503599627370496+word%2147483648*2199023255552 :
+                        885*4503599627370496+word%2147483648*1099511627776) :
+                    (word%2147483648<16384 ? 886*4503599627370496+word%2147483648*549755813888 :
+                        887*4503599627370496+word%2147483648*274877906944)))) :
+        (word%2147483648<8388608 ? (word%2147483648<524288 ? (word%2147483648<131072 ? (word%2147483648<65536 ? 888*4503599627370496+word%2147483648*137438953472 :
+                        889*4503599627370496+word%2147483648*68719476736) :
+                    (word%2147483648<262144 ? 890*4503599627370496+word%2147483648*34359738368 :
+                        891*4503599627370496+word%2147483648*17179869184)) :
+                (word%2147483648<2097152 ? (word%2147483648<1048576 ? 892*4503599627370496+word%2147483648*8589934592 :
+                        893*4503599627370496+word%2147483648*4294967296) :
+                    (word%2147483648<4194304 ? 894*4503599627370496+word%2147483648*2147483648 :
+                        895*4503599627370496+word%2147483648*1073741824))) :
+            word%2147483648*536870912+4035225266123964416)));
 }
 fn singleImage implements SingleImage {
-    return [pattern] = pattern*536870912+4035225266123964416;
+    return [word] = (word<0 || word>4286578687 || word%2147483648>=2139095040 ? 9223372036854775807 :
+        (1-2*(word/2147483648))*
+        (word%2147483648<32768 ? (word%2147483648<128 ? (word%2147483648<8 ? (word%2147483648<2 ? (word%2147483648<1 ? 0 :
+                        873*4503599627370496+word%2147483648*4503599627370496) :
+                    (word%2147483648<4 ? 874*4503599627370496+word%2147483648*2251799813685248 :
+                        875*4503599627370496+word%2147483648*1125899906842624)) :
+                (word%2147483648<32 ? (word%2147483648<16 ? 876*4503599627370496+word%2147483648*562949953421312 :
+                        877*4503599627370496+word%2147483648*281474976710656) :
+                    (word%2147483648<64 ? 878*4503599627370496+word%2147483648*140737488355328 :
+                        879*4503599627370496+word%2147483648*70368744177664))) :
+            (word%2147483648<2048 ? (word%2147483648<512 ? (word%2147483648<256 ? 880*4503599627370496+word%2147483648*35184372088832 :
+                        881*4503599627370496+word%2147483648*17592186044416) :
+                    (word%2147483648<1024 ? 882*4503599627370496+word%2147483648*8796093022208 :
+                        883*4503599627370496+word%2147483648*4398046511104)) :
+                (word%2147483648<8192 ? (word%2147483648<4096 ? 884*4503599627370496+word%2147483648*2199023255552 :
+                        885*4503599627370496+word%2147483648*1099511627776) :
+                    (word%2147483648<16384 ? 886*4503599627370496+word%2147483648*549755813888 :
+                        887*4503599627370496+word%2147483648*274877906944)))) :
+        (word%2147483648<8388608 ? (word%2147483648<524288 ? (word%2147483648<131072 ? (word%2147483648<65536 ? 888*4503599627370496+word%2147483648*137438953472 :
+                        889*4503599627370496+word%2147483648*68719476736) :
+                    (word%2147483648<262144 ? 890*4503599627370496+word%2147483648*34359738368 :
+                        891*4503599627370496+word%2147483648*17179869184)) :
+                (word%2147483648<2097152 ? (word%2147483648<1048576 ? 892*4503599627370496+word%2147483648*8589934592 :
+                        893*4503599627370496+word%2147483648*4294967296) :
+                    (word%2147483648<4194304 ? 894*4503599627370496+word%2147483648*2147483648 :
+                        895*4503599627370496+word%2147483648*1073741824))) :
+            word%2147483648*536870912+4035225266123964416)));
+}
+
+// Trial keys between two binary32 values may round to an excluded
+// endpoint. Select the other neighbour, retaining an exact hit.
+// Positive words increase with the key, negative words decrease.
+// A trial rounded to zero needs its own sign on the first step.
+intent SingleAdjacent<i64>(trial:-9223372036854775808..9223372036854775807,
+        nearest:-5183643170566569984..9223372036854775807, word:0..9223372036854775807)
+        -> 0..9223372036854775807 {
+    uses [];
+    ensures result==(nearest==9223372036854775807 || word>4286578687 ? 9223372036854775807 :
+        trial==nearest ? word : word==0 || word==2147483648 ? (trial<0 ? 2147483649 : 1) :
+        word+(trial>nearest ? 1 : -1)*(word<2147483648 ? 1 : -1));
+}
+proc singleAdjacent implements SingleAdjacent {
+    [nearest,word] if (nearest==9223372036854775807 || word>4286578687) { [] return 9223372036854775807; }
+    [trial,nearest] if (trial==nearest) { [word] return word; }
+    [word] if (word==0 || word==2147483648) { [trial] return trial<0 ? 2147483649 : 1; }
+    [trial,nearest] var step=trial>nearest ? 1 : -1;
+    [word,step] return word<2147483648 ? word+step : word-step;
 }
 
 // Unary real builtins never participate in paired arithmetic.
@@ -825,18 +889,9 @@ proc realDiv implements RealDiv {
 buffer realLimb[56];
 
 // Code 5 negates its second operand. Conversions use only the first.
-unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,singlePattern,singleFinite,realNone,realSigned,realPack,realNormalize,realScale,singleImage,realSignificand,realMul,realDiv,realRootDigit,realRootRound,singleStep,singleBridge,singleShift,realEven,realAdd,max,realLimit,realIntegral] {
-    [code] if (code==19) {
-        // Symbolic endpoints can be between adjacent binary32 values.
-        [realApply,a] var point=realApply(8,a,0);
-        [singlePattern,abs,point] return singlePattern(abs(point),point<0);
-    }
-    [code] if (code==20) {
-        [singleFinite,a] if (!singleFinite(a,a)) { [realNone] return realNone(); }
-        [a] var pattern=a%2147483648;
-        [realSigned,pattern,realPack,realNormalize,singleImage,a] return realSigned(
-            pattern<8388608 ? realPack(realNormalize(pattern),-149,0) : singleImage(pattern),a>=2147483648);
-    }
+unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,singlePattern,realNone,realSigned,realPack,realNormalize,realScale,singleImage,realSignificand,realMul,realDiv,realRootDigit,realRootRound,singleAdjacent,singleBridge,realAdd,max,realLimit,realIntegral] {
+    [code] if (code==19) { [singlePattern,a] return singlePattern(a); }
+    [code] if (code==20) { [singleImage,a] return singleImage(a); }
     // sqrt on the binary32 grid has at most 24 input bits. Even the
     // closest nonzero distance to a squared midpoint is >= 2^-48 on
     // [1,4), so rounding the root first to 53 bits cannot cross a tie.
@@ -889,14 +944,12 @@ unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,si
         }
         [realRootRound,power,root,rem] return realRootRound(power,root,rem);
     }
+    [code] if (code==16) {
+        [singlePattern,a] var raw=singlePattern(a);
+        [singleImage,singleAdjacent,a,raw] return singleImage(singleAdjacent(a,singleImage(raw),raw));
+    }
     // Evaluate binary32 on exactly widened operands. The final narrowing
     // is part of every arithmetic operation, including intermediate ones.
-    [code] if (code==16) {
-        [realApply,a] var nearest=realApply(8,a,0);
-        [a,nearest] if (a==nearest) { [a] return a; }
-        [realApply,nearest,singleStep,realExponent,abs,a] return
-            realApply(a>nearest ? 1 : 2,nearest,singleStep(realExponent(abs(a))));
-    }
     [code] if (code>=11) {
         [realApply,code,a,b] a=realApply(code-10,a,b);
         [] code=8;
@@ -907,18 +960,7 @@ unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,si
             realSigned(realPack(realNormalize(singleBridge(abs(a))),0,0),a<0);
         [] code=8;
     }
-    [code] if (code==8) {
-        [a,realNone] if (a==realNone()) { [a] return a; }
-        [abs,a] var mag=abs(a);
-        [realExponent,mag] var biased=realExponent(mag);
-        [singleShift,biased] var shift=singleShift(biased);
-        [shift] if (shift== -1) { [] return 0; }
-        [shift] if (shift<0) { [realNone] return realNone(); }
-        [realEven,realSignificand,mag,realHalf,shift] var q=realEven(realSignificand(mag),realHalf(27+shift),0);
-        [realPack,realNormalize,q,biased,shift] var rounded=realPack(realNormalize(q),biased-1046+shift,0);
-        [rounded] if (rounded>5183643170566569984) { [realNone] return realNone(); }
-        [realSigned,rounded,a] return realSigned(rounded,a<0);
-    }
+    [code] if (code==8) { [singleImage,singlePattern,a] return singleImage(singlePattern(a)); }
     [code] if (code==1 || code==2) {
         [realExponent,abs,a] var leftPower=realExponent(abs(a));
         [realExponent,abs,b] var rightPower=realExponent(abs(b));

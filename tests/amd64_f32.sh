@@ -134,6 +134,59 @@ refuse() {
     test "$code" = 2 && test ! -s "$work/out" || exit 1
 }
 
+# Check the verifier's integer conversion rules independently of the
+# decimal parser. Cross every subnormal width and the normal boundary.
+sed -n '/^intent SinglePattern</,/^\/\/ Unary real builtins/p' compiler/machine/real.cl > "$work/grid.cl"
+for entry in singlePattern singleImage singleAdjacent; do
+    native "$seed" build "$work/grid.cl" "$entry" --strict -o "$work/$entry"
+done
+bad="$work/bad.cl"
+sed 's/half-1+s\/(2\*half)%2/half-1/' "$work/grid.cl" > "$bad"
+reject 'proof-required SinglePattern' "$bad"
+sed '/^fn singleImage /,$s/1-2\*(word\/2147483648)/1-1*(word\/2147483648)/' "$work/grid.cl" > "$bad"
+reject 'proof-required SingleImage' "$bad"
+sed 's/word+step : word-step/word+step : word+step/' "$work/grid.cl" > "$bad"
+reject 'proof-required SingleAdjacent' "$bad"
+none=9223372036854775807
+for raw in -1 2139095040 2147483647 4286578688 4294967295 4294967296 "$none"; do
+    expect "$none" singleImage "$raw"
+done
+expect 0 singleImage 0
+expect 0 singleImage 2147483648
+expect 0 singlePattern -3931642474694443008
+expect 1 singlePattern 3931642474694443009
+expect "$none" singlePattern -9223372036854775808
+expect "$none" singlePattern "$none"
+n=0
+while [ "$n" -le 23 ]; do
+    raw=$((1<<n))
+    key=$(((874+n)<<52))
+    mid=$((key+(1<<(51-n))))
+    expect "$key" singleImage "$raw"
+    expect "$((-key))" singleImage "$((2147483648+raw))"
+    expect "$raw" singlePattern "$((mid-1))"
+    expect "$((raw+raw%2))" singlePattern "$mid"
+    expect "$((2147483648+raw+raw%2))" singlePattern "$((-mid))"
+    expect "$((raw+1))" singlePattern "$((mid+1))"
+    expect "$raw" singleAdjacent "$key" "$key" "$raw"
+    expect "$((raw+1))" singleAdjacent "$((mid-1))" "$key" "$raw"
+    expect "$((2147483648+raw+1))" singleAdjacent "$((1-mid))" "$((-key))" "$((2147483648+raw))"
+    expect "$raw" singleAdjacent "$((mid+1))" "$((2*(mid-key)+key))" "$((raw+1))"
+    n=$((n+1))
+done
+expect 2147483649 singleAdjacent -1 0 0
+expect 1 singleAdjacent 1 0 0
+expect "$none" singleAdjacent 0 "$none" "$none"
+carry=$(((897<<52)-(1<<29)))
+expect 8388607 singlePattern "$((carry-1))"
+expect 8388608 singlePattern "$carry"
+expect 2139095039 singlePattern 5183643170835005439
+expect 4286578687 singlePattern -5183643170835005439
+expect "$none" singlePattern 5183643170835005440
+expect "$none" singlePattern -5183643170835005440
+expect -5183643170566569984 singleImage 4286578687
+echo 'Binary32 encoder, decoder, signed midpoints, neighbours and overflow checks passed'
+
 for file in "$source" "$project"; do
     native "$seed" graph "$file" > "$work/graph.json"
     native "$seed" source "$work/graph.json" > "$work/reload.cl"
@@ -184,7 +237,6 @@ expect -1.5 checked -1.5
 for invalid in 3.5e38 -3.5e38 NaN inf -inf 1.8e308; do refuse echo "$invalid"; done
 refuse vertexScale 100 1.0 0.5
 
-bad="$work/bad.cl"
 sed 's/-16777216\.\.16777216/-16777216..16777217/g' "$source" > "$bad"
 reject 'proof-required Exact' "$bad"
 cat > "$bad" <<'SOURCE'
