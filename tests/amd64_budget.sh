@@ -25,6 +25,41 @@ fail_with 2 check examples/square.cl --proof-costs --proof-costs
 fail_with 2 graph examples/square.cl --proof-costs
 fail_with 2 check examples/square.cl --proof-steps
 
+# Check the two published update contracts together, including rejection.
+sed -n '/^intent FirstBox</,/^}/p; /^proc firstBox /,/^}/p; /^intent SecondBox</,/^}/p; /^proc secondBox /,/^}/p' \
+    compiler/machine/bookkeeping.cl > "$work/partition.cl"
+cat >> "$work/partition.cl" <<'EOF'
+// Prove the handoff without enumerating the signed 64-bit domain.
+intent CoverSplit<i64>(floor: -9223372036854775808..9223372036854775807,
+                       original: -9223372036854775808..9223372036854775807,
+                       point: -9223372036854775808..9223372036854775807,
+                       length: 0..1024) -> 0..1 {
+    uses [FirstBox,SecondBox];
+    ensures result == (length == 0 && floor < point && point <= original ? 1 : 0);
+}
+proc coverSplit implements CoverSplit {
+    [] var lower[1]: -9223372036854775808..9223372036854775807 = 0;
+    [lower,floor] lower[0] = floor;
+    [] var upper[1]: -9223372036854775808..9223372036854775807 = 0;
+    [upper,original] upper[0] = original;
+    [firstBox,upper,floor,point,length] var accepted = firstBox(upper,floor,point,length);
+    [accepted] if (accepted == 0) {
+        [upper,original] assert upper[0] == original;
+        [] return 0;
+    }
+    [upper] var last = upper[0];
+    [last,floor] assert floor <= last;
+    [secondBox,lower,upper,original] var status = secondBox(lower,upper,original);
+    [status,lower,upper,last,point,original] assert status == 0 && lower[0] == last + 1 &&
+        lower[0] == point && lower[0] <= upper[0] && upper[0] == original;
+    [] return 1;
+}
+EOF
+native "$seed" check "$work/partition.cl" --strict > "$work/out"
+sed 's/lower\[0\] == last + 1/lower[0] == last/' "$work/partition.cl" > "$work/bad.cl"
+fail_with 1 check "$work/bad.cl" --strict
+grep -Fq 'assertion proof required' "$work/err"
+
 # A proof needs the split even when its native fragment can be reused.
 sed -n '/^intent MachineSplitVisible/,/^}/p; /^fn mSplitVisible /,/^}/p' compiler/machine/emit.cl > "$work/keys.cl"
 native "$seed" build "$work/keys.cl" mSplitVisible --strict -o "$work/visible"

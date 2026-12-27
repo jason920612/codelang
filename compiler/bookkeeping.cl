@@ -606,8 +606,12 @@ intent FirstBox<i64>(ceiling[1]: -9223372036854775808..9223372036854775807,
     ensures result == (length == 0 && floor < point && point <= ceiling[0] ? 1 : 0);
 }
 proc firstBox implements FirstBox {
+    [ceiling] var original = ceiling[0];
     [length,point,floor,ceiling] var valid = length == 0 && point > floor && point <= ceiling[0] ? 1 : 0;
     [ceiling,point,valid] ceiling[0] = valid == 1 ? point - 1 : ceiling[0];
+    // Establish the complete precondition of secondBox and the exact cut.
+    [valid,floor,ceiling,original,point] assert valid == 0 ||
+        floor <= ceiling[0] && ceiling[0] < original && ceiling[0] + 1 == point;
     [valid] return valid;
 }
 
@@ -615,18 +619,18 @@ proc firstBox implements FirstBox {
 // of the first. Its other end is the original declared upper bound.
 intent SecondBox<i64>(leftCell[1]: -9223372036854775808..9223372036854775807,
                       rightCell[1]: -9223372036854775808..9223372036854775807,
-                      point: -9223372036854775808..9223372036854775807,
                       original: -9223372036854775808..9223372036854775807) -> 0..0 {
     uses [];
-    requires leftCell[0] <= rightCell[0] && rightCell[0] < original &&
-        point == rightCell[0] + 1;
-    updates leftCell[0] = point;
+    requires leftCell[0] <= rightCell[0] && rightCell[0] < original;
+    updates leftCell[0] = rightCell[0] + 1;
     updates rightCell[0] = original;
     ensures result == 0;
 }
 proc secondBox implements SecondBox {
-    [leftCell,rightCell] leftCell[0] = rightCell[0] + 1;
+    [rightCell] var previous = rightCell[0];
+    [leftCell,previous] leftCell[0] = previous + 1;
     [rightCell,original] rightCell[0] = original;
+    [previous,leftCell,rightCell] assert leftCell[0] - 1 == previous && leftCell[0] <= rightCell[0];
     [] return 0;
 }
 

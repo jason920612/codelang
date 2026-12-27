@@ -3673,6 +3673,7 @@ def check(source, graph, effects):
             ("verifyOne", ["slice", "lower", ["*", "s", 8], 8], ["slice", "upper", ["*", "s", 8], 8]),
             ("verifyOne", [">=", "idx", 0], [">", "idx", 0]),
             ("verifyOne", ["at", "extent", ["call", "parameterRow", "p"]], 0),
+            ("verifyOne", ["at", "cut", "f"], ["at", "upper", "p"]),
             ("verifyOne", ["at", "upper", "p"], ["at", "high", "idx"]),
             ("verifyOne", ["slice", "low", "idx", 1], ["slice", "high", "idx", 1]),
         ]:
@@ -4221,7 +4222,8 @@ def check(source, graph, effects):
                     for f in graph["functions"]]
         rejects(lambda: check_trace_storage(graph["procedures"], writable), "writable expression view")
         for name, field in (("beginProof", "ensures"), ("loadDomain", "updates"), ("firstBox", "ensures"),
-                            ("secondBox", "requires"), ("storeRow", "updates"),
+                            ("firstBox", "updates"), ("secondBox", "requires"), ("secondBox", "updates"),
+                            ("storeRow", "updates"),
                             ("recordChoice", "requires"), ("recordChoice", "updates"),
                             ("advance", "requires"), ("advance", "updates"), ("advance", "ensures"),
                             ("nextOperand", "inputs"), ("nextOperand", "ensures")):

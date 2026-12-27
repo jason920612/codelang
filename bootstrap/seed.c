@@ -4226,21 +4226,23 @@ return (0LL);
 static V z_loadDomain(V v0[8],V v1[8],const V v2[8],const V v3[8]){
 return f_loadDomain(v0,v1,v2,v3);}
 static long long f_firstBox(long long v0[1], long long v1, long long v2, long long v3) {
-long long v4=((((v3 == (0LL)) && (v2 > v1)) && (v2 <= v0[(0LL)])) ? (1LL) : (0LL));
-v0[(0LL)]=((v4 == (1LL)) ? (v2 - (1LL)) : v0[(0LL)]);
-return v4;
+long long v4=v0[(0LL)];
+long long v5=((((v3 == (0LL)) && (v2 > v1)) && (v2 <= v0[(0LL)])) ? (1LL) : (0LL));
+v0[(0LL)]=((v5 == (1LL)) ? (v2 - (1LL)) : v0[(0LL)]);
+return v5;
 }
 static V z_firstBox(V v0[1],V v1,V v2,V v3){
 if(v3<0LL||v3>1024LL) cl_stop("argument-range");
 return f_firstBox(v0,v1,v2,v3);}
-static long long f_secondBox(long long v0[1], long long v1[1], long long v2, long long v3) {
-v0[(0LL)]=(v1[(0LL)] + (1LL));
-v1[(0LL)]=v3;
+static long long f_secondBox(long long v0[1], long long v1[1], long long v2) {
+long long v3=v1[(0LL)];
+v0[(0LL)]=(v3 + (1LL));
+v1[(0LL)]=v2;
 return (0LL);
 }
-static V z_secondBox(V v0[1],V v1[1],V v2,V v3){
-if(!((((v0[(0LL)] <= v1[(0LL)]) && (v1[(0LL)] < v3)) && (v2 == (v1[(0LL)] + (1LL)))))) cl_stop("precondition");
-return f_secondBox(v0,v1,v2,v3);}
+static V z_secondBox(V v0[1],V v1[1],V v2){
+if(!(((v0[(0LL)] <= v1[(0LL)]) && (v1[(0LL)] < v2)))) cl_stop("precondition");
+return f_secondBox(v0,v1,v2);}
 static long long f_sourceSection(const long long v0[1], long long v1, long long v2, long long v3, long long v4) {
 if((f_tokenKind(v0[(0LL)]) == (3LL))){
 return (1LL);
@@ -7435,8 +7437,8 @@ static V z_proveUnique(V v_f,V v_s,V v_actual);
 static V z_projectEquations(V v_a,V v_b,V v_k,V v_n);
 static V z_checkPath(V v_f,V v_s,V v_byDefinition);
 static V z_checkBox(V v_f);
-static V z_verify(void);
 static V z_verifyOne(V v_f,V v_s);
+static V z_verify(void);
 static V z_evaluateGuard(V v_e);
 static V z_confirmEntry(V v_n,V v_s,V v_useUpper);
 static V z_separateIndices(V v_n);
@@ -11027,6 +11029,29 @@ if((t[0]=v_more,t[1]=(0LL),t[0]<t[1])){
 return cl_leave((0LL));
 }
 }
+static V z_verifyOne(V v_f,V v_s){V t[5];static V l[4];cl_enter();
+{
+V v_idx=(t[0]=AT(b_steps,(0LL)),t[1]=AT(b_wide,v_s),t[2]=AT(b_split,v_f),t[3]=AT(b_splitSlot,v_f),t[4]=AT(b_arity,v_f),z_beginProof(b_proofStart,b_activeWidth,b_witness,t[0],t[1],t[2],t[3],t[4]));
+if((t[0]=v_idx,t[1]=(-2LL),t[0]==t[1])){
+(t[0]=AT(b_fnLine,v_f),t[1]=cl_literal(&l[0],"invalid-proof"),t[2]=AT(b_split,v_f),z_issue(t[0],t[1],t[2]));
+}
+(t[0]=cl_index((t[0]=v_s,t[1]=(8LL),cl_mul(t[0],t[1])),sizeof(b_lower)/sizeof(b_lower[0])-8+1),t[1]=cl_index((t[1]=v_s,t[2]=(8LL),cl_mul(t[1],t[2])),sizeof(b_upper)/sizeof(b_upper[0])-8+1),z_loadDomain(b_low,b_high,b_lower+t[0],b_upper+t[1]));
+if((t[0]=v_idx,t[1]=(0LL),t[0]>=t[1])){
+V v_p=(t[0]=(t[0]=v_s,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_idx,cl_add(t[0],t[1]));
+V v_valid=(t[0]=cl_index(v_idx,sizeof(b_high)/sizeof(b_high[0])-1+1),t[1]=AT(b_low,v_idx),t[2]=AT(b_cut,v_f),t[3]=AT(b_extent,(t[3]=v_p,z_parameterRow(t[3]))),z_firstBox(b_high+t[0],t[1],t[2],t[3]));
+if((!v_valid)){
+(t[0]=AT(b_fnLine,v_f),t[1]=cl_literal(&l[1],"invalid-proof"),t[2]=AT(b_split,v_f),z_issue(t[0],t[1],t[2]));
+}
+(t[0]=v_f,z_checkBox(t[0]));
+(t[0]=cl_index(v_idx,sizeof(b_low)/sizeof(b_low[0])-1+1),t[1]=cl_index(v_idx,sizeof(b_high)/sizeof(b_high[0])-1+1),t[2]=AT(b_upper,v_p),z_secondBox(b_low+t[0],b_high+t[1],t[2]));
+}
+(t[0]=v_f,z_checkBox(t[0]));
+if((t[0]=AT(b_witness,(0LL)),t[1]=(1LL),t[0]!=t[1])){
+(t[0]=AT(b_intentLine,v_s),t[1]=(AT(b_witness,(0LL))?cl_literal(&l[2],"domain-unproved"):cl_literal(&l[3],"empty-domain")),t[2]=AT(b_intentName,v_s),z_issue(t[0],t[1],t[2]));
+}
+return cl_leave((0LL));
+}
+}
 static V z_verify(void){V t[5];static V l[2];cl_enter();
 {
 V v_i=(0LL);
@@ -11062,29 +11087,6 @@ v_i=(t[0]=v_i,t[1]=(1LL),cl_add(t[0],t[1]));
 }
 t[0]=CL_INDEX(b_currentFn,(0LL));
 b_currentFn[t[0]]=(0LL);
-return cl_leave((0LL));
-}
-}
-static V z_verifyOne(V v_f,V v_s){V t[5];static V l[4];cl_enter();
-{
-V v_idx=(t[0]=AT(b_steps,(0LL)),t[1]=AT(b_wide,v_s),t[2]=AT(b_split,v_f),t[3]=AT(b_splitSlot,v_f),t[4]=AT(b_arity,v_f),z_beginProof(b_proofStart,b_activeWidth,b_witness,t[0],t[1],t[2],t[3],t[4]));
-if((t[0]=v_idx,t[1]=(-2LL),t[0]==t[1])){
-(t[0]=AT(b_fnLine,v_f),t[1]=cl_literal(&l[0],"invalid-proof"),t[2]=AT(b_split,v_f),z_issue(t[0],t[1],t[2]));
-}
-(t[0]=cl_index((t[0]=v_s,t[1]=(8LL),cl_mul(t[0],t[1])),sizeof(b_lower)/sizeof(b_lower[0])-8+1),t[1]=cl_index((t[1]=v_s,t[2]=(8LL),cl_mul(t[1],t[2])),sizeof(b_upper)/sizeof(b_upper[0])-8+1),z_loadDomain(b_low,b_high,b_lower+t[0],b_upper+t[1]));
-if((t[0]=v_idx,t[1]=(0LL),t[0]>=t[1])){
-V v_p=(t[0]=(t[0]=v_s,t[1]=(8LL),cl_mul(t[0],t[1])),t[1]=v_idx,cl_add(t[0],t[1]));
-V v_valid=(t[0]=cl_index(v_idx,sizeof(b_high)/sizeof(b_high[0])-1+1),t[1]=AT(b_low,v_idx),t[2]=AT(b_cut,v_f),t[3]=AT(b_extent,(t[3]=v_p,z_parameterRow(t[3]))),z_firstBox(b_high+t[0],t[1],t[2],t[3]));
-if((!v_valid)){
-(t[0]=AT(b_fnLine,v_f),t[1]=cl_literal(&l[1],"invalid-proof"),t[2]=AT(b_split,v_f),z_issue(t[0],t[1],t[2]));
-}
-(t[0]=v_f,z_checkBox(t[0]));
-(t[0]=cl_index(v_idx,sizeof(b_low)/sizeof(b_low[0])-1+1),t[1]=cl_index(v_idx,sizeof(b_high)/sizeof(b_high[0])-1+1),t[2]=AT(b_cut,v_f),t[3]=AT(b_upper,v_p),z_secondBox(b_low+t[0],b_high+t[1],t[2],t[3]));
-}
-(t[0]=v_f,z_checkBox(t[0]));
-if((t[0]=AT(b_witness,(0LL)),t[1]=(1LL),t[0]!=t[1])){
-(t[0]=AT(b_intentLine,v_s),t[1]=(AT(b_witness,(0LL))?cl_literal(&l[2],"domain-unproved"):cl_literal(&l[3],"empty-domain")),t[2]=AT(b_intentName,v_s),z_issue(t[0],t[1],t[2]));
-}
 return cl_leave((0LL));
 }
 }

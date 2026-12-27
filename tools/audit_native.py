@@ -10463,10 +10463,9 @@ def check_partition_rules(functions):
          [0, 1], ["?:", valid, 1, 0],
          ["ceiling", 0, ["?:", valid, ["-", "point", 1], at("ceiling")]], width="i64")
     left, right = at("leftCell"), at("rightCell")
-    adjacent = ["&&", ["&&", ["<=", left, right], ["<", right, "original"]],
-                ["==", "point", ["+", right, 1]]]
-    rule("secondBox", [["leftCell", full, [1]], ["rightCell", full, [1]], ["point", full], ["original", full]],
-         [0, 0], 0, [["leftCell", 0, "point"], ["rightCell", 0, "original"]], adjacent, "i64")
+    adjacent = ["&&", ["<=", left, right], ["<", right, "original"]]
+    rule("secondBox", [["leftCell", full, [1]], ["rightCell", full, [1]], ["original", full]],
+         [0, 0], 0, [["leftCell", 0, ["+", right, 1]], ["rightCell", 0, "original"]], adjacent, "i64")
     prior = at("cursorCell")
     rule("storeRow", [["cursorCell", [0, 32767], [1]], ["rowLimit", [1, 32767]]], [0, 32767],
          ["?:", [">=", prior, "rowLimit"], 0, ["+", prior, 1]],
@@ -11093,7 +11092,7 @@ def check_entry_witness(procedures):
             ["var", "p", ["+", start, "idx"]],
             ["var", "valid", call("firstBox", cell("high", "idx"), at("low", "idx"), cut, at("extent", parameter_row("p")))],
             ["if", ["!", "valid"], invalid, []], run,
-            ["do", call("secondBox", cell("low", "idx"), cell("high", "idx"), cut, at("upper", "p"))]], []],
+            ["do", call("secondBox", cell("low", "idx"), cell("high", "idx"), at("upper", "p"))]], []],
         run, ["if", pending, [["do", call("issue", at("intentLine", "s"), reason, at("intentName", "s"))]], []],
         ["return", 0]], "verifyOne: incorrect proof domain or entry witness")
     writes = [s[2] for s in graph_statements(raw["checkPath"]) if s[1] == "set" and s[2] == witness]
