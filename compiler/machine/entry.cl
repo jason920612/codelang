@@ -228,18 +228,20 @@ proc mLocal implements MachineLocal {
 
 // The ABI shim copies version, slot count, and frame to RAX/RBX/RSI.
 // Only a provider has a fourth argument (R9 on Windows, RCX on SysV).
+// Save and load MXCSR at the original offsets before reserving the
+// two text words below the locals. R15 still anchors ABI restoration.
 intent MachineAbiArgs(windows:0..1, external:0..1) -> string {
     uses [];
-    ensures result=="55 53 56 57 4154 4155 4156 4157 4989e7 4889e5 4881ec00020000 fc 0fae1c24 c7442404801f0000 0fae542404 "+
+    ensures result=="55 53 56 57 4154 4155 4156 4157 4989e7 4889e5 4881ec00020000 fc 0fae1c24 c7442404801f0000 0fae542404 6a00 6a00 "+
         (windows==1 ? "4889c8 4889d3 4c89c6" : "4889f8 4889f3 4889d6")+
         (external==0 ? "" : windows==1 ? "4d89cc" : "4989cc");
 }
 proc mAbiArgs implements MachineAbiArgs {
     [windows] if (windows==1) {
-        [external] return "55 53 56 57 4154 4155 4156 4157 4989e7 4889e5 4881ec00020000 fc 0fae1c24 c7442404801f0000 0fae542404 "+
+        [external] return "55 53 56 57 4154 4155 4156 4157 4989e7 4889e5 4881ec00020000 fc 0fae1c24 c7442404801f0000 0fae542404 6a00 6a00 "+
             (external==0 ? "4889c8 4889d3 4c89c6" : "4889c8 4889d3 4c89c64d89cc");
     }
-    [external] return "55 53 56 57 4154 4155 4156 4157 4989e7 4889e5 4881ec00020000 fc 0fae1c24 c7442404801f0000 0fae542404 "+
+    [external] return "55 53 56 57 4154 4155 4156 4157 4989e7 4889e5 4881ec00020000 fc 0fae1c24 c7442404801f0000 0fae542404 6a00 6a00 "+
             (external==0 ? "4889f8 4889f3 4889d6" : "4889f8 4889f3 4889d64989cc");
 }
 
@@ -923,10 +925,13 @@ unverified proc mPrologue(f) uses [heapResult,lengthSlot,mHeapUse,mFresh,mNext,m
         [mRip] mRip("load rax","depth");
         [mRaw] mRaw("483d80010000");
         [mRip] mRip("jae","fault:call depth");
-        [mRaw] mRaw("48ffc0");
-        [mRip] mRip("store rax","depth");
+        [mRip] mRip("inc","depth");
+        // Raw text handles already carry their length.
+        [mRaw] mRaw("55 4889e5 4881ec00020000");
+    } else {
+        // 64 locals, then the last text pointer and length, initially zero.
+        [mRaw] mRaw("55 4889e5 4881ec00020000 6a00 6a00");
     }
-    [mRaw] mRaw("55 4889e5 4881ec00020000");
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
         [mEmit,mIncoming,arity,f,j] mEmit(mIncoming(arity[f],j));
@@ -984,10 +989,13 @@ unverified proc mElements(j,p,isReal,reading) uses [mViewSetup,mEmit,mFresh,mMar
     [mMark,done] return mMark(done);
 }
 
-unverified proc mCheckedCall(f,fault,startup) uses [mLinkId,mLinkSlot,mEmit,mEventGuard,mEventId,spec,pre,mExpr,mRip,arity,mLocal,mPush,mRaw,mOctetPacket] {
+unverified proc mCheckedCall(f,fault,startup) uses [mLinkId,mLinkSlot,mEmit,mEventGuard,mEventId,spec,pre,mExpr,mRip,arity,mLocal,mPush,mRaw,mTextCode,mCallFrame] {
     [spec,f] var s = spec[f];
     [mEventGuard,f,mEventId,pre,s,startup] var guard = mEventGuard(f,mEventId[0],pre[s],startup ? 0 : 1);
     [guard] if (guard) {
+        // Successive event guards can receive different lines at the
+        // same address in a single persistent application frame.
+        [mRaw,mTextCode] mRaw(mTextCode(4));
         [mExpr,f,guard] mExpr(f,guard);
         [mRip,fault] mRip("test rax je",fault);
     }
@@ -999,11 +1007,7 @@ unverified proc mCheckedCall(f,fault,startup) uses [mLinkId,mLinkSlot,mEmit,mEve
         [j] j = j+1;
     }
     [mRip,f,mLinkId,mLinkSlot] mRip("call",65536+mLinkId(f,mLinkSlot[f]));
-    [j] if (j) {
-        [mRaw] mRaw("4883c4");
-        [mEmit,mOctetPacket,j] mEmit(mOctetPacket(8*j));
-    }
-    [] return 0;
+    [mEmit,mCallFrame,j] return mEmit(mCallFrame(j,0));
 }
 
 unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrameProbe,mFrameTail,mFrameBranch,mFrameResult,mSaveStatus,mAbiArgs,mProviderTest,mProviderFault,mCallbackPart,mGrowTransfer,mParamLoad,mAbiTarget,mMandatory,heapResult,writeCount,mCString,len,mWindows,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputWindow,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mBegin,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords,fnIndex,arg,mSpvDomain,body,pre,outLo,outHi,realUse,mShaderParameter,flowMemory,mShaderBase,eTop,lower,issue,fnLine,mShaderError,mExpr,mSpvSection,mShaderOpen,mPos,mShaderEnd] {
@@ -1170,7 +1174,7 @@ unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrame
     }
     [mConsoleStart,required] mConsoleStart(required);
     [mRip] mRip("jb","bad");
-    [mRaw] mRaw("55 4889e5 4881ec00020000");
+    [mRaw] mRaw("55 4889e5 4881ec00020000 6a00 6a00");
     [heapResult,s] var owned=heapResult[s];
     [] j=0;
     [j,startup] while (j<startup) {

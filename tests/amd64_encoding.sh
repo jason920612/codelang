@@ -325,12 +325,14 @@ packet 'lea r15' 3 13d8d4c
 packet 'load rax' 3 1058b48
 packet 'store rax' 3 1058948
 packet 'cmp rax' 3 1053b48
+packet inc 3 105ff48
 packet dec 3 10dff48
 packet 'test r15 je' 5 1840fff854d
 packet 'test eax je' 4 1840fc085
 packet 'test rax jne' 5 1850fc08548
 packet 'cmp rax rcx jl' 5 18c0fc83948
 packet 'cmp rdx rax jbe' 5 1860fc23948
+packet 'cmp r9 rax ja' 5 1870fc13949
 for entry in mControl mMemoryOp mProbeOp; do
     check 0 "$entry" 'jmp unknown'
 done
@@ -382,5 +384,30 @@ i=0
 for value in -9223372036854775808 -2147483649 -2147483648 2147483647 2147483648 9223372036854775807; do
     test "$(native "$work/wide" "$i")" = "$value"
     i=$((i+1))
+done
+# A correct scan result alone cannot detect a quadratic rescan. Check
+# the hit (load + return), the bounded miss, and the actual indexed
+# call target. The unsigned bounds branch still precedes the byte load.
+for target in linux-amd64 windows-amd64; do
+    native "$seed" build examples/scan.cl scanLast --strict --target "$target" -o "$work/scan-$target"
+    od -An -v -tu1 "$work/scan-$target" | awk '
+        { for(i=1;i<=NF;i++) b[n++]=$i }
+        function hex(p,len,  s,j) {
+            for(j=0;j<len;j++) s=s sprintf("%02x",b[p+j])
+            return s
+        }
+        END {
+            for(i=0;i+18<=n;i++){
+                if(b[i]!=232 || hex(i+5,5)!="4839c20f83" || hex(i+14,4)!="0fb60416") continue
+                offset=b[i+1]+256*b[i+2]+65536*b[i+3]+16777216*b[i+4]
+                if(offset>=2147483648) offset-=4294967296
+                p=i+5+offset
+                if(p<0 || p+36>n) exit 1
+                if(hex(p,17)!="483b85f8fdffff7508488b85f0fdffffc3") exit 1
+                if(hex(p+17,19)!="488985f8fdffff4889c7b90110000031c0f2ae") exit 1
+                found++
+            }
+            if(found!=1) exit 1
+        }'
 done
 echo 'AMD64 instruction encoding checks passed'

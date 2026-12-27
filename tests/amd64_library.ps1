@@ -11,6 +11,21 @@ if (-not ('CodelangV1' -as [type])) {
     Add-Type -TypeDefinition @'
 [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Cdecl)]
 public delegate int CodelangV1(ulong version, ulong count, System.IntPtr frame);
+public static class CodelangRounding {
+    [System.Runtime.InteropServices.DllImport("msvcrt.dll", CallingConvention=System.Runtime.InteropServices.CallingConvention.Cdecl)]
+    private static extern uint _controlfp(uint value, uint mask);
+    public static void Check(CodelangV1 entry, System.IntPtr frame) {
+        const uint mask = 0x300, down = 0x100;
+        uint saved = _controlfp(0, 0);
+        try {
+            if ((_controlfp(down, mask) & mask) != down) throw new System.Exception("Set rounding mode");
+            if (entry(1, 6, frame) != 0) throw new System.Exception("Call failed");
+            if ((_controlfp(0, 0) & mask) != down) throw new System.Exception("Lost caller rounding mode");
+        } finally {
+            _controlfp(saved, mask);
+        }
+    }
+}
 '@
 }
 function Confirm-CodelangCall($Entry, $Version, $Count, $Pointer, $Status) {
@@ -47,7 +62,7 @@ try {
     [Runtime.InteropServices.Marshal]::Copy($frame,$values,0,6)
     if ($values[2] -ne -1 -or $values[3] -ne 1 -or $values[5] -ne 123) { throw 'Write on failed call' }
     [Runtime.InteropServices.Marshal]::WriteInt64($frame,0,[BitConverter]::DoubleToInt64Bits(-4))
-    Confirm-CodelangCall $move 1 6 $frame 0
+    [CodelangRounding]::Check($move, $frame)
     [Runtime.InteropServices.Marshal]::Copy($frame,$values,0,6)
     if ($values[2] -ne -2.5 -or $values[3] -ne 3.5 -or $values[5] -ne 3.5) { throw 'Record result' }
     $values = [double[]]@(-32,64,0.1,0)
@@ -57,7 +72,7 @@ try {
     Confirm-CodelangCall $resize 1 4 $frame 0
     [Runtime.InteropServices.Marshal]::Copy($frame,$values,0,4)
     if ($values[0] -ne -16 -or $values[1] -ne 32 -or $values[3] -ne -16) { throw 'f32 writeback' }
-    'Windows AMD64 DLL, named exports, records, f32 and rejection passed'
+    'Windows AMD64 DLL, named exports, records, rounding mode, f32 and rejection passed'
 } finally {
     if ($frame) { [Runtime.InteropServices.Marshal]::FreeHGlobal($frame) }
     if ($pointLib) { [Runtime.InteropServices.NativeLibrary]::Free($pointLib) }

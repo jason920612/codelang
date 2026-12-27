@@ -282,6 +282,33 @@ match mFaultText implements MachineFaultText {
     25 { [] return "expected a complete incremental request line (up to 4096 bytes)\n"; }
 }
 
+// Checked text values are non-null. Only this invocation owns its two
+// words below the 64 locals: [RBP-520] is the last pointer, [RBP-528]
+// the byte count. No other invocation borrows these slots.
+// 0: on a miss jump over MOV+RET (7+1 bytes), then scan at most 4097
+// bytes. A missing terminator goes to bad before the frame can be reused.
+// 1: after a successful scan the remaining count is 4096 minus the length.
+// 2,3: publish the destination *after* writing it, including its NUL.
+// Join already has the sum in RDX. Span saves end-start before REP.
+// 4: discard a borrowed pointer before evaluating an entry guard.
+intent MachineTextCode(step:0..4) -> string {
+    uses [];
+    ensures result==(step==0 ? "483b85f8fdffff 7508 488b85f0fdffff c3 488985f8fdffff 4889c7 b901100000 31c0 f2ae" :
+        step==1 ? "b800100000 4829c8 488985f0fdffff c3" :
+        step==2 ? "4c89c7 f3a4 4c89ce 4889c1 48ffc1 f3a4 4c89c0 488995f0fdffff 488985f8fdffff c3" :
+        step==3 ? "4801d6 4889ca f3a4 c60700 4c89c0 488995f0fdffff 488985f8fdffff c3" :
+        "48c785f8fdffff00000000");
+}
+proc mTextCode implements MachineTextCode {
+    [step] if (step==0) {
+        [] return "483b85f8fdffff 7508 488b85f0fdffff c3 "+"488985f8fdffff 4889c7 b901100000 31c0 f2ae";
+    }
+    [step] if (step==1) { [] return "b800100000 4829c8 488985f0fdffff c3"; }
+    [step] if (step==4) { [] return "48c785f8fdffff00000000"; }
+    [step] return (step==2 ? "4c89c7 f3a4 4c89ce 4889c1 48ffc1 f3a4 " : "4801d6 4889ca f3a4 c60700 ")+
+        "4c89c0 488995f0fdffff 488985f8fdffff c3";
+}
+
 // CMP AL,byte then JNE rel32. Bundle the test with the branch.
 // Only the address of the next probe remains for the linker.
 intent MachineEscapeProbe<i64>(step:0..4) -> 4294967296..8589934591 {
@@ -742,18 +769,18 @@ unverified proc mRealText() uses [mMark,mRaw] {
 
 // Checked text values are terminated byte strings. A join or span writes
 // to the caller's independent 4097-byte destination in RDI.
-unverified proc mStrings() uses [mMark,mRaw,mImm,mRip,mLit] {
-    [mMark] mMark("length"); [mRaw] mRaw("4889c7"); [mImm] mImm(1,4097);
-    [mRaw] mRaw("31c0 f2ae"); [mRip] mRip("jne","bad"); [mImm] mImm(0,4096); [mRaw] mRaw("4829c8 c3");
+unverified proc mStrings() uses [mMark,mRaw,mTextCode,mRip,mLit] {
+    [mMark] mMark("length"); [mRaw,mTextCode] mRaw(mTextCode(0));
+    [mRip] mRip("jne","bad"); [mRaw,mTextCode] mRaw(mTextCode(1));
     [mMark] mMark("copy"); [mRip,mLit] mRip("lea rcx",mLit(""));
     [mMark] mMark("join"); [mRaw] mRaw("4889c6 4989f8 4989c9");
     [mRip] mRip("call","length"); [mRaw] mRaw("4889c2 4c89c8"); [mRip] mRip("call","length");
     [mRaw] mRaw("4889d1 4801c2 4881fa00100000"); [mRip] mRip("ja","bad");
-    [mRaw] mRaw("4c89c7 f3a4 4c89ce 4889c1 48ffc1 f3a4 4c89c0 c3");
+    [mRaw,mTextCode] mRaw(mTextCode(2));
     [mMark] mMark("span"); [mRaw] mRaw("4989f8 4989c9 4889c2 4889f0");
-    [mRip] mRip("call","length"); [mRaw] mRaw("4939c1"); [mRip] mRip("ja","bad");
+    [mRip] mRip("call","length"); [mRip] mRip("cmp r9 rax ja","bad");
     [mRaw] mRaw("4c89c7 4c89c9 4829d1"); [mRip] mRip("jb","bad");
-    [mRaw] mRaw("4801d6 f3a4 c60700 4c89c0 c3");
+    [mRaw,mTextCode] mRaw(mTextCode(3));
     [mMark] mMark("compare"); [mRaw] mRaw("4889c6");
     [mMark] mMark("compare_more"); [mRaw] mRaw("0fb606 0fb611 4829d0"); [mRip] mRip("jne","compare_done");
     [mRip] mRip("test rdx je","compare_done"); [mRaw] mRaw("48ffc6 48ffc1");

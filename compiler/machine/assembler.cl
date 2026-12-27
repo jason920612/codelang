@@ -352,6 +352,7 @@ intent MachineMemoryOp<i64>(name:string) -> 0..33554431 {
         name=="store r8" ? 17140044 :
         name=="store r10" ? 18188620 :
         name=="store r12" ? 19237196 :
+        name=="inc" ? 17170248 :
         name=="dec" ? 17694536 :
         0);
 }
@@ -384,6 +385,7 @@ proc mMemoryOp implements MachineMemoryOp {
     [name] if (name=="store r8") { [mRipHead] return mRipHead(137,8); }
     [name] if (name=="store r10") { [mRipHead] return mRipHead(137,10); }
     [name] if (name=="store r12") { [mRipHead] return mRipHead(137,12); }
+    [name] if (name=="inc") { [mRipHead] return mRipHead(255,0); }
     [name] if (name=="dec") { [mRipHead] return mRipHead(255,1); }
     [] return 0;
 }
@@ -413,6 +415,7 @@ intent MachineProbeOp<i64>(name:string) -> 0..2199023255551 {
         name=="cmp rdx rcx ja" ? 1679597123912 :
         name=="cmp rdx rcx jae" ? 1662417254728 :
         name=="cmp rdx rcx jb" ? 1658122287432 :
+        name=="cmp r9 rax ja" ? 1679596534089 :
         0);
 }
 proc mProbeOp implements MachineProbeOp {
@@ -439,6 +442,7 @@ proc mProbeOp implements MachineProbeOp {
     [name] if (name=="cmp rdx rcx ja") { [mBranch] return ((mBranch(7)*256+202)*256+57)*256+72; }
     [name] if (name=="cmp rdx rcx jae") { [mBranch] return ((mBranch(3)*256+202)*256+57)*256+72; }
     [name] if (name=="cmp rdx rcx jb") { [mBranch] return ((mBranch(2)*256+202)*256+57)*256+72; }
+    [name] if (name=="cmp r9 rax ja") { [mBranch] return ((mBranch(7)*256+193)*256+57)*256+73; }
     [] return 0;
 }
 

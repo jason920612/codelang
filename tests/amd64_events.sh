@@ -71,6 +71,25 @@ printf 'unfinished' | reject_input '' "$work/welcome"
 printf 'bad\rX\n' | reject_input '' "$work/welcome"
 printf 'bad\r' | reject_input '' "$work/welcome"
 
+# One line buffer, different lengths. A stale length in the guard
+# would admit the short line and the following handler would run.
+cat > "$work/length.cl" <<'EOF'
+intent LineSize(line:string) -> 0..4096 {
+    uses [];
+    requires #line>=2;
+    ensures result==#line;
+}
+fn lineSize implements LineSize {
+    return [line] = #line;
+}
+EOF
+build "$work/length.cl" lineSize
+printf '%04096d\naZ\nb\n' 1 | reject_input '4096\n2\n' "$work/lineSize"
+printf 'ab\n\n' | reject_input '2\n' "$work/lineSize"
+build examples/scan.cl scanLast
+printf '%04095dZ\n\nA\nxyz\n' 1 | native "$work/scanLast" > "$work/out"
+printf '90\n0\n65\n122\n' | cmp - "$work/out"
+
 cat > "$work/empty.cl" <<'EOF'
 intent Zero() -> 0..0 { uses []; ensures result==0; }
 fn zero implements Zero { return [] = 0; }

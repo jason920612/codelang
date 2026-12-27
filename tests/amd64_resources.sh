@@ -49,6 +49,7 @@ end() {
 # The next body and all of its direct imports stay fixed. Its first
 # text leaf precedes the anchor. Later leaves follow it. The old body
 # also contains proof-only literals, which never need a relocation.
+# Check both comparison and length relocations on the empty branch.
 cat > "$work/consumer.cl" <<'EOF'
 intent Consumer(x:string) -> string {
     uses [Identity];
@@ -58,7 +59,7 @@ proc consumer implements Consumer {
     [] var backup:string = "copy";
     [] assert "proof-only"!="copy";
     [identity,x] var y:string = identity(x);
-    [y] if (y=="") {
+    [y] if (y=="" && #y==0) {
         [backup] y = backup;
     }
     [y] return y;
@@ -146,6 +147,42 @@ for target in linux-amd64 windows-amd64; do
     fi
     end
 done
+# Reuse the same call, slice, join and assignment destinations on
+# every iteration. Each shorter result must replace the previous length.
+cat > "$work/drain.cl" <<'EOF'
+intent DropLast(text:string) -> string {
+    uses [];
+    requires #text>0;
+    ensures result==text[0:#text-1] && #result==#text-1;
+}
+fn dropLast implements DropLast {
+    return [text] = text[0:#text-1]+"";
+}
+intent Drain(text:string) -> 0..4096 {
+    uses [DropLast];
+    ensures result==0;
+}
+proc drain implements Drain {
+    [text] var copy:string = text;
+    [copy] var n:0..4096 = #copy;
+    [n] while (n>0)
+        invariant [copy,n] n==#copy;
+        decreases [n] n;
+    {
+        [copy,dropLast] copy = dropLast(copy);
+        [n] n = n-1;
+    }
+    [copy] return #copy;
+}
+EOF
+printf '%s\n' "$work/shorter" | native "$seed" build "$work/drain.cl" drain --strict \
+    --incremental -o "$work/shrink" 2>"$work/counts"
+grep -Fxq 'native compiled=0 code_hits=2' "$work/counts"
+cmp "$work/shrink" "$work/shorter"
+for text in '' Z 'café' "$(printf '%04096d' 1)"; do
+    test "$(native "$work/shorter" "$text")" = 0
+done
+
 # A late, small text function follows more than 1 MiB of reachable
 # machine code. The large bodies must miss without losing the small hit.
 input=$work/large.cl
