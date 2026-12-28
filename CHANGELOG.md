@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.427
+
+在 `compiler/loops.cl` 新增嚴格契約 `BeginLoopEpoch` 原子推進迴圈標記與時代計數，並將 `proveLoop` 移入 `compiler/paths.cl` 供五個前端共用，全庫豁免定義由 266 份降至 265 份。`proveLoop` 上限在 `self`／`arm64`／`reference` 降至 36/127/126、在 `macos` 降至 36/127/126。已完成 Windows／Linux AMD64 四向固定點、1.331 種子、C／Python 種子稽核及 Apple Silicon Mac ARM64 三代 `clself`／`clarm`／`clref` 簽章重建。[驗收紀錄](AUDIT.md#1427-共用-proveloop-與原子迴圈計數)
+
 ## 1.426
 
 新增嚴格契約 `MachinePublishOpen` 並擴充 `MachineSystemCallPrep` 涵蓋固定長度 stderr 寫入參數（`mSystem` 少 4 B）。AMD64 嚴格實作由 984 增至 985，`mPublish` 與 `mSystem` 共減少 5 條豁免敘述、14 個運算式與 7 個依賴欄位。已完成 Windows AMD64 三代與 1.331 種子固定點及 Linux 交叉編譯。[驗收紀錄](AUDIT.md#1426-amd64-成品發布開檔與錯誤寫入參數)

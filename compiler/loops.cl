@@ -51,6 +51,26 @@ proc loopTurn implements LoopTurn {
     [remaining] return remaining > 1 ? 2 : -1;
 }
 
+// Advance the loop region stamp and epoch counter together.
+// Exhausting either counter leaves both cursors unchanged and returns zero.
+intent BeginLoopEpoch(stamp[1]: 0..8191, epochCell[1]: 0..2147483647) -> 0..8191 {
+    uses [];
+    updates stamp[0] = stamp[0] < 8191 && epochCell[0] < 2147483647 ? stamp[0]+1 : stamp[0];
+    updates epochCell[0] = stamp[0] < 8191 && epochCell[0] < 2147483647 ? epochCell[0]+1 : epochCell[0];
+    ensures result == (stamp[0] < 8191 && epochCell[0] < 2147483647 ? stamp[0]+1 : 0);
+}
+proc beginLoopEpoch implements BeginLoopEpoch {
+    [stamp,epochCell] if (stamp[0] < 8191 && epochCell[0] < 2147483647) {
+        [stamp] var next: 1..8191 = stamp[0]+1;
+        [stamp,next] stamp[0] = next;
+        [epochCell] epochCell[0] = epochCell[0]+1;
+        [next] return next;
+    }
+    [stamp] stamp[0] = stamp[0];
+    [epochCell] epochCell[0] = epochCell[0];
+    [] return 0;
+}
+
 // For any successful call the index satisfies both the argument range
 // and the parameter declaration. Compare before clipping to the domain
 // of offsets, even when one endpoint is the minimum signed integer.

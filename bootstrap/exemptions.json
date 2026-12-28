@@ -89,7 +89,7 @@
     "propagateEntry": {"statements": 78, "expressions": 370, "dependencySlots": 258},
     "proveBlock": {"statements": 16, "expressions": 66, "dependencySlots": 64},
     "proveLoans": {"statements": 27, "expressions": 158, "dependencySlots": 120},
-    "proveLoop": {"statements": 37, "expressions": 132, "dependencySlots": 128},
+    "proveLoop": {"statements": 36, "expressions": 127, "dependencySlots": 126},
     "proveUnique": {"statements": 36, "expressions": 159, "dependencySlots": 173},
     "proveUpdate": {"statements": 30, "expressions": 161, "dependencySlots": 146},
     "proveWindow": {"statements": 41, "expressions": 225, "dependencySlots": 208},

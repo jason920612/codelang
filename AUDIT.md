@@ -2,9 +2,17 @@
 
 ## 證明涵蓋到哪裡
 
-[Mac ARM64 自舉編譯器](compiler/macos.clproj)有 637 個嚴格實作和 124 個明列的豁免程序，詳見[區域陣列移交](#1386-mac-區域陣列移交)、[切片與長度的驗證成本](#1385-切片與長度的驗證成本)、[迴圈寫入範圍](#1384-迴圈寫入範圍)與[Mac 後端稽核](#1383-mac-區域整數堆積陣列)。[Windows 和 Linux AMD64 版本](compiler/self.clproj)有 985 個嚴格實作和 181 個豁免程序。[參考前端](#1387-參考前端的可達程序)有 848 個嚴格實作和 141 個豁免程序。[Mac 單檔應用程式編譯器](#1390-mac-浮點與向量)沿用其中的原始檔，有 832 個嚴格實作和 126 個豁免程序。標記 `unverified` 的程序仍須通過依賴、存取及結構檢查。這些程序中包含證明器及程式碼產生器的重要邏輯。**整個編譯器仍未完成形式化驗證。**
+[Mac ARM64 自舉編譯器](compiler/macos.clproj)有 638 個嚴格實作和 124 個明列的豁免程序，詳見[區域陣列移交](#1386-mac-區域陣列移交)、[切片與長度的驗證成本](#1385-切片與長度的驗證成本)、[迴圈寫入範圍](#1384-迴圈寫入範圍)與[Mac 後端稽核](#1383-mac-區域整數堆積陣列)。[Windows 和 Linux AMD64 版本](compiler/self.clproj)有 986 個嚴格實作和 181 個豁免程序。[參考前端](#1387-參考前端的可達程序)有 849 個嚴格實作和 141 個豁免程序。[Mac 單檔應用程式編譯器](#1390-mac-浮點與向量)沿用其中的原始檔，有 833 個嚴格實作和 126 個豁免程序。標記 `unverified` 的程序仍須通過依賴、存取及結構檢查。這些程序中包含證明器及程式碼產生器的重要邏輯。**整個編譯器仍未完成形式化驗證。**
 
 應用作者可以用 `ensures` 寫出唯一的預期結果，讓編譯器針對所有合法輸入檢查。若同一輸入允許多個結果，`allows` 只保證回傳值符合所寫關係。`--strict` 同時拒絕多解宣告與豁免。若規格本身寫錯，唯一性也無法判定人的本意。專案可透過已核對的契約基準防止實作與規格一起漂移。
+
+### 1.427 共用 proveLoop 與原子迴圈計數
+
+在 [compiler/loops.cl](compiler/loops.cl) 新增嚴格契約 `BeginLoopEpoch`（self 194 步／1.331 種子 196 步，3 路徑），將 `regionCount[2]` 迴圈區域標記與 `epoch[0]` 時代計數合併為原子更新，任一計數器達上限時兩格保持不變並回傳 0。將 `proveLoop` 移入 [compiler/paths.cl](compiler/paths.cl) 供五個前端共用，移除 [compiler/flow.cl](compiler/flow.cl) 與 [compiler/machine/flow.cl](compiler/machine/flow.cl) 的重複定義，全庫 `unverified proc` 定義由 266 份降至 265 份。
+
+`proveLoop` 豁免上限（敘述／運算式／依賴欄位）在五個專案全數嚴格收斂：`self`／`arm64`／`reference` 皆 37/136/129 → 36/127/126（-1/-9/-3），`macos` 與 [bootstrap/exemptions.json](bootstrap/exemptions.json) 皆 37/132/128 → 36/127/126（-1/-5/-2）。各專案嚴格實作各增 1 個：AMD64 986、參考前端 849、Mac 單檔 833、Mac 經典 638、舊版 C 圖 569（`4971/24679/21118`）。迴圈主體求值、區域遮罩走訪與診斷仍豁免（`stamp == 0` 時經 `remaining = 0` 統一回報 `issue(at, "proof-budget", "loop")`）。
+
+驗證：Windows AMD64 四向固定點 `one == two == three == pinned2` = `99ba3b4eb9b062f43dafa1a8125edf9d69c52fa08bb07cd8300682e5eb616ff7`（1,337,856 位元組）；Linux 交叉編譯 `clself-linux` = `f748f54a9844e7515cef50484ef63418d2dbc5120b68b6aa26438f22e0ecfa81`（1,342,952 位元組）。證明總步數：self `915,173`（+194）、1.331 種子 `971,726`（+196），皆低於 `1,000,000` 上限。已更新 [tools/audit_native.py](tools/audit_native.py)、[bootstrap/seed.c](bootstrap/seed.c)（764,913 位元組）、[bootstrap/seed.json](bootstrap/seed.json)（`51f7f210...`）並通過 `python tools/bootstrap_native.py`。Apple Silicon Mac ARM64 完成 `macos.clproj` 三代固定點 `gen1 == gen2 == gen3` = `8d13c0ac277b6a235ceba29b0cddfc22f725e52ae3d714771984e29d32bfb391`（842,240 位元組），並打包重建 `clarm-macos-arm64`（`f5590723...`，1,040,384 位元組）與 `clref-macos-arm64`（`cb98a789...`，1,089,920 位元組），三者均通過 `codesign --verify --strict`。
 
 ### 1.426 AMD64 成品發布開檔與錯誤寫入參數
 

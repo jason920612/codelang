@@ -3495,6 +3495,21 @@ if(v0<0LL||v0>2LL) cl_stop("argument-range");
 if(v1<1LL||v1>17LL) cl_stop("argument-range");
 if(v2<0LL||v2>1LL) cl_stop("argument-range");
 return f_loopTurn(v0,v1,v2);}
+static long long f_beginLoopEpoch(long long v0[1], long long v1[1]) {
+if(((v0[(0LL)] < (8191LL)) && (v1[(0LL)] < (2147483647LL)))){
+long long v2=(v0[(0LL)] + (1LL));
+v0[(0LL)]=v2;
+v1[(0LL)]=(v1[(0LL)] + (1LL));
+return v2;
+}
+v0[(0LL)]=v0[(0LL)];
+v1[(0LL)]=v1[(0LL)];
+return (0LL);
+}
+static V z_beginLoopEpoch(V v0[1],V v1[1]){
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>8191LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>2147483647LL) cl_stop("argument-range");
+return f_beginLoopEpoch(v0,v1);}
 static long long f_literalOffset(long long v0, long long v1) {
 if((v0 == (0LL))){
 return (-1LL);
@@ -7697,6 +7712,7 @@ static V z_compareReads(V v_a,V v_b,V v_k,V v_at,V v_e,V v_demand);
 static V z_readCell(V v_e,V v_frame,V v_first,V v_last);
 static V z_bindBranches(V v_f,V v_i,V v_n,V v_depth,V v_used,V v_resume);
 static V z_showBlock(V v_i,V v_json,V v_d);
+static V z_proveLoop(V v_i);
 static V z_verify(void);
 static V z_evaluateGuard(V v_e);
 static V z_confirmEntry(V v_n,V v_s,V v_useUpper);
@@ -7706,7 +7722,6 @@ static V z_showRange(V v_i,V v_json);
 static V z_bindFlow(V v_f,V v_i,V v_n,V v_depth,V v_used,V v_tail);
 static V z_storedCell(V v_d,V v_x,V v_i,V v_at,V v_fallback,V v_window);
 static V z_havocBlock(V v_i,V v_n,V v_site);
-static V z_proveLoop(V v_i);
 static V z_proveBlock(V v_i);
 static V z_bindName(V v_e,V v_f,V v_ctx,V v_expected);
 static V z_proveWindow(V v_e,V v_frame);
@@ -11743,6 +11758,62 @@ return cl_leave((0LL));
 return cl_leave((t[0]=cl_literal(&l[29],"}"),z_put(t[0])));
 }
 }
+static V z_proveLoop(V v_i){V t[6];static V l[12];cl_enter();
+{
+V v_at=AT(b_stLine,v_i);
+if((!AT(b_lo,(t[0]=AT(b_invExpr,v_i),t[1]=(0LL),t[2]=(0LL),z_symbolic(t[0],t[1],t[2]))))){
+(t[0]=v_at,t[1]=cl_literal(&l[0],"loop-invariant"),t[2]=cl_literal(&l[1],"entry"),z_issue(t[0],t[1],t[2]));
+}
+V v_mode=AT(b_loopKind,v_i);
+V v_remaining=(17LL);
+if((!v_mode)){
+if((t[0]=AT(b_rhs,v_i),t[1]=(0LL),t[2]=(2LL),z_symbolic(t[0],t[1],t[2]))){
+return cl_leave((0LL));
+}
+V v_stamp=(t[0]=cl_index((2LL),sizeof(b_regionCount)/sizeof(b_regionCount[0])-1+1),z_beginLoopEpoch(b_regionCount+t[0],b_epoch));
+if(v_stamp){
+(t[0]=AT(b_yes,v_i),t[1]=AT(b_scopeAt,v_i),t[2]=v_stamp,z_havocBlock(t[0],t[1],t[2]));
+t[0]=CL_INDEX(b_corner,(0LL));
+b_corner[t[0]]=(0LL);
+if((!AT(b_lo,(t[0]=AT(b_invExpr,v_i),t[1]=(0LL),t[2]=(0LL),z_symbolic(t[0],t[1],t[2]))))){
+return cl_leave((-1LL));
+}
+}
+else {
+v_remaining=(0LL);
+}
+}
+while(v_remaining){
+V v_turn=(t[0]=v_mode,t[1]=v_remaining,t[2]=AT(b_lo,(t[2]=AT(b_rhs,v_i),t[3]=(0LL),t[4]=(0LL),z_symbolic(t[2],t[3],t[4]))),z_loopTurn(t[0],t[1],t[2]));
+if((!v_turn)){
+return cl_leave((0LL));
+}
+if((t[0]=v_turn,t[1]=(0LL),t[0]<t[1])){
+(t[0]=v_at,t[1]=cl_literal(&l[2],"update-loop"),t[2]=cl_literal(&l[3],"more than 16 iterations"),z_issue(t[0],t[1],t[2]));
+}
+V v_before=(t[0]=AT(b_rankExpr,v_i),t[1]=(0LL),t[2]=(0LL),z_symbolic(t[0],t[1],t[2]));
+if((t[0]=AT(b_lo,v_before),t[1]=(0LL),t[0]<t[1])){
+(t[0]=v_at,t[1]=cl_literal(&l[4],"loop-decreases"),t[2]=cl_literal(&l[5],"negative"),z_issue(t[0],t[1],t[2]));
+}
+V v_out=(t[0]=AT(b_yes,v_i),z_proveBlock(t[0]));
+if(v_out){
+return cl_leave(v_out);
+}
+if((!AT(b_lo,(t[0]=AT(b_invExpr,v_i),t[1]=(0LL),t[2]=(0LL),z_symbolic(t[0],t[1],t[2]))))){
+(t[0]=v_at,t[1]=cl_literal(&l[6],"loop-invariant"),t[2]=cl_literal(&l[7],"step"),z_issue(t[0],t[1],t[2]));
+}
+V v_next=(t[0]=AT(b_rankExpr,v_i),t[1]=(0LL),t[2]=(0LL),z_symbolic(t[0],t[1],t[2]));
+if((!(t[0]=v_next,t[1]=v_before,t[2]=(1LL),t[3]=v_at,t[4]=(0LL),t[5]=(0LL),z_compareValues(t[0],t[1],t[2],t[3],t[4],t[5])))){
+(t[0]=v_at,t[1]=cl_literal(&l[8],"loop-decreases"),t[2]=cl_literal(&l[9],"step"),z_issue(t[0],t[1],t[2]));
+}
+if((t[0]=v_turn,t[1]=(1LL),t[0]==t[1])){
+return cl_leave((-1LL));
+}
+v_remaining=(t[0]=v_remaining,t[1]=(1LL),cl_sub(t[0],t[1]));
+}
+return cl_leave((t[0]=v_at,t[1]=cl_literal(&l[10],"proof-budget"),t[2]=cl_literal(&l[11],"loop"),z_issue(t[0],t[1],t[2])));
+}
+}
 static V z_verify(void){V t[5];static V l[2];cl_enter();
 {
 V v_i=(0LL);
@@ -12466,62 +12537,6 @@ if(AT(b_no,v_i)){
 v_i=AT(b_after,v_i);
 }
 return cl_leave((0LL));
-}
-}
-static V z_proveLoop(V v_i){V t[6];static V l[12];cl_enter();
-{
-V v_at=AT(b_stLine,v_i);
-if((!AT(b_lo,(t[0]=AT(b_invExpr,v_i),t[1]=(0LL),t[2]=(0LL),z_symbolic(t[0],t[1],t[2]))))){
-(t[0]=v_at,t[1]=cl_literal(&l[0],"loop-invariant"),t[2]=cl_literal(&l[1],"entry"),z_issue(t[0],t[1],t[2]));
-}
-V v_mode=AT(b_loopKind,v_i);
-if((!v_mode)){
-if((t[0]=AT(b_rhs,v_i),t[1]=(0LL),t[2]=(2LL),z_symbolic(t[0],t[1],t[2]))){
-return cl_leave((0LL));
-}
-V v_stamp=(t[0]=cl_index((2LL),sizeof(b_regionCount)/sizeof(b_regionCount[0])-1+1),t[1]=(8191LL),z_storeRow(b_regionCount+t[0],t[1]));
-if((!v_stamp)){
-(t[0]=cl_literal(&l[2],"proof-budget"),z_error(t[0]));
-}
-t[0]=CL_INDEX(b_epoch,(0LL));
-b_epoch[t[0]]=(t[1]=AT(b_epoch,(0LL)),t[2]=(1LL),cl_add(t[1],t[2]));
-(t[0]=AT(b_yes,v_i),t[1]=AT(b_scopeAt,v_i),t[2]=v_stamp,z_havocBlock(t[0],t[1],t[2]));
-t[0]=CL_INDEX(b_corner,(0LL));
-b_corner[t[0]]=(0LL);
-if((!AT(b_lo,(t[0]=AT(b_invExpr,v_i),t[1]=(0LL),t[2]=(0LL),z_symbolic(t[0],t[1],t[2]))))){
-return cl_leave((-1LL));
-}
-}
-V v_remaining=(17LL);
-while(v_remaining){
-V v_turn=(t[0]=v_mode,t[1]=v_remaining,t[2]=AT(b_lo,(t[2]=AT(b_rhs,v_i),t[3]=(0LL),t[4]=(0LL),z_symbolic(t[2],t[3],t[4]))),z_loopTurn(t[0],t[1],t[2]));
-if((!v_turn)){
-return cl_leave((0LL));
-}
-if((t[0]=v_turn,t[1]=(0LL),t[0]<t[1])){
-(t[0]=v_at,t[1]=cl_literal(&l[3],"update-loop"),t[2]=cl_literal(&l[4],"more than 16 iterations"),z_issue(t[0],t[1],t[2]));
-}
-V v_before=(t[0]=AT(b_rankExpr,v_i),t[1]=(0LL),t[2]=(0LL),z_symbolic(t[0],t[1],t[2]));
-if((t[0]=AT(b_lo,v_before),t[1]=(0LL),t[0]<t[1])){
-(t[0]=v_at,t[1]=cl_literal(&l[5],"loop-decreases"),t[2]=cl_literal(&l[6],"negative"),z_issue(t[0],t[1],t[2]));
-}
-V v_out=(t[0]=AT(b_yes,v_i),z_proveBlock(t[0]));
-if(v_out){
-return cl_leave(v_out);
-}
-if((!AT(b_lo,(t[0]=AT(b_invExpr,v_i),t[1]=(0LL),t[2]=(0LL),z_symbolic(t[0],t[1],t[2]))))){
-(t[0]=v_at,t[1]=cl_literal(&l[7],"loop-invariant"),t[2]=cl_literal(&l[8],"step"),z_issue(t[0],t[1],t[2]));
-}
-V v_next=(t[0]=AT(b_rankExpr,v_i),t[1]=(0LL),t[2]=(0LL),z_symbolic(t[0],t[1],t[2]));
-if((!(t[0]=v_next,t[1]=v_before,t[2]=(1LL),t[3]=v_at,t[4]=(0LL),t[5]=(0LL),z_compareValues(t[0],t[1],t[2],t[3],t[4],t[5])))){
-(t[0]=v_at,t[1]=cl_literal(&l[9],"loop-decreases"),t[2]=cl_literal(&l[10],"step"),z_issue(t[0],t[1],t[2]));
-}
-if((t[0]=v_turn,t[1]=(1LL),t[0]==t[1])){
-return cl_leave((-1LL));
-}
-v_remaining=(t[0]=v_remaining,t[1]=(1LL),cl_sub(t[0],t[1]));
-}
-return cl_leave((t[0]=cl_literal(&l[11],"proof-budget"),z_error(t[0])));
 }
 }
 static V z_proveBlock(V v_i){V t[6];static V l[2];cl_enter();

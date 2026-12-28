@@ -722,3 +722,39 @@ unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfte
     [put,part,lead,indent,d] put(part(lead,0,indent(d)));
     [put] return put("}");
 }
+
+// A positive row is a function return. Zero falls through, -1 closes an
+// induction obligation, with no path from that step directly to the tail.
+unverified proc proveLoop(i) uses [loopTurn,beginLoopEpoch,regionCount,loopKind,lo,symbolic,invExpr,issue,stLine,epoch,havocBlock,yes,scopeAt,corner,rhs,rankExpr,proveBlock,compareValues] {
+    [stLine,i] var at = stLine[i];
+    [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0,0)]) { [issue,at] issue(at,"loop-invariant","entry"); }
+    [loopKind,i] var mode = loopKind[i];
+    [] var remaining = 17;
+    [mode] if (!mode) {
+        [symbolic,rhs,i] if (symbolic(rhs[i],0,2)) { [] return 0; }
+        // A nested induction can be reached again from a repeated outer
+        // body. A whole-array mask must then have a different identity.
+        [beginLoopEpoch,regionCount,epoch] var stamp = beginLoopEpoch(regionCount[2,1],epoch);
+        [stamp] if (stamp) {
+            [havocBlock,yes,i,scopeAt,stamp] havocBlock(yes[i],scopeAt[i],stamp);
+            [corner] corner[0] = 0;
+            [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0,0)]) { [] return -1; }
+        } else { [] remaining = 0; }
+    }
+    // Sixteen possible body entries plus the final guard at the limit.
+    [remaining] while (remaining) {
+        [loopTurn,mode,remaining,lo,symbolic,rhs,i] var turn = loopTurn(mode,remaining,lo[symbolic(rhs[i],0,0)]);
+        [turn] if (!turn) { [] return 0; }
+        [turn] if (turn<0) { [issue,at] issue(at,"update-loop","more than 16 iterations"); }
+        [symbolic,rankExpr,i] var before = symbolic(rankExpr[i],0,0);
+        [lo,before] if (lo[before]<0) { [issue,at] issue(at,"loop-decreases","negative"); }
+        [proveBlock,yes,i] var out = proveBlock(yes[i]);
+        [out] if (out) { [out] return out; }
+        [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0,0)]) { [issue,at] issue(at,"loop-invariant","step"); }
+        [symbolic,rankExpr,i] var next = symbolic(rankExpr[i],0,0);
+        [compareValues,next,before,at] if (!compareValues(next,before,1,at,0,0)) { [issue,at] issue(at,"loop-decreases","step"); }
+        [turn] if (turn==1) { [] return -1; }
+        [remaining] remaining = remaining-1;
+    }
+    [issue,at] return issue(at,"proof-budget","loop");
+}

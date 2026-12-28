@@ -235,41 +235,6 @@ unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updat
     }
     [] return 0;
 }
-// A positive row is a function return. Zero falls through, -1 closes an
-// induction obligation, with no path from that step directly to the tail.
-unverified proc proveLoop(i) uses [loopTurn,storeRow,regionCount,error,loopKind,lo,symbolic,invExpr,issue,stLine,epoch,havocBlock,yes,scopeAt,corner,rhs,rankExpr,proveBlock,compareValues] {
-    [stLine,i] var at = stLine[i];
-    [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0,0)]) { [issue,at] issue(at,"loop-invariant","entry"); }
-    [loopKind,i] var mode = loopKind[i];
-    [mode] if (!mode) {
-        [symbolic,rhs,i] if (symbolic(rhs[i],0,2)) { [] return 0; }
-        // A nested induction can be reached again from a repeated outer
-        // body. A whole-array mask must then have a different identity.
-        [storeRow,regionCount] var stamp = storeRow(regionCount[2,1],8191);
-        [stamp] if (!stamp) { [error] error("proof-budget"); }
-        [epoch] epoch[0] = epoch[0]+1;
-        [havocBlock,yes,i,scopeAt,stamp] havocBlock(yes[i],scopeAt[i],stamp);
-        [corner] corner[0] = 0;
-        [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0,0)]) { [] return -1; }
-    }
-    // Sixteen possible body entries plus the final guard at the limit.
-    [] var remaining = 17;
-    [remaining] while (remaining) {
-        [loopTurn,mode,remaining,lo,symbolic,rhs,i] var turn = loopTurn(mode,remaining,lo[symbolic(rhs[i],0,0)]);
-        [turn] if (!turn) { [] return 0; }
-        [turn] if (turn<0) { [issue,at] issue(at,"update-loop","more than 16 iterations"); }
-        [symbolic,rankExpr,i] var before = symbolic(rankExpr[i],0,0);
-        [lo,before] if (lo[before]<0) { [issue,at] issue(at,"loop-decreases","negative"); }
-        [proveBlock,yes,i] var out = proveBlock(yes[i]);
-        [out] if (out) { [out] return out; }
-        [lo,symbolic,invExpr,i] if (!lo[symbolic(invExpr[i],0,0)]) { [issue,at] issue(at,"loop-invariant","step"); }
-        [symbolic,rankExpr,i] var next = symbolic(rankExpr[i],0,0);
-        [compareValues,next,before,at] if (!compareValues(next,before,1,at,0,0)) { [issue,at] issue(at,"loop-decreases","step"); }
-        [turn] if (turn==1) { [] return -1; }
-        [remaining] remaining = remaining-1;
-    }
-    [error] return error("proof-budget");
-}
 unverified proc proveBlock(i) uses [localProof,extent,issue,stLine,action,proveLoop,symbolic,rhs,proveBlock,lo,yes,no,checkStore,after] {
     [i] while (i) {
         [localProof,action,i,extent] var k = localProof(action[i],extent[i]);

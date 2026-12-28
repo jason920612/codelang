@@ -5623,7 +5623,7 @@ HISTORY_FUNCTIONS = ("outputAccess", "wholeConflict", "sameName", "writeTarget",
                      "stageWrite", "updateCheck", "nextUpdateCheck",
                      "writeBound", "projectRegion", "encodeRegion", "maskRegion", "regionParent", "maskMatch",
                      "historyWindow", "takeHistory", "walkStep", "historyParent",
-                     "localProof", "loopPredicate", "loopOperands", "loopTurn")
+                     "localProof", "loopPredicate", "loopOperands", "loopTurn", "beginLoopEpoch")
 
 
 def check_write_rules(functions):
@@ -5669,6 +5669,11 @@ def check_write_rules(functions):
          ["?:", ["&&", simple("left"), simple("right")], 1, 0])
     rule("loopTurn", [["mode", [0, 2]], ["remaining", [1, 17]], ["condition", [0, 1]]], [-1, 2],
          ["?:", ["==", "condition", 0], 0, ["?:", ["!=", "mode", 2], 1, ["?:", ["==", "remaining", 1], -1, 2]]])
+    can_step = ["&&", ["<", at("stamp"), 8191], ["<", at("epochCell"), 2147483647]]
+    rule("beginLoopEpoch", [["stamp", [0, 8191], [1]], ["epochCell", [0, 2147483647], [1]]], [0, 8191],
+         ["?:", can_step, ["+", at("stamp"), 1], 0],
+         writes=[["stamp", 0, ["?:", can_step, ["+", at("stamp"), 1], at("stamp")]],
+                 ["epochCell", 0, ["?:", can_step, ["+", at("epochCell"), 1], at("epochCell")]]])
     candidate = ["+", "used", 1]
     rule("nextIndex", [["used", [0, 1048576, "Slot"]], ["capacityLimit", [1, 1048576, "Slot"]]],
          [0, 1048575, "Slot"], ["?:", ["<", candidate, "capacityLimit"], candidate, 0])
@@ -5964,7 +5969,7 @@ def check_write_history(procedures):
         ("writeTarget", {"readClause"}), ("remainingWrites", {"checkPath", "checkStore", "proveUpdate"}),
         ("stores", {"checkStore", "storedCell", "proveUpdate"}),
         ("regionHistory", {"storedCell", "havocBlock"}), ("regionCount", {"checkPath", "havocBlock", "checkStore", "proveLoop", "storedCell"}),
-        ("storeRow", {"proveLoop", "interval", "checkPath", "procBlock"}),
+        ("storeRow", {"interval", "checkPath", "procBlock"}),
         ("loopPredicate", {"symbolic"}), ("loopOperands", {"symbolic"}),
         ("loopKind", {"bindBranches", "proveLoop"}), ("loanCount", {"bindFlow", "bindWriteCall", "bindBranches"}),
         ("transition", {"bindFlow"}), ("bindingFault", {"bindFlow"}),
@@ -5974,7 +5979,7 @@ def check_write_history(procedures):
         ("localInitializer", {"bindFlow"}), ("localProof", {"proveBlock"}),
         ("accessRow", {"bindBranches"}), ("saveAccess", {"bindBranches"}), ("mergeAccess", {"bindBranches"}),
         ("requireWrite", {"bindFlow"}), ("outputAccess", {"bindWriteCall"}), ("wholeConflict", {"bindWriteCall"}),
-        ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
+        ("loopTurn", {"proveLoop"}), ("beginLoopEpoch", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
         ("writeBound", {"havocBlock"}), ("projectRegion", {"havocBlock"}), ("maskRegion", {"havocBlock"}),
         ("regionParent", set()), ("maskMatch", {"storedCell"}), ("encodeRegion", set()),
         ("historyParent", {"storedCell"}), ("walkStep", {"storedCell"}), ("takeHistory", set()), ("historyWindow", set()),
@@ -6205,13 +6210,13 @@ def check_loop_writes(bodies):
             "symbolic: incorrect initial guard comparison")
 
     invalid = ["!", at("lo", evaluate("invExpr"))]
-    budget = call("error", ["text", "proof-budget"])
+    budget = call("issue", "at", ["text", "proof-budget"], ["text", "loop"])
     induction = when(["!", "mode"], leave(call("symbolic", at("rhs", "i"), 0, 2), 0),
-                     ["var", "stamp", call("storeRow", cell("regionCount", 2), 8191)],
-                     when(["!", "stamp"], ["do", budget]),
-                     ["set", at("epoch"), ["+", at("epoch"), 1]],
-                     ["do", call("havocBlock", body, at("scopeAt", "i"), "stamp")],
-                     ["set", at("corner"), 0], leave(invalid, -1))
+                     ["var", "stamp", call("beginLoopEpoch", cell("regionCount", 2), "epoch")],
+                     ["if", "stamp",
+                      [["do", call("havocBlock", body, at("scopeAt", "i"), "stamp")],
+                       ["set", at("corner"), 0], leave(invalid, -1)],
+                      [["set", "remaining", 0]]])
     step = [["var", "turn", call("loopTurn", "mode", "remaining", at("lo", evaluate("rhs")))],
             leave(["!", "turn"], 0),
             fail(["<", "turn", 0], "update-loop", "more than 16 iterations"),
@@ -6223,8 +6228,8 @@ def check_loop_writes(bodies):
             fail(["!", call("compareValues", "next", "before", 1, "at", 0, 0)], "loop-decreases", "step"),
             leave(["==", "turn", 1], -1), ["set", "remaining", ["-", "remaining", 1]]]
     require(bodies["proveLoop"] == [["var", "at", at("stLine", "i")],
-            fail(invalid, "loop-invariant", "entry"), ["var", "mode", at("loopKind", "i")], induction,
-            ["var", "remaining", 17], ["while", "remaining", step], ["return", budget]],
+            fail(invalid, "loop-invariant", "entry"), ["var", "mode", at("loopKind", "i")],
+            ["var", "remaining", 17], induction, ["while", "remaining", step], ["return", budget]],
             "proveLoop: incorrect loop proof or write budget")
 
 
