@@ -2,6 +2,14 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.438
+
+Stage B1b（Issue `#44` 續批：首次突破 `1,024` 份合約）：以具備 `[1409]` 函式表與 `mergedNames[1024]` 的 `v1.437`（`build\out437\two.exe`）作為自舉種子，將 `#44` 的 4 個豁免程序轉換為已形式證明的效果化 `<i64>` 程序：`compiler/machine/assembler.cl` 的 `mEmit`（拆分 `MachineEmitLoop<i64>` 輔助程序以避免 `mPacketSize` × `mWritePlane` 超過 1,024 條符號路徑預算）、`mRaw`（`MachineRaw<i64>`）、`mImm`（`MachineImm<i64>`）與 `compiler/machine/images.cl` 的 `mRecord`（`MachineRecord<i64>`），並將 `mImage[1048576]: 0..255`、`mImage2[1048576]: 0..72057594037927935`、`mWords[16]: 0..4294967295` 型別化且置於各自檔案第一個未型別化緩衝區之前。
+
+- **已形式證明與原生驗收**：`self.clproj` 合約總數由 `1,023` 增至 **`1,028 / 1,408`**（正式跨越 `1,024` 門檻；總步數約 `986,319 / 10,000,000`），五份新增嚴格效果契約全數一次通過（`mEmitLoop` `34,439` 步／`102` 路徑、`mEmit` `5,800`／`73`、`mRaw` `3,400`／`31`、`mImm` `890`／`15`、`mRecord` `89`／`3`）。`build\out438\two.exe check` 通過全部四個前端（`self`／`reference`／`arm64`／`macos`，皆 `RC=0`）。`compiler/self_contracts.json`、`self_effects.json` 與 `self.clproj.limits.json` 已重新產生為 LF 格式。
+- **豁免與仍未實作**：`compiler/self.clproj.limits.json` 豁免程序由 `179` 降至 **`175`**（移除 `mEmit`、`mRaw`、`mImm`、`mRecord`；零新增、零調高、其餘 175 項不變）；`reference` `141`／`arm64` `126`（零差異）／`macos` `124`／`bootstrap/exemptions.json` `141`。`#44` 累計已消除 `6` 個程序，下一階段接續 `mBss`、`mLit`、`mRip`、`mPatch`、`mCString`、`mImports`、`mApi`、`mPE`、`mELF`、`mLink`。
+- **跨平台驗收**：Windows AMD64 四向固定點（`one == two == three == pinned2` = `721B234D0264A099C9872FE30BE8D5671C82F2D31B1EC4A8B3F27F23C88E709F`）、Linux AMD64 交叉編譯（`ELF` `1,359,488` B、`BC5EA152E1612E33270E7D13614A10A9C3F352565C65D2AAF4329AA06019F1A4`）與 `tools/bootstrap_native.py`（`569` 嚴格／`141` 豁免、`0` 變動）。未觸及任何 `reference`／`arm64`／`macos` 共用或平台檔案。
+
 ## 1.437
 
 修正合約名稱合併排序暫存區 `mergedNames` 的容量缺陷：將 `compiler/cli.cl` 的 `buffer mergedNames[512];` 擴充至 `buffer mergedNames[1024];`（補齊 `v1.429` 擴充 `byName[1409]` 至 `1,408` 份合約時遺漏的半幅暫存區，避免 `pureCount > 1024` 在最終合併層 `width = 1024` 觸發 `runtime: buffer bounds`）。同步更新 `bootstrap/seed.c`、`bootstrap/seed.json`（`SHA-256`: `f4cb662898318a7d3231cb8ec4d0aebb0cad5559e0f791c6e6215f08e4bdd768`）、`tools/bootstrap_native.py`、`tools/audit_native.py` 及五份 `effects` 基準檔（`compiler/{,self_,reference_,arm64_,macos_}effects.json`，皆僅更新 `mergedNames` `512 -> 1024`）。

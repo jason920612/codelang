@@ -572,9 +572,88 @@ proc mHexStep implements MachineHexStep {
 buffer mPos[1]: 0..8388608;
 buffer mBias[1]: 0..7168;
 buffer mSymbols[262144]: 0..8589934591;
+buffer mImage[1048576]: 0..255;
+buffer mImage2[1048576]: 0..72057594037927935;
 
-buffer mImage[1048576];
-buffer mImage2[1048576];
+// Emit the validated packet bytes one plane write at a time.
+intent MachineEmitLoop<i64>(packet: 1..144115188075855871, rem: 0..7) -> 0..0 {
+    uses [MachineWritePlane, MachineImageIndex, MachineError];
+    effects [mPos, mImage, mImage2, failAt];
+    requires packet == 1 || packet >= 256 && packet <= 144115188075855871;
+    ensures result == 0;
+}
+proc mEmitLoop implements MachineEmitLoop {
+    [packet] var p: 1..144115188075855871 = packet;
+    [rem] var left: 0..7 = rem;
+    [p, left] while (p != 1 && left > 0)
+        invariant [p, left] (p == 1 || p >= 256 && p <= 144115188075855871) && left >= 0 && left <= 7;
+        decreases [left] left;
+    {
+        [mPos] if (mPos[0] >= 8388608) {
+            [mError] return mError("invalid instruction or image too large");
+        }
+        [mImageIndex, mPos] var index: 0..1048575 = mImageIndex(mPos[0]);
+        [mWritePlane, mImage, mImage2, mPos, p, index] p =
+            mWritePlane(mImage[index, 1], mImage2[index, 1], mPos, p);
+        [left] left = left - 1;
+        [p] if (p != 1 && p < 256) {
+            [mError] return mError("invalid instruction or image too large");
+        }
+    }
+    [] return 0;
+}
+
+// Check the complete packet once. Splitting a packet across a bank or
+// plane boundary is legal. The same index selects both borrowed cells.
+intent MachineEmit<i64>(packet: -9223372036854775808..9223372036854775807) -> 0..0 {
+    uses [MachinePacketRoom, MachinePacketSize, MachineEmitLoop, MachineError];
+    effects [mPos, mImage, mImage2, failAt];
+    ensures result == 0;
+}
+proc mEmit implements MachineEmit {
+    [mPacketSize, packet] var w: -1..7 = mPacketSize(packet);
+    [mPacketRoom, mPos, w] if (mPacketRoom(mPos[0], w) == 0) {
+        [mError] return mError("invalid instruction or image too large");
+    }
+    [packet] if (packet != 1 && (packet < 256 || packet > 144115188075855871)) {
+        [mError] return mError("invalid instruction or image too large");
+    }
+    [mEmitLoop, packet, w] return mEmitLoop(packet, w);
+}
+
+intent MachineRaw<i64>(hex: 0..65535) -> 0..0 {
+    uses [MachineHexStep, MachineEmit, MachineError];
+    effects [byte, len, mPos, mImage, mImage2, failAt];
+    ensures result == 0;
+}
+proc mRaw implements MachineRaw {
+    [] var i: 0..2147483647 = 0;
+    [] var half: -1..15 = -1;
+    [len, hex] var n: 0..2147483647 = len(hex);
+    [i, n] while (i < n)
+        invariant [i, n, half] i >= 0 && i <= n && half >= -1 && half <= 15;
+        decreases [n, i] n - i;
+    {
+        [mHexStep, half, byte, hex, i] var step: -2..511 = mHexStep(half, byte(hex, i));
+        [step] if (step == -2) { [mError] return mError("invalid hex"); }
+        [step] if (step >= 256) { [mEmit, step] mEmit(step); [] half = -1; }
+        else { [step] half = step; }
+        [i] i = i + 1;
+    }
+    [half] if (half >= 0) { [mError] return mError("incomplete hex"); }
+    [] return 0;
+}
+
+intent MachineImm<i64>(reg: 0..15, value: -9223372036854775808..9223372036854775807) -> 0..0 {
+    uses [MachineMoveStart, MachineMoveTail, MachineEmit];
+    effects [mPos, mImage, mImage2, failAt];
+    ensures result == 0;
+}
+proc mImm implements MachineImm {
+    [mEmit, mMoveStart, reg, value, mPos] mEmit(mMoveStart(reg, value, mPos[0]));
+    [mEmit, mMoveTail, value] return mEmit(mMoveTail(value));
+}
+
 // Anonymous label cursor and BSS byte cursor, committed together.
 buffer mNext[2];
 buffer mRefs[524288];
@@ -584,39 +663,6 @@ buffer mValues[65536];
 buffer mValueCount[1];
 buffer mDataBytes[1];
 buffer mPage[1];
-
-// Check the complete packet once. Splitting a packet across a bank or
-// plane boundary is legal. The same index selects both borrowed cells.
-unverified proc mEmit(packet) uses [mPacketRoom,mPacketSize,mWritePlane,mImageIndex,mPos,mImage,mImage2,mError] {
-    [mPacketRoom,mPacketSize,mPos,packet] if (!mPacketRoom(mPos[0],mPacketSize(packet))) {
-        [mError] return mError("invalid instruction or image too large");
-    }
-    [packet] while (packet!=1) {
-        [mImageIndex,mPos] var index=mImageIndex(mPos[0]);
-        [mWritePlane,mImage,mImage2,mPos,packet,index] packet =
-            mWritePlane(mImage[index,1],mImage2[index,1],mPos,packet);
-    }
-    [] return 0;
-}
-
-unverified proc mRaw(hex) uses [byte,len,mHexStep,mEmit,mError] {
-    [] var i = 0;
-    [] var half = -1;
-    [len,hex] var n = len(hex);
-    [i,n] while (i<n) {
-        [mHexStep,half,byte,hex,i] half = mHexStep(half,byte(hex,i));
-        [half] if (half== -2) { [mError] return mError("invalid hex"); }
-        [half] if (half>=256) { [mEmit,half] mEmit(half); [] half = -1; }
-        [i] i = i+1;
-    }
-    [half] if (half>=0) { [mError] return mError("incomplete hex"); }
-    [] return 0;
-}
-
-unverified proc mImm(reg,value) uses [mMoveStart,mMoveTail,mEmit,mPos] {
-    [mEmit,mMoveStart,reg,value,mPos] var status=mEmit(mMoveStart(reg,value,mPos[0]));
-    [mEmit,mMoveTail,value,status] return status ? status : mEmit(mMoveTail(value));
-}
 
 // The caller supplies the same name to all three independent tables.
 // The checked boundary rejects a missing or ambiguous match.

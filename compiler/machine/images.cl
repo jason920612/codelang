@@ -478,19 +478,28 @@ proc mError implements MachineError {
     [failAt, msg] return failAt(0, "amd64", msg);
 }
 
-buffer mWords[16];
-buffer mSizes[7];
-buffer mImportSizes[5];
+buffer mWords[16]: 0..4294967295;
 
-unverified proc mRecord(n) uses [mEmit,mWords,mTakeWord] {
-    [] var i = 0;
-    [i,n] while (i<n) {
-        [mTakeWord,mWords,i] var packet = mTakeWord(mWords[i,1]);
-        [mEmit,packet] mEmit(packet);
-        [i] i = i+1;
+intent MachineRecord<i64>(n: 0..16) -> 0..0 {
+    uses [MachineEmit, MachineTakeWord];
+    effects [mWords, mPos, mImage, mImage2, failAt];
+    ensures result == 0;
+}
+proc mRecord implements MachineRecord {
+    [] var i: 0..16 = 0;
+    [i, n] while (i < n)
+        invariant [i, n] i >= 0 && i <= n;
+        decreases [n, i] n - i;
+    {
+        [mTakeWord, mWords, i] var packet: 4294967296..8589934591 = mTakeWord(mWords[i, 1]);
+        [mEmit, packet] mEmit(packet);
+        [i] i = i + 1;
     }
     [] return 0;
 }
+
+buffer mSizes[7];
+buffer mImportSizes[5];
 
 // In the final iteration the packet may include a terminator or be
 // empty. Both cases are decided by the same checked format rule.
