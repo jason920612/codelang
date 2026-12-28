@@ -1131,7 +1131,7 @@ def check_peak_rules(functions):
          uses=["IncludePeak"])
 
 
-WINDOW_FUNCTIONS = ("sliceLimit", "localLimit", "exactCapacity", "windowSource", "windowPrefix", "windowNeed", "windowRoom",
+WINDOW_FUNCTIONS = ("nextLoanPair", "loanOffsets", "sliceLimit", "localLimit", "exactCapacity", "windowSource", "windowPrefix", "windowNeed", "windowRoom",
                     "symbolicView", "viewOwner", "viewOffset", "fullWindow", "sliceGap")
 WINDOW_PROCEDURES = ("proveWindow", "readCell", "symbolic", "symbolicCall", "checkStore", "proveLoans")
 
@@ -1163,6 +1163,36 @@ def check_window_rules(functions):
          ["&&", ["&&", exact, owner], ["==", offset("result"), "start"]], valid_row("start"), full_post=True)
     rule("viewOwner", binding, [1, DECLARATION_ROWS - 1], ["/", "binding", radix])
     rule("viewOffset", binding, rows, ["&&", ["==", "result", offset("binding")], valid_row("result")],
+         full_post=True)
+    # Rollover must visit the first pair of the next row. In either
+    # case the number of earlier pairs increases by exactly one.
+    def combine(op, *items):
+        return reduce(lambda a, b: [op, a, b], items)
+
+    i, j = ["%", "result", 8], ["/", "result", 8]
+    more, later = ["+", "i", 1], ["+", "j", 1]
+    end = ["==", more, "j"]
+    first = ["*", "j", 8]
+    successor = ["?:", end, ["*", later, 8], ["+", first, more]]
+    rule("nextLoanPair", [["i", [0, 6]], ["j", [1, 7]]], [16, 64],
+         combine("&&", ["==", "result", successor], [">", "result", ["+", first, "i"]],
+                 ["==", i, ["?:", end, 0, more]], ["==", j, ["?:", end, later, "j"]], ["<", i, j],
+                 ["==", ["+", i, ["*", ["-", j, "j"], "j"]], more]), ["<", "i", "j"], full_post=True)
+    absent = combine("||", ["==", "leftWidth", 0], ["==", "rightWidth", 0],
+                     ["==", ["+", "leftWrites", "rightWrites"], 0])
+    invalid = ["||", ["<", "left", radix], ["<", "right", radix]]
+    separate = ["!=", ["/", "left", radix], ["/", "right", radix]]
+    a, b = ["%", "left", radix], ["%", "right", radix]
+    whole = ["||", ["==", a, 0], ["==", b, 0]]
+    x, y = ["+", a, 32], ["+", b, 32]
+    both = ["+", ["*", x, 32768], y]
+    match = ["?:", absent, 0, ["?:", invalid, -1, ["?:", separate, 0, ["?:", whole, -1, both]]]]
+    high, low = ["/", "result", 32768], ["%", "result", 32768]
+    decoded = combine("&&", ["==", high, x], ["==", low, y], [">=", high, 33], [">=", low, 33])
+    rule("loanOffsets", [["leftWidth", [0, 1024]], ["rightWidth", [0, 1024]],
+                         ["leftWrites", [0, 16]], ["rightWrites", [0, 16]],
+                         ["left", [0, DECLARATION_ROWS*radix-1]], ["right", [0, DECLARATION_ROWS*radix-1]]],
+         [-1, 32768**2-1], ["&&", ["==", "result", match], ["||", ["<=", "result", 0], decoded]],
          full_post=True)
     rule("fullWindow", ends + [width], bit,
          ["?:", ["&&", ["==", "lowEnd", "width"], ["==", "highEnd", "width"]], 1, 0], width="i64")
@@ -1212,8 +1242,8 @@ def check_windows(procedures):
         ("symbolicView", {"symbolicCall"}), ("fullWindow", set()),
         ("exactCapacity", {"proveWindow"}), ("localLimit", {"proveWindow"}),
         ("proveLoans", {"symbolicCall"}), ("sliceGap", {"proveLoans"}),
-        ("viewOffset", {"readCell", "applyUpdate", "proveLoans"}),
-        ("viewOwner", {"readCell", "proveLoans"})):
+        ("loanOffsets", {"proveLoans"}), ("nextLoanPair", {"proveLoans"}),
+        ("viewOffset", {"readCell", "applyUpdate"}), ("viewOwner", {"readCell"})):
         require({p["proc"] for p in procedures if resource in p["uses"]} == owners,
                 resource + ": incorrect window callers")
 
@@ -1413,11 +1443,8 @@ def check_windows(procedures):
 
     # Check every pair with a writer, including two different bindings of
     # one array. A comparison of the encoded words would miss overlaps.
-    def part(fn, index):
-        return call(fn, at("env", ["+", "base", index]))
-
-    def step(index):
-        return ["set", index, ["+", index, 1]]
+    def binding_at(index):
+        return at("env", ["+", "base", index])
 
     def compare(x, y, op):
         return call("compareReads", x, y, ["text", op], "at", "e", 0)
@@ -1425,16 +1452,16 @@ def check_windows(procedures):
     def end(start, width):
         return call("add", start, constant_row(width), 0, "at")
 
-    writer = ["||", at("updateCount", "p"), at("updateCount", "q")]
-    shared = ["==", part("viewOwner", "i"), part("viewOwner", "j")]
+    earlier, later = ["%", "pair", 8], ["/", "pair", 8]
+    offsets = call("loanOffsets", "n", "w", at("updateCount", "q"), at("updateCount", "p"),
+                   binding_at(earlier), binding_at(later))
     reject = ["do", call("issue", "at", ["text", "update-alias"], at("parameter", "p"))]
     single = ["&&", ["==", "n", 1], ["==", "w", 1]]
     separate = ["||", compare(end("x", "n"), "y", "<="), compare(end("y", "w"), "x", "<=")]
     unknown = ["<", "apart", 0]
     bounded = ["||", call("inRange", "gap", "n", 1048575), call("inRange", "gap", -1048575, ["-", "w"])]
-    pair = guard(["&&", ["&&", "n", writer], shared],
-        ["var", "x", part("viewOffset", "i")], ["var", "y", part("viewOffset", "j")],
-        guard(["||", ["!", "x"], ["!", "y"]], reject),
+    pair = guard("offsets", guard(["<", "offsets", 0], reject),
+        ["var", "x", ["/", "offsets", 32768]], ["var", "y", ["%", "offsets", 32768]],
         ["var", "gap", call("checked", call("add", "y", "x", -1, "at"), "at")],
         ["var", "apart", call("sliceGap", *ends("gap"), "n", "w")],
         guard(unknown, ["if", bounded, [["set", "apart", 1]],
@@ -1442,12 +1469,12 @@ def check_windows(procedures):
         guard(["!=", "apart", 1], reject))
     first = ["*", "s", 8]
     require(bodies["proveLoans"] == [
-        guard(["!", at("writeCount", "s")], ["return", 0]), ["var", "at", line], ["var", "j", 1],
-        ["while", ["<", "j", at("inputs", "s")], [
-            ["var", "p", ["+", first, "j"]], ["var", "w", at("extent", parameter_row("p"))],
-            ["var", "i", 0], ["while", ["&&", "w", ["<", "i", "j"]], [
-                ["var", "q", ["+", first, "i"]], ["var", "n", at("extent", parameter_row("q"))],
-                pair, step("i")]], step("j")]], ["return", 0]], "proveLoans: incorrect view disjointness")
+        guard(["!", at("writeCount", "s")], ["return", 0]), ["var", "at", line], ["var", "pair", 8],
+        ["while", ["<", "pair", ["*", at("inputs", "s"), 8]], [
+            ["var", "p", ["+", first, later]], ["var", "q", ["+", first, earlier]],
+            ["var", "w", at("extent", parameter_row("p"))], ["var", "n", at("extent", parameter_row("q"))],
+            ["var", "offsets", offsets], pair, ["set", "pair", call("nextLoanPair", earlier, later)]]],
+        ["return", 0]], "proveLoans: incorrect view disjointness")
 
 
 LOOKUP_FUNCTIONS = ("sharedOperand", "operandProbe", "followAffine", "matchBases", "sameTerms", "fixedEnd", "stepOrder", "unitStep", "adjacentRow", "adjacentOrder",
@@ -5590,7 +5617,7 @@ def check_argument_layout(procedures, functions):
         "boundary: incorrect argument guards")
 
 
-HISTORY_FUNCTIONS = ("sameName", "writeTarget", "nextIndex", "writeBorrow", "writePosition", "recordWrite",
+HISTORY_FUNCTIONS = ("outputAccess", "wholeConflict", "sameName", "writeTarget", "nextIndex", "writeBorrow", "writePosition", "recordWrite",
                      "historyPrevious", "historyFirst", "historySecond", "beginWrites", "writeDebt", "finishWrites",
                      "storeIndex", "storeStep", "updatePosition",
                      "writeBound", "projectRegion", "encodeRegion", "maskRegion", "regionParent", "maskMatch",
@@ -5601,6 +5628,22 @@ HISTORY_FUNCTIONS = ("sameName", "writeTarget", "nextIndex", "writeBorrow", "wri
 def check_write_rules(functions):
     """Both write paths must reserve and publish exactly the same row."""
     rule = contract_rule(functions, HISTORY_FUNCTIONS, "write history")
+    full = [str(-(1 << 63)), str((1 << 63) - 1)]
+    descriptor = [1, DECLARATION_ROWS-1]
+    denied = ["?:", ["<", "descriptor", STATEMENT_ROWS], ["!=", "stateCode", 1], ["==", "declared", 0]]
+    mismatch = ["||", ["!=", "actualLow", "formalLow"], ["!=", "actualHigh", "formalHigh"]]
+    outward = ["&&", [">=", "descriptor", STATEMENT_ROWS], [">", "declared", 0]]
+    count = ["&&", ["&&", outward, ["==", "actualLow", "formalLow"]], ["==", "actualHigh", "formalHigh"]]
+    rule("outputAccess", [["tally", [0, 131071], [1]], ["descriptor", descriptor], ["declared", [0, 16]],
+                          ["stateCode", [0, 3]], ["actualLow", full], ["actualHigh", full],
+                          ["formalLow", full], ["formalHigh", full]], [0, 2],
+         ["?:", denied, 0, ["?:", mismatch, 2, 1]], ["<", at("tally"), 131071],
+         writes=["tally", 0, ["?:", count, ["+", at("tally"), 1], at("tally")]], uses=["WriteAccess"], width="i64")
+    shared = ["&&", ["&&", ["!=", "writer", "other"], [">", "width", 0]], ["==", "owner", "peer"]]
+    whole = ["||", ["!=", "firstKind", ["text", "slice"]], ["!=", "secondKind", ["text", "slice"]]]
+    rule("wholeConflict", [["writer", [0, 7]], ["other", [0, 7]], ["width", [0, 1024]], ["owner", descriptor],
+                           ["peer", full], ["firstKind", ["string"]], ["secondKind", ["string"]]],
+         [0, 1], ["?:", ["&&", shared, whole], 1, 0], width="i64")
     delta = ["-", "name", "candidate"]
     rule("sameName", [["name", [1, 65535]], ["candidate", [0, 65535]]], [0, 1],
          ["?:", ["==", ["*", delta, delta], 0], 1, 0], width="i64")
@@ -5875,7 +5918,8 @@ def check_write_history(procedures):
         ("publishLocal", set()), ("placeLocal", {"bindFlow"}), ("changeAccess", set()),
         ("localInitializer", {"bindFlow"}), ("localProof", {"proveBlock"}),
         ("accessRow", {"bindBranches"}), ("saveAccess", {"bindBranches"}), ("mergeAccess", {"bindBranches"}),
-        ("requireWrite", {"bindFlow", "bindWriteCall"}), ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
+        ("requireWrite", {"bindFlow"}), ("outputAccess", {"bindWriteCall"}), ("wholeConflict", {"bindWriteCall"}),
+        ("loopTurn", {"proveLoop"}), ("loopPlan", {"bindBranches"}),
         ("writeBound", {"havocBlock"}), ("projectRegion", {"havocBlock"}), ("maskRegion", {"havocBlock"}),
         ("regionParent", set()), ("maskMatch", {"storedCell"}), ("encodeRegion", set()),
         ("historyParent", {"storedCell"}), ("walkStep", {"storedCell"}), ("takeHistory", set()), ("historyWindow", set()),
@@ -5947,14 +5991,16 @@ def check_write_history(procedures):
     direct = [
         ["var", "l", at("lhs", "i")], ["set", "d", ["?:", "l", at("target", "l"), "i"]],
         ["if", ["!", call("inRange", "v", at("varLo", "d"), at("varHi", "d"))], [bad_value], []],
-        ["if", ["!", at("extent", "d")], [["set", at("env", at("varSlot", "d")), "v"]],
-            [["if", ["!", "l"], [["set", at("lastStore", "d"), 0]], [["set", "x", call("proveWindow", "l", 0)]]]]]]
+        ["if", at("extent", "d"), [
+            ["if", "l", [["set", "x", call("proveWindow", "l", 0)]], [["set", at("lastStore", "d"), 0]]]],
+            [["set", at("env", at("varSlot", "d")), "v"]]]]
     candidate = call("nextIndex", at("regionCount", 1), 32768)
     publish = [
         ["var", "ok", call("recordWrite", "remainingWrites", cell("lastStore", "d"), cell("stores", candidate),
                            cell("regionCount", 1), at("spec", at("currentFn")), "d", "x", "v")],
-        ["return", ["?:", ["<", "ok", 0], call("error", ["text", "proof-budget"]),
-                    ["?:", "ok", 0, call("issue", at("stLine", "i"), ["text", "update-multiple"], parameter)]]]]
+        ["return", ["?:", ["==", "ok", 1], 0, call("issue", at("stLine", "i"),
+                   ["?:", "ok", ["text", "proof-budget"], ["text", "update-multiple"]],
+                   ["?:", "ok", ["text", "write history"], parameter])]]]
     require(bodies["checkStore"] == [["if", "e", [forwarded], direct], ["if", "x", publish, []], ["return", 0]],
             "checkStore: incorrect direct store or forwarding guard")
 
@@ -6035,10 +6081,11 @@ def check_loop_writes(bodies):
     # The caller publishes its site after checking all write permissions.
     # Both proof consumers read the same bound argument via child and target.
     checked_call = bodies["bindWriteCall"]
-    require(checked_call[:4] == [
-        ["var", "i", write_context()], leave(["!", "i"], 0), when(["<", "i", 0],
-             ["do", call("issue", at("loc", "e"), ["text", "update-context"], at("val", "e"))]),
-        ["var", "j", 0]] and checked_call[5:] == [["set", at("writeSite", "e"), "i"], ["return", 0]],
+    start, inputs = ["*", "s", 8], at("inputs", "s")
+    bad_context = call("issue", at("loc", "e"), ["text", "update-context"], at("val", "e"))
+    require(checked_call[:3] == [
+        ["var", "i", write_context()], leave(["<=", "i", 0], ["?:", "i", bad_context, 0]),
+        ["var", "p", start]] and checked_call[4:] == [["set", at("writeSite", "e"), "i"], ["return", 0]],
         "bindWriteCall: incomplete write binding")
     # One full-array borrow aliases every other view of that storage.
     # Only a pair of slices can defer separation to the caller's proof.
@@ -6048,19 +6095,15 @@ def check_loop_writes(bodies):
     def param(j):
         return ["+", ["*", "s", 8], j]
 
-    def whole(node):
-        return ["!=", at("op", node), ["text", "slice"]]
-
-    def each(j, *body):
-        return ["while", ["<", j, at("inputs", "s")], [*body, ["set", j, ["+", j, 1]]]]
-
     view = at("extent", parameter_row(param("h")))
-    shared = ["&&", ["&&", ["!=", "h", "j"], view], ["==", at("target", child("h")), "d"]]
-    conflict = ["&&", shared, ["||", whole("argNode"), whole(child("h"))]]
+    arg = ["%", "p", 8]
+    conflict = call("wholeConflict", arg, "h", view, "d", at("target", child("h")),
+                    at("op", "argNode"), at("op", child("h")))
     reject = ["do", call("issue", at("loc", "e"), ["text", "update-alias"], at("val", "argNode"))]
-    require(checked_call[4] == each("j", ["var", "p", param("j")],
-            when(at("updateCount", "p"), ["var", "argNode", child("j")], *write_permission("argNode"),
-                 ["var", "h", 0], each("h", when(conflict, reject)))),
+    peers = ["while", ["<", "h", inputs], [when(conflict, reject), ["set", "h", ["+", "h", 1]]]]
+    output = when(at("updateCount", "p"), ["var", "argNode", child(arg)], *write_permission("argNode"),
+                  ["var", "h", 0], peers)
+    require(checked_call[3] == ["while", ["<", "p", ["+", start, inputs]], [output, ["set", "p", ["+", "p", 1]]]],
             "bindWriteCall: wrong forwarded write permission")
     parent = bodies["bindBranches"]
     body = at("yes", "i")
@@ -9988,15 +10031,17 @@ def write_permission(expr, *, indexed=False):
     if indexed:
         descriptor = ["?:", at("extent", descriptor), descriptor, 0]
         count = ["?:", [">=", "d", STATEMENT_ROWS], at("updateCount", ["-", "d", STATEMENT_ROWS]), 0]
+        access = call("requireWrite", "loanCount", "d", count, status)
         line, code = ["?:", "d", at("loc", expr), "at"], ["?:", "d", error, ["text", "immutable"]]
     else:
         count = at("updateCount", call("formalPosition", "d"))
-        for bound in ("varLo", "varHi"):
-            denied = ["||", denied, ["!=", at(bound, "d"), at(bound, parameter_row("p"))]]
+        access = call("outputAccess", "loanCount", "d", count, status,
+                      at("varLo", "d"), at("varHi", "d"), at("varLo", parameter_row("p")), at("varHi", parameter_row("p")))
+        denied = ["!=", "allowed", 1]
         line = at("loc", ["?:", "allowed", "e", expr])
         code = ["?:", "allowed", ["text", "array-range"], error]
     return [["var", "d", descriptor],
-            ["var", "allowed", call("requireWrite", "loanCount", "d", count, status)],
+            ["var", "allowed", access],
             ["if", denied, [["do", call("issue", line, code, at("val", expr))]], []]]
 
 

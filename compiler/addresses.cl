@@ -64,6 +64,80 @@ proc viewStarts implements ViewStarts {
     [sliceLimit,physical,expected] return sliceLimit(physical,expected) + 1;
 }
 
+// Eight arguments give at most 28 unordered pairs. The high field
+// is the later argument and the low field the earlier one. Code 8
+// starts at (0,1). Code 64 is just beyond the last row.
+intent NextLoanPair(i:0..6, j:1..7) -> 16..64 {
+    uses [];
+    requires i < j;
+    ensures result==(i+1==j ? (j+1)*8 : j*8+(i+1)) &&
+        result>j*8+i && result%8==(i+1==j ? 0 : i+1) && result/8==(i+1==j ? j+1 : j) &&
+        result%8<result/8 && result%8+(result/8-j)*j==i+1;
+}
+proc nextLoanPair implements NextLoanPair {
+    [i,j] if (i+1==j) { [j] return (j+1)*8; }
+    [i,j] return j*8+(i+1);
+}
+
+// Only two array arguments with the same owner and at least one
+// writer need separation. A whole view aliases any such peer. Return
+// both symbolic start rows only for two valid slices. Scalar arguments
+// can contain any value row and must not be decoded as bindings.
+intent LoanOffsets(leftWidth:0..1024, rightWidth:0..1024,
+    leftWrites:0..16, rightWrites:0..16, left:0..804781823, right:0..804781823) -> -1..1073741823 {
+    uses [];
+    ensures result==(leftWidth==0 || rightWidth==0 || leftWrites+rightWrites==0 ? 0 :
+        left<32736 || right<32736 ? -1 : left/32736!=right/32736 ? 0 :
+        left%32736==0 || right%32736==0 ? -1 : (left%32736+32)*32768+(right%32736+32)) &&
+        (result<=0 || result/32768==left%32736+32 && result%32768==right%32736+32 &&
+        result/32768>=33 && result%32768>=33);
+}
+proc loanOffsets implements LoanOffsets {
+    [leftWidth,rightWidth,leftWrites,rightWrites] if (leftWidth==0 || rightWidth==0 || leftWrites+rightWrites==0) { [] return 0; }
+    [left,right] if (left<32736 || right<32736) { [] return -1; }
+    [left,right] if (left/32736!=right/32736) { [] return 0; }
+    [left] var x=left%32736;
+    [right] var y=right%32736;
+    [x,y] if (x==0 || y==0) { [] return -1; }
+    [x,y] return (x+32)*32768+(y+32);
+}
+
+// A forwarded output must preserve both ends of the element range.
+// A failed check cannot reserve a borrowed write in the enclosing loop.
+intent OutputAccess<i64>(tally[1]:0..131071, descriptor:1..24583, declared:0..16, stateCode:0..3,
+        actualLow:-9223372036854775808..9223372036854775807, actualHigh:-9223372036854775808..9223372036854775807,
+        formalLow:-9223372036854775808..9223372036854775807, formalHigh:-9223372036854775808..9223372036854775807) -> 0..2 {
+    uses [WriteAccess];
+    requires tally[0]<131071;
+    updates tally[0]=descriptor>=16384 && declared>0 && actualLow==formalLow && actualHigh==formalHigh ?
+        tally[0]+1 : tally[0];
+    ensures result==((descriptor<16384 ? stateCode!=1 : declared==0) ? 0 :
+        actualLow!=formalLow || actualHigh!=formalHigh ? 2 : 1);
+}
+proc outputAccess implements OutputAccess {
+    [] var loan[1]:0..131071=0;
+    [requireWrite,loan,descriptor,declared,stateCode] var allowed=requireWrite(loan,descriptor,declared,stateCode);
+    [actualLow,actualHigh,formalLow,formalHigh] if (actualLow!=formalLow || actualHigh!=formalHigh) {
+        [tally] tally[0]=tally[0];
+        [allowed] return allowed*2;
+    }
+    [tally,loan] tally[0]=tally[0]+loan[0];
+    [allowed] return allowed;
+}
+
+// A whole array overlaps every other view of it. Only a pair of
+// slices may wait for path facts. Scalar arguments are never loans.
+intent WholeConflict<i64>(writer:0..7, other:0..7, width:0..1024, owner:1..24583,
+        peer:-9223372036854775808..9223372036854775807, firstKind:string, secondKind:string) -> 0..1 {
+    uses [];
+    ensures result==(writer!=other && width>0 && owner==peer &&
+        (firstKind!="slice" || secondKind!="slice") ? 1 : 0);
+}
+proc wholeConflict implements WholeConflict {
+    [writer,other,width,owner,peer] if (writer==other || width==0 || owner!=peer) { [] return 0; }
+    [firstKind,secondKind] return firstKind=="slice" && secondKind=="slice" ? 0 : 1;
+}
+
 // A caller can supply at most eight arguments, hence at most 28 pairs.
 // Visit pairs in reverse when packing. The lowest bit then describes
 // the first pair the emitter visits; dividing by two restores the rest.

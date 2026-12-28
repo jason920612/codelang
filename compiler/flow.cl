@@ -235,32 +235,6 @@ unverified proc havocBlock(i,n,site) uses [parameterRow,rhs,op,spec,target,updat
     }
     [] return 0;
 }
-// A direct statement supplies i,v. A forwarded write also supplies the
-// call, owner, translated index and binding from the caller's frame.
-unverified proc checkStore(i,v,e,d,x,binding) uses [writeBorrow,issue,loc,lhs,target,inRange,varLo,varHi,stLine,parameter,variable,val,extent,env,varSlot,lastStore,proveWindow,recordWrite,remainingWrites,stores,nextIndex,regionCount,spec,currentFn,error] {
-    [e] if (e) {
-        [writeBorrow,i,d,x,binding] if (!writeBorrow(i,d,x,binding)) { [issue,loc,e] issue(loc[e],"update-context","borrow"); }
-    } else {
-        [lhs,i] var l = lhs[i];
-        [l,target,i] d = l ? target[l] : i;
-        [inRange,v,varLo,d,varHi] if (!inRange(v,varLo[d],varHi[d])) {
-            // The allocation owns the bounds, but a write names its current owner.
-            [issue,stLine,i,d,l,val,variable] issue(stLine[i],d>=16384?"update-value":"local-range",l ? val[l] : variable[i]);
-        }
-        [extent,d] if (!extent[d]) { [env,varSlot,d,v] env[varSlot[d]] = v; }
-        else {
-            [l] if (!l) { [lastStore,d] lastStore[d] = 0; }
-            else { [proveWindow,l] x = proveWindow(l,0); }
-        }
-    }
-    [x] if (x) {
-        // nextIndex selects the unused row zero when the table is full.
-        [recordWrite,remainingWrites,lastStore,d,stores,nextIndex,regionCount,spec,currentFn,x,v] var ok = recordWrite(
-            remainingWrites,lastStore[d,1],stores[nextIndex(regionCount[1],32768),1],regionCount[1,1],spec[currentFn[0]],d,x,v);
-        [ok,error,issue,stLine,i,parameter,d] return ok<0 ? error("proof-budget") : ok ? 0 : issue(stLine[i],"update-multiple",parameter[d-16384]);
-    }
-    [] return 0;
-}
 // A positive row is a function return. Zero falls through, -1 closes an
 // induction obligation, with no path from that step directly to the tail.
 unverified proc proveLoop(i) uses [loopTurn,storeRow,regionCount,error,loopKind,lo,symbolic,invExpr,issue,stLine,epoch,havocBlock,yes,scopeAt,corner,rhs,rankExpr,proveBlock,compareValues] {

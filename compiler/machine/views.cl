@@ -375,36 +375,33 @@ buffer loanCount[1];
 buffer writeSite[131072];
 // The bound child already identifies each written array. Only the
 // statement of the fully checked root call needs a separate link.
-unverified proc bindWriteCall(e,s) uses [updateIndex,parameterRow,formalPosition,writeContext,loanCount,accessState,slot,op,writeCount,writeRoot,rhs,issue,loc,val,inputs,updateCount,child,requireWrite,varLo,varHi,extent,target,writeSite] {
+unverified proc bindWriteCall(e,s) uses [updateIndex,parameterRow,formalPosition,writeContext,loanCount,accessState,slot,op,writeCount,writeRoot,rhs,issue,loc,val,inputs,updateCount,child,outputAccess,wholeConflict,varLo,varHi,extent,target,writeSite] {
     [writeContext,writeCount,s,writeRoot,rhs,e] var i = writeContext(writeCount[s],writeRoot[0],rhs[writeRoot[0]],e);
-    [i] if (!i) { [] return 0; }
-    [i] if (i<0) { [issue,loc,e,val] issue(loc[e],"update-context",val[e]); }
-    [] var j = 0;
-    [j,inputs,s] while (j<inputs[s]) {
-        [s,j] var p = s*8+j;
+    [i] if (i<=0) { [i,issue,loc,e,val] return i ? issue(loc[e],"update-context",val[e]) : 0; }
+    [s] var p = s*8;
+    [p,s,inputs] while (p<s*8+inputs[s]) {
         [updateCount,p] if (updateCount[p]) {
-            [child,e,j] var argNode = child[e*8+j];
+            [child,e,p] var argNode = child[e*8+p%8];
             [target,argNode] var d = target[argNode];
             [d,op,updateIndex,s,target] if (d>=16384 && op[updateIndex[s*16]]=="id" && target[updateIndex[s*16]]) {
                 [issue,loc,e] issue(loc[e],"update-context","each requires local storage");
             }
-            [requireWrite,loanCount,d,updateCount,formalPosition,accessState,slot,argNode] var allowed = requireWrite(
-                loanCount,d,updateCount[formalPosition(d)],accessState[slot[argNode]]);
-            [allowed,parameterRow,varLo,d,p,varHi] if (!allowed || varLo[d]!=varLo[parameterRow(p)] || varHi[d]!=varHi[parameterRow(p)]) {
+            [outputAccess,loanCount,d,updateCount,formalPosition,accessState,slot,argNode,varLo,varHi,parameterRow,p] var allowed =
+                outputAccess(loanCount,d,updateCount[formalPosition(d)],accessState[slot[argNode]],
+                    varLo[d],varHi[d],varLo[parameterRow(p)],varHi[parameterRow(p)]);
+            [allowed] if (allowed!=1) {
                 [issue,loc,allowed,e,argNode,val] issue(loc[allowed ? e : argNode],allowed ? "array-range" : "read-only",val[argNode]);
             }
             [] var h = 0;
             [h,inputs,s] while (h<inputs[s]) {
-                // A whole-array loan necessarily overlaps. Two slices
-                // need a proof with the caller's actual path facts.
-                [parameterRow,h,j,extent,s,target,child,e,d,op,argNode] if (h!=j && extent[parameterRow(s*8+h)] && target[child[e*8+h]]==d &&
-                    (op[argNode]!="slice" || op[child[e*8+h]]!="slice")) {
+                [wholeConflict,p,h,extent,parameterRow,s,d,target,child,e,op,argNode] if (wholeConflict(
+                    p%8,h,extent[parameterRow(s*8+h)],d,target[child[e*8+h]],op[argNode],op[child[e*8+h]])) {
                     [issue,loc,e,val,argNode] issue(loc[e],"update-alias",val[argNode]);
                 }
                 [h] h = h+1;
             }
         }
-        [j] j = j+1;
+        [p] p = p+1;
     }
     [writeSite,e,i] writeSite[e] = i;
     [] return 0;
@@ -413,57 +410,54 @@ unverified proc bindWriteCall(e,s) uses [updateIndex,parameterRow,formalPosition
 // Check the argument regions before taking any facts from the callee.
 // Offsets are saved once. Every pair involving a writer must be disjoint,
 // including pairs which do not involve the first formal parameter.
-unverified proc proveLoans(e,s,base) uses [lengthName,lengthSlot,parameterRow,writeCount,inputs,extent,env,updateCount,viewOwner,viewOffset,issue,loc,parameter,checked,add,sliceGap,lo,hi,inRange,compareReads,interval] {
+unverified proc proveLoans(e,s,base) uses [lengthName,lengthSlot,parameterRow,writeCount,inputs,extent,env,updateCount,loanOffsets,nextLoanPair,issue,loc,parameter,checked,add,sliceGap,lo,hi,inRange,compareReads,interval] {
     [writeCount,s] if (!writeCount[s]) { [] return 0; }
     [loc,e] var at = loc[e];
-    [] var j = 1;
-    [j,inputs,s] while (j<inputs[s]) {
-        [s,j] var p = s*8+j;
+    [] var pair = 8;
+    [pair,inputs,s] while (pair<inputs[s]*8) {
+        [s,pair] var p = s*8+pair/8;
+        [s,pair] var q = s*8+pair%8;
         [parameterRow,extent,p] var w = extent[parameterRow(p)];
-        [] var i = 0;
-        [w,i,j] while (w && i<j) {
-            [s,i] var q = s*8+i;
-            [parameterRow,extent,q] var n = extent[parameterRow(q)];
-            [n,updateCount,p,q,viewOwner,env,base,i,j] if (n && (updateCount[p] || updateCount[q]) &&
-                viewOwner(env[base+i])==viewOwner(env[base+j])) {
-                [viewOffset,env,base,i] var x = viewOffset(env[base+i]);
-                [viewOffset,env,base,j] var y = viewOffset(env[base+j]);
-                [x,y] if (!x || !y) { [issue,at,parameter,p] issue(at,"update-alias",parameter[p]); }
-                [parameterRow,q] var a = parameterRow(q);
-                [parameterRow,p] var b = parameterRow(p);
-                [lengthName,a,b] if (lengthName[a] || lengthName[b]) {
-                    [lengthName,a,env,base,lengthSlot,interval,n] var left = lengthName[a] ? env[base+lengthSlot[a]] : interval(n,0,2);
-                    [lengthName,b,env,base,lengthSlot,interval,w] var right = lengthName[b] ? env[base+lengthSlot[b]] : interval(w,0,2);
-                    [hi,left,right,compareReads,add,x,at,y,e] if (hi[left] && hi[right] &&
-                        !compareReads(add(x,left,0,at),y,"<=",at,e,0) && !compareReads(add(y,right,0,at),x,"<=",at,e,0)) {
-                        [issue,at,parameter,p] issue(at,"update-alias",parameter[p]);
-                    }
-                } else {
-                    [checked,add,y,x,at] var gap = checked(add(y,x,-1,at),at);
-                    [sliceGap,lo,gap,hi,n,w] var apart = sliceGap(lo[gap],hi[gap],n,w);
-                    // Two directed premises may supply a separating bound
-                    // through an intermediate value absent from either slice.
-                    [apart] if (apart<0) {
-                        [inRange,gap,n,w] if (inRange(gap,n,1048575) || inRange(gap,-1048575,-w)) {
-                            [] apart = 1;
+        [parameterRow,extent,q] var n = extent[parameterRow(q)];
+        [loanOffsets,n,w,updateCount,q,p,env,base,pair] var offsets = loanOffsets(
+            n,w,updateCount[q],updateCount[p],env[base+pair%8],env[base+pair/8]);
+        [offsets] if (offsets) {
+            [offsets] if (offsets<0) { [issue,at,parameter,p] issue(at,"update-alias",parameter[p]); }
+            [offsets] var x = offsets/32768;
+            [offsets] var y = offsets%32768;
+            [parameterRow,q] var a = parameterRow(q);
+            [parameterRow,p] var b = parameterRow(p);
+            [lengthName,a,b] if (lengthName[a] || lengthName[b]) {
+                [lengthName,a,env,base,lengthSlot,interval,n] var left = lengthName[a] ? env[base+lengthSlot[a]] : interval(n,0,2);
+                [lengthName,b,env,base,lengthSlot,interval,w] var right = lengthName[b] ? env[base+lengthSlot[b]] : interval(w,0,2);
+                [hi,left,right,compareReads,add,x,at,y,e] if (hi[left] && hi[right] &&
+                    !compareReads(add(x,left,0,at),y,"<=",at,e,0) && !compareReads(add(y,right,0,at),x,"<=",at,e,0)) {
+                    [issue,at,parameter,p] issue(at,"update-alias",parameter[p]);
+                }
+            } else {
+                [checked,add,y,x,at] var gap = checked(add(y,x,-1,at),at);
+                [sliceGap,lo,gap,hi,n,w] var apart = sliceGap(lo[gap],hi[gap],n,w);
+                // Two directed premises may supply a separating bound
+                // through an intermediate value absent from either slice.
+                [apart] if (apart<0) {
+                    [inRange,gap,n,w] if (inRange(gap,n,1048575) || inRange(gap,-1048575,-w)) {
+                        [] apart = 1;
+                    } else {
+                        // Preserve either orientation, including disjunctions.
+                        // A pair of single cells can use a known disequality.
+                        [n,w] if (n==1 && w==1) {
+                            [compareReads,x,y,at,e] apart = compareReads(x,y,"!=",at,e,0);
                         } else {
-                            // Preserve either orientation, including disjunctions.
-                            // A pair of single cells can use a known disequality.
-                            [n,w] if (n==1 && w==1) {
-                                [compareReads,x,y,at,e] apart = compareReads(x,y,"!=",at,e,0);
-                            } else {
-                                [compareReads,add,x,interval,n,at,y,e,w] apart =
-                                    compareReads(add(x,interval(n,0,2),0,at),y,"<=",at,e,0) ||
-                                    compareReads(add(y,interval(w,0,2),0,at),x,"<=",at,e,0);
-                            }
+                            [compareReads,add,x,interval,n,at,y,e,w] apart =
+                                compareReads(add(x,interval(n,0,2),0,at),y,"<=",at,e,0) ||
+                                compareReads(add(y,interval(w,0,2),0,at),x,"<=",at,e,0);
                         }
                     }
-                    [apart] if (apart!=1) { [issue,at,parameter,p] issue(at,"update-alias",parameter[p]); }
                 }
+                [apart] if (apart!=1) { [issue,at,parameter,p] issue(at,"update-alias",parameter[p]); }
             }
-            [i] i = i+1;
         }
-        [j] j = j+1;
+        [nextLoanPair,pair] pair = nextLoanPair(pair%8,pair/8);
     }
     [] return 0;
 }

@@ -258,6 +258,33 @@ unverified proc verifyOne(f,s) uses [parameterRow,beginProof,proofStart,steps,ac
     [] return 0;
 }
 
+// A direct statement supplies i,v. A forwarded write also supplies the
+// call, owner, translated index and binding from the caller's frame.
+unverified proc checkStore(i,v,e,d,x,binding) uses [writeBorrow,issue,loc,lhs,target,inRange,varLo,varHi,stLine,parameter,variable,val,extent,env,varSlot,lastStore,proveWindow,recordWrite,remainingWrites,stores,nextIndex,regionCount,spec,currentFn] {
+    [e] if (e) {
+        [writeBorrow,i,d,x,binding] if (!writeBorrow(i,d,x,binding)) { [issue,loc,e] issue(loc[e],"update-context","borrow"); }
+    } else {
+        [lhs,i] var l = lhs[i];
+        [l,target,i] d = l ? target[l] : i;
+        [inRange,v,varLo,d,varHi] if (!inRange(v,varLo[d],varHi[d])) {
+            // The allocation owns the bounds, but a write names its current owner.
+            [issue,stLine,i,d,l,val,variable] issue(stLine[i],d>=16384?"update-value":"local-range",l ? val[l] : variable[i]);
+        }
+        [extent,d] if (extent[d]) {
+            [l] if (l) { [proveWindow,l] x = proveWindow(l,0); }
+            else { [lastStore,d] lastStore[d] = 0; }
+        } else { [env,varSlot,d,v] env[varSlot[d]] = v; }
+    }
+    [x] if (x) {
+        // nextIndex selects the unused row zero when the table is full.
+        [recordWrite,remainingWrites,lastStore,d,stores,nextIndex,regionCount,spec,currentFn,x,v] var ok = recordWrite(
+            remainingWrites,lastStore[d,1],stores[nextIndex(regionCount[1],32768),1],regionCount[1,1],spec[currentFn[0]],d,x,v);
+        [ok,issue,stLine,i,parameter,d] return ok==1 ? 0 : issue(stLine[i],ok ? "proof-budget" : "update-multiple",
+            ok ? "write history" : parameter[d-16384]);
+    }
+    [] return 0;
+}
+
 // A caller supplies the original allocation and the version at the
 // time of the read. A hint must pass the same checks as a full scan.
 // Only a successful probe may consult the next published row.
