@@ -1,11 +1,121 @@
+// Resolve a raw or typed global buffer symbol (1..512). Zero denotes a frame local.
+intent ArmIsBranchOp(k:string) -> 0..1 {
+    uses [];
+    ensures result==(k=="&&" || k=="||" || k=="?:" ? 1 : 0);
+}
+fn armIsBranchOp implements ArmIsBranchOp {
+    return [k] = k=="&&" || k=="||" || k=="?:" ? 1 : 0;
+}
+
+intent ArmEntryText(mode:262144..262145) -> string {
+    uses [];
+    ensures result == (mode==262145 ? "bl boundary;" : "bl input;");
+}
+fn armEntryText implements ArmEntryText {
+    return [mode] = mode==262145 ? "bl boundary;" : "bl input;";
+}
+
+intent ArmNamedSlice(k:string,opY:string) -> 0..1 {
+    uses [];
+    ensures result==(k=="slice" && opY=="id" ? 1 : 0);
+}
+fn armNamedSlice implements ArmNamedSlice {
+    return [k,opY] = k=="slice" && opY=="id" ? 1 : 0;
+}
+
+intent ArmLoadOrSave(exprId:-262143..262143) -> string {
+    uses [];
+    ensures result==(exprId>0 ? "hex 000040f9;" : "hex e00f1ff8;");
+}
+fn armLoadOrSave implements ArmLoadOrSave {
+    return [exprId] = exprId>0 ? "hex 000040f9;" : "hex e00f1ff8;";
+}
+
+intent ArmLogicCond(k:string) -> 0..1 {
+    uses [];
+    ensures result==(k=="||" ? 1 : 0);
+}
+fn armLogicCond implements ArmLogicCond {
+    return [k] = k=="||" ? 1 : 0;
+}
+
+intent ArmNarrow(s:0..1408,w:0..1) -> 0..1 {
+    uses [];
+    ensures result==(s!=0 && w==0 ? 1 : 0);
+}
+fn armNarrow implements ArmNarrow {
+    return [s,w] = s!=0 && w==0 ? 1 : 0;
+}
+
+intent ArmGlobalSym(s:0..1408,g:-1..28168) -> 0..512 {
+    uses [];
+    requires s!=0 || g<=512;
+    ensures result==(g>0 && (s==0 || g>=27656) ? (g>=27656 ? g-27656 : g) : 0);
+}
+fn armGlobalSym implements ArmGlobalSym {
+    return [s,g] = g>0 && (s==0 || g>=27656) ? (g>=27656 ? g-27656 : g) : 0;
+}
+
+intent ArmTextMode<i64>(s:0..1408,eff:0..65535,v:-9223372036854775808..9223372036854775807) -> 0..2 {
+    uses [];
+    ensures result==(s>0 && eff==0 ? 1 : s>0 && v==0 ? 2 : 0);
+}
+fn armTextMode implements ArmTextMode {
+    return [s,eff,v] = s>0 && eff==0 ? 1 : s>0 && v==0 ? 2 : 0;
+}
+
+intent ArmOutKind(unitName:string,isReal:-65535..65535) -> 0..2 {
+    uses [];
+    ensures result==(unitName=="$string" ? 1 : isReal!=0 ? 2 : 0);
+}
+fn armOutKind implements ArmOutKind {
+    return [unitName,isReal] = unitName=="$string" ? 1 : isReal!=0 ? 2 : 0;
+}
+
+intent ArmCopyText(s:0..1408,eff:0..65535,unitName:string) -> 0..1 {
+    uses [];
+    ensures result==(s>0 && eff==0 && unitName=="$string" ? 1 : 0);
+}
+fn armCopyText implements ArmCopyText {
+    return [s,eff,unitName] = s>0 && eff==0 && unitName=="$string" ? 1 : 0;
+}
+
+intent ArmCallCount(e:0..262143,g:0..1408,ar:0..8,cnt:0..262143,nc:0..32) -> 0..262143 {
+    uses [];
+    ensures result==(e!=0 ? (g!=0 ? ar : cnt) : nc);
+}
+fn armCallCount implements ArmCallCount {
+    return [e,g,ar,cnt,nc] = e!=0 ? (g!=0 ? ar : cnt) : nc;
+}
+
+intent ArmAbsExpr<i64>(e:-262143..262143) -> 0..262143 {
+    uses [];
+    ensures result==(e<0 ? -e : e);
+}
+fn armAbsExpr implements ArmAbsExpr {
+    return [e] = e<0 ? -e : e;
+}
+
+intent ArmValueExpr(k:2..7,r:0..262143,c0:0..262143) -> 0..262143 {
+    uses [];
+    ensures result==(k==5 ? c0 : r);
+}
+fn armValueExpr implements ArmValueExpr {
+    return [k,r,c0] = k==5 ? c0 : r;
+}
+
+// Diverging checked procedures use the raw depth guard/decrement (signature 0).
+
 // Direct labels form a disjoint bank below the ordinary and streaming
 // entry points. Only raw-to-checked calls cross either boundary.
-intent ArmCallee(caller:0..1408,callee:0..1408,streaming:0..1,id:1..1408) -> 65537..70408 {
+intent ArmCallee(caller:0..1408,callee:0..1408,streaming:0..3,id:1..1408) -> 65537..70408 {
     uses [];
-    ensures result==id+(caller!=0 || callee==0 ? 65536 : streaming==0 ? 67000 : 69000);
+    ensures result==id+(callee!=0 && (caller==0 || streaming!=0) ?
+        (caller!=0 || streaming==0 ? 67000 : 69000) : 65536);
 }
 fn armCallee implements ArmCallee {
-    return [caller,callee,streaming,id] = id+(caller==0 && callee>0 ? (streaming==1 ? 69000 : 67000) : 65536);
+    return [caller,callee,streaming,id] = id+(callee>0 && (caller==0 || streaming>0) ?
+        (caller>0 || streaming==0 ? 67000 : 69000) : 65536);
 }
 
 // MOVZ X0/X1,#count or LDR X0/X1,[FP,#8*slot]. The index is
@@ -175,7 +285,7 @@ fn armReserve implements ArmReserve {
 // Indexed stores pop a previously checked effective address. Heap
 // declarations load the immutable count from its argument slot.
 // A fixed local is cleared on every visit, after saving its address.
-intent ArmFinish(k:2..7,indexed:0..1,j:0..64,isText:0..1,signature:0..1408,
+intent ArmFinish(k:2..7,indexed:0..1,j:0..64,unitName:string,signature:0..1408,
                  table:string,width: -1052738..1024,source:0..7) -> string {
     uses [ArmReturn];
     requires table=="03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff0123456789abcdef" && (k>=4 || indexed==1 || j<64);
@@ -183,7 +293,7 @@ intent ArmFinish(k:2..7,indexed:0..1,j:0..64,isText:0..1,signature:0..1408,
         "b heap_return;") : k==7 ? "bl heap_release;" : k>4 ? "" :
         indexed==1 ? "hex e10741f8 200000f9;" :
         (width< -1048578 ? "hex e00340f9;" : width== -1048577 ? "bl heap_move;" : width<0 ? "hex a0"+table[2*source:2*source+2]+"40f9;bl heap_alloc;" :
-        isText==1 ? "bss3 4097;bl copy;" : "")+"hex a0"+table[2*j:2*j+2]+"00f9;"+
+        unitName=="$string" ? "bss3 4097;bl copy;" : "")+"hex a0"+table[2*j:2*j+2]+"00f9;"+
         (width>0 ? "hex "+table[128+width%8*2:128+width%8*2+1]+"1"+
         table[128+width/128:128+width/128+1]+table[128+width/8%16:128+width/8%16+1]+"80d2 1f8400f8 210400f1 c1ffff54;" : ""));
 }
@@ -191,8 +301,8 @@ proc armFinish implements ArmFinish {
     [k] if (k==4) { [signature,armReturn] return signature==0 ? armReturn(2) : "b heap_return;"; }
     [k] if (k>4) { [k] return k==7 ? "bl heap_release;" : ""; }
     [indexed] if (indexed==1) { [] return "hex e10741f8 200000f9;"; }
-    [width,table,source,isText] var before:string = width< -1048578 ? "hex e00340f9;" : width== -1048577 ? "bl heap_move;" : width<0 ? "hex a0"+table[2*source:2*source+2]+"40f9;bl heap_alloc;" :
-        isText==1 ? "bss3 4097;bl copy;" : "";
+    [width,table,source,unitName] var before:string = width< -1048578 ? "hex e00340f9;" : width== -1048577 ? "bl heap_move;" : width<0 ? "hex a0"+table[2*source:2*source+2]+"40f9;bl heap_alloc;" :
+        unitName=="$string" ? "bss3 4097;bl copy;" : "";
     [before,table,j,width] return before+"hex a0"+table[2*j:2*j+2]+"00f9;"+
         (width>0 ? "hex "+table[128+width%8*2:128+width%8*2+1]+"1"+
         table[128+width/128:128+width/128+1]+table[128+width/8%16:128+width/8%16+1]+"80d2 1f8400f8 210400f1 c1ffff54;" : "");
@@ -202,50 +312,47 @@ proc armFinish implements ArmFinish {
 // stack: a later argument may call the same function as the outer call.
 // A negative exprId validates and saves an indexed store destination
 // before evaluation of the right hand side.
-unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeStore,arity,armEpilogue,armRef,mPos,armReady,pre,armArguments,spec,op,val,target,slot,child,count,wide,outUnit,extent,macBuiltin,mPatch,mFresh,mNext,armCallExit,armLoad,mExpr,armArithmetic,lengthName,lengthSlot,size,armCount,armReturn,armCommandRuntime,armCallee,realOutLow,armRealRuntime] {
+unverified proc mExpr(f,exprId) uses [armIsBranchOp,armEntryText,armNamedSlice,armLoadOrSave,armLogicCond,armNarrow,armGlobalSym,armTextMode,armOutKind,armCopyText,armCallCount,armAbsExpr,effectList,mStream,order,nodeCount,nodeExpr,armNodeStore,arity,armEpilogue,armRef,mPos,armReady,pre,armArguments,spec,op,val,target,slot,child,count,wide,outUnit,extent,macBuiltin,mPatch,mFresh,mNext,armCallExit,armLoad,mExpr,armArithmetic,lengthName,lengthSlot,size,armCount,armReturn,armCommandRuntime,armCallee,realOutLow,armRealRuntime] {
     [spec,f] var s = spec[f];
     // Expression rows end at 131071. The next two requests issue
     // a checked call from a command entry or a raw boundary.
     [exprId] if (exprId>=262144) {
-        [mStream,exprId] mStream(exprId==262145 ? "bl boundary;" : "bl input;");
+        [mStream,armEntryText,exprId] mStream(armEntryText(exprId));
         [pre,s] var test = pre[s];
         [test] if (test) { [mExpr,f,test] mExpr(f,test); }
-        [mStream,armArguments,arity,f,test,exprId]
-            mStream(armArguments(arity[f],test,exprId,
-                "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;hex a01340f9 e00f1ff8;hex a01740f9 e00f1ff8;hex a01b40f9 e00f1ff8;hex a01f40f9 e00f1ff8;"));
-        [mPatch,f] mPatch(65536+f,15);
-        [mStream,armCallExit,arity,f] mStream(armCallExit(arity[f],0,
-            "hex ff430091;hex ff830091;hex ffc30091;hex ff030191;hex ff430191;hex ff830191;hex ffc30191;hex ff030291;"));
-        [outUnit,realOutLow,s] var text=outUnit[s]=="$string" ? 1 : realOutLow[s] ? 2 : 0;
+        [mStream,mPatch,armArguments,armCallExit,arity,f,test,exprId]
+            if (mStream(armArguments(arity[f],test,exprId,
+                "hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;hex a01340f9 e00f1ff8;hex a01740f9 e00f1ff8;hex a01b40f9 e00f1ff8;hex a01f40f9 e00f1ff8;")) ||
+                mPatch(65536+f,15) ||
+                mStream(armCallExit(arity[f],0,
+                    "hex ff430091;hex ff830091;hex ffc30091;hex ff030191;hex ff430191;hex ff830191;hex ffc30191;hex ff030291;"))) {}
+        [armOutKind,outUnit,realOutLow,s] var text=armOutKind(outUnit[s],realOutLow[s]);
         [exprId] if (exprId==262145) { [mStream,armReturn,text] return mStream(armReturn(text)); }
-        [mStream,armCommandRuntime,text] mStream(armCommandRuntime(text));
-        [mStream,armRealRuntime] mStream(armRealRuntime(0));
-        [mStream,armRealRuntime] return mStream(armRealRuntime(1));
+        [mStream,armCommandRuntime,armRealRuntime,text] return mStream(armCommandRuntime(text)) || mStream(armRealRuntime(0)) || mStream(armRealRuntime(1));
     }
-    [exprId] var e = exprId<0 ? -exprId : exprId;
+    [armAbsExpr,exprId] var e = armAbsExpr(exprId);
     [op,e] var k = op[e];
     [val,e] var v = val[e];
     [target,e] var g = target[e];
     [slot,e] var idx = slot[e];
     [k] if (k=="num") { [mPatch,v] return mPatch(v,128); }
     [k] if (k=="id" || k=="heap-output") {
-        [s,g] if (!s && g) { [mPatch,g] return mPatch(71000+g,32); }
+        [armGlobalSym,s,g] var gb = armGlobalSym(s,g);
+        [gb] if (gb) { [mPatch,gb] return mPatch(71000+gb,32); }
         [mPatch,armLoad,idx] return mPatch(armLoad(idx),127);
     }
     [k] if (k=="text") {
-        [s] if (s) { [mStream,v] return mStream(65536+v); }
+        [armTextMode,s,effectList,v] var tm = armTextMode(s,effectList[s],v);
+        [tm] if (tm) { [tm,mStream,v,mPatch] return tm==1 ? mStream(65536+v) : mPatch(0,128); }
         // Raw literals are intern handles. Intern lazily on the first visit.
         [mPatch,mNext] var cell = mPatch(mNext[0],-8);
-        [mPatch,cell] mPatch(cell,64); // adrp/ldr x0
-        [mStream,armReady,mPos] mStream(armReady(mPos[0]));
-        [mStream,v] mStream(65536+v); // adrp/add x0
-        [mStream] mStream("bl cstr;");
-        [mPatch,cell] return mPatch(cell,96); // adrp/str x0
+        [mPatch,cell,mStream,armReady,mPos,v] if (mPatch(cell,64) || mStream(armReady(mPos[0])) || mStream(65536+v) || mStream("bl cstr;")) {}
+        [mPatch,cell] return mPatch(cell,96);
     }
     // A zero expression visits all rows in dataflow order. Keep the
     // last result in X0. Ordinary calls visit arguments in source order.
     [k,e] if (k=="call" || !e) {
-        [e,g,arity,count,nodeCount,f] var n = e ? (g ? arity[g] : count[e]) : nodeCount[f];
+        [armCallCount,e,g,arity,count,nodeCount,f] var n = armCallCount(e,g,arity[g],count[e],nodeCount[f]);
         [] var j = 0;
         [j,n] while (j<n) {
             [e,order,f,j] var rowId = e ? 0 : order[f*32+j];
@@ -265,10 +372,10 @@ unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeSt
         }
         // Only raw-to-checked boundaries translate text handles. A direct
         // stream producer bypasses interning and writes its text once.
-        [mPatch,armCallee,s,spec,g,idx] mPatch(armCallee(s,spec[g],idx,g),15);
-        [mStream,armCallExit,n,s,outUnit,spec,g]
-            return mStream(armCallExit(n,s && outUnit[spec[g]]=="$string",
-                "hex ff430091;hex ff830091;hex ffc30091;hex ff030191;hex ff430191;hex ff830191;hex ffc30191;hex ff030291;"));
+        [mPatch,armCallee,s,spec,g,idx,mStream,armCallExit,n,armCopyText,effectList,outUnit]
+            return mPatch(armCallee(s,spec[g],idx,g),15) ||
+                mStream(armCallExit(n,armCopyText(s,effectList[s],outUnit[spec[g]]),
+                    "hex ff430091;hex ff830091;hex ffc30091;hex ff030191;hex ff430191;hex ff830191;hex ffc30191;hex ff030291;"));
     }
     [mExpr,f,child,e] mExpr(f,child[e*8]);
     [child,e] var y = child[e*8+1];
@@ -279,33 +386,26 @@ unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeSt
         }
         // For both loads and stores the last legal start is length-width.
         [k,val,y] var w = k=="slice" ? val[y] : 1;
-        [s] if (!s) {
-            [mPatch,size,g,w] mPatch(size[g]-w,129);
-            [mStream] mStream("hex 1f0001eb;b.hi fault:buffer bounds;"); // cmp x0,x1
-            [mPatch,g] mPatch(71000+g,33); // adrp/add x1
-            [mStream] mStream("hex 200c008b;"); // add x0,x1,x0,lsl #3
+        [armGlobalSym,s,g] var gb = armGlobalSym(s,g);
+        [gb] if (gb) {
+            [mPatch,size,gb,w,mStream] if (mPatch(size[gb]-w,129) || mStream("hex 1f0001eb;b.hi fault:buffer bounds;") || mPatch(71000+gb,33) || mStream("hex 200c008b;")) {}
         } else {
-            [mStream] mStream("hex e00f1ff8;"); // str x0,[sp,#-16]!
-            [mPatch,armCount,extent,lengthName,lengthSlot,g]
-                mPatch(armCount(extent[g],lengthName[g],lengthSlot[g],0),127);
-            [mPatch,armCount,w,k,op,y,slot]
-                mPatch(armCount(w,k=="slice" && op[y]=="id",slot[y],1),127);
-            [mStream,armRef,idx] mStream(armRef(1,idx,"03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff"));
+            [mStream,mPatch,armCount,extent,lengthName,lengthSlot,g,w,armNamedSlice,k,op,y,slot,armRef,idx]
+                if (mStream("hex e00f1ff8;") ||
+                    mPatch(armCount(extent[g],lengthName[g],lengthSlot[g],0),127) ||
+                    mPatch(armCount(w,armNamedSlice(k,op[y]),slot[y],1),127) ||
+                    mStream(armRef(1,idx,"03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff"))) {}
         }
-        [exprId,k,mStream] return k=="at" && mStream(exprId>0 ? "hex 000040f9;" : "hex e00f1ff8;");
+        [exprId,k,mStream,armLoadOrSave] return k=="at" && mStream(armLoadOrSave(exprId));
     }
-    [s,wide] var narrowInt = s && !wide[s];
-    [k] if (k=="&&" || k=="||" || k=="?:") {
+    [armNarrow,s,wide] var narrowInt = armNarrow(s,wide[s]);
+    [armIsBranchOp,k] if (armIsBranchOp(k)) {
         [mFresh,mNext] var other = mFresh(mNext);
-        [mStream] mStream("hex 1f0000ea;"); // tst x0,x0
-        [mPatch,k,other] mPatch(other,k=="||" ? 1 : 0);
+        [mStream,mPatch,armLogicCond,k,other] if (mStream("hex 1f0000ea;") || mPatch(other,armLogicCond(k))) {}
         [mExpr,f,y] mExpr(f,y);
         [k] if (k=="?:") {
             [mFresh,mNext] var done = mFresh(mNext);
-            [mPatch,done] mPatch(done,14);
-            [mPatch,other] mPatch(other,-1);
-            [mExpr,f,child,e] mExpr(f,child[e*8+2]);
-            [mPatch,done] return mPatch(done,-1);
+            [mPatch,done,other,mExpr,f,child,e] return mPatch(done,14) || mPatch(other,-1) || mExpr(f,child[e*8+2]) || mPatch(done,-1);
         }
         [mPatch,other] mPatch(other,-1);
     } else {
@@ -328,9 +428,10 @@ unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeSt
 
 // Both arms start at the same lexical slot. Only the declaration's
 // lexical continuation owns its cleanup record.
-unverified proc mBlock(f,i,n) uses [lengthSlot,armFinish,spec,armAction,mStream,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mFresh,mNext,mExpr,mBlock,mPatch,armReserve] {
+unverified proc mBlock(f,i,n,s) uses [lengthSlot,armFinish,armAction,mStream,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mFresh,mNext,mExpr,mBlock,mPatch,armReserve] {
     [i] while (i) {
         [armAction,action,i] var k = armAction(action[i]);
+        [rhs,i] var r = rhs[i];
         [k] if (k<2) {
             [mFresh,mNext] var branch = mFresh(mNext);
             [mFresh,mNext] var done = mFresh(mNext);
@@ -338,15 +439,14 @@ unverified proc mBlock(f,i,n) uses [lengthSlot,armFinish,spec,armAction,mStream,
             [extent,yes,i] var plan= -extent[yes[i]];
             [plan] if (plan>1048578) {
                 [mStream,armReserve,plan] mStream(armReserve(plan,"03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff"));
-            } else { [mExpr,f,rhs,i] mExpr(f,rhs[i]); }
-            [mStream] mStream("hex 1f0000ea;"); // tst x0,x0
+            } else { [mExpr,f,r] mExpr(f,r); }
+            [mStream] mStream("hex 1f0000ea;");
             [mPatch,k,done,branch] mPatch(k ? done : branch,0);
-            [mBlock,f,yes,i,n] mBlock(f,yes[i],n);
+            [mBlock,f,yes,i,n,s] mBlock(f,yes[i],n,s);
             [k] if (k) { [mPatch,branch] mPatch(branch,14); }
             else {
-                [mPatch,done] mPatch(done,14);
-                [mPatch,branch] mPatch(branch,-1);
-                [mBlock,f,no,i,n] mBlock(f,no[i],n);
+                [mPatch,done,branch] if (mPatch(done,14) || mPatch(branch,-1)) {}
+                [mBlock,f,no,i,n,s] mBlock(f,no[i],n,s);
             }
             [mPatch,done] mPatch(done,-1);
         } else {
@@ -361,16 +461,16 @@ unverified proc mBlock(f,i,n) uses [lengthSlot,armFinish,spec,armAction,mStream,
                     [mPatch,mNext,width] mPatch(mPatch(mNext[0],-8*width),32);
                 } else {
                     [width] if (width>= -1048577) {
-                        [mExpr,f,k,child,rhs,i] mExpr(f,k==5 ? child[rhs[i]*8] : rhs[i]);
+                        [mExpr,f,k,r,child] mExpr(f,k==5 ? child[r*8] : r);
                     }
                 }
-                [mStream,armFinish,k,indexed,l,slot,n,varUnit,target,i,spec,f,width,lengthSlot]
+                [mStream,armFinish,k,indexed,l,slot,n,varUnit,target,i,s,width,lengthSlot]
                     mStream(armFinish(k,indexed,l ? slot[l] : n,
-                        varUnit[l ? target[l] : i]=="$string",spec[f],"03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff0123456789abcdef",width,lengthSlot[i]));
+                        varUnit[l ? target[l] : i],s,"03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff0123456789abcdef",width,lengthSlot[i]));
                 [n,k] n = n+(k==2);
                 [width] if (width<0) {
-                    [width] if (width< -1048577) { [mExpr,f,rhs,i] mExpr(f,rhs[i]); }
-                    [mBlock,f,after,i,n] mBlock(f,after[i],n);
+                    [width] if (width< -1048577) { [mExpr,f,r] mExpr(f,r); }
+                    [mBlock,f,after,i,n,s] mBlock(f,after[i],n,s);
                     [mStream] return mStream("bl heap_drop;");
                 }
             }

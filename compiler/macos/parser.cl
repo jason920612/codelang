@@ -235,3 +235,7 @@ unverified proc graphBlock(depth,safe) uses [armReplay,armBlockKind,cursor,error
     }
     [first] return first;
 }
+
+// Zeroed Stage A metadata buffers for the legacy macos.clproj frontend.
+buffer effectList[1409];
+buffer divergesFn[1409];

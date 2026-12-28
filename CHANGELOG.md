@@ -2,6 +2,29 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.454
+
+Stage B3a（Issue `#48` 推進：macOS ARM64 後端 Stage A2.3／A3 + B1e 降階與 Apple Silicon 三向自舉固定點）：將 `compiler/macos/{lowering,entry,cli,runtime,parser}.cl` 升級以支援型別化全域緩衝區（`buffer : lo..hi`）、`effects [...]` 效果化檢查程序、`diverges;` 遞迴深度守衛／遞減與 `boundaryUse` 位元遮罩（`0..3`），並維持 `compiler/macos.clproj` 原有的 `64` 檔上限（不修改 `compiler/macos.clproj`、`compiler/project.cl` 或 `bootstrap/seed.*`）。
+
+- **變更摘要**：
+  - `compiler/macos/lowering.cl`：新增純驗證輔助 `ArmEntryText`、`ArmNamedSlice`、`ArmLoadOrSave`、`ArmLogicCond`、`ArmNarrow`、`ArmGlobalSym`、`ArmTextMode`、`ArmOutKind`、`ArmCopyText`、`ArmCallCount`、`ArmAbsExpr`、`ArmIsBranchOp`；擴充 `ArmCallee(streaming: 0..3)` 與 `ArmFinish(unitName: string)`；`mExpr` 支援全域／型別化緩衝區、純文字控制碼、效果化空字串與返還拷貝判斷；`mBlock` 改收 `s`（`divergesFn[spec[f]] ? 0 : spec[f]`）以去除 `spec`／`divergesFn` 依賴並嚴格壓低指標。
+  - `compiler/macos/entry.cl`：擴充 `ArmFirstField(self, entryName)`；新增 `ArmSelfError`、`ArmNeg8`、`ArmIsStream`、`ArmParamKey`、`ArmNextBound`、`ArmBoundaryCheck(raw:0..1, r:0..1, u:0..3)`（修正 `boundaryUse[g]` 位元遮罩值域）；更新 `mBoundary` 以支援全域緩衝區保留與 `ArmRuntime(0..3)`。
+  - `compiler/macos/cli.cl`：擴充 `ArmOptionWidth(option, mode)`、`ArmRequest(..., mode, platform, over)`、`ArmEntry(..., eff) -> 0..2`；新增 `ArmIsPreview`、`ArmEnforceMode`；更新 `machine()` 傳遞 `seq-1` 與 `s` 給 `mBoundary`／`mBlock`。
+  - `compiler/macos/runtime.cl`：將 `ArmRuntime` 重新編號為 `0..3`（移除未用 `ArmRecord` 分支，`0/1` 為命令／原始邊界尾段、`2/3` 為 pool/stream 區段），避免 `mBoundary` 多餘呼叫 `ArmEndSection`。
+  - `compiler/macos/parser.cl`：置入舊版 `macos.clproj` 專用的零值 `buffer effectList[1409];`、`buffer divergesFn[1409];`，讓 `macos.clproj` 維持 `64` 檔上限。
+- **已形式證明 vs 執行期檢查與豁免**：
+  - **靜態已證明**：新增／強化上述 macOS 後端純驗證輔助契約；四個修改之豁免程序指標全數嚴格 `<= HEAD`：
+    - `mBlock`: `(39, 154, 162)` -> **`(39, 153, 161)`**
+    - `mBoundary`: `(35, 156, 155)` -> **`(29, 155, 154)`**
+    - `mExpr`: `(89, 414, 351)` -> **`(74, 408, 350)`**
+    - `machine`: `(58, 308, 242)` -> **`(52, 308, 242)`**
+  - **仍豁免項目**：`arm64`（`126`）與 `macos`（`124`）皆零新增、零調高、各減少 `9` 個欄位值，`arm64` 與 `reference`/`macos` 零一致性落差；`self`（`140`）、`reference`（`141`）、`bootstrap/exemptions.json`（`141`）零變動。
+  - **已知限制**：`compiler/macos.clproj` 仍使用舊版 `compiler/syntax.cl` + `macos/parser.cl` 前端，尚不解析 `buffer : lo..hi` / `diverges;` 語法（後續切換 Stage A 前端後即可於 Mac 原生編譯 `str_boundary.cl` 與 `rec_pos.cl`）；`compiler/arm64.clproj` 仍使用單檔 `machine/reference.cl` 前端。
+- **驗收結果**：
+  - **Windows AMD64 交叉建置**：`clmac-win.exe`（`E1BB24AA...`）成功交叉編譯 Mach-O ARM64 `clmac1`（`842,240` B，SHA-256 `0A32B39BA2E5C7AC699C296473D4FB24C87CC82CB47CD3AEBDB1314FC80915B3`）；`clarm-win.exe` 與 `clmac-win.exe` 交叉編譯 `pure_main.cl` 皆產出 `33,152` B（`RC=0`）。
+  - **Apple Silicon Mac ARM64 原生驗證（macOS `27.2`）**：`clmac1 -> clmac2 -> clmac3` 三向自舉位元完全一致（`0a32b39ba2e5c7ac699c296473d4fb24c87cc82cb47cd3aebdb1314fc80915b3`）；`codesign --verify --strict` 通過 `clmac1`、`clmac2`、`pure_arm`、`pure_mac_native`、`raw_mac_native`；原生執行 `pure_arm`（`RC=0`）、`pure_mac_native`（`RC=0`）與 `raw_mac_native`（`RC=3`）。
+  - **四前端 `check` 與自舉稽核**：`self`、`reference`、`arm64`、`macos` 皆 `RC=0`；`python tools/bootstrap_native.py` 通過（`0` 變動）。
+
 ## 1.453
 
 Stage B2e（Issue `#46` 推進：`mProgram`、`mApplication` 驗證完成；`entry.cl` 僅餘共用 `mCompile`）：將 `compiler/machine/entry.cl` 的 `mProgram`（`109` 路徑、`diverges;`）與 `mApplication`（`902` 路徑、`diverges;`；拆出 `mAppShader`、`mAppShaderCheck`、`mAppShaderParam`、`mAppLibrary`、`mAppLibArg`、`mAppLibWrite`、`mAppConsole`、`mAppConsoleStartup`、`mAppConsoleStart`、`mAppRequiredStep`、`mAppConsolePrefix`、`mAppEvents`、`mAppEventsInput`、`mAppEventsGrow`、`mAppConsoleFinish`、`mAppWriteback`）轉換為已形式證明之嚴格效果 `<i64>` 程序，並將 11 個共用緩衝區型別化置於各檔檢查前綴：`syntax.cl`（`fnName`、`fnLine`、`nb`、`body`、`boundaryUse`、`pureCount`）、`units.cl`（`listedMode`、`reached`）、`views.cl`（`writeCount`）與 `real.cl`（`realOutLow`、`realUse`）。

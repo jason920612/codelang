@@ -210,12 +210,12 @@ fn armRecord implements ArmRecord {
 }
 
 // Enter the self ABI check only for --self with the required name.
-intent ArmFirstField(self:0..1,entryOK:0..1) -> -1..2 {
+intent ArmFirstField(self:0..1,entryName:string) -> -1..2 {
     uses [];
-    ensures result == (self==0 ? 0 : entryOK==1 ? 2 : -1);
+    ensures result == (self==0 ? 0 : entryName=="machine" ? 2 : -1);
 }
 fn armFirstField implements ArmFirstField {
-    return [self,entryOK] = self==0 ? 0 : entryOK==1 ? 2 : -1;
+    return [self,entryName] = self==0 ? 0 : entryName=="machine" ? 2 : -1;
 }
 
 // Fields 2 through 5 are required by every self compiler. A missing
@@ -254,6 +254,54 @@ fn armBoundaryKind implements ArmBoundaryKind {
     return [raw,unitName] = raw==0 ? -3 : unitName=="$string" ? -1 : -2;
 }
 
+intent ArmSelfError(mode:-2..-1) -> string {
+    uses [];
+    ensures result==(mode== -1 ? "invalid self interface" : "invalid self session interface");
+}
+fn armSelfError implements ArmSelfError {
+    return [mode] = mode== -1 ? "invalid self interface" : "invalid self session interface";
+}
+
+intent ArmNeg8<i64>(n:0..2097152) -> -16777216..0 {
+    uses [];
+    ensures result==n*-8;
+}
+fn armNeg8 implements ArmNeg8 {
+    return [n] = n*-8;
+}
+
+intent ArmIsStream(frame:-3..-1) -> 0..1 {
+    uses [];
+    ensures result==(frame== -1 ? 1 : 0);
+}
+fn armIsStream implements ArmIsStream {
+    return [frame] = frame== -1 ? 1 : 0;
+}
+
+intent ArmParamKey(s:0..1408,j:0..7) -> 0..11271 {
+    uses [];
+    ensures result==8*s+j;
+}
+fn armParamKey implements ArmParamKey {
+    return [s,j] = 8*s+j;
+}
+
+intent ArmNextBound(f:1..1408,raw:0..1) -> 0..1408 {
+    uses [];
+    ensures result==(raw==1 ? f-1 : 0);
+}
+fn armNextBound implements ArmNextBound {
+    return [f,raw] = raw==1 ? f-1 : 0;
+}
+
+intent ArmBoundaryCheck(raw:0..1,r:0..1,u:0..3) -> 0..1 {
+    uses [];
+    ensures result==(raw==0 || (r==1 && u>0) ? 1 : 0);
+}
+fn armBoundaryCheck implements ArmBoundaryCheck {
+    return [raw,r,u] = raw==0 || (r==1 && u>0) ? 1 : 0;
+}
+
 buffer mHost[1];
 buffer mOutput[1];
 buffer mFlags[22];
@@ -261,61 +309,56 @@ buffer mNextOutput[1];
 
 // Raw entries and checked commands share the same descriptor format.
 // Only raw entries emit the session and the reachable boundary labels.
-unverified proc mBoundary(entry,self,raw,mode,f) uses [size,bufIndex,failAt,armNextField,armFieldName,mStream,armSession,nb,listedMode,mPatch,armSystemRuntime,armRuntime,reached,boundaryUse,spec,arity,mExpr,paramUnit,updateCount,extent,armFrame,lower,upper,outUnit,armDescriptor,lengthName,lengthSlot,heapResult,realVar,armBoundaryKind,parameterRow] {
+unverified proc mBoundary(entry,self,raw,mode,f) uses [armSelfError,armNeg8,armIsStream,armParamKey,armBoundaryCheck,armNextBound,size,bufIndex,failAt,armNextField,armFieldName,mStream,armSession,nb,listedMode,mPatch,armSystemRuntime,armRuntime,reached,boundaryUse,spec,arity,mExpr,paramUnit,updateCount,extent,armFrame,lower,upper,outUnit,armDescriptor,lengthName,lengthSlot,heapResult,realVar,armBoundaryKind,parameterRow] {
     [mode] while (mode>1) {
         [mode,armNextField,size,bufIndex,armFieldName]
             mode = armNextField(mode,size[bufIndex[armFieldName(mode)]]);
     }
     [mode] if (mode<0) {
-        [failAt,mode] return failAt(0,"macos-arm64",mode== -1 ?
-            "invalid self interface" : "invalid self session interface");
+        [failAt,armSelfError,mode] return failAt(0,"macos-arm64",armSelfError(mode));
     }
+    [f,raw,entry] f = raw ? f : entry;
     [raw] if (raw) {
         // Buffer reservations below emit no text. The host store can
         // therefore use a forward reference to the same zero-fill region.
         [mStream,armSession,mode,self] mStream(armSession(mode,self));
         [nb] var b = nb[0];
         [b] while (b) {
-            [listedMode,b] if (listedMode[b]) {
-                [b,mPatch,size] mPatch(71000+b,size[b]*-8);
-            }
+            [listedMode,extent,b,mPatch,armNeg8,size]
+                if ((listedMode[b] || extent[27656+b]) && mPatch(71000+b,armNeg8(size[b]))) {}
             [b] b = b-1;
         }
         [mPatch,entry] mPatch(65536+entry,15);
         [mStream,armSystemRuntime,mode,self] mStream(armSystemRuntime(mode,self));
-        [mStream,armRuntime] mStream(armRuntime(0));
-        [mStream,armRuntime] mStream(armRuntime(1));
+        [mStream,armRuntime] if (mStream(armRuntime(2)) || mStream(armRuntime(3))) {}
     }
     // A command has one entry. A raw program visits the checked
     // prefix in reverse order, skipping unused boundaries.
     [f] while (f) {
-        [reached,f,boundaryUse,raw] if (!raw || reached[f] && boundaryUse[f]) {
-            [armBoundaryKind,raw,outUnit,spec,f] var frame = armBoundaryKind(raw,outUnit[spec[f]]);
-            [frame] if (frame== -1) {
-                [mPatch,f] mPatch(69000+f,-1);
-                [mStream] mStream("hex 2a0080d2 02000014;");
-            }
-            [mPatch,f] mPatch(67000+f,-1);
+        [armBoundaryCheck,raw,reached,f,boundaryUse] if (armBoundaryCheck(raw,reached[f],boundaryUse[f])) {
+            [spec,f] var s = spec[f];
+            [armBoundaryKind,raw,outUnit,s] var frame = armBoundaryKind(raw,outUnit[s]);
             [arity,f] var j = arity[f];
-            [mStream,armFrame,frame,j] mStream(armFrame(frame,j));
+            [armIsStream,frame,mPatch,f,mStream,armFrame,j]
+                if ((armIsStream(frame) && (mPatch(69000+f,-1) || mStream("hex 2a0080d2 02000014;"))) ||
+                    mPatch(67000+f,-1) || mStream(armFrame(frame,j))) {}
             // Push in reverse order. Each descriptor is 32 bytes:
             // tag, padding, lower bound and upper bound. The optional
             // 16-byte string mode stays just below the frame.
             [j] while (j) {
                 [j] j = j-1;
-                [spec,f,j] var k = 8*spec[f]+j;
-                [mPatch,lower,k] mPatch(lower[k],129);
-                [mPatch,upper,k] mPatch(upper[k],130);
+                [armParamKey,s,j] var k = armParamKey(s,j);
                 [parameterRow,k] var d=parameterRow(k);
-                [mPatch,armDescriptor,extent,d,lengthName,lengthSlot,k,updateCount,paramUnit,heapResult,realVar]
-                    mPatch(armDescriptor(extent[d],lengthName[d],lengthSlot[d],updateCount[k],paramUnit[k],heapResult[k/8],k,realVar[d]),128);
-                [mStream,armRuntime] mStream(armRuntime(3));
+                [mPatch,lower,upper,k,armDescriptor,extent,d,lengthName,lengthSlot,updateCount,paramUnit,heapResult,s,realVar]
+                    if (mPatch(lower[k],129) || mPatch(upper[k],130) ||
+                        mPatch(armDescriptor(extent[d],lengthName[d],lengthSlot[d],updateCount[k],paramUnit[k],heapResult[s],k,realVar[d]),128)) {}
+                [mStream] mStream("hex e10bbfa9 e00f1ff8 080100aa;");
             }
             // Commands keep the descriptors for output. Raw callers
             // discard them after validation, before the precondition.
             [mExpr,f,raw] mExpr(f,262144+raw);
         }
-        [f,raw] f = (f-1)*raw;
+        [armNextBound,f,raw] f = armNextBound(f,raw);
     }
-    [mStream,armRuntime,raw] return mStream(armRuntime(2+2*raw));
+    [mStream,armRuntime,raw] return mStream(armRuntime(raw));
 }
