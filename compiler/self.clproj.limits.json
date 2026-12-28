@@ -136,8 +136,6 @@
 "enforce":{"statements":19,"expressions":79,"dependencySlots":77},
 "diagnosticError":{"statements":28,"expressions":74,"dependencySlots":86},
 "mRip":{"statements":2,"expressions":22,"dependencySlots":28},
-"mBss":{"statements":2,"expressions":15,"dependencySlots":15},
-"mLit":{"statements":6,"expressions":33,"dependencySlots":34},
 "mCString":{"statements":6,"expressions":18,"dependencySlots":22},
 "mImports":{"statements":36,"expressions":134,"dependencySlots":132},
 "mApi":{"statements":6,"expressions":32,"dependencySlots":30},

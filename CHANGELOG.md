@@ -2,6 +2,14 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.440
+
+Stage B1d（Issue `#44` 續批：`compiler/machine/amd64_symbols.cl` 清零）：以具備 `mProofBegin` 的 `v1.439`（`build\out439\two.exe`）作為自舉種子，將 `compiler/machine/amd64_symbols.cl` 最後 2 個豁免程序轉換為已形式證明的效果化 `<i64>` 程序：`mBss`（`MachineBss<i64>`，`effects [mNext, mSymbols, failAt]`）與 `mLit`（`MachineLit<i64>`，`effects [mLiteral, mValues, mValueCount, mDataBytes, mNext, mSymbols, len, failAt]`，補齊 `vc >= 65536`、`lbl < 80000 || lbl >= 262144` 與 `mSymbols[lbl] != 0` 守衛）。**`compiler/machine/amd64_symbols.cl` 正式達成零豁免程序、零未型別化緩衝區。**
+
+- **已形式證明與原生驗收**：新增 `MachineBss` 與 `MachineLit` 兩份嚴格效果契約，`self.clproj` 合約總數升至 **`1,033 / 1,408`**；`build\out440\two.exe check` 通過全部四個前端（`self`／`reference`／`arm64`／`macos`，皆 `RC=0`）。`compiler/self_contracts.json`、`self_effects.json` 與 `self.clproj.limits.json` 已重新產生為 LF 格式。
+- **豁免與仍未實作**：`compiler/self.clproj.limits.json` 豁免程序由 `174` 降至 **`172`**（移除 `mBss`、`mLit`；零新增、零調高、其餘 172 項不變；`reference` `141`／`arm64` `126` 零差異／`macos` `124`／`bootstrap/exemptions.json` `141`）。`#44` 累計已消除 **`9 / 16`** 個程序，剩餘 `mRip`、`mCString`、`mImports`、`mApi`、`mPE`、`mELF`、`mLink`（多數僅待純 `$string` 邊界呼叫即可一併清空並關閉 `#44`）。
+- **跨平台驗收**：Windows AMD64 四向固定點（`one == two == three == pinned2` = `B301101D8C7328813F59A640886AA0DA682FFAFDE0662F5332E6B30D16B12351`）、Linux AMD64 交叉編譯（`ELF` `1,359,552` B、`0F70A68F17AD408078571DB41972711CBC9ED16CB3B9A6712900A819FA4880C1`）與 `tools/bootstrap_native.py`（`569` 嚴格／`141` 豁免、`0` 變動）。未觸及任何 `reference`／`arm64`／`macos` 共用或平台檔案。
+
 ## 1.439
 
 Stage B1c（狀態依賴效果回傳值支援、`assembler.cl` 緩衝區全數型別化與驗證 `mPatch`）：在 `compiler/machine/proof_pass.cl` 新增嚴格契約 `ProofBegin`（`mProofBegin`，在 `sol[0] == 0 && hasEffect != 0` 時寫入既有語意哨兵 `-1`，免除 `proveUnique` 對純輸入唯一性的要求同時保留 `ensures` 與範圍證明，且同步設定 `mProofSite[0]`／`proofStart[0]` 並回傳 `hitsBefore`）、`SolveExtreme`（`mSolveExtreme`，整合 `ProjectSides` 與 `CommonExtreme`），並將 `mProofSite[0] = 0` 收合進 `ProofAdmission`（`mAdmitProof`），使 `verify` 三項指標嚴格下降（`45/192/212 -> 40/186/207`）。同步於 `compiler/machine/assembler.cl` 型別化全部 8 個剩餘緩衝區（`mNext`、`mRefs`、`mRefCount`、`mLiteral`、`mValues`、`mValueCount`、`mDataBytes`、`mPage`），並於 `compiler/machine/amd64_symbols.cl` 將 `mPatch` 轉為嚴格效果化 `<i64>` 程序 `MachinePatch`（重用 `mWordPacket` + `mEmit` 直接寫入 4 位元組小端位移，位元組等價且免去 `mPatchError` `$string` 邊界呼叫）。

@@ -396,16 +396,41 @@ proc mPatch implements MachinePatch {
     [] return 0;
 }
 
-unverified proc mBss(request) uses [mReserve,mBssSlot,mNext,mSymbols,mError] {
-    [mReserve,mNext,mSymbols,mBssSlot,request] var id =
-        mReserve(mNext,mSymbols[mBssSlot(mNext,request),1],request);
-    [id,mError] return id<0 ? mError("invalid BSS reservation") : id;
+intent MachineBss<i64>(request: 0..171798691839999) -> 0..262143 {
+    uses [MachineReserve, MachineBssSlot, MachineError];
+    effects [mNext, mSymbols, failAt];
+    ensures result >= 0;
+}
+proc mBss implements MachineBss {
+    [mReserve, mNext, mSymbols, mBssSlot, request] var id: -1..262143 =
+        mReserve(mNext, mSymbols[mBssSlot(mNext, request), 1], request);
+    [id] if (id < 0) {
+        [mError] return mError("invalid BSS reservation");
+    }
+    [id] return id;
 }
 
-unverified proc mLit(text) uses [mLiteral,mValues,mValueCount,mDataBytes,mInsertText,len,mError,mNext,mSymbols] {
-    [mLiteral,text] if (mLiteral[text]) { [mLiteral,text] return mLiteral[text]; }
-    [len,text] var n = len(text)+1;
-    [n,mDataBytes] if (n>8388608-mDataBytes[0]) { [mError] return mError("literal data too large"); }
-    [mInsertText,mLiteral,text,mValues,mValueCount,mDataBytes,mNext,mSymbols,n] return mInsertText(
-        mLiteral[text,1],mValues[mValueCount[0],1],mValueCount,mDataBytes,mNext,mSymbols[mNext[0],1],text,n);
+intent MachineLit<i64>(text: 0..65535) -> 0..262143 {
+    uses [MachineInsertText, MachineError];
+    effects [mLiteral, mValues, mValueCount, mDataBytes, mNext, mSymbols, len, failAt];
+    ensures result >= 0;
+}
+proc mLit implements MachineLit {
+    [mLiteral, text] if (mLiteral[text] != 0) {
+        [mLiteral, text] return mLiteral[text];
+    }
+    [len, text] var n: 1..2147483648 = len(text) + 1;
+    [n, mDataBytes] if (n > 4097 || n > 8388608 - mDataBytes[0]) {
+        [mError] return mError("literal data too large");
+    }
+    [mValueCount] var vc: 0..65536 = mValueCount[0];
+    [mNext] var lbl: 0..2147483647 = mNext[0];
+    [vc, lbl] if (vc >= 65536 || lbl < 80000 || lbl >= 262144) {
+        [mError] return mError("literal table full");
+    }
+    [mSymbols, lbl] if (mSymbols[lbl] != 0) {
+        [mError] return mError("duplicate literal label");
+    }
+    [mInsertText, mLiteral, text, mValues, vc, mValueCount, mDataBytes, mNext, mSymbols, lbl, n] return mInsertText(
+        mLiteral[text, 1], mValues[vc, 1], mValueCount, mDataBytes, mNext, mSymbols[lbl, 1], text, n);
 }
