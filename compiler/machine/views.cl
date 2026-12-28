@@ -122,6 +122,9 @@ fn variantHandled implements VariantHandled {
 
 // A fixed-length view is read-only unless its intent declares an update.
 // Parameter declarations use rows 16392..24583, disjoint from statement IDs.
+buffer updateSize[1409]: 0..16;
+buffer updateCount[11272]: 0..16;
+buffer updateIndex[22544]: 0..262143;
 buffer viewCells[1409];
 
 // Every named expression checks its direct statement edge once. Calls
@@ -349,12 +352,9 @@ buffer disjointRight[32];
 
 // Each contract has at most 16 exact writes. Count both the individual
 // clauses and the distinct borrowed parameters that they may modify.
-buffer updateSize[1409];
 buffer writeCount[1409];
-buffer updateCount[11272];
 buffer remainingWrites[9];
 buffer updateParam[22544];
-buffer updateIndex[22544];
 buffer updateValue[22544];
 buffer updateLine[22544];
 

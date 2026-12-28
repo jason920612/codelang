@@ -266,6 +266,13 @@ buffer child[2097152]: 0..262143;
 buffer slot[262144]: -1..63;
 buffer target[262144]: -1..65535;
 buffer nf[2]: 0..1408;
+buffer action[16384]: 0..65535;
+buffer stLine[16384]: 0..129048577;
+buffer lhs[16384]: 0..262143;
+buffer rhs[16384]: 0..262143;
+buffer yes[16384]: 0..16383;
+buffer no[16384]: 0..16383;
+buffer after[16384]: 0..16383;
 
 buffer tokens[1048576];
 buffer cursor[1];
@@ -645,14 +652,7 @@ buffer bufName[513];
 buffer bufLine[513];
 buffer body[1409];
 buffer stTop[1];
-buffer action[16384];
-buffer stLine[16384];
 buffer deps[16384];
-buffer lhs[16384];
-buffer rhs[16384];
-buffer yes[16384];
-buffer no[16384];
-buffer after[16384];
 buffer variable[16384];
 buffer varLine[16384];
 

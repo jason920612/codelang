@@ -638,6 +638,7 @@ proc mVectorOp implements MachineVectorOp {
 buffer mHeapUse[1]: 0..1;
 buffer mHistory[1048576]: -9223372036854775808..9223372036854775807;
 buffer mShaderMem[286752]: 0..4294967297;
+buffer mHeapLive[64]: 0..8589934591;
 
 intent MachineNewLabel<i64>() -> 80000..262143 {
     uses [MachineFresh, MachineError];
@@ -1192,222 +1193,388 @@ proc mVector implements MachineVector {
 
 // One capacity packet per live local. A released or moved pointer is
 // zero at runtime, so other control paths keep the same cleanup plan.
-buffer mHeapLive[64];
+
+intent MachineRecordSource<i64>(site: 0..129048577, tag: 0..65536) -> 0..0 {
+    uses [];
+    effects [mFlags, mHistory, mPos, mBias];
+    ensures result == 0;
+}
+proc mRecordSource implements MachineRecordSource {
+    [mFlags] var fp: -1..2147483647 = mFlags[20];
+    [fp] if (fp < 1 || fp > 1048575) { [] return 0; }
+    [mPos] var off: 0..8388608 = mPos[0];
+    [mBias] var bi: 0..7168 = mBias[0];
+    [mHistory, fp, off, bi, site] mHistory[fp - 1] = (off + bi) * 134217728 + site;
+    [mHistory, fp, tag] mHistory[fp] = tag;
+    [mFlags, fp] mFlags[20] = fp < 1048574 ? fp + 2 : 1048575;
+    [] return 0;
+}
+
+intent MachineBlockWhileSimd<i64>(f: 1..1408, sf: 0..1408, i: 1..16383) -> 0..0 {
+    uses [MachineLane, MachineNewLabel, MachineEmit, MachineSlotLoad, MachineMark, MachinePairCounter, MachineRip, MachineVector, MachinePairMemory, MachineLocal, MachineRegisters];
+    effects [updateSize, updateIndex, yes, lhs, rhs, op, val, target, slot, child, count, arity, spec, wide, outUnit, effectList, extent, size, lengthName, lengthSlot, eTop, outLo, outHi, loc, nf, realText, realExpr, mShaderMem, mWords, mFlags, mLinkSlot, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mNext, mSymbols, mLiteral, mValues, mValueCount, mDataBytes, warn, warnNum, files, mSourcePages, mRecords, mModuleName, mFileModule, byte, len, failAt];
+    diverges;
+    ensures result == 0;
+}
+proc mBlockWhileSimd implements MachineBlockWhileSimd {
+    [updateSize, sf, updateIndex] var idx: 0..262143 = updateSize[sf] == 1 ? updateIndex[sf * 16] : 0;
+    [idx, op] if (idx == 0 || op[idx] != "id") { [] return 0; }
+    [target, idx] var ti: -1..65535 = target[idx];
+    [yes, i] var yi: 0..16383 = yes[i];
+    [lhs, yi] var dest: 0..262143 = lhs[yi];
+    [rhs, yi] var formula: 0..262143 = rhs[yi];
+    [target, dest] var td: -1..65535 = target[dest];
+    [slot, dest] var sd: -1..63 = slot[dest];
+    [slot, idx] var si: -1..63 = slot[idx];
+    [slot, child, dest] var sc: -1..63 = slot[child[dest * 8]];
+    [ti, td, sd, si, sc] if (ti <= 0 || td <= 0 || td > 28168 || td != ti || sd < 0 || si < 0 || sc < 0) { [] return 0; }
+    [mLane, formula, td, dest] if (mLane(formula, 0, td, dest) == 0) { [] return 0; }
+    [mNewLabel] var again: 80000..262143 = mNewLabel();
+    [mNewLabel] var tail: 80000..262143 = mNewLabel();
+    [mEmit, mSlotLoad, sd] mEmit(mSlotLoad(sd, 8));
+    [mEmit, mSlotLoad, si] mEmit(mSlotLoad(si, 9));
+    [mMark, again] mMark(again);
+    [mEmit, mPairCounter] mEmit(mPairCounter(0));
+    [mRip, tail] mRip("jb", tail);
+    [mVector, f, formula] mVector(f, formula, 0);
+    [mEmit, mPairMemory] mEmit(mPairMemory(1));
+    [mEmit, mPairCounter] mEmit(mPairCounter(1));
+    [mEmit, mPairCounter] mEmit(mPairCounter(2));
+    [mRip, again] mRip("jmp", again);
+    [mMark, tail] mMark(tail);
+    [mEmit, mLocal, si] mEmit(mLocal(si, 0));
+    [mEmit, mRR] mEmit(mRR(41, 0, 9));
+    [mEmit, mLocal, sc] return mEmit(mLocal(sc, 1));
+}
+
+intent MachineBlockHeapIfFinish<i64>(source: 0..16383, sInit: -1..63, branch: 80000..262143, n: 0..64) -> 0..0 {
+    uses [MachineEmit, MachineLocal, MachineRip, MachineNewLabel, MachineMark];
+    effects [memOffset, mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
+}
+proc mBlockHeapIfFinish implements MachineBlockHeapIfFinish {
+    [source] if (source != 0) {
+        [memOffset, source] var sMo: -1..1024 = memOffset[source];
+        [sMo, sInit] if (sMo >= 0 && sMo / 2 <= 63 && sInit >= 0) {
+            [mNewLabel] var reuse: 80000..262143 = mNewLabel();
+            [mNewLabel] var ready: 80000..262143 = mNewLabel();
+            [mEmit, mLocal, sMo] mEmit(mLocal(sMo / 2, 0));
+            [mRip, branch] mRip("cmp rax rcx ja", branch);
+            [mRip, reuse] mRip("je", reuse);
+            [mRip] mRip("call", "try_heap");
+            [mRip, ready] mRip("jmp", ready);
+            [mMark, reuse] mMark(reuse);
+            [mEmit, mLocal, sInit] mEmit(mLocal(sInit, 0));
+            [mMark, ready] mMark(ready);
+        }
+    } else {
+        [mRip] mRip("call", "try_heap");
+    }
+    [n] if (n < 64) {
+        [mEmit, mLocal, n] return mEmit(mLocal(n, 1));
+    }
+    [] return 0;
+}
+
+intent MachineBlockHeapIf<i64>(destDecl: 0..16383, branch: 80000..262143, n: 0..64) -> 0..0 {
+    uses [MachineEmit, MachineSlotLoad, MachineLocal, MachineRip, MachineImm, MachineRegisters, MachineBlockHeapIfFinish];
+    effects [rhs, memOffset, lengthSlot, op, target, slot, mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
+}
+proc mBlockHeapIf implements MachineBlockHeapIf {
+    [rhs, destDecl] var init: 0..262143 = rhs[destDecl];
+    [memOffset, destDecl] var mo: -1..1024 = memOffset[destDecl];
+    [mo] if (mo < 0) { [] return 0; }
+    [mo] var capacity: 0..512 = mo / 2;
+    [capacity] if (capacity > 63) { [] return 0; }
+    [lengthSlot, destDecl] var dLen: 0..63 = lengthSlot[destDecl];
+    [op, init, target] var srcT: -1..65535 = op[init] == "id" ? target[init] : 0;
+    [srcT] var source: 0..16383 = srcT > 0 && srcT < 16384 ? srcT : 0;
+    [slot, init] var sInit: -1..63 = slot[init];
+    [source] if (source != 0) {
+        [lengthSlot, source] var sLen: 0..63 = lengthSlot[source];
+        [mEmit, mSlotLoad, dLen] mEmit(mSlotLoad(dLen, 1));
+        [mEmit, mLocal, sLen] mEmit(mLocal(sLen, 0));
+        [mRip, branch] mRip("cmp rax rcx ja", branch);
+    }
+    [mEmit, mLocal, capacity] mEmit(mLocal(capacity, 0));
+    [mImm] mImm(1, 1048576);
+    [mRip, branch] mRip("cmp rax rcx ja", branch);
+    [mEmit, mRR] mEmit(mRR(137, 1, 0));
+    [dLen, capacity] if (dLen != capacity) {
+        [mEmit, mLocal, dLen] mEmit(mLocal(dLen, 0));
+        [mRip, branch] mRip("cmp rax rcx ja", branch);
+    }
+    [mBlockHeapIfFinish, source, sInit, branch, n] return mBlockHeapIfFinish(source, sInit, branch, n);
+}
+
+intent MachineBlockHeapVar<i64>(f: 1..1408, i: 1..16383, n: 0..63, e: 0..262143) -> 0..0 {
+    uses [MachineEmit, MachineSlotLoad, MachineNewLabel, MachineRip, MachineRaw, MachineLocal, MachineMark, MachineImm, MachineExpr, MachineHeapBind];
+    effects [heapResult, memOffset, mHeapLive, mHeapUse, op, val, target, slot, child, count, arity, spec, wide, outUnit, effectList, extent, size, lengthName, lengthSlot, eTop, outLo, outHi, loc, nf, mShaderMem, mWords, mFlags, mLinkSlot, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mNext, mSymbols, mLiteral, mValues, mValueCount, mDataBytes, warn, warnNum, files, mSourcePages, mRecords, mModuleName, mFileModule, byte, len, failAt];
+    diverges;
+    ensures result == 0;
+}
+proc mBlockHeapVar implements MachineBlockHeapVar {
+    [op, e] var oe: 0..65535 = op[e];
+    [memOffset, i] var mo: -1..1024 = memOffset[i];
+    [slot, e] var se: -1..63 = slot[e];
+    [target, e] var te: -1..65535 = target[e];
+    [lengthSlot, i] var iLen: 0..63 = lengthSlot[i];
+    [oe] if (oe == "id") {
+        [se] if (se >= 0) {
+            [mo] if (mo >= 0 && mo % 2 != 0) {
+                [mEmit, mSlotLoad, n] mEmit(mSlotLoad(n, 7));
+                [mEmit, mSlotLoad, se] mEmit(mSlotLoad(se, 6));
+                [mNewLabel] var retained: 80000..262143 = mNewLabel();
+                [mRip, retained] mRip("cmp rdi rsi je", retained);
+                [te] if (te >= 0 && te <= 28168) {
+                    [mEmit, mSlotLoad, lengthSlot, te] mEmit(mSlotLoad(lengthSlot[te], 1));
+                }
+                [mRaw] mRaw("f3 48 a5");
+                [mHeapLive, se] var hl: 0..8589934591 = mHeapLive[se];
+                [mEmit, hl] mEmit(hl);
+                [mEmit, mLocal, se] mEmit(mLocal(se, 0));
+                [mRip] mRip("call", "free");
+                [mMark, retained] mMark(retained);
+            } else {
+                [mEmit, mLocal, se] mEmit(mLocal(se, 0));
+                [mEmit, mLocal, n] mEmit(mLocal(n, 1));
+            }
+            [mImm] mImm(0, 0);
+            [mEmit, mLocal, se] mEmit(mLocal(se, 1));
+        }
+    } else {
+        [oe, te, heapResult, spec] var returned: 0..1 = oe == "call" && te >= 0 && te <= 1408 && heapResult[spec[te]] != 0 ? 1 : 0;
+        [mo] if (mo < 0 || mo % 2 == 0) {
+            [returned] if (returned != 0) {
+                [mImm] mImm(0, 0);
+            } else {
+                [mEmit, mSlotLoad, iLen] mEmit(mSlotLoad(iLen, 1));
+                [mRip] mRip("call", "alloc");
+            }
+            [mEmit, mLocal, n] mEmit(mLocal(n, 1));
+        }
+        [oe] if (oe == "call") {
+            [mExpr, f, e] mExpr(f, e);
+        }
+        [returned] if (returned != 0) {
+            [mEmit, mLocal, n] mEmit(mLocal(n, 1));
+        }
+    }
+    [mo] if (mo >= 0 && mo <= 15) {
+        [mHeapBind, mHeapLive, n, mHeapUse, mo] mHeapBind(mHeapLive[n, 1], mHeapUse, mo);
+    }
+    [] return 0;
+}
+
+intent MachineBlockVarScalar<i64>(f: 1..1408, i: 1..16383, n: 0..64, e: 0..262143, l: 0..262143, tl: -1..65535) -> 0..0 {
+    uses [MachineExpr, MachineBlockHeapVar, MachineRip, MachineResource, MachineBss, MachineEmit, MachineRegisters, MachineImm, MachineLocal, MachineRaw, MachineError];
+    effects [varUnit, heapCells, heapResult, memOffset, mHeapLive, mHeapUse, op, val, target, slot, child, count, arity, spec, wide, outUnit, effectList, extent, size, lengthName, lengthSlot, eTop, outLo, outHi, loc, nf, mShaderMem, mWords, mFlags, mLinkSlot, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mNext, mSymbols, mLiteral, mValues, mValueCount, mDataBytes, warn, warnNum, files, mSourcePages, mRecords, mModuleName, mFileModule, byte, len, failAt];
+    diverges;
+    ensures result == 0;
+}
+proc mBlockVarScalar implements MachineBlockVarScalar {
+    [extent, i] var w: 0..2097152 = extent[i];
+    [l, w] if (l == 0 && w != 0) {
+        [heapCells, i] if (heapCells[i] != 0) {
+            [n] if (n < 64) {
+                [mBlockHeapVar, f, i, n, e] mBlockHeapVar(f, i, n, e);
+            }
+        } else {
+            [n, w] if (n < 64 && w <= 1024) {
+                [mBss, w] var sym: 0..262143 = mBss(8 * w);
+                [sym] if (sym < 80000) {
+                    [mError] return mError("invalid local storage");
+                }
+                [mRip, mResource, sym, w] mRip("lea rax", mResource(sym, 8 * w));
+                [mEmit, mLocal, n] mEmit(mLocal(n, 1));
+                [mEmit, mRR] mEmit(mRR(137, 7, 0));
+                [mImm, w] mImm(1, w);
+                [mRaw] mRaw("31 c0 f3 48 ab");
+            }
+        }
+        [] return 0;
+    }
+    [l, slot, n] var destSlot: -1..64 = l != 0 ? slot[l] : n;
+    [l, tl, varUnit, i] var vu: 0..65535 = l != 0 ? (tl >= 0 && tl <= 28168 ? varUnit[tl] : 0) : varUnit[i];
+    [mExpr, f, e] mExpr(f, e);
+    [vu] if (vu == "$string") {
+        [mBss] var ssym: 0..262143 = mBss(4097);
+        [ssym] if (ssym < 80000) {
+            [mError] return mError("invalid string storage");
+        }
+        [mRip, mResource, ssym] mRip("lea rdi", mResource(ssym, 4097));
+        [mRip] mRip("call", "copy");
+    }
+    [destSlot] if (destSlot >= 0 && destSlot <= 63) {
+        [mEmit, mLocal, destSlot] return mEmit(mLocal(destSlot, 1));
+    }
+    [] return 0;
+}
+
+intent MachineBlockVarSet<i64>(f: 1..1408, i: 1..16383, n: 0..64, k: 0..65535, e: 0..262143) -> 0..16383 {
+    uses [MachineLane, MachineVector, MachineAddress, MachineEmit, MachinePush, MachineExpr, MachinePop, MachineRaw, MachineBlockVarScalar];
+    effects [lhs, rhs, after, action, varUnit, heapCells, heapResult, memOffset, mHeapLive, mHeapUse, op, val, target, slot, child, count, arity, spec, wide, outUnit, effectList, extent, size, lengthName, lengthSlot, eTop, outLo, outHi, loc, nf, realText, realExpr, mShaderMem, mWords, mFlags, mLinkSlot, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mNext, mSymbols, mLiteral, mValues, mValueCount, mDataBytes, warn, warnNum, files, mSourcePages, mRecords, mModuleName, mFileModule, byte, len, failAt];
+    diverges;
+    ensures result >= 0 && result <= 16383;
+}
+proc mBlockVarSet implements MachineBlockVarSet {
+    [lhs, i] var l: 0..262143 = lhs[i];
+    [after, i] var pair: 0..16383 = after[i];
+    [lhs, pair] var m: 0..262143 = lhs[pair];
+    [target, l] var tl: -1..65535 = target[l];
+    [rhs, pair] var rp: 0..262143 = rhs[pair];
+    [op, l] var ol: 0..65535 = op[l];
+    [action, pair] var ap: 0..65535 = action[pair];
+    [k, l, pair, m, ap, ol, tl] if (k == "set" && l != 0 && pair != 0 && m != 0 && ap == "set" && ol == "at" && tl >= 0 && tl <= 28168) {
+        [mLane, l, m, tl, e, rp] if (mLane(l, m, tl, l) != 0 && mLane(e, rp, tl, l) != 0) {
+            [mVector, f, e, rp] mVector(f, e, rp);
+            [mRaw] mRaw("48 83 ec 10 f3 0f 7f 04 24");
+            [mAddress, f, m] mAddress(f, m);
+            [mAddress, f, l] mAddress(f, l);
+            [mRaw] mRaw("f3 0f 6f 04 24 48 83 c4 10 f3 0f 7f 00");
+            [pair] return pair;
+        }
+    }
+    [l, ol] if (l != 0 && ol == "at") {
+        [mAddress, f, l] mAddress(f, l);
+        [mEmit, mPush] mEmit(mPush(0));
+        [mExpr, f, e] mExpr(f, e);
+        [mEmit, mPop] mEmit(mPop(1));
+        [mRaw] mRaw("48 89 01");
+        [i] return i;
+    }
+    [mBlockVarScalar, f, i, n, e, l, tl] mBlockVarScalar(f, i, n, e, l, tl);
+    [i] return i;
+}
+
+intent MachineBlockControl<i64>(f: 1..1408, sf: 0..1408, i: 1..16383, n: 0..64, k: 0..65535, e: 0..262143) -> 0..0 {
+    uses [MachineNewLabel, MachineBlockWhileSimd, MachineMark, MachineBlockHeapIf, MachineExpr, MachineRip, MachineBlock];
+    effects [yes, no, stLine, lhs, after, action, varUnit, heapCells, heapResult, memOffset, mHeapLive, mHeapUse, updateSize, updateIndex, rhs, op, val, target, slot, child, count, arity, spec, wide, outUnit, effectList, extent, size, lengthName, lengthSlot, eTop, outLo, outHi, loc, nf, realText, realExpr, divergesFn, mShaderMem, mWords, mFlags, mHistory, mLinkSlot, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mNext, mSymbols, mLiteral, mValues, mValueCount, mDataBytes, warn, warnNum, files, mSourcePages, mRecords, mModuleName, mFileModule, byte, len, failAt];
+    diverges;
+    ensures result == 0;
+}
+proc mBlockControl implements MachineBlockControl {
+    [yes, i] var destDecl: 0..16383 = yes[i];
+    [no, i] var noDecl: 0..16383 = no[i];
+    [heapCells, destDecl] var hDest: 0..1048576 = heapCells[destDecl];
+    [memOffset, destDecl] var moDest: -1..1024 = memOffset[destDecl];
+    [mNewLabel] var branch: 80000..262143 = mNewLabel();
+    [mNewLabel] var done: 80000..262143 = mNewLabel();
+    [k] if (k == "while") {
+        [mBlockWhileSimd, f, sf, i] mBlockWhileSimd(f, sf, i);
+        [mMark, branch] mMark(branch);
+    }
+    [k, hDest, moDest] if (k == "if" && hDest != 0 && moDest >= 0 && moDest % 2 != 0) {
+        [mBlockHeapIf, destDecl, branch, n] mBlockHeapIf(destDecl, branch, n);
+    } else {
+        [mExpr, f, e] mExpr(f, e);
+    }
+    [mRip, k, done, branch] mRip("test rax je", k == "while" ? done : branch);
+    [mBlock, f, destDecl, n] mBlock(f, destDecl, n);
+    [k] if (k == "while") {
+        [mRip, branch] mRip("jmp", branch);
+    } else {
+        [noDecl] if (noDecl != 0) {
+            [mRip, done] mRip("jmp", done);
+        }
+        [mMark, branch] mMark(branch);
+        [mBlock, f, noDecl, n] mBlock(f, noDecl, n);
+    }
+    [mMark, done] return mMark(done);
+}
+
+intent MachineBlockCleanup<i64>(sf: 0..1408, af: 0..8, first: 0..64, n: 0..64, returning: 0..1) -> 0..0 {
+    uses [MachineHeapLeave, MachineEmit, MachinePush, MachineLocal, MachineRip, MachinePop, MachineTracksDepth, MachineReturn];
+    effects [mHeapLive, divergesFn, mPos, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
+}
+proc mBlockCleanup implements MachineBlockCleanup {
+    [returning, af, first] var j: 0..64 = returning != 0 ? af : first;
+    [] var save: 0..1 = 0;
+    [j, n] while (j < n)
+        invariant [j, save] j >= 0 && j <= 64 && save >= 0 && save <= 1;
+        decreases [j] 64 - j;
+    {
+        [mHeapLive, j] if (mHeapLive[j] != 0) {
+            [mHeapLeave, mHeapLive, j, first] var packet: 0..8589934591 = mHeapLeave(mHeapLive[j, 1], j, first);
+            [returning, save] if (returning != 0 && save == 0) {
+                [mEmit, mPush] mEmit(mPush(0));
+                [] save = 1;
+            }
+            [mEmit, packet] mEmit(packet);
+            [mEmit, mLocal, j] mEmit(mLocal(j, 0));
+            [mRip] mRip("call", "free");
+        }
+        [j] j = j + 1;
+    }
+    [returning] if (returning != 0) {
+        [save] if (save != 0) {
+            [mEmit, mPop] mEmit(mPop(0));
+        }
+        [mTracksDepth, sf, divergesFn] if (mTracksDepth(sf, divergesFn[sf]) != 0) {
+            [mRip] mRip("dec", "depth");
+        }
+        [mEmit, mReturn] return mEmit(mReturn());
+    }
+    [] return 0;
+}
 
 // Both arms start at the same lexical slot. Declarations in a nested
 // block cannot advance the parent's cursor. Proof statements emit no code.
-unverified proc mBlock(f,i,n) uses [divergesFn,mFlags,mHistory,mPos,mBias,mSourcePoint,stLine,heapResult,memOffset,spec,updateSize,updateIndex,mPairMemory,mPairCounter,mLane,mVector,heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapBind,mHeapLeave,mSlotLoad,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mTracksDepth,mNext] {
-    // Heap arrays declared from this slot on belong to this block.
-    [n] var first = n;
-    [spec,f] var sf = spec[f];
-    [] var returning=0;
-    [i,returning] while (i && !returning) {
-        [mFlags] if (mFlags[20]) {
-            [mSourcePoint,mFlags,mHistory,mPos,mBias,stLine,i] mSourcePoint(
-                mFlags[20,1],mHistory[mFlags[20]-1,2],mPos[0],mBias[0],stLine[i],0);
+intent MachineBlock<i64>(f: 1..1408, i: 0..16383, n: 0..64) -> 0..0 {
+    uses [MachineRecordSource, MachineBlockControl, MachineBlockVarSet, MachineExpr, MachineEmit, MachineLocal, MachineRip, MachineImm, MachineBlockCleanup];
+    effects [yes, no, stLine, lhs, after, action, varUnit, heapCells, heapResult, memOffset, mHeapLive, mHeapUse, updateSize, updateIndex, rhs, op, val, target, slot, child, count, arity, spec, wide, outUnit, effectList, extent, size, lengthName, lengthSlot, eTop, outLo, outHi, loc, nf, realText, realExpr, divergesFn, mShaderMem, mWords, mFlags, mHistory, mLinkSlot, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mNext, mSymbols, mLiteral, mValues, mValueCount, mDataBytes, warn, warnNum, files, mSourcePages, mRecords, mModuleName, mFileModule, byte, len, failAt];
+    diverges;
+    ensures result == 0;
+}
+proc mBlock implements MachineBlock {
+    [n] var first: 0..64 = n;
+    [i] var curI: 0..16383 = i;
+    [n] var curN: 0..64 = n;
+    [spec, f] var sf: 0..1408 = spec[f];
+    [arity, f] var af: 0..8 = arity[f];
+    [] var returning: 0..1 = 0;
+    [] var rem: 0..16384 = 16384;
+    [curI, returning, rem] while (curI != 0 && returning == 0 && rem > 0)
+        invariant [curI, returning, curN, rem] curI >= 0 && curI <= 16383 && returning >= 0 && returning <= 1 && curN >= 0 && curN <= 64 && rem >= 0 && rem <= 16384;
+        decreases [rem] rem;
+    {
+        [mRecordSource, stLine, curI] mRecordSource(stLine[curI], 0);
+        [action, curI] var k: 0..65535 = action[curI];
+        [rhs, curI] var e: 0..262143 = rhs[curI];
+        [curI] var stepI: 0..16383 = curI;
+        [k] if (k == "if" || k == "while") {
+            [mBlockControl, f, sf, curI, curN, k, e] mBlockControl(f, sf, curI, curN, k, e);
         }
-        [action,i] var k = action[i];
-        [rhs,i] var e = rhs[i];
-        [k] if (k=="if" || k=="while") {
-            [mFresh,mNext] var branch = mFresh(mNext);
-            [mFresh,mNext] var done = mFresh(mNext);
-            [k] if (k=="while") {
-                // Only checkUnits-certified whole-slice loops have an
-                // index identifier bound to a view. The sole body store
-                // precedes the unit step. Its two lanes are independent.
-                [updateSize,sf,updateIndex] var idx = updateSize[sf]==1 ? updateIndex[sf*16] : 0;
-                [idx,op,target] if (idx && op[idx]=="id" && target[idx]) {
-                    [lhs,yes,i] var dest = lhs[yes[i]];
-                    [rhs,yes,i] var formula = rhs[yes[i]];
-                    [target,dest,idx,mLane,formula] if (target[dest]==target[idx] && mLane(formula,0,target[dest],dest)) {
-                        // R8 and R9 are private to this call-free sequence.
-                        // The packed evaluator uses only RAX, RCX, XMM0..3
-                        // and balanced stack slots for intermediate values.
-                        [mFresh,mNext] var again = mFresh(mNext);
-                        [mFresh,mNext] var tail = mFresh(mNext);
-                        [mEmit,mSlotLoad,slot,dest] mEmit(mSlotLoad(slot[dest],8));
-                        [mEmit,mSlotLoad,slot,idx] mEmit(mSlotLoad(slot[idx],9));
-                        [mMark,again] mMark(again);
-                        [mEmit,mPairCounter] mEmit(mPairCounter(0));
-                        [mRip,tail] mRip("jb",tail);
-                        [mVector,f,formula] mVector(f,formula,0);
-                        [mEmit,mPairMemory] mEmit(mPairMemory(1));
-                        [mEmit,mPairCounter] mEmit(mPairCounter(1));
-                        [mEmit,mPairCounter] mEmit(mPairCounter(2));
-                        [mRip,again] mRip("jmp",again);
-                        [mMark,tail] mMark(tail);
-                        // Resume the scalar loop at n - remaining. A zero
-                        // length reaches the guard without any memory read.
-                        [mEmit,mLocal,slot,idx] mEmit(mLocal(slot[idx],0));
-                        [mEmit,mRR] mEmit(mRR(41,0,9));
-                        [mEmit,mLocal,slot,child,dest] mEmit(mLocal(slot[child[dest*8]],1));
-                    }
-                }
-                [mMark,branch] mMark(branch);
+        [k] if (k == "var" || k == "set") {
+            [mBlockVarSet, f, curI, curN, k, e] stepI = mBlockVarSet(f, curI, curN, k, e);
+            [k, curN] if (k == "var" && curN < 64) { [curN] curN = curN + 1; }
+        }
+        [k] if (k == "return") {
+            [mExpr, f, e] mExpr(f, e);
+            [] returning = 1;
+        }
+        [k] if (k == "release") {
+            [target, e] var te: -1..65535 = target[e];
+            [slot, e] var se: -1..63 = slot[e];
+            [te, se, heapCells] if (te >= 0 && te < 16384 && se >= 0 && heapCells[te] != 0) {
+                [mHeapLive, se] var hl: 0..8589934591 = mHeapLive[se];
+                [mEmit, hl] mEmit(hl);
+                [mEmit, mLocal, se] mEmit(mLocal(se, 0));
+                [mRip] mRip("call", "free");
+                [mImm] mImm(0, 0);
+                [mEmit, mLocal, se] mEmit(mLocal(se, 1));
             }
-            [yes,i] var destDecl = yes[i];
-            [k,heapCells,destDecl,memOffset] if (k=="if" && heapCells[destDecl] && memOffset[destDecl]%2) {
-                // Reject overflow and shrinkage before any allocation.
-                // The success arm starts with this exact declaration.
-                [rhs,destDecl] var init = rhs[destDecl];
-                [op,init,target] var source = op[init]=="id" ? target[init] : 0;
-                [memOffset,destDecl] var capacity = memOffset[destDecl]/2;
-                [source] if (source) {
-                    [mEmit,mSlotLoad,lengthSlot,destDecl] mEmit(mSlotLoad(lengthSlot[destDecl],1));
-                    [mEmit,mLocal,lengthSlot,source] mEmit(mLocal(lengthSlot[source],0));
-                    [mRip,branch] mRip("cmp rax rcx ja",branch);
-                }
-                [mEmit,mLocal,capacity] mEmit(mLocal(capacity,0));
-                [mImm] mImm(1,1048576);
-                [mRip,branch] mRip("cmp rax rcx ja",branch);
-                [mEmit,mRR] mEmit(mRR(137,1,0));
-                [lengthSlot,destDecl,capacity] if (lengthSlot[destDecl]!=capacity) {
-                    [mEmit,mLocal,lengthSlot,destDecl] mEmit(mLocal(lengthSlot[destDecl],0));
-                    [mRip,branch] mRip("cmp rax rcx ja",branch);
-                }
-                [source] if (source) {
-                    [mFresh,mNext] var reuse = mFresh(mNext);
-                    [mFresh,mNext] var ready = mFresh(mNext);
-                    [mEmit,mLocal,memOffset,source] mEmit(mLocal(memOffset[source]/2,0));
-                    [mRip,branch] mRip("cmp rax rcx ja",branch);
-                    [mRip,reuse] mRip("je",reuse);
-                    [mRip] mRip("call","try_heap");
-                    [mRip,ready] mRip("jmp",ready);
-                    [mMark,reuse] mMark(reuse);
-                    [mEmit,mLocal,slot,init] mEmit(mLocal(slot[init],0));
-                    [mMark,ready] mMark(ready);
-                } else { [mRip] mRip("call","try_heap"); }
-                [mEmit,mLocal,n] mEmit(mLocal(n,1));
-            } else { [mExpr,f,e] mExpr(f,e); }
-            [mRip,k,done,branch] mRip("test rax je",k=="while" ? done : branch);
-            [mBlock,f,destDecl,n] mBlock(f,destDecl,n);
-            [k] if (k=="while") { [mRip,branch] mRip("jmp",branch); }
-            else {
-                [no,i] if (no[i]) { [mRip,done] mRip("jmp",done); }
-                [mMark,branch] mMark(branch);
-                [mBlock,f,no,i,n] mBlock(f,no[i],n);
-            }
-            [mMark,done] mMark(done);
         }
-        [k] if (k=="var" || k=="set") {
-            [lhs,i] var l = lhs[i];
-            [after,i] var pair = after[i];
-            [lhs,pair] var m = lhs[pair];
-            [k,l,op,m,action,pair,target,mLane,e,rhs] if (k=="set" && l && pair && m &&
-                action[pair]=="set" && op[l]=="at" && mLane(l,m,target[l],l) && mLane(e,rhs[pair],target[l],l)) {
-                [mVector,f,e,rhs,pair] mVector(f,e,rhs[pair]);
-                [mRaw] mRaw("48 83 ec 10 f3 0f 7f 04 24");
-                [mAddress,f,m] mAddress(f,m);
-                [mAddress,f,l] mAddress(f,l);
-                [mRaw] mRaw("f3 0f 6f 04 24 48 83 c4 10 f3 0f 7f 00");
-                [pair] i = pair;
-            } else {
-                [l,op] if (l && op[l]=="at") {
-                    [mAddress,f,l] mAddress(f,l);
-                    [mEmit,mPush] mEmit(mPush(0));
-                    [mExpr,f,e] mExpr(f,e);
-                    [mEmit,mPop] mEmit(mPop(1));
-                    [mRaw] mRaw("48 89 01");
-                } else {
-                    [l,extent,i] if (!l && extent[i]) {
-                        [heapCells,i] if (heapCells[i]) {
-                            [op,e] if (op[e]=="id") {
-                                // Other paths may still own the source. Clear
-                                // only the pointer on this path, so every exit
-                                // can run the same zero-aware cleanup.
-                                [memOffset,i] if (memOffset[i]%2) {
-                                    // Copy the old prefix. Both operating systems
-                                    // supply zero-filled pages for the extension.
-                                    [mEmit,mSlotLoad,n] mEmit(mSlotLoad(n,7));
-                                    [mEmit,mSlotLoad,slot,e] mEmit(mSlotLoad(slot[e],6));
-                                    // The same mapping needs neither a copy nor a free.
-                                    [mFresh,mNext] var retained = mFresh(mNext);
-                                    [mRip,retained] mRip("cmp rdi rsi je",retained);
-                                    [mEmit,mSlotLoad,lengthSlot,target,e] mEmit(mSlotLoad(lengthSlot[target[e]],1));
-                                    [mRaw] mRaw("f3 48 a5");
-                                    [mEmit,mHeapLive,slot,e] mEmit(mHeapLive[slot[e]]);
-                                    [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],0));
-                                    [mRip] mRip("call","free");
-                                    [mMark,retained] mMark(retained);
-                                } else {
-                                    [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],0));
-                                    [mEmit,mLocal,n] mEmit(mLocal(n,1));
-                                }
-                                [mImm] mImm(0,0);
-                                [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],1));
-                            } else {
-                                [op,e,heapResult,spec,target] var returned=op[e]=="call" && heapResult[spec[target[e]]];
-                                [memOffset,i] if (!(memOffset[i]%2)) {
-                                    [returned] if (returned) { [mImm] mImm(0,0); }
-                                    else {
-                                        [mEmit,mSlotLoad,lengthSlot,i] mEmit(mSlotLoad(lengthSlot[i],1));
-                                        [mRip] mRip("call","alloc");
-                                    }
-                                    [mEmit,mLocal,n] mEmit(mLocal(n,1));
-                                }
-                                [op,e] if (op[e]=="call") { [mExpr,f,e] mExpr(f,e); }
-                                [returned] if (returned) { [mEmit,mLocal,n] mEmit(mLocal(n,1)); }
-                            }
-                            [mHeapBind,mHeapLive,n,mHeapUse,memOffset,i] mHeapBind(mHeapLive[n,1],mHeapUse,memOffset[i]);
-                        } else {
-                            // Checked calls are acyclic. Each local array owns
-                            // one backing region, cleared on every declaration.
-                            [mRip,mResource,mBss,extent,i] mRip("lea rax",mResource(mBss(8*extent[i]),8*extent[i]));
-                            [mEmit,mLocal,n] mEmit(mLocal(n,1));
-                            [mEmit,mRR] mEmit(mRR(137,7,0));
-                            [mImm,extent,i] mImm(1,extent[i]);
-                            [mRaw] mRaw("31 c0 f3 48 ab");
-                        }
-                    } else {
-                        [mExpr,f,e] mExpr(f,e);
-                        [varUnit,l,target,i] if (varUnit[l ? target[l] : i]=="$string") {
-                            [mRip,mResource,mBss] mRip("lea rdi",mResource(mBss(4097),4097));
-                            [mRip] mRip("call","copy");
-                        }
-                        [mEmit,mLocal,l,slot,n] mEmit(mLocal(l ? slot[l] : n,1));
-                    }
-                }
-            }
-            [k] if (k=="var") { [n] n = n+1; }
+        [k] if (k == "do" || k == "stream") {
+            [k, child, e] var ce: 0..262143 = k == "stream" ? child[e * 8] : e;
+            [mExpr, f, ce] mExpr(f, ce);
         }
-        [k] if (k=="return") {
-            [mExpr,f,e] mExpr(f,e);
-            [] returning=1;
-        }
-        // An early release returns the mapping at once and clears the
-        // slot, so the exits above and below skip it.
-        [k,heapCells,target,e] if (k=="release" && heapCells[target[e]]) {
-            [mEmit,mHeapLive,slot,e] mEmit(mHeapLive[slot[e]]);
-            [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],0));
-            [mRip] mRip("call","free");
-            [mImm] mImm(0,0);
-            [mEmit,mLocal,slot,e] mEmit(mLocal(slot[e],1));
-        }
-        [k] if (k=="do" || k=="stream") {
-            [mExpr,f,k,child,e] mExpr(f,k=="stream" ? child[e*8] : e);
-        }
-        [after,i] i = after[i];
+        [after, stepI] curI = after[stepI];
+        [rem] rem = rem - 1;
     }
-    // A return releases all local owners, including those outside this
-    // block. A named output is a formal parameter and remains untouched.
-    [returning,arity,f,first] var j=returning ? arity[f] : first;
-    [] var save=0;
-    [j,n] while (j<n) {
-        [mHeapLive,j] if (mHeapLive[j]) {
-            [mHeapLeave,mHeapLive,j,first] var packet=mHeapLeave(mHeapLive[j,1],j,first);
-            [returning,save] if (returning && !save) { [mEmit,mPush] mEmit(mPush(0)); [] save=1; }
-            [mEmit,packet] mEmit(packet);
-            [mEmit,mLocal,j] mEmit(mLocal(j,0));
-            [mRip] mRip("call","free");
-        }
-        [j] j=j+1;
-    }
-    [returning] if (returning) {
-        [save] if (save) { [mEmit,mPop] mEmit(mPop(0)); }
-        [mTracksDepth,sf,divergesFn] if (mTracksDepth(sf,divergesFn[sf])) { [mRip] mRip("dec","depth"); }
-        [mEmit,mReturn] return mEmit(mReturn());
-    }
-    [] return 0;
+    [mBlockCleanup, sf, af, first, curN, returning] return mBlockCleanup(sf, af, first, curN, returning);
 }
 
 // Each half of this 8 MiB bank holds a directory and a variable-length

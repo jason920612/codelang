@@ -8,6 +8,8 @@ buffer wide[1409]: 0..1;
 buffer outLo[1409]: -9223372036854775808..9223372036854775807;
 buffer outHi[1409]: -9223372036854775808..9223372036854775807;
 buffer effectList[1409]: 0..65535;
+buffer pre[1409]: 0..262143;
+buffer divergesFn[1409]: 0..1;
 
 buffer ns[1];
 buffer intentName[1409];
@@ -20,10 +22,8 @@ buffer parameter[11272];
 // The named output is the last view in the logical signature. The
 // machine returns its pointer, while result in ensures is its length.
 
-buffer pre[1409];
 buffer post[1409];
 buffer multiResult[1409];
-buffer divergesFn[1409];
 buffer nodeCount[1409];
 buffer nodeName[45088];
 buffer nodeLine[45088];

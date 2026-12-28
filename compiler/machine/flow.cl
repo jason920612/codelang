@@ -402,6 +402,8 @@ fn isFailAt implements IsFailAt {
 buffer lengthSlot[28169]: 0..63;
 buffer extent[28169]: 0..2097152;
 buffer lengthName[28169]: 0..65535;
+buffer heapCells[16384]: 0..1048576;
+buffer memOffset[16384]: -1..1024;
 
 buffer varLo[28169];
 buffer varHi[28169];
@@ -409,12 +411,10 @@ buffer varHi[28169];
 // parameter whose actual value is the access bound at every read/write.
 // A heap array records its capacity here. Its extent holds at most the
 // first 1024 cells, the widest view any other rule can inspect.
-buffer heapCells[16384];
 buffer typed[16384];
 buffer varSlot[16384];
 // Temporary descriptors for the current lexical scope only.
 buffer declSlot[64];
-buffer memOffset[16384];
 buffer cellsUsed[1409];
 buffer invDeps[16384];
 buffer invExpr[16384];

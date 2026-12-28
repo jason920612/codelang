@@ -67,15 +67,15 @@ fn mCallArg implements CallArgUnit {
 // Field 1 bounds literal handles for concrete byte reads and guard trials.
 // Field 2 requests the copying helper for checked text ranges.
 buffer outUnit[1409]: 0..65535;
+buffer paramUnit[11272]: 0..65535;
+buffer varUnit[28169]: 0..65535;
 
 buffer strings[3];
 // Slot zero requests the value helper for the generated translation
 // unit. A positive slot marks only bodies that need the new layout.
 buffer ownedText[1409];
-buffer paramUnit[11272];
 buffer declaredUnit[45088];
 buffer nodeUnit[45088];
-buffer varUnit[28169];
 buffer indexUnit[28169];
 
 // Only normalized names reach the text parser. The checked rule handles

@@ -1741,33 +1741,161 @@ proc mSession implements MachineSession {
 }
 
 
+intent MachineCheckedCall<i64>(f: 1..1408, fault: 0..65535, mode: 0..2) -> 0..0 {
+    uses [MachineCallGuard, MachineForgetText, MachineRaw, MachineExpr, MachineRip, ModuleLinkId, MachineEmit, MachinePushParam, MachineCallFrame];
+    effects [mEventId, pre, mLinkSlot, op, val, target, slot, child, count, arity, spec, wide, outUnit, effectList, extent, size, lengthName, lengthSlot, eTop, outLo, outHi, loc, nf, mShaderMem, mWords, mFlags, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mNext, mSymbols, mLiteral, mValues, mValueCount, mDataBytes, warn, warnNum, files, mSourcePages, mRecords, mModuleName, mFileModule, byte, len, failAt];
+    diverges;
+    ensures result == 0;
+}
+proc mCheckedCall implements MachineCheckedCall {
+    [arity, f] var af: 0..8 = arity[f];
+    [mLinkSlot, f] var ls: 0..4096 = mLinkSlot[f];
+    [mCallGuard, f, mEventId, pre, spec, mode] var guard: 0..262143 = mCallGuard(f, mEventId[0], pre[spec[f]], mode);
+    [guard] if (guard != 0) {
+        [mRaw, mForgetText] mRaw(mForgetText());
+        [mExpr, f, guard] mExpr(f, guard);
+        [mRip, fault] mRip("test rax je", fault);
+    }
+    [mLinkId, f, ls] var label: 65536..69632 = 65536 + mLinkId(f, ls);
+    [mode] if (mode != 0) {
+        [mode] if (mode == 1) { [] return 0; }
+        [mRip, label] return mRip("leave jmp", label);
+    }
+    [] var j: 0..8 = 0;
+    [j, af] while (j < af)
+        invariant [j, af] j >= 0 && j <= af;
+        decreases [j, af] af - j;
+    {
+        [mEmit, mPushParam, j] mEmit(mPushParam(j));
+        [j] j = j + 1;
+    }
+    [mRip, label] mRip("call", label);
+    [mEmit, mCallFrame, j] return mEmit(mCallFrame(j, 0));
+}
+
+intent MachineBoundaryPair<i64>(s: 1..1408, j: 0..7, p: 8..11271, w: 1..1024) -> 0..0 {
+    uses [ParameterRow, MachineNewLabel, MachineEmit, MachineSlotLoad, MachineLocal, MachineViewEnd, MachineRip, MachineMark];
+    effects [extent, updateCount, mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
+}
+proc mBoundaryPair implements MachineBoundaryPair {
+    [] var i: 0..7 = 0;
+    [i, j] while (i < j)
+        invariant [i, j] i >= 0 && i <= j;
+        decreases [i, j] j - i;
+    {
+        [s, i] var q: 8..11271 = s * 8 + i;
+        [extent, parameterRow, q] var other: 0..2097152 = extent[parameterRow(q)];
+        [other, updateCount, p, q] if (other >= 1 && other <= 1024 && (updateCount[p] != 0 || updateCount[q] != 0)) {
+            [mNewLabel] var apart: 80000..262143 = mNewLabel();
+            [mEmit, mSlotLoad, i] mEmit(mSlotLoad(i, 1));
+            [mEmit, mLocal, j] mEmit(mLocal(j, 0));
+            [mEmit, mViewEnd, other] mEmit(mViewEnd(1, other));
+            [mRip, apart] mRip("cmp rdx rax jbe", apart);
+            [mEmit, mViewEnd, w] mEmit(mViewEnd(0, w));
+            [mRip] mRip("cmp rdx rcx ja", "fault:update-alias");
+            [mMark, apart] mMark(apart);
+        }
+        [i] i = i + 1;
+    }
+    [] return 0;
+}
+
+intent MachineBoundaryArgs<i64>(s: 1..1408, af: 0..8, mode: 0..2) -> 0..2 {
+    uses [ParameterRow, MachineEmit, MachineSlotLoad, MachineImm, MachineNewLabel, MachineMark, MachineRaw, MachineGuard, MachineRip, MachineLocal];
+    effects [extent, paramUnit, realVar, lower, upper, mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result >= 0 && result <= 2;
+}
+proc mBoundaryArgs implements MachineBoundaryArgs {
+    [af] var j: 0..8 = af;
+    [mode] var curMode: 0..2 = mode;
+    [j] while (j > 0)
+        invariant [j, curMode] j >= 0 && j <= 8 && curMode >= 0 && curMode <= 2;
+        decreases [j] j;
+    {
+        [j] j = j - 1;
+        [s, j] var key: 8..11271 = s * 8 + j;
+        [extent, parameterRow, key] var width: 0..2097152 = extent[parameterRow(key)];
+        [mEmit, mSlotLoad, j, width] mEmit(mSlotLoad(j, width != 0 ? 6 : 0));
+        [width] if (width != 0) {
+            [mImm, width] mImm(7, width);
+            [mNewLabel] var again: 80000..262143 = mNewLabel();
+            [mMark, again] mMark(again);
+            [mRaw] mRaw("48ad");
+            [mGuard, key] mGuard(key, "fault:argument-range");
+            [mRaw] mRaw("48ffcf");
+            [mRip, again] mRip("jne", again);
+        } else {
+            [paramUnit, key] if (paramUnit[key] == "$string") {
+                [] curMode = 0;
+                [mRip] mRip("call", "ptr");
+                [mRaw] mRaw("4881f900100000");
+                [mRip] mRip("ja", "fault:string-length");
+                [mEmit, mLocal, j] mEmit(mLocal(j, 1));
+            } else {
+                [mGuard, key] mGuard(key, "fault:argument-range");
+            }
+        }
+    }
+    [curMode] return curMode;
+}
+
+// A raw caller checks the physical extent of every view. Reject overlaps
+// involving a writer before reading elements or evaluating a precondition.
+intent MachineBoundary<i64>(f: 1..1408) -> 0..0 {
+    uses [MachineNewLabel, MachineMark, MachineImm, MachineRip, MachinePrologue, MachineEmit, MachinePush, ParameterRow, MachineBoundaryPair, MachineBoundaryArgs, MachineCheckedCall, MachineTextExit, MachineReturn];
+    effects [spec, arity, outUnit, heapResult, extent, updateCount, paramUnit, realVar, lower, upper, lengthSlot, mHeapUse, mEventId, pre, mLinkSlot, op, val, target, slot, child, count, wide, effectList, size, lengthName, eTop, outLo, outHi, loc, nf, mShaderMem, mWords, mFlags, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mNext, mSymbols, mLiteral, mValues, mValueCount, mDataBytes, warn, warnNum, files, mSourcePages, mRecords, mModuleName, mFileModule, byte, len, failAt];
+    diverges;
+    ensures result == 0;
+}
+proc mBoundary implements MachineBoundary {
+    [spec, f] var s: 0..1408 = spec[f];
+    [arity, f] var af: 0..8 = arity[f];
+    [s] if (s == 0) { [] return 0; }
+    [outUnit, s] var isText: 0..1 = outUnit[s] == "$string" ? 1 : 0;
+    [isText, heapResult, s] var mode: 0..2 = isText != 0 || heapResult[s] != 0 ? 0 : 2;
+    [mNewLabel] var common: 80000..262143 = mNewLabel();
+    [isText] if (isText != 0) {
+        [mMark, f] mMark(69000 + f);
+        [mImm] mImm(10, 1);
+        [mRip, common] mRip("jmp", common);
+    }
+    [mMark, f] mMark(67000 + f);
+    [isText] if (isText != 0) {
+        [mImm] mImm(10, 0);
+        [mMark, common] mMark(common);
+    }
+    [mPrologue, f] mPrologue(f, 0);
+    [isText] if (isText != 0) {
+        [mEmit, mPush] mEmit(mPush(10));
+    }
+    [] var j: 0..8 = 0;
+    [j, af] while (j < af)
+        invariant [j, af] j >= 0 && j <= af;
+        decreases [j, af] af - j;
+    {
+        [s, j] var p: 8..11271 = s * 8 + j;
+        [extent, parameterRow, p] var w: 0..2097152 = extent[parameterRow(p)];
+        [w] if (w >= 1 && w <= 1024) {
+            [mBoundaryPair, s, j, p, w] mBoundaryPair(s, j, p, w);
+        }
+        [j] j = j + 1;
+    }
+    [mBoundaryArgs, s, af, mode] mode = mBoundaryArgs(s, af, mode);
+    [mCheckedCall, f, mode] mCheckedCall(f, "fault:precondition", mode);
+    [mode] if (mode != 0) { [] return 0; }
+    [isText] if (isText != 0) {
+        [mEmit, mTextExit] mEmit(mTextExit());
+        [mRip] mRip("jne", "stream");
+        [mRip] return mRip("jmp", "cstr");
+    }
+    [mEmit, mReturn] return mEmit(mReturn());
+}
+
 buffer mHost[1];
 buffer mOutput[1];
 buffer mNextOutput[1];
 
-
-unverified proc mCheckedCall(f,fault,mode) uses [mLinkId,mLinkSlot,mEmit,mCallGuard,mEventId,spec,pre,mExpr,mRip,arity,mPushParam,mRaw,mForgetText,mCallFrame] {
-    [mCallGuard,f,mEventId,pre,spec,mode] var guard = mCallGuard(f,mEventId[0],pre[spec[f]],mode);
-    [guard] if (guard) {
-        // Successive event guards can receive different lines at the
-        // same address in a single persistent application frame.
-        [mRaw,mForgetText] mRaw(mForgetText());
-        [mExpr,f,guard] mExpr(f,guard);
-        [mRip,fault] mRip("test rax je",fault);
-    }
-    [mLinkId,mLinkSlot,f] var label=65536+mLinkId(f,mLinkSlot[f]);
-    [mode] if (mode) {
-        // LEAVE exposes the original return address and argument vector.
-        [mode,mRip,label] return mode==1 ? 0 : mRip("leave jmp",label);
-    }
-    [] var j = 0;
-    [j,arity,f] while (j<arity[f]) {
-        [mEmit,mPushParam,j] mEmit(mPushParam(j));
-        [j] j = j+1;
-    }
-    [mRip,label] mRip("call",label);
-    [mEmit,mCallFrame,j] return mEmit(mCallFrame(j,0));
-}
 
 unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrameProbe,mFrameTail,mFrameBranch,mFrameResult,mSaveStatus,mAbiArgs,mProviderTest,mProviderFault,mCallbackPart,mGrowTransfer,mSlotLoad,mAbiTarget,mMandatory,heapResult,writeCount,mCString,len,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputWindow,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords,fnIndex,arg,mSpvDomain,body,pre,outLo,outHi,realUse,mShaderParameter,mShaderMem,mShaderBase,eTop,lower,issue,fnLine,mShaderError,mExpr,mSpvSection,mShaderOpen,mPos] {
     [spec,f] var s = spec[f];
@@ -2057,87 +2185,6 @@ unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrame
         [j] j=j+1;
     }
     [mFinish] return mFinish(0);
-}
-
-// A raw caller checks the physical extent of every view. Reject overlaps
-// involving a writer before reading elements or evaluating a precondition.
-unverified proc mBoundary(f) uses [mSlotLoad,mViewEnd,heapResult,mEmit,spec,outUnit,mFresh,mMark,mImm,mRip,mPrologue,mPush,arity,extent,parameterRow,updateCount,mLocal,mTextExit,mRaw,mGuard,paramUnit,mCheckedCall,mReturn,mNext] {
-    [spec,f] var s = spec[f];
-    [outUnit,s] var isText = outUnit[s]=="$string";
-    // Forward only an unchanged argument vector with a plain return.
-    // Text handles and heap destinations can be replaced in local slots.
-    [isText,heapResult,s] var mode = isText || heapResult[s] ? 0 : 2;
-    [mFresh,mNext] var common = mFresh(mNext);
-    [isText] if (isText) {
-        [mMark,f] mMark(69000+f);
-        [mImm] mImm(10,1);
-        [mRip,common] mRip("jmp",common);
-    }
-    [mMark,f] mMark(67000+f);
-    [isText] if (isText) {
-        [mImm] mImm(10,0);
-        [mMark,common] mMark(common);
-    }
-    [mPrologue,f] mPrologue(f,0);
-    [isText] if (isText) {
-        [mEmit,mPush] mEmit(mPush(10));
-    }
-    [] var j = 0;
-    [j,arity,f] while (j<arity[f]) {
-        [s,j] var p = s*8+j;
-        [extent,parameterRow,p] var w = extent[parameterRow(p)];
-        [] var i = 0;
-        [w,i,j] while (w && i<j) {
-            [s,i] var q = s*8+i;
-            [extent,parameterRow,q] var other = extent[parameterRow(q)];
-            [other,updateCount,p,q] if (other && (updateCount[p] || updateCount[q])) {
-                [mFresh,mNext] var apart = mFresh(mNext);
-                [mEmit,mSlotLoad,i] mEmit(mSlotLoad(i,1));
-                [mEmit,mLocal,j] mEmit(mLocal(j,0));
-                [mEmit,mViewEnd,other] mEmit(mViewEnd(1,other));
-                [mRip,apart] mRip("cmp rdx rax jbe",apart);
-                [mEmit,mViewEnd,w] mEmit(mViewEnd(0,w));
-                [mRip] mRip("cmp rdx rcx ja","fault:update-alias");
-                [mMark,apart] mMark(apart);
-            }
-            [i] i = i+1;
-        }
-        [j] j = j+1;
-    }
-    [arity,f] j = arity[f];
-    [j] while (j) {
-        [j] j = j-1;
-        [s,j] var key = s*8+j;
-        [extent,parameterRow,key] var width = extent[parameterRow(key)];
-        [mEmit,mSlotLoad,j,width] mEmit(mSlotLoad(j,width ? 6 : 0));
-        [width] if (width) {
-            [mImm,width] mImm(7,width);
-            [mFresh,mNext] var again = mFresh(mNext);
-            [mMark,again] mMark(again);
-            [mRaw] mRaw("48ad");
-            [mGuard,key] mGuard(key,"fault:argument-range");
-            [mRaw] mRaw("48ffcf");
-            [mRip,again] mRip("jne",again);
-        } else {
-            [paramUnit,key] if (paramUnit[key]=="$string") {
-                [] mode=0;
-                [mRip] mRip("call","ptr");
-                [mRaw] mRaw("4881f900100000");
-                [mRip] mRip("ja","fault:string-length");
-                [mEmit,mLocal,j] mEmit(mLocal(j,1));
-            } else {
-                [mGuard,key] mGuard(key,"fault:argument-range");
-            }
-        }
-    }
-    [mCheckedCall,f,mode] mCheckedCall(f,"fault:precondition",mode);
-    [mode] if (mode) { [] return 0; }
-    [isText] if (isText) {
-        [mEmit,mTextExit] mEmit(mTextExit());
-        [mRip] mRip("jne","stream");
-        [mRip] return mRip("jmp","cstr");
-    }
-    [mEmit,mReturn] return mEmit(mReturn());
 }
 
 // Only --self installs the binary output convention. Values 0..2 are

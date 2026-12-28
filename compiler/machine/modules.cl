@@ -1818,6 +1818,7 @@ buffer mModuleName[1025]: 0..65535;
 buffer mFileModule[1025]: 0..1024;
 buffer mLinkSlot[1409]: 0..4096;
 buffer mRecords[93192]: -9223372036854775808..9223372036854775807;
+buffer mEventId[1]: 0..1408;
 
 buffer mSourceWindow[2];
 // Manifest line, handler name, input name and dependency list.
@@ -1826,7 +1827,6 @@ buffer mSourceWindow[2];
 // Optional reservation: view, capacity, request and resolved view slot.
 // File input flag, block size and optional output progress parameter.
 // A named, host-provided read callback is mutually exclusive with file/stdin.
-buffer mEventId[1];
 
 // These tables describe only the manifest. The ordinary tokenizer,
 // verifier and emitter see dense file numbers for selected members.

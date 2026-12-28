@@ -2,6 +2,19 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.452
+
+Stage B2d（完成 Issue `#43` **12/12**，正式關閉 `#43`）：將 `compiler/machine/lowering.cl` 的 `mBlock` 與 `compiler/machine/entry.cl` 的 `mCheckedCall`、`mBoundary` 轉換為已形式證明之嚴格效果 `<i64>` 程序（`diverges;` 互遞迴與迴圈遞減量皆靜態證明），並將 18 個共用緩衝區型別化置於各檔檢查前綴：`bounds.cl`（`pre`、`divergesFn`）、`syntax.cl`（`action`、`stLine`、`lhs`、`rhs`、`yes`、`no`、`after`）、`flow.cl`（`heapCells`、`memOffset`）、`units.cl`（`paramUnit`、`varUnit`）、`views.cl`（`updateSize`、`updateCount`、`updateIndex`）、`modules.cl`（`mEventId`）與 `lowering.cl`（`mHeapLive`）。
+
+- **已形式證明 vs 執行期檢查與豁免**：
+  - **靜態已證明**：新增 14 份嚴格契約／效果程序（`mBlock` `36` 路徑、`mBlockControl` `17`、`mBlockVarSet` `34`、`mBlockVarScalar` `112`、`mBlockHeapVar` `917`、`mBlockHeapIf`、`mBlockHeapIfFinish`、`mBlockWhileSimd` `172`、`mBlockCleanup`、`mRecordSource`、`mCheckedCall` `52`、`mBoundary` `41`、`mBoundaryPair` `13`、`mBoundaryArgs` `5`）；全部索引範圍、視圖端點、堆疊區域與迴圈遞減量（`mBlock` 以 `rem` 計步上界 `16,384`）皆獲靜態證明。契約總數 `1,104 / 1,408`（餘量 `304`）。
+  - **執行期強制檢查**：互遞迴 `diverges;` 程序保留 `384` 幀呼叫深度執行期守衛（`fault:call depth`）；`mBoundary` 與 `mCheckedCall` 產生的機器碼於執行期檢查跨邊界別名、引數範圍、字串長度與前置條件。
+  - **仍豁免項目**：`compiler/self.clproj.limits.json` 由 `145` 降至 **`142`**（移除 `mBlock`、`mBoundary`、`mCheckedCall`；零新增、零調高；`reference` `141`／`arm64` `126` 零差異／`macos` `124`／`bootstrap/exemptions.json` `141` 皆零變動）。僅 `reference`／`arm64` 的 `*_effects.json` 因共用緩衝區位置調整而刷新效果順序。
+- **驗收結果**：
+  - **Windows AMD64 四向固定點**：`build\out452\{one,two,three,cross}.exe`（`out451\two.exe` 與 `out450\two.exe` 雙種子）完全一致（SHA-256 `93572EDA4B092AD454702DA99B5FDC0A4A46B1CC67CF96C030B40945A486FCB1`）。
+  - **四前端 `check`**：`self`（`142`）、`reference`（`141`）、`arm64`（`126`）、`macos`（`124`）皆 `RC=0`。
+  - **Linux AMD64 交叉編譯與自舉稽核**：`build\out452\clself-linux`（`1,376,464` B、`9C9A6D93D9B608656AD63CB8C154BB4CD83AA281BE2EFC3E8DEB65CC9F7BA40E`）；`python tools/bootstrap_native.py` 通過（`569` 嚴格／`141` 豁免、`0` 變動）；`str_boundary.cl` `--strict` `check`、`build` 與執行皆 `RC=0`。
+
 ## 1.451
 
 Stage B2c（Issue `#43` 進度 `5/12 -> 9/12`：**首度驗證互相遞迴的 `diverges;` 效果化 `<i64>` 程序**）：將 `compiler/machine/lowering.cl` 的 4 個遞迴／互遞迴運算式降階程序轉換為已形式證明之嚴格效果程序：`mLane`（`371` 路徑、`diverges;`）、`mAddress`（拆出 `mAddressBounds`，`216` 路徑、`diverges;`）、`mExpr`（拆出 `mExprShaderArg`、`mExprShaderStep`、`mExprShaderLoop`、`mExprShader`、`mExprCallNamed`、`mExprCallEmit`、`mExprCall`、`mExprUnary`、`mExprDiv`、`mExprOp`，`312`／`146`／`18` 路徑、`diverges;`）與 `mVector`（`18` 路徑、`diverges;`）；新增 `mShaderMem[286752]: 0..4294967297` 取代 `entry.cl` 的 `flowMemory`、`mNewLabel` 與 `mShaderIssue`，並將 17 個共用緩衝區型別化置於各檔檢查前綴：`syntax.cl`（`eTop`、`op`、`val`、`loc`、`count`、`child`、`slot`、`target`、`nf`）、`bounds.cl`（`wide`、`outLo`、`outHi`、`effectList`）、`flow.cl`（`extent`、`lengthName`）、`units.cl`（`outUnit`）、`real.cl`（`realText`、`realExpr`）、`modules.cl`（`mLinkSlot`、`mRecords`）。
