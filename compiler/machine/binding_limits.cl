@@ -23,8 +23,8 @@ proc registerSymbol implements RegisterSymbol {
 
 // Every edge has an ordered position and a strictly earlier child.
 // The caller borrows just the eight cells belonging to the parent.
-intent TraceOperand(operands[8]: 0..131071, parentId: 1..131071,
-                    position: 0..7, total: 1..8) -> 1..131070 {
+intent TraceOperand(operands[8]: 0..262143, parentId: 1..262143,
+                    position: 0..7, total: 1..8) -> 1..262142 {
     uses [];
     requires position < total && operands[position] > 0 && operands[position] < parentId;
     ensures result == operands[position] && result < parentId;
@@ -376,8 +376,8 @@ proc globalName implements GlobalName {
 
 // A prefix, infix or conditional node has already parsed one to three
 // operands. Publish them at this level in source order.
-intent SaveDirect(cells[3]: 0..131071, first: -131071..-1, second: 0..131071,
-                  third: 0..131071, latest: 1..131071) -> 1..3 {
+intent SaveDirect(cells[3]: 0..262143, first: -262143..-1, second: 0..262143,
+                  third: 0..262143, latest: 1..262143) -> 1..3 {
     uses [];
     requires cells[0] == 0 && cells[1] == 0 && cells[2] == 0 &&
         (second == 0 ? third == 0 && -first == latest :
@@ -538,12 +538,12 @@ proc actionError implements ActionError {
 }
 
 // Validate a global buffer capacity; returns cells if valid, else 0.
-intent BufferSize<i64>(cells: -9223372036854775808..9223372036854775807) -> 0..1048576 {
+intent BufferSize<i64>(cells: -9223372036854775808..9223372036854775807) -> 0..2097152 {
     uses [];
-    ensures result == (cells >= 1 && cells <= 1048576 ? cells : 0);
+    ensures result == (cells >= 1 && cells <= 2097152 ? cells : 0);
 }
 fn bufferSize implements BufferSize {
-    return [cells] = cells >= 1 && cells <= 1048576 ? cells : 0;
+    return [cells] = cells >= 1 && cells <= 2097152 ? cells : 0;
 }
 
 // Header constraints for effectful verified procedures: body required,
@@ -622,7 +622,7 @@ fn groupForm implements GroupForm {
 }
 
 // Check whether an unconstrained text literal comparison may introduce a choice.
-intent TextChoiceReady(ordered:0..1, prior:0..65535, frame:-32768..65535, demand:0..2, col:0..1, hasPre:0..131071, fCount:0..64) -> 0..1 {
+intent TextChoiceReady(ordered:0..1, prior:0..65535, frame:-32768..65535, demand:0..2, col:0..1, hasPre:0..262143, fCount:0..64) -> 0..1 {
     uses [];
     ensures result == (ordered+prior+demand+col+hasPre==0 && frame==0 && fCount<32 ? 1 : 0);
 }

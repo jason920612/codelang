@@ -55,8 +55,8 @@ intent RecordMapSelect<i64>(mapping:0..4294967295, schema:1..65535,
 fn mRecordMapSelect implements RecordMapSelect {
     return [mapping,schema,countIn,plain] = plain==1 && countIn!=0 && mapping/65536==schema ? mapping%65536 : 0;
 }
-intent RecordMapLeaf(member:1..65535, selected:0..65535, whole:1..131071,
-        partId:1..131071) -> 1..131071 {
+intent RecordMapLeaf(member:1..65535, selected:0..65535, whole:1..262143,
+        partId:1..262143) -> 1..262143 {
     uses [];
     ensures result==(member==selected ? whole : partId);
 }
@@ -254,7 +254,7 @@ proc mCoordinate implements SourceCoordinate {
 buffer mSourcePages[4096]: 0..65568;
 buffer files[1025]: 0..65535;
 buffer bufIndex[65536]: 0..512;
-buffer size[513]: 0..1048576;
+buffer size[513]: 0..2097152;
 buffer arity[1409]: 0..8;
 buffer fnIndex[65536]: 0..1408;
 

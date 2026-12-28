@@ -1,7 +1,7 @@
 // Only a self build with the two line counters can share its capture
 // area with reads. Both read modes reserve an extra byte to detect
 // truncation. Older frontends retain their independent input area.
-intent MachineReadLimit(self:0..1, cells:0..1048576) -> -1..2097152 {
+intent MachineReadLimit(self:0..1, cells:0..2097152) -> -1..2097152 {
     uses [];
     ensures result==(self==0 || cells==0 ? 1048576 : cells==2 ? 2097152 : -1)
         && (result<=1048576 || result+1<=4194305);
@@ -13,7 +13,7 @@ proc mReadLimit implements MachineReadLimit {
 
 // Only this self frontend consumes a source completely inside lex.
 // All previous compilers and ordinary raw programs keep interned reads.
-intent MachineBorrowSource(self:0..1, counters:0..1048576, pages:0..1048576) -> 0..1 {
+intent MachineBorrowSource(self:0..1, counters:0..2097152, pages:0..2097152) -> 0..1 {
     uses [];
     ensures result==(self==1 && counters==2 && pages==4096 ? 1 : 0);
 }

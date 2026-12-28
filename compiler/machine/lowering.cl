@@ -130,8 +130,8 @@ proc mIntOp implements MachineIntOp {
 // Startup checks the handler once. An ordinary dispatch relies on
 // that invariant only for the handler itself. Raw tail transfers always
 // require the predicate, even if the handler identifier were to match.
-intent MachineCallGuard(callee:1..1408, handler:0..1408, predicate:0..131071,
-                        mode:0..2) -> 0..131071 {
+intent MachineCallGuard(callee:1..1408, handler:0..1408, predicate:0..262143,
+                        mode:0..2) -> 0..262143 {
     uses [EventGuard];
     ensures result==(mode==2 ? predicate : mode==1 ? (callee==handler ? predicate : 0) :
         (callee==handler ? 0 : predicate));
@@ -349,27 +349,27 @@ proc mRuntimeName implements MachineRuntimeName {
 // A negative answer requests fresh storage. Zero rejects the marker.
 // The anchor is the first RHS or first declared dataflow root. Leaves
 // of that expression (and a first assignment target) can precede it.
-intent MachineResourceAt(marker:-631070..-100001, anchor:1..131071) -> -8192..131071 {
+intent MachineResourceAt(marker:-862142..-100001, anchor:1..262143) -> -8192..262143 {
     uses [];
     ensures result==(marker>= -108192 ? marker+100000 :
-        anchor-marker-500000>=1 && anchor-marker-500000<=131071 ? anchor-marker-500000 : 0);
+        anchor-marker-600000>=1 && anchor-marker-600000<=262143 ? anchor-marker-600000 : 0);
 }
 proc mResourceAt implements MachineResourceAt {
     [marker] if (marker>= -108192) { [marker] return marker+100000; }
-    [anchor,marker] var e = anchor-marker-500000;
-    [e] return e<=0 || e>131071 ? 0 : e;
+    [anchor,marker] var e = anchor-marker-600000;
+    [e] return e<=0 || e>262143 ? 0 : e;
 }
 
-intent MachineDataMarker(tag:0..3, hint:0..131071, anchor:1..131071) -> -631070..0 {
+intent MachineDataMarker(tag:0..3, hint:0..262143, anchor:1..262143) -> -862142..0 {
     uses [MachineResourceAt];
-    ensures result==(hint==0 ? 0 : tag==3 ? anchor-hint-500000 :
+    ensures result==(hint==0 ? 0 : tag==3 ? anchor-hint-600000 :
         tag==2 && hint<=8192 ? -100000-hint : 0)
-        && (result==0 || (result>= -108192 && result<= -100001) || result<= -368930);
+        && (result==0 || (result>= -108192 && result<= -100001) || result<= -337858);
 }
 proc mDataMarker implements MachineDataMarker {
     [hint] if (hint==0) { [] return 0; }
     [tag] if (tag==3) {
-        [anchor,hint] var textMark = anchor-hint-500000;
+        [anchor,hint] var textMark = anchor-hint-600000;
         [mResourceAt,textMark,anchor,hint] assert mResourceAt(textMark,anchor)==hint;
         [textMark] return textMark;
     }
@@ -397,18 +397,18 @@ proc mCountCode implements MachineCountCode {
 // The low 18 bits are the label and the next 23 the patch site.
 // Split at 2^41 to isolate data references. All function IDs are
 // below the first local label, which is at least 80000.
-intent MachineMarker<i64>(record:0..288230376151711743, first:80000..262144,
-    binding:0..8589934591, imageBase:0..8395776, place:0..114670, bytes:4..114674, anchor:1..131071) -> -2114674..0 {
+intent MachineMarker<i64>(record:0..576460752303423487, first:80000..262144,
+    binding:0..8589934591, imageBase:0..8395776, place:0..114670, bytes:4..114674, anchor:1..262143) -> -2114674..0 {
     uses [MachineDataMarker];
     requires record%262144>=65536 && place+3<bytes;
     ensures result == (record>=2199023255552 ?
-        (binding%4==3 ? anchor-record/2199023255552-500000 :
+        (binding%4==3 ? anchor-record/2199023255552-600000 :
         binding%4==2 && record/2199023255552<=8192 ? -100000-record/2199023255552 : 0) :
         record%262144<first ? (record%262144>65536 && record%262144<=69632 ? -(record%262144) : 0) :
         binding%4==1 && binding/4-imageBase>=0 && binding/4-imageBase<=bytes ?
         binding/4-imageBase-place-4-2000000 : 0)
         && (result==0 || (result>= -69632 && result<= -65537) ||
-            (result>= -631070 && result<= -368930) || (result>= -108192 && result<= -100001) ||
+            (result>= -862142 && result<= -337858) || (result>= -108192 && result<= -100001) ||
             (result>= -2114674 && result<= -1885326));
 }
 proc mMarker implements MachineMarker {

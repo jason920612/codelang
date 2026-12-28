@@ -2,6 +2,19 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.447
+
+AST 節點容量擴張前置作業（為 `v1.448` 啟用 `262,144` 運算式節點做準備）：`self.clproj` 在驗證 `lowering.cl` 遞迴運算式降階程序時觸及 `eTop == 131,072` 上限（`cli.cl:684: limit expressions`）。本版先將 `BufferSize`（`binding_limits.cl`、`syntax.cl`、`views.cl`、`entry.cl`、`interface.cl`、`runtime.cl`、`macos/entry.cl`、`macos/lowering.cl`）上限由 `1,048,576` 擴至 **`2,097,152`**，並將共用 `compiler/*.cl`、`compiler/machine/*.cl`、`compiler/macos/*.cl` 與 `tools/audit_native.py` 中所有運算式編號契約上界由 `131,071` 擴至 **`262,143`**（`ChoiceSite` 基數 `131,072 -> 262,144`、`MachineResource`／`mRefs` 擴至 `2^36 - 1`／`2^59 - 1`、`MachineDataMarker` 偏移 `-500000 -> -600000`、`evalValue` 先擴至 `262,144`），同步保留 `child[1048576]` 與 `lowering.cl` 既有邏輯以便 `out446` 與 `clc-native` 無縫自舉；實際啟用 `262,144` 運算式緩衝區與 `lowering.cl` 4 程序驗證移至 `v1.448`。
+
+- **已形式證明 vs 執行期檢查與豁免**：
+  - **靜態已證明**：`compiler/contracts.json`、`compiler/effects.json` 與四個 `.clproj` 契約／效果基線全面同步；`tools/audit_native.py` 對應更新（`radix = 1 << 18`、`childEdge`／`attachOperand` `2,097,151`、`evalValue == 262,144` 等），全部規則通過。`MachineMarker` 文字標記下界為 `-862,142 > -1,000,000`，與跳躍標記域完全分離。
+  - **執行期強制檢查**：`bootstrap/seed.json`（SHA-256 `72eb64cf7dff0ec43da23770b177a5acf1c3935ea15caef652ec4d61ae3c1a74`）與 `bootstrap/seed.c`（`63+/63-` 精確 1:1 界限擴寬）同步更新；執行期 `argument-range` 檢查跟隨放寬至新上界。
+  - **仍豁免項目**：五份豁免上限檔**零變動**（`self` `149`、`reference` `141`、`arm64` `126` 零差異、`macos` `124`、`bootstrap/exemptions.json` `141`）。
+- **驗收結果**：
+  - **Windows AMD64 四向固定點**：`build\out447\{two,three,cross2}.exe`（`out446` 與 `out445` 雙種子）完全一致（SHA-256 `61147492A6D6791BB4B807E58F7C917A6E754F7AE60D332A83ED80BC2F8038ED`）。
+  - **四前端 `check`**：`self`（`149`）、`reference`（`141`）、`arm64`（`126`）、`macos`（`124`）皆 `RC=0`。
+  - **Linux AMD64 交叉編譯與自舉稽核**：`build\out447\clself-linux`（`1,363,784` B、`C731256D242CE9A47D7D6A671A9A3F7F9AFAE3D10BA56976C661B1A6AE8EDC4D`）；`python tools/bootstrap_native.py` 通過（`569` 嚴格／`141` 豁免、`0` 變動）；`str_boundary.cl` `--strict` 編譯與執行皆 `RC=0`。
+
 ## 1.446
 
 Stage B2b（`#43` 與 `#46` 續批：`compiler/machine/entry.cl` 6 個非遞迴程序驗證）：將 `entry.cl` 的 6 個豁免程序轉換為已形式證明的效果化 `<i64>` 程序並移至未型別化緩衝區（`mHost`、`mOutput`、`mNextOutput`）之前：`mPrologue`（`46` 路徑）、`mGuard`（`4` 路徑）、`mElements`（`11` 路徑）屬於 `#43`；`mPublish`（`52` 路徑）、`mProofStore`（`17` 路徑）、`mSession`（將檔案事件分支拆為 `MachineSessionFile`／`mSessionFile` `20` 路徑，其餘 `mSession` `942` 路徑）屬於 `#46`。同步將 8 個共用緩衝區型別化並置於各檔檢查前綴：`bounds.cl`（`spec`、`lower`、`upper`、`heapResult`）、`flow.cl`（`lengthSlot`）、`real.cl`（`realVar`，置於 `realLimb` 之前）、`syntax.cl`（`arity`、`fnIndex`）。

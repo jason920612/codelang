@@ -125,7 +125,7 @@ proc reportOpening implements ReportOpening {
 
 // Source closes each preceding clause as the next one opens. The graph
 // always has a requires field, including when the condition is absent.
-intent RequiresHead(json: 0..1, present: 0..131071) -> string {
+intent RequiresHead(json: 0..1, present: 0..262143) -> string {
     uses [];
     ensures result == (json == 1 ? (present != 0 ? "],\"requires\":" : "],\"requires\":null") :
         present != 0 ? ";\n    requires " : "");

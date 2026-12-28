@@ -429,7 +429,8 @@ def check_expression_storage(procedures, buffers):
     layout.update(eTop=1, child=131072 * 8, pendingArgs=64 * 8)
     # Later phases write their own per-expression tables. The syntax
     # ownership checks below apply only to the parser's layout.
-    require(all(buffers.get(k) == 131072 for k in ("slot", "target", "evalValue", "parentEdge")),
+    require(all(buffers.get(k) == 131072 for k in ("slot", "target", "parentEdge"))
+            and buffers.get("evalValue") == 262144,
             "incorrect bound expression table capacity")
     guards = dict(loanTerms=16, guardPairs=STATEMENT_ROWS, lastGuard=1409, writeSite=131072)
     require(all(buffers.get(k) == n for k, n in guards.items()), "incorrect guard table capacity")
@@ -986,7 +987,7 @@ def check_definition_rules(functions):
         return reduce(lambda a, b: ["&&", a, b], tests)
 
     rule = contract_rule(functions, DEFINITION_FUNCTIONS, "definition")
-    bit, row, optional = [0, 1], [1, 131071], [0, 131071]
+    bit, row, optional = [0, 1], [1, 262143], [0, 262143]
     full = [str(-(1 << 63)), str((1 << 63) - 1)]
     # A pure call starts at cursor zero. The order table stores absolute
     # row IDs, while the destination in the current frame is relative.
@@ -1032,7 +1033,7 @@ def check_definition_rules(functions):
     inputs = [[name + suffix, bounds] for name, bounds in fields for suffix in "AB"]
     rule("sameNode", [*inputs, ["eachName", bit]],
          bit, ["?:", same, 1, 0], width="i64")
-    rule("childEdge", [["parentNode", row], ["position", [0, 7]]], [8, 1048575],
+    rule("childEdge", [["parentNode", row], ["position", [0, 7]]], [8, 2097151],
          ["+", ["*", "parentNode", 8], "position"])
 
     # The pending row count is inclusive on entry. Consuming one row
@@ -1043,8 +1044,8 @@ def check_definition_rules(functions):
     def any_of(*terms):
         return reduce(lambda a, b: ["||", a, b], terms)
 
-    pair, width, pending = [["a", row], ["b", row]], ["width", [0, 8]], [-1, 131070]
-    span, slot = [-1, 131071], [0, 63]
+    pair, width, pending = [["a", row], ["b", row]], ["width", [0, 8]], [-1, 262142]
+    span, slot = [-1, 262143], [0, 63]
     rejected = any_of(["==", "equal", 0], [">", "remaining", "a"], [">", "remaining", "b"],
                       ["<", "span", 0], [">=", "span", "a"], [">=", "span", "b"])
     reach = ["?:", [">=", "span", "remaining"], "span", ["-", "remaining", 1]]
@@ -1063,7 +1064,7 @@ def check_definition_rules(functions):
          ["?:", invalid, -1, ["?:", ["==", "width", 0], 0, furthest]])
     matched = ["||", both(["==", "leftOp", ["text", "id"]], ["==", "leftSlot", "ret"], ["==", "right", "solved"]),
                both(["==", "rightOp", ["text", "id"]], ["==", "rightSlot", "ret"], ["==", "left", "solved"])]
-    solution = ["solved", [-1, 131071]]
+    solution = ["solved", [-1, 262143]]
     rule("directPost", [["left", row], ["right", row], ["leftOp", ["string"]], ["rightOp", ["string"]],
                         ["leftSlot", slot], ["rightSlot", slot], ["ret", slot], solution], bit, ["?:", matched, 1, 0])
     statement = [0, LAST_STATEMENT]
@@ -4186,8 +4187,8 @@ def check_binding_rules(functions):
                    either(["!=", "kind", ["text", "num"]], ["!=", "payload", 0]))
     rule("localInitializer", [["countSlots", scope], ["width", signed], ["kind", ["string"]], ["payload", full]],
          bit, ["?:", either(["==", "countSlots", 0], invalid), 0, 1], width="i64")
-    rule("writeContext", [["writes", [0, 8]], ["site", [0, LAST_STATEMENT]], ["rootId", [0, 131071]],
-                          ["expr", [1, 131071]]], [-1, LAST_STATEMENT],
+    rule("writeContext", [["writes", [0, 8]], ["site", [0, LAST_STATEMENT]], ["rootId", [0, 262143]],
+                          ["expr", [1, 262143]]], [-1, LAST_STATEMENT],
          ["?:", ["==", "writes", 0], 0, ["?:", either(["==", "site", 0], ["!=", "rootId", "expr"]), -1, "site"]])
     cells, index = [0, 1024, "Cells"], ["-", "sizeInSlots", 1]
     end, peak = ["+", "used", "width"], at("cellPeak")
@@ -4270,12 +4271,12 @@ def check_binding_rules(functions):
 
     # Direct operands must cover a nonempty prefix of the three slots
     # in postorder and end at the latest allocated node.
-    node, maybe = [1, 131071], [0, 131071]
+    node, maybe = [1, 262143], [0, 262143]
     first = ["-", "first"]
     unary, binary_only = ["==", "second", 0], ["==", "third", 0]
     finish = ["?:", binary_only, ["==", "second", "latest"], both(["<", "second", "third"], ["==", "third", "latest"])]
     order = ["?:", unary, both(binary_only, ["==", first, "latest"]), both(["<", first, "second"], finish)]
-    rule("saveDirect", [["cells", maybe, [3]], ["first", [-131071, -1]], ["second", maybe],
+    rule("saveDirect", [["cells", maybe, [3]], ["first", [-262143, -1]], ["second", maybe],
                         ["third", maybe], ["latest", node]], [1, 3], ["?:", binary_only, ["?:", unary, 1, 2], 3],
          pre=both(*[["==", at("cells", i), 0] for i in range(3)], order),
          writes=[["cells", i, value] for i, value in enumerate((first, "second", "third"))])
@@ -4296,7 +4297,7 @@ def check_binding_rules(functions):
               (("edgeCell", "operand"), ("levelCell", merged), ("sizeCell", ["+", size, 1]))]
     rule("attachOperand", [["sizeCell", count, [1]], ["levelCell", [-64, 64], [1]], ["edgeCell", maybe, [1]],
                            ["parentNode", node], ["lastNode", node], ["operand", node],
-                           [sub, [-64, 64]], ["offset", [8, 1048575]]], maybe,
+                           [sub, [-64, 64]], ["offset", [8, 2097151]]], maybe,
          both(["==", "result", ["?:", tall, 0, "parentNode"]], either(["==", "result", 0], ["<", "operand", "result"])),
          pre=both(["!=", height, 0], ["!=", sub, 0], ["==", "parentNode", "lastNode"],
                   ["<", "operand", "parentNode"], ["<", size, 8],
@@ -6709,11 +6710,11 @@ def check_factor_rules(functions):
     selected = choose(pos[0], at("operands", 0), choose(both(pos[1], second), at("operands", 1),
                                                        choose(third, at("operands", 2))))
     earlier = ["<", "result", "parentId"]
-    rule("guardChild", [["operands", [0, 131071], [3]], ["parentId", [1, 131071]],
-                        ["kind", [1, 5]], ["position", [0, 2]], ["test", truth]], [0, 131070],
+    rule("guardChild", [["operands", [0, 262143], [3]], ["parentId", [1, 262143]],
+                        ["kind", [1, 5]], ["position", [0, 2]], ["test", truth]], [0, 262142],
          both(earlier, ["==", "result", selected]), both(["<", edge, "parentId"], present), full_post=True)
-    rule("traceOperand", [["operands", [0, 131071], [8]], ["parentId", [1, 131071]],
-                          ["position", [0, 7]], ["total", [1, 8]]], [1, 131070],
+    rule("traceOperand", [["operands", [0, 262143], [8]], ["parentId", [1, 262143]],
+                          ["position", [0, 7]], ["total", [1, 8]]], [1, 262142],
          both(["==", "result", edge], earlier),
          both(["<", "position", "total"], [">", edge, 0], ["<", edge, "parentId"]), full_post=True)
     conditional = choose(["==", "test", 1], "second", choose(["==", "test", -1], "third",
@@ -7178,8 +7179,8 @@ def check_choice_rules(functions):
          writes=[["ids", i, at("sides", at("ids", i))] for i in range(8)])
     expanded = ["&&", ["&&", ["==", "result", ["+", "amount", 1]], ["<", "position", "result"]],
                 ["<", "amount", "result"]]
-    rule("expandChoice", [["nodes", [0, 131071], [8]], ["position", [0, 6]], ["amount", [1, 7]],
-                          ["left", [1, 131071]], ["right", [1, 131071]]], [2, 8], expanded,
+    rule("expandChoice", [["nodes", [0, 262143], [8]], ["position", [0, 6]], ["amount", [1, 7]],
+                          ["left", [1, 262143]], ["right", [1, 262143]]], [2, 8], expanded,
          ["<", "position", "amount"], [["nodes", "position", "left"], ["nodes", "amount", "right"]],
          full_post=True)
     def source(side, peer):
@@ -7194,14 +7195,14 @@ def check_choice_rules(functions):
     survivor = ["?:", invalid, 0, ["?:", initial, "left", ["?:", ["||", left, right], "prior", 0]]]
     opposite = ["?:", invalid, 0, ["?:", ["||", initial, left], "right", ["?:", right, "left", 0]]]
     rule("choicePeer", [["left", row], ["right", row], ["prior", row], ["position", [0, 7]],
-                        ["peer", [0, 131071], [1]]], row, survivor, writes=["peer", 0, opposite])
+                        ["peer", [0, 262143], [1]]], row, survivor, writes=["peer", 0, opposite])
     choose = [">", "second", "first"]
     writes = [["winner", 0, ["?:", [">=", "first", "second"], "first", "second"]]]
     for i in range(8):
         take = choose if i < 2 else ["&&", choose, [">", "amount", i]]
         writes.append(["entries", i, ["?:", take, at("peers", i), at("entries", i)]])
     rule("selectPeers", [["first", row], ["second", row], ["winner", row, [1]],
-                         ["entries", [0, 131071], [8]], ["peers", [0, 131071], [8]], ["amount", [2, 8]]],
+                         ["entries", [0, 262143], [8]], ["peers", [0, 262143], [8]], ["amount", [2, 8]]],
          [2, 8], "amount", writes=writes)
 
 
@@ -8229,7 +8230,7 @@ def check_binding_records(functions):
     domain = ["?:", ["||", kind("set"), kind("updates")], positive,
               ["?:", kind("var"), ["&&", positive, ["<=", "operand", LAST_STATEMENT]],
                ["?:", kind("let"), ["&&", positive, node_id], ["?:", kind("return"), node_id, ["==", "operand", 0]]]]]
-    rule("traceRoot", [["kind", ["string"]], ["operand", [0, 131071]]], [-2, 2], root, domain, width="i32")
+    rule("traceRoot", [["kind", ["string"]], ["operand", [0, 262143]]], [-2, 2], root, domain, width="i32")
     rule("traceMatch", [["selector", [0, 65535]], ["wildcard", key], record], [0, 1],
          ["?:", ["||", ["==", "selector", "wildcard"], ["==", "selector", ["%", "record", 65536]]], 1, 0], uses=["TokenText"])
     rule("traceSlot", [["slots", total, [64]], ["position", [0, 63]], ["binding", binding],
@@ -8337,7 +8338,7 @@ def check_trace_storage(procedures, functions):
     require(set(TRACE_PROCEDURES) <= bodies.keys(), "missing local graph procedure")
     readers = [f for f in functions if f["fn"] == "traceOperand"]
     require(len(readers) == 1 and not readers[0].get("updates") and not readers[0].get("unverified")
-            and readers[0]["inputs"][0] == ["operands", [0, 131071], [8]], "traceOperand: expected read-only view")
+            and readers[0]["inputs"][0] == ["operands", [0, 262143], [8]], "traceOperand: expected read-only view")
 
     def block(name):
         return operations(bodies[name])
@@ -10706,7 +10707,7 @@ def check_partition_rules(functions):
         return reduce(lambda a, b: ["&&", a, b], terms)
 
     # A proof replay site must retain both full expression coordinates.
-    radix = 1 << 17
+    radix = 1 << 18
     last_site = radix * radix - 1
     site_rule = contract_rule(functions, ("choiceSite",), "replay coordinate", "i64")
     site_rule("choiceSite", [["caller", [0, radix - 1]], ["expressionId", [1, radix - 1]]], [1, last_site],
@@ -10829,7 +10830,7 @@ def check_entry_contracts(functions):
     first = 16
     for i in reversed(range(16)):
         first = pair(["==", at("sources", i), "e"], i, first)
-    contract("firstSample", [["sources", [-8, 131071], [16]], ["e", [1, 131071]]], axis, first)
+    contract("firstSample", [["sources", [-8, 262143], [16]], ["e", [1, 262143]]], axis, first)
     contract("sampleAxis", [["first", axis], ["active", axis]], axis, pair(["<", "first", "active"], "first", 16))
     position = ["+", "base", "index"]
     outside = ["||", ["<", "index", 0], [">=", "index", "width"]]
@@ -10842,8 +10843,8 @@ def check_entry_contracts(functions):
     def pick(prior, fallback, previous, accepted):
         return pair(alias, previous, pair(["==", "axis", 16], pair(["<=", "lowEnd", "highEnd"], fallback, prior),
                                           pair(bad, prior, accepted)))
-    contract("sampleCell", [["owner", [0, 131071], [1]], ["dest", full, [1]], ["samples", full, [16]],
-                            ["axis", axis], ["lowEnd", full], ["highEnd", full], ["expressionId", [1, 131071]],
+    contract("sampleCell", [["owner", [0, 262143], [1]], ["dest", full, [1]], ["samples", full, [16]],
+                            ["axis", axis], ["lowEnd", full], ["highEnd", full], ["expressionId", [1, 262143]],
                             ["previous", full]], bit, pick(0, 1, 1, 1),
              [["owner", 0, pair(["==", owner, 0], "expressionId", owner)],
               ["dest", 0, pick(dest, "lowEnd", "previous", sample)]])

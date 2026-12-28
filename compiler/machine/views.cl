@@ -65,7 +65,7 @@ proc eachRecord implements EachRecord {
 // A full argument list cannot omit the implicit destination of a
 // heap builder. Only its initializing expression can omit one slot.
 intent CallArity(owned:0..11271, supplied:0..8, required:0..8,
-        heap:0..1048576, rootId:0..131071, expr:1..131071) -> string {
+        heap:0..1048576, rootId:0..262143, expr:1..262143) -> string {
     uses [];
     ensures result==(supplied==required ? (owned==0 ? "" : "heap-context") :
         heap!=0 && rootId==expr && supplied+1==required ? "" : "arity");
@@ -102,7 +102,7 @@ proc namedView implements NamedView {
 }
 
 // Resolve a global typed buffer descriptor for an effectful procedure.
-intent GlobalBuffer(ctx:-65536..45087, el:0..65535, gb:0..512, ext:0..1048576) -> 0..28168 {
+intent GlobalBuffer(ctx:-65536..45087, el:0..65535, gb:0..512, ext:0..2097152) -> 0..28168 {
     uses [];
     ensures result == (ctx< -1 && el>0 && gb>0 && ext>0 ? 27656+gb : 0);
 }
@@ -111,7 +111,7 @@ fn globalBuffer implements GlobalBuffer {
 }
 
 // Check whether a variant-returning call feeds a matching typed local.
-intent VariantHandled(site:0..16383, rhsSite:0..131071, e:1..131071,
+intent VariantHandled(site:0..16383, rhsSite:0..262143, e:1..262143,
         act:string, vUnit:0..65535, oUnit:0..65535, hasVar:0..4096) -> 0..1 {
     uses [];
     ensures result == (hasVar==0 || site>0 && rhsSite==e && act=="var" && vUnit==oUnit ? 1 : 0);

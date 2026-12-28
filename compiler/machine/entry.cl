@@ -87,10 +87,10 @@ proc mEventStorage implements MachineEventStorage {
 
 // CMP RAX,imm32 sign-extends the last legal start. With JA, every
 // negative index also exceeds this nonnegative unsigned limit.
-intent MachineIndexGuard<i64>(cells:1..1048576, width:1..1024) -> 281474976710656..562949953421311 {
+intent MachineIndexGuard<i64>(cells:1..2097152, width:1..1024) -> 281474976710656..562949953421311 {
     uses [];
     requires width<=cells;
-    ensures result==281474976710656+15688+(cells-width)*65536 && cells-width>=0 && cells-width<=1048575;
+    ensures result==281474976710656+15688+(cells-width)*65536 && cells-width>=0 && cells-width<=2097151;
 }
 fn mIndexGuard implements MachineIndexGuard {
     return [cells,width] = ((4294967296+cells-width)*256+61)*256+72;
@@ -783,7 +783,7 @@ proc mSpvWords implements MachineSpvWords {
 // Entries take a word, optionally its zero-based index, then the active
 // length. Helpers may take narrower word intervals. Neither case allows
 // preconditions or event state.
-intent MachineSpvDomain<i64>(arguments:0..8,block:0..16383,guard:0..131071,event:0..1408,
+intent MachineSpvDomain<i64>(arguments:0..8,block:0..16383,guard:0..262143,event:0..1408,
         entry:0..1,invalid:0..1,outMin:-9223372036854775808..9223372036854775807,
         outMax:-9223372036854775808..9223372036854775807) -> 0..1 {
     uses [];

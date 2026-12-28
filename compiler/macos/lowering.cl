@@ -10,7 +10,7 @@ fn armCallee implements ArmCallee {
 
 // MOVZ X0/X1,#count or LDR X0/X1,[FP,#8*slot]. The index is
 // already saved. A named width is evaluated in the caller's frame.
-intent ArmCount<i64>(amount:-1052738..1048576, named:0..65535, index:0..63, dest:0..1) -> 3531603968..4181786529 {
+intent ArmCount<i64>(amount:-1052738..2097152, named:0..65535, index:0..63, dest:0..1) -> 3531603968..4181786529 {
     uses [];
     requires named>0 || amount>=0 && amount<=1024;
     ensures result==(named==0 ? 3531603968+amount*32 : 4181722016+1024*index)+dest;
@@ -206,8 +206,8 @@ unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeSt
     [spec,f] var s = spec[f];
     // Expression rows end at 131071. The next two requests issue
     // a checked call from a command entry or a raw boundary.
-    [exprId] if (exprId>=131072) {
-        [mStream,exprId] mStream(exprId==131073 ? "bl boundary;" : "bl input;");
+    [exprId] if (exprId>=262144) {
+        [mStream,exprId] mStream(exprId==262145 ? "bl boundary;" : "bl input;");
         [pre,s] var test = pre[s];
         [test] if (test) { [mExpr,f,test] mExpr(f,test); }
         [mStream,armArguments,arity,f,test,exprId]
@@ -217,7 +217,7 @@ unverified proc mExpr(f,exprId) uses [mStream,order,nodeCount,nodeExpr,armNodeSt
         [mStream,armCallExit,arity,f] mStream(armCallExit(arity[f],0,
             "hex ff430091;hex ff830091;hex ffc30091;hex ff030191;hex ff430191;hex ff830191;hex ffc30191;hex ff030291;"));
         [outUnit,realOutLow,s] var text=outUnit[s]=="$string" ? 1 : realOutLow[s] ? 2 : 0;
-        [exprId] if (exprId==131073) { [mStream,armReturn,text] return mStream(armReturn(text)); }
+        [exprId] if (exprId==262145) { [mStream,armReturn,text] return mStream(armReturn(text)); }
         [mStream,armCommandRuntime,text] mStream(armCommandRuntime(text));
         [mStream,armRealRuntime] mStream(armRealRuntime(0));
         [mStream,armRealRuntime] return mStream(armRealRuntime(1));

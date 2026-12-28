@@ -122,7 +122,7 @@ intent TrialAddress<i64>(param:0..7, index:-9223372036854775808..922337203685477
 proc trialAddress implements TrialAddress {
     [index,length,param] return index<0 || index>=length ? -1 : 1024+param*16;
 }
-intent TrialAppend(used[1]:0..16, dest[1]:0..131071) -> 0..0 {
+intent TrialAppend(used[1]:0..16, dest[1]:0..262143) -> 0..0 {
     uses [];
     requires used[0]<16;
     updates used[0]=used[0]+1;
@@ -135,7 +135,7 @@ proc trialAppend implements TrialAppend {
     [] return 0;
 }
 
-intent SolveExtreme(sol[1]:-1..131071, sides[8]:0..2, arms[8]:0..7, amount:0..8) -> 0..0 {
+intent SolveExtreme(sol[1]:-1..262143, sides[8]:0..2, arms[8]:0..7, amount:0..8) -> 0..0 {
     uses [ProjectSides,CommonExtreme];
     requires amount==0 || amount>=2;
     updates arms[0] = sol[0]==0 && amount!=0 ? sides[arms[0]] : arms[0];
@@ -171,7 +171,7 @@ proc mSolveExtreme implements SolveExtreme {
     [] return 0;
 }
 
-intent ProofBegin(sol[1]:-1..131071, hasEffect:0..65535,
+intent ProofBegin(sol[1]:-1..262143, hasEffect:0..65535,
                   site[3]:0..129048577, line:0..129048577,
                   start[1]:0..10000000, meter[1]:0..10000000, hits:0..1408) -> 0..1408 {
     uses [];

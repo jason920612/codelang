@@ -438,7 +438,7 @@ proc mProbeOp implements MachineProbeOp {
 // A fresh reference takes four bytes after the packet. Return the
 // available prefix width, capped at the longest form below. A full
 // table or a hint on a named symbol leaves no room for a new record.
-intent MachineRipRoom<i64>(position:0..8388608, total:0..524288, reference:0..34359738367) -> 0..5 {
+intent MachineRipRoom<i64>(position:0..8388608, total:0..524288, reference:0..68719476735) -> 0..5 {
     uses [];
     ensures result==(total>=524288 || reference>=262144 && reference%262144<80000 ? 0 :
         position>=8388604 ? 0 : position<=8388599 ? 5 : 8388604-position)
@@ -656,7 +656,7 @@ proc mImm implements MachineImm {
 
 // Anonymous label cursor and BSS byte cursor, committed together.
 buffer mNext[2]: 0..2147483647;
-buffer mRefs[524288]: 0..288230376151711743;
+buffer mRefs[524288]: 0..576460752303423487;
 buffer mRefCount[1]: 0..524288;
 buffer mLiteral[65536]: 0..262143;
 buffer mValues[65536]: 0..65535;
@@ -666,7 +666,7 @@ buffer mPage[1]: 0..4294975488;
 
 // The caller supplies the same name to all three independent tables.
 // The checked boundary rejects a missing or ambiguous match.
-intent MachineRipEmit<i64>(name: 0..65535, label: 0..34359738367) -> 0..0 {
+intent MachineRipEmit<i64>(name: 0..65535, label: 0..68719476735) -> 0..0 {
     uses [MachineControl, MachineMemoryOp, MachineProbeOp, MachineRipRoom, MachineRipPacket, MachineEmit];
     effects [mPos, mImage, mImage2, mRefCount, failAt];
     ensures result == 0;
@@ -679,7 +679,7 @@ proc mRipEmit implements MachineRipEmit {
     [mEmit, mRipPacket, c, m, p, rm] return mEmit(mRipPacket(c, m, p, rm));
 }
 
-intent MachineRip<i64>(name: 0..65535, label: 0..34359738367) -> 0..0 {
+intent MachineRip<i64>(name: 0..65535, label: 0..68719476735) -> 0..0 {
     uses [MachineRipEmit, MachineRelative, MachineError];
     effects [mPos, mImage, mImage2, mRefCount, mRefs, failAt];
     ensures result == 0;

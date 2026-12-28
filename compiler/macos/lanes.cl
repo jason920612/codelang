@@ -77,11 +77,11 @@ fn armDisplacement implements ArmDisplacement {
 // A delayed slice still owns both pending operands. Its width is the
 // most recent integer literal. Fold a literal start, drop +0, or reuse
 // the width row as the explicit displacement in a dynamic subscript.
-intent ArmLane<i64>(laneData[6]:0..67658620665855, lastNode[1]:1..131071, arguments[2]:0..131071,
+intent ArmLane<i64>(laneData[6]:0..67658620665855, lastNode[1]:1..262143, arguments[2]:0..262143,
         kinds[2]:0..65535, operands[2]:-9223372036854775808..9223372036854775807,
         dataSite[1]:0..129048577, levelCell[1]:0..1, shift:-4..9223372036854775807) -> -2..2 {
     uses [];
-    requires laneData[1]>0 && laneData[1]<=1024 && laneData[5]<131071 &&
+    requires laneData[1]>0 && laneData[1]<=1024 && laneData[5]<262143 &&
         lastNode[0]>=2 && levelCell[0]==1 && arguments[0]==lastNode[0]-1 && arguments[1]==lastNode[0] && kinds[1]>0 &&
         operands[1]>=1 && operands[1]<=1024;
     updates laneData[2] = operands[1];
@@ -153,8 +153,8 @@ fn armAtom implements ArmAtom {
         word[0]%65536==bang || word[0]%65536==sizeTag ? word[0]%65536 : 0;
 }
 
-intent ArmConsume(sizeCell[1]: 0..8, levelCell[1]: -64..64, edgeCell[1]: 0..131071,
-    parentNode: 1..131071, lastNode[1]: 1..131071, saved[1]: 0..131071,
+intent ArmConsume(sizeCell[1]: 0..8, levelCell[1]: -64..64, edgeCell[1]: 0..262143,
+    parentNode: 1..262143, lastNode[1]: 1..262143, saved[1]: 0..262143,
     subHeight: -64..64, position: 0..7) -> -1..8 {
     uses [AttachOperand,ChildEdge,TakeOperand];
     requires levelCell[0] != 0 && subHeight != 0 && parentNode == lastNode[0] && saved[0] > 0 && saved[0] < parentNode && sizeCell[0]==position && edgeCell[0] == 0;
@@ -177,8 +177,8 @@ proc armConsume implements ArmConsume {
 
 // A prepared access uses its existing one or two stack entries.
 // A source infix has finished all its operands before reaching the reader.
-intent ArmOperands<i64>(cells[3]:0..131071, first:-131071..67658620665855, second:0..131071,
-        third:-11..131071, latest[1]:0..131071) -> 0..3 {
+intent ArmOperands<i64>(cells[3]:0..262143, first:-262143..67658620665855, second:0..262143,
+        third:-11..262143, latest[1]:0..262143) -> 0..3 {
     uses [SaveDirect];
     requires first<0 ? (cells[0]==0 && cells[1]==0 && cells[2]==0 && third>=0 &&
         (second==0 ? third==0 && -first==latest[0] :
@@ -201,7 +201,7 @@ proc armOperands implements ArmOperands {
     [third,second] return third<= -11 ? (second==1 || second>2 ? 1 : 2) : 0;
 }
 
-intent ArmPayload<i64>(value:-131071..67658620665855) -> 0..65535 {
+intent ArmPayload<i64>(value:-262143..67658620665855) -> 0..65535 {
     uses [];
     ensures result==(value<0 ? 0 : value%65536);
 }
@@ -380,7 +380,7 @@ fn armIndexError implements ArmIndexError {
     return [code] = code== -2 ? "lane-width" : "index-range";
 }
 
-intent ArmDelay<i64>(tag:-1..65535, lanes[6]:0..67658620665855, serial:0..131071, sliceTag:1..65535,
+intent ArmDelay<i64>(tag:-1..65535, lanes[6]:0..67658620665855, serial:0..262143, sliceTag:1..65535,
                      site:1..129048577, name:0..65535) -> -67658620665855..65535 {
     uses [EncodeToken];
     ensures result==(tag!=sliceTag || lanes[1]==0 ? tag :

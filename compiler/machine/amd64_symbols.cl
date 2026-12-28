@@ -172,7 +172,7 @@ proc mInsertText implements MachineInsertText {
 // The low 18 bits identify this build's symbol. The next 23 hold the
 // displacement site in the two image banks. The high 17 are used only
 // when converting a completed fragment into a reusable cache entry.
-intent MachineReferencePlace<i64>(record:0..288230376151711743) -> 0..8388607 {
+intent MachineReferencePlace<i64>(record:0..576460752303423487) -> 0..8388607 {
     uses [];
     ensures result==record/262144%8388608;
 }
@@ -182,7 +182,7 @@ fn mRefPlace implements MachineReferencePlace {
 
 // A resource hint and the patch offset must never participate in the
 // symbol lookup. The full label range fits the current symbol table.
-intent MachineRefLabel<i64>(record:0..288230376151711743) -> 0..262143 {
+intent MachineRefLabel<i64>(record:0..576460752303423487) -> 0..262143 {
     uses [];
     ensures result==record%262144;
 }
@@ -192,7 +192,7 @@ fn mRefLabel implements MachineRefLabel {
 
 // Only anonymous data symbols carry a hint. Its meaning follows the
 // symbol's binding: allocation size for BSS, expression ID for text.
-intent MachineResource<i64>(symbol:80000..262143, hint:1..131071) -> 342144..34359738367 {
+intent MachineResource<i64>(symbol:80000..262143, hint:1..262143) -> 342144..68719476735 {
     uses [];
     ensures result==hint*262144+symbol && result%262144==symbol && result/262144==hint;
 }
@@ -201,7 +201,7 @@ proc mResource implements MachineResource {
 }
 
 intent MachineRelative<i64>(position[1]:0..8388608, total[1]:0..524288,
-                             record[1]:0..288230376151711743, reference:0..34359738367) -> 0..0 {
+                             record[1]:0..576460752303423487, reference:0..68719476735) -> 0..0 {
     uses [MachineReferencePlace,MachineRefLabel];
     requires position[0]<=8388604 && total[0]<524288 && record[0]==0 &&
         (reference<262144 || reference%262144>=80000);
@@ -271,7 +271,7 @@ proc mPatchSite implements MachinePatchSite {
 
 // Preserve the bound when decoding the full reference, including a
 // possible resource hint. The cursor is committed by mPatchBytes.
-intent MachinePatchRecord<i64>(record:0..288230376151711743,
+intent MachinePatchRecord<i64>(record:0..576460752303423487,
         end:0..8388608, address:-1..2164269055, bias:0..7168) -> -8395776..2147483650 {
     uses [MachinePatchSite];
     ensures (result>2147483647 || record/262144%8388608+4<=end) &&
@@ -295,7 +295,7 @@ fn mPatchError implements MachinePatchError {
 // The first MiB stores one byte per cell. A four-byte field ending
 // exactly at that boundary fits. For every other plane, borrow the
 // first four cells without changing their values and replay a packet.
-intent MachinePatchIndex<i64>(record:0..288230376151711743) -> 0..1048572 {
+intent MachinePatchIndex<i64>(record:0..576460752303423487) -> 0..1048572 {
     uses [];
     ensures result==(record/262144%8388608+4<=1048576 ? record/262144%8388608 : 0) && result+4<=1048576;
 }
@@ -306,7 +306,7 @@ fn mPatchIndex implements MachinePatchIndex {
 
 // Negative results select a diagnostic. Zero commits all four bytes,
 // and a positive result leaves the borrowed cells intact for replay.
-intent MachinePatchBytes<i64>(position[1]:0..8388608, cells[4]:0..255, record:0..288230376151711743,
+intent MachinePatchBytes<i64>(position[1]:0..8388608, cells[4]:0..255, record:0..576460752303423487,
         disp:-8395776..2147483650) -> -3..8589934591 {
     uses [MachinePatchIndex];
     requires disp>2147483647 || record/262144%8388608<=8388604;
@@ -381,7 +381,7 @@ proc mPatch implements MachinePatch {
         invariant [i, mRefCount] i >= 0 && i <= mRefCount[0];
         decreases [mRefCount, i] mRefCount[0] - i;
     {
-        [mRefs, i] var ref: 0..288230376151711743 = mRefs[i];
+        [mRefs, i] var ref: 0..576460752303423487 = mRefs[i];
         [mPatchRecord, ref, saved, mDestination, mSymbols, mRefLabel, mPage, mDataBytes, mBias] var disp: -8395776..2147483650 =
             mPatchRecord(ref, saved, mDestination(mSymbols[mRefLabel(ref)], mPage[0], mDataBytes[0]), mBias[0]);
         [disp] if (disp > 2147483647) {

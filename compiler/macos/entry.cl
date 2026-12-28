@@ -160,14 +160,14 @@ fn macBuiltin implements MacBuiltin {
 // A failure terminates a command (131072) or reports a precondition
 // fault to a raw caller (131073). Each 22-byte record then loads
 // a frame cell into X0 and pushes one 16-byte stack slot.
-intent ArmArguments(n:0..8,test:0..131071,mode:131072..131073,table:string) -> string {
+intent ArmArguments(n:0..8,test:0..262143,mode:262144..262145,table:string) -> string {
     uses [];
     requires table=="hex a00340f9 e00f1ff8;hex a00740f9 e00f1ff8;hex a00b40f9 e00f1ff8;hex a00f40f9 e00f1ff8;hex a01340f9 e00f1ff8;hex a01740f9 e00f1ff8;hex a01b40f9 e00f1ff8;hex a01f40f9 e00f1ff8;";
-    ensures result == (test==0 ? "" : mode==131072 ? "hex 1f0000ea;b.eq bad;" : "hex 1f0000ea;b.eq fault:precondition;")+
+    ensures result == (test==0 ? "" : mode==262144 ? "hex 1f0000ea;b.eq bad;" : "hex 1f0000ea;b.eq fault:precondition;")+
         table[0:n*22];
 }
 fn armArguments implements ArmArguments {
-    let fault [mode] = mode==131072 ? "bad" : "fault:precondition";
+    let fault [mode] = mode==262144 ? "bad" : "fault:precondition";
     let guard [test,fault] = test==0 ? "" : "hex 1f0000ea;b.eq "+fault+";";
     return [guard,n,table] = guard+table[0:22*n];
 }
@@ -235,7 +235,7 @@ fn armFieldName implements ArmFieldName {
 
 // Fields above one advance in order. Terminal states indicate
 // either a base/session error (-1/-2) or the selected session mode.
-intent ArmNextField(step:2..10,cells:0..1048576) -> -2..10 {
+intent ArmNextField(step:2..10,cells:0..2097152) -> -2..10 {
     uses [];
     ensures result == (step==6 && cells==0 ? 0 : cells!=(step<=3 ? 1048576 : 1) ?
         (step<=5 ? -1 : -2) : step==10 ? 1 : step+1);
@@ -313,7 +313,7 @@ unverified proc mBoundary(entry,self,raw,mode,f) uses [size,bufIndex,failAt,armN
             }
             // Commands keep the descriptors for output. Raw callers
             // discard them after validation, before the precondition.
-            [mExpr,f,raw] mExpr(f,131072+raw);
+            [mExpr,f,raw] mExpr(f,262144+raw);
         }
         [f,raw] f = (f-1)*raw;
     }

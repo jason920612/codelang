@@ -259,7 +259,7 @@ static V b_listedMode[513];
 static V b_peakCells[1409];
 static V b_reached[1409];
 static V b_pending[1409];
-static V b_evalValue[131072];
+static V b_evalValue[262144];
 static V b_flowMemory[1048576];
 static V b_entryMemory[1024];
 static V b_stepId[1409];
@@ -625,8 +625,8 @@ static long long f_writeContext(long long v0, long long v1, long long v2, long l
 static V z_writeContext(V v0,V v1,V v2,V v3){
 if(v0<0LL||v0>8LL) cl_stop("argument-range");
 if(v1<0LL||v1>16383LL) cl_stop("argument-range");
-if(v2<0LL||v2>131071LL) cl_stop("argument-range");
-if(v3<1LL||v3>131071LL) cl_stop("argument-range");
+if(v2<0LL||v2>262143LL) cl_stop("argument-range");
+if(v3<1LL||v3>262143LL) cl_stop("argument-range");
 return f_writeContext(v0,v1,v2,v3);}
 static long long f_saveAccess(long long v0[1], long long v1[1], long long v2, long long v3, long long v4, long long v5) {
 long long v6=v0[(0LL)];
@@ -735,12 +735,12 @@ static V z_affineFact(V v0){
 if(v0<0LL||v0>3LL) cl_stop("argument-range");
 return f_affineFact(v0);}
 static long long f_choiceSite(long long v0, long long v1) {
-    long long v2 = ((v0 * (131072LL)) + v1);
+    long long v2 = ((v0 * (262144LL)) + v1);
     return v2;
 }
 static V z_choiceSite(V v0,V v1){
-if(v0<0LL||v0>131071LL) cl_stop("argument-range");
-if(v1<1LL||v1>131071LL) cl_stop("argument-range");
+if(v0<0LL||v0>262143LL) cl_stop("argument-range");
+if(v1<1LL||v1>262143LL) cl_stop("argument-range");
 return f_choiceSite(v0,v1);}
 static long long f_recordChoice(long long v0[3], long long v1[3], long long v2[1], long long v3[1], long long v4, long long v5, long long v6, long long v7) {
 long long v8=(v0[(0LL)] + (1LL));
@@ -756,10 +756,10 @@ return v8;
 }
 static V z_recordChoice(V v0[3],V v1[3],V v2[1],V v3[1],V v4,V v5,V v6,V v7){
 for(int j=0;j<3;++j) if(v0[j]<0LL||v0[j]>32LL) cl_stop("argument-range");
-for(int j=0;j<3;++j) if(v1[j]<-1LL||v1[j]>17179869183LL) cl_stop("argument-range");
+for(int j=0;j<3;++j) if(v1[j]<-1LL||v1[j]>68719476735LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v2[j]<0LL||v2[j]>3LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v3[j]<-1LL||v3[j]>7LL) cl_stop("argument-range");
-if(v4<1LL||v4>17179869183LL) cl_stop("argument-range");
+if(v4<1LL||v4>68719476735LL) cl_stop("argument-range");
 if(v5<-1LL||v5>7LL) cl_stop("argument-range");
 if(v6<-1LL||v6>7LL) cl_stop("argument-range");
 if(v7<0LL||v7>3LL) cl_stop("argument-range");
@@ -777,7 +777,7 @@ return ((v5 == (1LL)) ? (-1LL) : ((v4 > (0LL)) ? (1LL) : (0LL)));
 static V z_advance(V v0[3],V v1[1],const V v2[3],V v3){
 for(int j=0;j<3;++j) if(v0[j]<0LL||v0[j]>32LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v1[j]<-1LL||v1[j]>7LL) cl_stop("argument-range");
-for(int j=0;j<3;++j) if(v2[j]<-1LL||v2[j]>17179869183LL) cl_stop("argument-range");
+for(int j=0;j<3;++j) if(v2[j]<-1LL||v2[j]>68719476735LL) cl_stop("argument-range");
 if(v3<0LL||v3>3LL) cl_stop("argument-range");
 if(!(((v0[(0LL)] < v0[(1LL)]) || ((v0[(2LL)] < (v0[(0LL)] + (1LL))) && ((v0[(2LL)] == (0LL)) || ((((v3 != (2LL)) && (v2[(1LL)] < (v1[(0LL)] + (1LL)))) && (v1[(0LL)] < v2[(2LL)])) && (v2[(2LL)] < (8LL)))))))) cl_stop("precondition");
 return f_advance(v0,v1,v2,v3);}
@@ -927,8 +927,8 @@ return (15LL);
 return (16LL);
 }
 static V z_firstSample(const V v0[16],V v1){
-for(int j=0;j<16;++j) if(v0[j]<-8LL||v0[j]>131071LL) cl_stop("argument-range");
-if(v1<1LL||v1>131071LL) cl_stop("argument-range");
+for(int j=0;j<16;++j) if(v0[j]<-8LL||v0[j]>262143LL) cl_stop("argument-range");
+if(v1<1LL||v1>262143LL) cl_stop("argument-range");
 return f_firstSample(v0,v1);}
 static long long f_sampleAxis(long long v0, long long v1) {
     long long v2 = ((v1 <= v0) ? (16LL) : v0);
@@ -957,9 +957,9 @@ v1[(0LL)]=v9;
 return (1LL);
 }
 static V z_sampleCell(V v0[1],V v1[1],const V v2[16],V v3,V v4,V v5,V v6,V v7){
-for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>131071LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>262143LL) cl_stop("argument-range");
 if(v3<0LL||v3>16LL) cl_stop("argument-range");
-if(v6<1LL||v6>131071LL) cl_stop("argument-range");
+if(v6<1LL||v6>262143LL) cl_stop("argument-range");
 return f_sampleCell(v0,v1,v2,v3,v4,v5,v6,v7);}
 static long long f_storeRow(long long v0[1], long long v1) {
 long long v2=((v0[(0LL)] >= v1) ? (0LL) : (v0[(0LL)] + (1LL)));
@@ -2373,11 +2373,11 @@ return (v3 + (1LL));
 }
 static V z_entryAxis(V v0[16],V v1[16],V v2[16],V v3,V v4,V v5,V v6){
 for(int j=0;j<16;++j) if(v0[j]<0LL||v0[j]>32767LL) cl_stop("argument-range");
-for(int j=0;j<16;++j) if(v1[j]<-8LL||v1[j]>131071LL) cl_stop("argument-range");
+for(int j=0;j<16;++j) if(v1[j]<-8LL||v1[j]>262143LL) cl_stop("argument-range");
 for(int j=0;j<16;++j) if(v2[j]<0LL||v2[j]>32767LL) cl_stop("argument-range");
 if(v3<0LL||v3>15LL) cl_stop("argument-range");
 if(v4<33LL||v4>32767LL) cl_stop("argument-range");
-if(v5<-8LL||v5>131071LL) cl_stop("argument-range");
+if(v5<-8LL||v5>262143LL) cl_stop("argument-range");
 if(v6<0LL||v6>32767LL) cl_stop("argument-range");
 if(!((((v5 < (0LL)) && (v6 == (0LL))) || ((v5 > (0LL)) && (v6 > (0LL)))))) cl_stop("precondition");
 return f_entryAxis(v0,v1,v2,v3,v4,v5,v6);}
@@ -3132,8 +3132,8 @@ return (0LL);
 return v0[(1LL)];
 }
 static V z_guardChild(const V v0[3],V v1,V v2,V v3,V v4){
-for(int j=0;j<3;++j) if(v0[j]<0LL||v0[j]>131071LL) cl_stop("argument-range");
-if(v1<1LL||v1>131071LL) cl_stop("argument-range");
+for(int j=0;j<3;++j) if(v0[j]<0LL||v0[j]>262143LL) cl_stop("argument-range");
+if(v1<1LL||v1>262143LL) cl_stop("argument-range");
 if(v2<1LL||v2>5LL) cl_stop("argument-range");
 if(v3<0LL||v3>2LL) cl_stop("argument-range");
 if(v4<-1LL||v4>1LL) cl_stop("argument-range");
@@ -3185,8 +3185,8 @@ return v1;
 return v0;
 }
 static V z_conjoined(V v0,V v1){
-if(v0<-1LL||v0>131071LL) cl_stop("argument-range");
-if(v1<-1LL||v1>131071LL) cl_stop("argument-range");
+if(v0<-1LL||v0>262143LL) cl_stop("argument-range");
+if(v1<-1LL||v1>262143LL) cl_stop("argument-range");
 return f_conjoined(v0,v1);}
 static long long f_callEvidence(long long v0, long long v1) {
 if((v0 != (0LL))){
@@ -3196,7 +3196,7 @@ return ((v1 < (0LL)) ? (0LL) : v1);
 }
 static V z_callEvidence(V v0,V v1){
 if(v0<0LL||v0>1LL) cl_stop("argument-range");
-if(v1<-1LL||v1>131071LL) cl_stop("argument-range");
+if(v1<-1LL||v1>262143LL) cl_stop("argument-range");
 return f_callEvidence(v0,v1);}
 static long long f_choiceInput(long long v0, long long v1, long long v2) {
 if(((v0 != v2) && (v1 != v2))){
@@ -3219,11 +3219,11 @@ v0[v2]=v4;
 return (v2 + (1LL));
 }
 static V z_expandChoice(V v0[8],V v1,V v2,V v3,V v4){
-for(int j=0;j<8;++j) if(v0[j]<0LL||v0[j]>131071LL) cl_stop("argument-range");
+for(int j=0;j<8;++j) if(v0[j]<0LL||v0[j]>262143LL) cl_stop("argument-range");
 if(v1<0LL||v1>6LL) cl_stop("argument-range");
 if(v2<1LL||v2>7LL) cl_stop("argument-range");
-if(v3<1LL||v3>131071LL) cl_stop("argument-range");
-if(v4<1LL||v4>131071LL) cl_stop("argument-range");
+if(v3<1LL||v3>262143LL) cl_stop("argument-range");
+if(v4<1LL||v4>262143LL) cl_stop("argument-range");
 if(!((v1 < v2))) cl_stop("precondition");
 return f_expandChoice(v0,v1,v2,v3,v4);}
 static long long f_choicePeer(long long v0, long long v1, long long v2, long long v3, long long v4[1]) {
@@ -3237,7 +3237,7 @@ if(v0<0LL||v0>32767LL) cl_stop("argument-range");
 if(v1<0LL||v1>32767LL) cl_stop("argument-range");
 if(v2<0LL||v2>32767LL) cl_stop("argument-range");
 if(v3<0LL||v3>7LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v4[j]<0LL||v4[j]>131071LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v4[j]<0LL||v4[j]>262143LL) cl_stop("argument-range");
 return f_choicePeer(v0,v1,v2,v3,v4);}
 static long long f_selectPeers(long long v0, long long v1, long long v2[1], long long v3[8], const long long v4[8], long long v5) {
 v2[(0LL)]=((v0 >= v1) ? v0 : v1);
@@ -3252,8 +3252,8 @@ static V z_selectPeers(V v0,V v1,V v2[1],V v3[8],const V v4[8],V v5){
 if(v0<0LL||v0>32767LL) cl_stop("argument-range");
 if(v1<0LL||v1>32767LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v2[j]<0LL||v2[j]>32767LL) cl_stop("argument-range");
-for(int j=0;j<8;++j) if(v3[j]<0LL||v3[j]>131071LL) cl_stop("argument-range");
-for(int j=0;j<8;++j) if(v4[j]<0LL||v4[j]>131071LL) cl_stop("argument-range");
+for(int j=0;j<8;++j) if(v3[j]<0LL||v3[j]>262143LL) cl_stop("argument-range");
+for(int j=0;j<8;++j) if(v4[j]<0LL||v4[j]>262143LL) cl_stop("argument-range");
 if(v5<2LL||v5>8LL) cl_stop("argument-range");
 return f_selectPeers(v0,v1,v2,v3,v4,v5);}
 static long long f_choiceRow(long long v0, long long v1, long long v2, long long v3) {
@@ -3411,11 +3411,11 @@ static V z_returnExpression(V v0,V v1,V v2,V v3,V v4,V v5,V t6,V v7){
 if(v0<0LL||v0>16383LL) cl_stop("argument-range");
 if(v1<0LL||v1>1LL) cl_stop("argument-range");
 if(v2<0LL||v2>16383LL) cl_stop("argument-range");
-if(v3<0LL||v3>131071LL) cl_stop("argument-range");
-if(v4<0LL||v4>131071LL) cl_stop("argument-range");
+if(v3<0LL||v3>262143LL) cl_stop("argument-range");
+if(v4<0LL||v4>262143LL) cl_stop("argument-range");
 if(v5<0LL||v5>16LL) cl_stop("argument-range");
 const char *v6=cl_ptr(t6);if(strlen(v6)>4096) cl_stop("string-length");
-if(v7<-1LL||v7>131071LL) cl_stop("argument-range");
+if(v7<-1LL||v7>262143LL) cl_stop("argument-range");
 return f_returnExpression(v0,v1,v2,v3,v4,v5,v6,v7);}
 static long long f_directPost(long long v0, long long v1, const char *v2, const char *v3, long long v4, long long v5, long long v6, long long v7) {
 if((((cl_text_different(v2,"id")==0) && (v4 == v6)) && (v1 == v7))){
@@ -3424,14 +3424,14 @@ return (1LL);
 return ((((cl_text_different(v3,"id")==0) && (v5 == v6)) && (v0 == v7)) ? (1LL) : (0LL));
 }
 static V z_directPost(V v0,V v1,V t2,V t3,V v4,V v5,V v6,V v7){
-if(v0<1LL||v0>131071LL) cl_stop("argument-range");
-if(v1<1LL||v1>131071LL) cl_stop("argument-range");
+if(v0<1LL||v0>262143LL) cl_stop("argument-range");
+if(v1<1LL||v1>262143LL) cl_stop("argument-range");
 const char *v2=cl_ptr(t2);if(strlen(v2)>4096) cl_stop("string-length");
 const char *v3=cl_ptr(t3);if(strlen(v3)>4096) cl_stop("string-length");
 if(v4<0LL||v4>63LL) cl_stop("argument-range");
 if(v5<0LL||v5>63LL) cl_stop("argument-range");
 if(v6<0LL||v6>63LL) cl_stop("argument-range");
-if(v7<-1LL||v7>131071LL) cl_stop("argument-range");
+if(v7<-1LL||v7>262143LL) cl_stop("argument-range");
 return f_directPost(v0,v1,v2,v3,v4,v5,v6,v7);}
 static long long f_productSense(long long v0, long long v1, long long v2) {
 if((f_excludesZero(v0, v1) == (0LL))){
@@ -4436,8 +4436,8 @@ static V z_initBody(V v0[1],V v1,V v2,V v3,V v4){
 for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>16383LL) cl_stop("argument-range");
 if(v1<0LL||v1>16383LL) cl_stop("argument-range");
 if(v2<0LL||v2>16383LL) cl_stop("argument-range");
-if(v3<0LL||v3>131071LL) cl_stop("argument-range");
-if(v4<0LL||v4>131071LL) cl_stop("argument-range");
+if(v3<0LL||v3>262143LL) cl_stop("argument-range");
+if(v4<0LL||v4>262143LL) cl_stop("argument-range");
 if(!(((v1 == (0LL)) ? ((v2 == (0LL)) && (v4 > (0LL))) : ((v2 >= v1) && (v3 > (0LL)))))) cl_stop("precondition");
 return f_initBody(v0,v1,v2,v3,v4);}
 static long long f_publishPure(long long v0[1], long long v1[1], long long v2, long long v3, const long long v4[32], long long v5) {
@@ -4527,7 +4527,7 @@ static long long f_childEdge(long long v0, long long v1) {
     return v2;
 }
 static V z_childEdge(V v0,V v1){
-if(v0<1LL||v0>131071LL) cl_stop("argument-range");
+if(v0<1LL||v0>262143LL) cl_stop("argument-range");
 if(v1<0LL||v1>7LL) cl_stop("argument-range");
 return f_childEdge(v0,v1);}
 static long long f_markResult(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {
@@ -4559,13 +4559,13 @@ v0[(0LL)]=(v0[(0LL)] + (1LL));
 return v0[(0LL)];
 }
 static V z_newExpression(V v0[1],V v1[1],V v2[1],V v3[1],V v4[1],V v5,V v6,V v7){
-for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>131071LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>262143LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>65535LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v3[j]<0LL||v3[j]>129048577LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v4[j]<-64LL||v4[j]>64LL) cl_stop("argument-range");
 if(v5<-65535LL||v5>65535LL) cl_stop("argument-range");
 if(v7<1LL||v7>129048577LL) cl_stop("argument-range");
-if(!(((((((v5 != (0LL)) && (v0[(0LL)] < (131071LL))) && (v1[(0LL)] == (0LL))) && (v2[(0LL)] == (0LL))) && (v3[(0LL)] == (0LL))) && (v4[(0LL)] == (0LL))))) cl_stop("precondition");
+if(!(((((((v5 != (0LL)) && (v0[(0LL)] < (262143LL))) && (v1[(0LL)] == (0LL))) && (v2[(0LL)] == (0LL))) && (v3[(0LL)] == (0LL))) && (v4[(0LL)] == (0LL))))) cl_stop("precondition");
 return f_newExpression(v0,v1,v2,v3,v4,v5,v6,v7);}
 static long long f_attachOperand(long long v0[1], long long v1[1], long long v2[1], long long v3, long long v4, long long v5, long long v6, long long v7) {
 if(((v6 == (-64LL)) || (v6 == (64LL)))){
@@ -4585,12 +4585,12 @@ return v3;
 static V z_attachOperand(V v0[1],V v1[1],V v2[1],V v3,V v4,V v5,V v6,V v7){
 for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>8LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v1[j]<-64LL||v1[j]>64LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v2[j]<0LL||v2[j]>131071LL) cl_stop("argument-range");
-if(v3<1LL||v3>131071LL) cl_stop("argument-range");
-if(v4<1LL||v4>131071LL) cl_stop("argument-range");
-if(v5<1LL||v5>131071LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v2[j]<0LL||v2[j]>262143LL) cl_stop("argument-range");
+if(v3<1LL||v3>262143LL) cl_stop("argument-range");
+if(v4<1LL||v4>262143LL) cl_stop("argument-range");
+if(v5<1LL||v5>262143LL) cl_stop("argument-range");
 if(v6<-64LL||v6>64LL) cl_stop("argument-range");
-if(v7<8LL||v7>1048575LL) cl_stop("argument-range");
+if(v7<8LL||v7>2097151LL) cl_stop("argument-range");
 if(!((((((((v1[(0LL)] != (0LL)) && (v6 != (0LL))) && (v3 == v4)) && (v5 < v3)) && (v0[(0LL)] < (8LL))) && (v7 == ((v3 * (8LL)) + v0[(0LL)]))) && (v2[(0LL)] == (0LL))))) cl_stop("precondition");
 return f_attachOperand(v0,v1,v2,v3,v4,v5,v6,v7);}
 static long long f_sameNode(const char *v0, const char *v1, long long v2, long long v3, long long v4, long long v5, long long v6) {
@@ -4620,25 +4620,25 @@ return v4;
 return (v2 - (1LL));
 }
 static V z_matchOperands(V v0,V v1,V v2,V v3,V v4){
-if(v0<1LL||v0>131071LL) cl_stop("argument-range");
-if(v1<1LL||v1>131071LL) cl_stop("argument-range");
-if(v2<1LL||v2>131071LL) cl_stop("argument-range");
+if(v0<1LL||v0>262143LL) cl_stop("argument-range");
+if(v1<1LL||v1>262143LL) cl_stop("argument-range");
+if(v2<1LL||v2>262143LL) cl_stop("argument-range");
 if(v3<0LL||v3>1LL) cl_stop("argument-range");
-if(v4<-1LL||v4>131071LL) cl_stop("argument-range");
+if(v4<-1LL||v4>262143LL) cl_stop("argument-range");
 return f_matchOperands(v0,v1,v2,v3,v4);}
 static long long f_extendMatch(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5, const long long v6[3], const long long v7[3]) {
     long long v8 = (((((((v2 > (3LL)) || (v2 != v3)) || (v4 != v5)) || ((v2 > (0LL)) && ((v6[(0LL)] >= v0) || ((v0 - v6[(0LL)]) != (v1 - v7[(0LL)]))))) || ((v2 > (1LL)) && ((v6[(1LL)] >= v0) || ((v0 - v6[(1LL)]) != (v1 - v7[(1LL)]))))) || ((v2 > (2LL)) && ((v6[(2LL)] >= v0) || ((v0 - v6[(2LL)]) != (v1 - v7[(2LL)]))))) ? (-1LL) : ((v2 == (0LL)) ? (0LL) : ((((v2 > (2LL)) && (v6[(2LL)] < v6[(1LL)])) && (v6[(2LL)] < v6[(0LL)])) ? (v0 - v6[(2LL)]) : (((v2 > (1LL)) && (v6[(1LL)] < v6[(0LL)])) ? (v0 - v6[(1LL)]) : (v0 - v6[(0LL)])))));
     return v8;
 }
 static V z_extendMatch(V v0,V v1,V v2,V v3,V v4,V v5,const V v6[3],const V v7[3]){
-if(v0<1LL||v0>131071LL) cl_stop("argument-range");
-if(v1<1LL||v1>131071LL) cl_stop("argument-range");
+if(v0<1LL||v0>262143LL) cl_stop("argument-range");
+if(v1<1LL||v1>262143LL) cl_stop("argument-range");
 if(v2<0LL||v2>8LL) cl_stop("argument-range");
 if(v3<0LL||v3>8LL) cl_stop("argument-range");
 if(v4<0LL||v4>63LL) cl_stop("argument-range");
 if(v5<0LL||v5>63LL) cl_stop("argument-range");
-for(int j=0;j<3;++j) if(v6[j]<0LL||v6[j]>131071LL) cl_stop("argument-range");
-for(int j=0;j<3;++j) if(v7[j]<0LL||v7[j]>131071LL) cl_stop("argument-range");
+for(int j=0;j<3;++j) if(v6[j]<0LL||v6[j]>262143LL) cl_stop("argument-range");
+for(int j=0;j<3;++j) if(v7[j]<0LL||v7[j]>262143LL) cl_stop("argument-range");
 return f_extendMatch(v0,v1,v2,v3,v4,v5,v6,v7);}
 static long long f_pendingSlot(long long v0, long long v1) {
     long long v2 = (((8LL) * v0) + v1);
@@ -4653,10 +4653,10 @@ v0[(0LL)]=v2;
 return (v1 + (1LL));
 }
 static V z_saveOperand(V v0[1],V v1,V v2,V v3){
-for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>131071LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>262143LL) cl_stop("argument-range");
 if(v1<0LL||v1>7LL) cl_stop("argument-range");
-if(v2<1LL||v2>131071LL) cl_stop("argument-range");
-if(v3<1LL||v3>131071LL) cl_stop("argument-range");
+if(v2<1LL||v2>262143LL) cl_stop("argument-range");
+if(v3<1LL||v3>262143LL) cl_stop("argument-range");
 if(!(((v0[(0LL)] == (0LL)) && (v2 == v3)))) cl_stop("precondition");
 return f_saveOperand(v0,v1,v2,v3);}
 static long long f_takeOperand(long long v0[1], long long v1) {
@@ -4665,8 +4665,8 @@ v0[(0LL)]=(0LL);
 return v2;
 }
 static V z_takeOperand(V v0[1],V v1){
-for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>131071LL) cl_stop("argument-range");
-if(v1<1LL||v1>131071LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>262143LL) cl_stop("argument-range");
+if(v1<1LL||v1>262143LL) cl_stop("argument-range");
 if(!(((v0[(0LL)] > (0LL)) && (v0[(0LL)] < v1)))) cl_stop("precondition");
 return f_takeOperand(v0,v1);}
 static long long f_pushFrame(long long v0) {
@@ -5785,7 +5785,7 @@ return ((cl_text_different(v0,"set")==0) ? (2LL) : (0LL));
 }
 static V z_traceRoot(V t0,V v1){
 const char *v0=cl_ptr(t0);if(strlen(v0)>4096) cl_stop("string-length");
-if(v1<0LL||v1>131071LL) cl_stop("argument-range");
+if(v1<0LL||v1>262143LL) cl_stop("argument-range");
 if(!((((cl_text_different(v0,"set")==0) || (cl_text_different(v0,"updates")==0)) ? (v1 > (0LL)) : ((cl_text_different(v0,"var")==0) ? ((v1 > (0LL)) && (v1 <= (16383LL))) : ((cl_text_different(v0,"let")==0) ? ((v1 > (0LL)) && (v1 <= (40LL))) : ((cl_text_different(v0,"return")==0) ? (v1 <= (40LL)) : (v1 == (0LL)))))))) cl_stop("precondition");
 return f_traceRoot(v0,v1);}
 static long long f_traceInputMode(long long v0, const long long v1[8], long long v2, long long v3) {
@@ -5821,8 +5821,8 @@ static long long f_traceOperand(const long long v0[8], long long v1, long long v
 return v0[v2];
 }
 static V z_traceOperand(const V v0[8],V v1,V v2,V v3){
-for(int j=0;j<8;++j) if(v0[j]<0LL||v0[j]>131071LL) cl_stop("argument-range");
-if(v1<1LL||v1>131071LL) cl_stop("argument-range");
+for(int j=0;j<8;++j) if(v0[j]<0LL||v0[j]>262143LL) cl_stop("argument-range");
+if(v1<1LL||v1>262143LL) cl_stop("argument-range");
 if(v2<0LL||v2>7LL) cl_stop("argument-range");
 if(v3<1LL||v3>8LL) cl_stop("argument-range");
 if(!((((v2 < v3) && (v0[v2] > (0LL))) && (v0[v2] < v1)))) cl_stop("precondition");
@@ -6133,11 +6133,11 @@ v0[(2LL)]=v3;
 return ((v2 == (0LL)) ? (1LL) : ((v3 == (0LL)) ? (2LL) : (3LL)));
 }
 static V z_saveDirect(V v0[3],V v1,V v2,V v3,V v4){
-for(int j=0;j<3;++j) if(v0[j]<0LL||v0[j]>131071LL) cl_stop("argument-range");
-if(v1<-131071LL||v1>-1LL) cl_stop("argument-range");
-if(v2<0LL||v2>131071LL) cl_stop("argument-range");
-if(v3<0LL||v3>131071LL) cl_stop("argument-range");
-if(v4<1LL||v4>131071LL) cl_stop("argument-range");
+for(int j=0;j<3;++j) if(v0[j]<0LL||v0[j]>262143LL) cl_stop("argument-range");
+if(v1<-262143LL||v1>-1LL) cl_stop("argument-range");
+if(v2<0LL||v2>262143LL) cl_stop("argument-range");
+if(v3<0LL||v3>262143LL) cl_stop("argument-range");
+if(v4<1LL||v4>262143LL) cl_stop("argument-range");
 if(!(((((v0[(0LL)] == (0LL)) && (v0[(1LL)] == (0LL))) && (v0[(2LL)] == (0LL))) && ((v2 == (0LL)) ? ((v3 == (0LL)) && (-(v1) == v4)) : ((-(v1) < v2) && ((v3 == (0LL)) ? (v2 == v4) : ((v2 < v3) && (v3 == v4)))))))) cl_stop("precondition");
 return f_saveDirect(v0,v1,v2,v3,v4);}
 static long long f_readyTag(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5, long long v6) {

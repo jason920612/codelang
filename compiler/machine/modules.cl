@@ -464,7 +464,7 @@ proc mMatchBranch implements MatchBranch {
 // Every leaf has a proof obligation preserved by source and graph
 // export. An assertion adds no runtime test.
 intent MatchStatement(where[1]:0..129048577, edgesCell[1]:0..65535, kind[1]:0..65535,
-    value[1]:0..131071, at:1..129048577, list:1..65535, tag:1..65535, predicate:1..131071) -> 0..0 {
+    value[1]:0..262143, at:1..129048577, list:1..65535, tag:1..65535, predicate:1..262143) -> 0..0 {
     uses [];
     requires where[0]==0 && edgesCell[0]==0 && kind[0]==0 && value[0]==0;
     updates where[0] = at;
@@ -571,10 +571,10 @@ proc mSourceAdvance implements SourceAdvance {
 
 // The prefix contains only contracts. Retire nodes from the top down,
 // keeping every contract root and all of its children at stable offsets.
-intent ModuleRetire<i64>(topCell[1]:0..131071, floorId:0..131071,
+intent ModuleRetire<i64>(topCell[1]:0..262143, floorId:0..262143,
         tagCell[1]:0..65535, payloadCell[1]:-9223372036854775808..9223372036854775807,
         locationCell[1]:0..129048577, levelCell[1]:-64..64,
-        arityCell[1]:0..8, writeCell[1]:0..16383) -> 0..131070 {
+        arityCell[1]:0..8, writeCell[1]:0..16383) -> 0..262142 {
     uses [];
     requires topCell[0]>floorId;
     updates topCell[0] = topCell[0]-1;
@@ -597,7 +597,7 @@ proc mModuleRetire implements ModuleRetire {
     [topCell] return topCell[0];
 }
 
-intent ModuleClear<i64>(children[8]:0..131071,
+intent ModuleClear<i64>(children[8]:0..262143,
         slotCell[1]:-9223372036854775808..9223372036854775807,
         targetCell[1]:-9223372036854775808..9223372036854775807,
         valueCell[1]:-9223372036854775808..9223372036854775807,
@@ -1680,8 +1680,8 @@ proc mEventReference implements EventReference {
 // call guard. Phase 2 checks live stores on each returning write path.
 // Both induction obligations must use the same predicate. An ordinary
 // call still checks its predicate for each invocation.
-intent EventGuard(callee:1..1408, handler:0..1408, predicate:0..131071,
-                  phase:0..2) -> 0..131071 {
+intent EventGuard(callee:1..1408, handler:0..1408, predicate:0..262143,
+                  phase:0..2) -> 0..262143 {
     uses [];
     ensures result==(callee==handler ? (phase==1 ? 0 : predicate) :
         (phase==1 ? predicate : 0));
@@ -1755,7 +1755,7 @@ fn mResolveCallErr implements ResolveCallErr {
 // Other occurrences are rejected, including any reference to a
 // replaced mapping. An unrelated predicate is unchanged by growth.
 intent EventGrowthReference(view:0..7, length:0..7, mark:1..7,
-        comparison:string, first:1..131071, rightChild:0..131071) -> 0..1 {
+        comparison:string, first:1..262143, rightChild:0..262143) -> 0..1 {
     uses [];
     ensures result==(view==0 || mark-1!=view && (mark-1!=length ||
         first==rightChild && (comparison=="<" || comparison=="<=")) ? 1 : 0);

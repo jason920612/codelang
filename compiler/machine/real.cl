@@ -1,5 +1,5 @@
-intent SymJoinExt(ka:string, sameL:0..1, endsA:-131071..131071,
-                 kb:string, sameR:0..1, endsB:-131071..131071) -> -131071..131071 {
+intent SymJoinExt(ka:string, sameL:0..1, endsA:-262143..262143,
+                 kb:string, sameR:0..1, endsB:-262143..262143) -> -262143..262143 {
     uses [];
     ensures result == (ka=="join" && sameL==1 ? endsA : kb=="join" && sameR==1 ? -endsB : 0);
 }
@@ -1670,7 +1670,7 @@ unverified proc symbolic(e,frame,demand) uses [mSymLeafKind,mSymChoiceRow,mSymDe
                 [knownOrder,x,y] if (knownOrder(x,y,0)==3) {
                     [facts] var nextText = facts[0]+1;
                     [recordChoice,facts,choiceInfo,nextText,choiceKind,direction,activeCall,e] recordChoice(
-                        facts,choiceInfo[nextText*3,3],choiceKind[nextText,1],direction[nextText,1],activeCall[0]*131072+e,0,1,3);
+                        facts,choiceInfo[nextText*3,3],choiceKind[nextText,1],direction[nextText,1],activeCall[0]*262144+e,0,1,3);
                     [direction,nextText] if (direction[nextText]) {
                         [recordDistinct,disjointCount,disjointLeft,disjointRight,x,y] recordDistinct(
                             disjointCount,disjointLeft,disjointRight,x,y);
