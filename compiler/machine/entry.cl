@@ -1892,356 +1892,665 @@ proc mBoundary implements MachineBoundary {
     [mEmit, mReturn] return mEmit(mReturn());
 }
 
+intent MachineProgram<i64>(f: 1..1408, self: 0..1) -> 0..0 {
+    uses [MachineBase, MachineSessionMode, MachineError, MachineNamed, MachineBss, MachineRip, MachineProofStore, MachineSession, MachineImm, MachinePublish, MachineRuntime, MachineMark, MachineBoundary];
+    effects [fnName, size, bufIndex, mInteractive, mWindows, nb, listedMode, extent, mSymbols, pureCount, reached, boundaryUse, mEventPolicy, mReal, fnIndex, spec, arity, outUnit, heapResult, updateCount, paramUnit, realVar, lower, upper, lengthSlot, mHeapUse, mEventId, pre, mLinkSlot, op, val, target, slot, child, count, wide, effectList, lengthName, eTop, outLo, outHi, loc, nf, mShaderMem, mWords, mFlags, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mNext, mLiteral, mValues, mValueCount, mDataBytes, warn, warnNum, files, mSourcePages, mRecords, mModuleName, mFileModule, byte, len, failAt];
+    diverges;
+    ensures result == 0;
+}
+proc mProgram implements MachineProgram {
+    [self] if (self != 0) {
+        [mBase, fnName, f, size, bufIndex] if (mBase(fnName[f] == "machine" ? 1 : 0, size[bufIndex["mImage"]], size[bufIndex["mImage2"]], size[bufIndex["mHost"]], size[bufIndex["mOutput"]]) == 0) {
+            [mError] return mError("invalid self interface");
+        }
+        [mSessionMode, size, bufIndex] var sm: -1..1 = mSessionMode(size[bufIndex["mNextOutput"]], size[bufIndex["currentFn"]], size[bufIndex["pureCount"]], size[bufIndex["proofHits"]], size[bufIndex["incremental"]]);
+        [sm] if (sm < 0) {
+            [mError] return mError("invalid self session interface");
+        }
+        [mInteractive, sm] mInteractive[0] = sm;
+    }
+    [mNamed, mBss] mBss(mNamed("argc", 8));
+    [mNamed, mBss] mBss(mNamed("argv", 8));
+    [mRip] mRip("call", "sys_init");
+    [mInteractive] if (mInteractive[0] != 0) {
+        [mWindows] if (mWindows[0] != 0) {
+            [mNamed, mBss] mBss(mNamed("argvText", 98304));
+        }
+        [mProofStore] mProofStore();
+        [mSession] mSession();
+    }
+    [mNamed, mBss] mBss(mNamed("depth", 8));
+    [nb] var b: 0..512 = nb[0];
+    [b] while (b > 0)
+        invariant [b] b >= 0 && b <= 512;
+        decreases [b] b;
+    {
+        [listedMode, extent, b, mSymbols] if ((listedMode[b] != 0 || extent[27656 + b] != 0) && mSymbols[71000 + b] == 0) {
+            [mNamed, b, mBss, size] mBss(mNamed(71000 + b, size[b] * 8));
+        }
+        [b] b = b - 1;
+    }
+    [self] if (self != 0) {
+        [mImm, mWindows] mImm(0, mWindows[0]);
+        [mRip, bufIndex] mRip("store rax", 71000 + bufIndex["mHost"]);
+    }
+    [mRip, f] mRip("call", 65536 + f);
+    [self] if (self != 0) {
+        [mPublish] mPublish();
+    }
+    [mInteractive] if (mInteractive[0] != 0) {
+        [mRip] mRip("test rax jne", "proof_exit");
+        [mRip, bufIndex] mRip("load rcx", 71000 + bufIndex["incremental"]);
+        [mRip] mRip("test rcx jne", "proof_wait");
+        [mMark] mMark("proof_exit");
+    }
+    [mRuntime] mRuntime();
+    [pureCount] var i: 0..1408 = pureCount[0];
+    [i] while (i > 0)
+        invariant [i] i >= 0 && i <= 1408;
+        decreases [i] i;
+    {
+        [reached, i, boundaryUse] if (reached[i] != 0 && boundaryUse[i] != 0) {
+            [mBoundary, i] mBoundary(i);
+        }
+        [i] i = i - 1;
+    }
+    [] return 0;
+}
+
+intent MachineAppShaderParam<i64>(shaderTop: 1..131071, shaderFn: 1..1024, s: 1..1408, entry: 0..1, pos: 0..7) -> 0..1 {
+    uses [ParameterRow, MachineShaderBase];
+    effects [extent, realVar, paramUnit, lower, upper, mShaderMem];
+    ensures result >= 0 && result <= 1;
+}
+proc mAppShaderParam implements MachineAppShaderParam {
+    [s, pos] var cell: 8..11271 = s * 8 + pos;
+    [parameterRow, cell] var rowId: 16392..27655 = parameterRow(cell);
+    [extent, rowId, realVar, paramUnit, cell] if (extent[rowId] != 0 || realVar[rowId] != 0 || paramUnit[cell] != 0) {
+        [] return 0;
+    }
+    [lower, cell] var loW: -9223372036854775808..9223372036854775807 = lower[cell];
+    [upper, cell] var hiW: -9223372036854775808..9223372036854775807 = upper[cell];
+    [entry] if (entry != 0) {
+        [pos, loW, hiW] if (pos > 2 || loW != (pos == 2 ? 1 : 0) || hiW != 4294967295) {
+            [] return 0;
+        }
+    } else {
+        [loW, hiW] if (loW < 0 || loW > hiW || hiW > 4294967295) {
+            [] return 0;
+        }
+    }
+    [loW, hiW] if (loW >= 0 && loW <= 4294967295 && hiW >= 0 && hiW <= 4294967295) {
+        [mShaderBase, shaderTop, shaderFn, entry, pos] var dst: 0..286750 = 2 * (mShaderBase(shaderTop, shaderFn, entry) + 1 + pos);
+        [mShaderMem, dst, loW] mShaderMem[dst] = loW;
+        [mShaderMem, dst, hiW] mShaderMem[dst + 1] = hiW;
+        [] return 1;
+    }
+    [] return 0;
+}
+
+intent MachineAppShaderCheck<i64>(shaderTop: 1..131071, shaderFn: 1..1024, s: 1..1408, n: 0..8, entry: 0..1) -> 0..1 {
+    uses [MachineSpvDomain, MachineAppShaderParam];
+    effects [realUse, realOutLow, outUnit, body, pre, mEventId, outLo, outHi, extent, realVar, paramUnit, lower, upper, mShaderMem];
+    ensures result >= 0 && result <= 1;
+}
+proc mAppShaderCheck implements MachineAppShaderCheck {
+    [realUse, shaderFn, realOutLow, s, outUnit] var inv: 0..1 = realUse[shaderFn] != 0 || realOutLow[s] != 0 || outUnit[s] != 0 ? 1 : 0;
+    [mSpvDomain, n, body, shaderFn, pre, s, mEventId, entry, inv, outLo, outHi] var valid: 0..1 = mSpvDomain(
+        n, body[shaderFn], pre[s], mEventId[0], entry, inv, outLo[s], outHi[s]);
+    [] var pos: 0..8 = 0;
+    [pos, n, valid] while (valid != 0 && pos < n)
+        invariant [pos, valid] pos >= 0 && pos <= 8 && valid >= 0 && valid <= 1;
+        decreases [pos] 8 - pos;
+    {
+        [mAppShaderParam, shaderTop, shaderFn, s, entry, pos] valid =
+            mAppShaderParam(shaderTop, shaderFn, s, entry, pos);
+        [pos] pos = pos + 1;
+    }
+    [valid] return valid;
+}
+
+intent MachineAppShader<i64>(f: 1..1408, s: 1..1408, n: 0..8, api: 2..4) -> 0..0 {
+    uses [MachineError, MachineAppShaderCheck, MachineShaderIssue, MachineShaderError, MachineExpr, MachineRaw, MachineSpvSection, MachineCString, MachineShaderOpen];
+    effects [arg, eTop, fnIndex, realUse, realOutLow, outUnit, body, pre, mEventId, outLo, outHi, extent, realVar, paramUnit, lower, upper, mShaderMem, fnLine, mPos, op, val, target, slot, child, count, arity, spec, wide, effectList, size, lengthName, lengthSlot, loc, nf, mWords, mFlags, mLinkSlot, mBias, mImage, mImage2, mRefCount, mRefs, mNext, mSymbols, mLiteral, mValues, mValueCount, mDataBytes, warn, warnNum, files, mSourcePages, mRecords, mModuleName, mFileModule, byte, len, failAt];
+    diverges;
+    ensures result == 0;
+}
+proc mAppShader implements MachineAppShader {
+    [eTop] var et: 0..262143 = eTop[0];
+    [et, f] if (et < 1 || et > 131071 || f > 1024) {
+        [mError] return mError("shader expression limit");
+    }
+    [et] var shaderTop: 1..131071 = et;
+    [f] var shaderFn: 1..1024 = f;
+    [fnIndex, arg, f] var entry: 0..1 = fnIndex[arg(3)] == f ? 1 : 0;
+    [mAppShaderCheck, shaderTop, shaderFn, s, n, entry] var valid: 0..1 = mAppShaderCheck(shaderTop, shaderFn, s, n, entry);
+    [valid] if (valid == 0) {
+        [mShaderIssue, fnLine, f, mShaderError, api, entry] return mShaderIssue(fnLine[f], mShaderError(api, entry != 0 ? 0 : 2), "expected unsigned fn");
+    }
+    [entry] if (entry == 0) {
+        [mExpr, f] return mExpr(f, 0);
+    }
+    [api] if (api == 2) {
+        [mRaw, mSpvSection] return mRaw(mSpvSection(2));
+    }
+    [mCString, mShaderOpen, api, mPos] return mCString(mShaderOpen(api, mPos[0] == 0 ? 1 : 0));
+}
+
+intent MachineAppLibArg<i64>(f: 1..1408, s: 1..1408, k: 0..7, provided: 0..8, api: 0..1, slots: 1..8193, prov: 0..65535) -> 0..1 {
+    uses [ParameterRow, MachineError, MachineCheckedCall, MachineProviderTest, MachineProviderFault, MachineRaw, MachineRip, MachineImm, MachineCallbackPart, MachineEmit, MachineNewLabel, MachineLocal, MachineMark, MachineFrameRead, MachineGuard];
+    effects [paramUnit, lengthName, extent, realVar, lower, upper, mEventId, pre, mLinkSlot, op, val, target, slot, child, count, arity, spec, wide, outUnit, effectList, size, lengthSlot, eTop, outLo, outHi, loc, nf, mShaderMem, mWords, mFlags, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mNext, mSymbols, mLiteral, mValues, mValueCount, mDataBytes, warn, warnNum, files, mSourcePages, mRecords, mModuleName, mFileModule, byte, len, failAt];
+    diverges;
+    ensures result >= 0 && result <= 1;
+}
+proc mAppLibArg implements MachineAppLibArg {
+    [s, k] var key: 8..11271 = s * 8 + k;
+    [parameterRow, key] var rowId: 16392..27655 = parameterRow(key);
+    [paramUnit, key, lengthName, rowId] if (paramUnit[key] == "$string" || lengthName[rowId] != 0) {
+        [mError] mError("library requires fixed numeric arguments");
+        [] return 1;
+    }
+    [extent, rowId] var width: 0..2097152 = extent[rowId];
+    [width] if (width > 1024) {
+        [mError] mError("library frame limit");
+        [] return 1;
+    }
+    [k, provided] if (k == provided) {
+        [mCheckedCall, f] mCheckedCall(f, "abi_pre", 1);
+        [] var phase: 0..5 = 0;
+        [phase] while (phase < 5)
+            invariant [phase] phase >= 0 && phase <= 5;
+            decreases [phase] 5 - phase;
+        {
+            [mRaw, mProviderTest, phase] mRaw(mProviderTest(phase));
+            [mRip, phase, mProviderFault] mRip(phase == 0 || phase == 4 ? "je" : "jne", mProviderFault(phase));
+            [phase] phase = phase + 1;
+        }
+        [mRip] mRip("lea rsi", "abi_name");
+        [mRaw] mRaw("498d7c2410");
+        [len, prov] var plen: 0..2147483647 = len(prov);
+        [plen] if (plen >= 2147483647) {
+            [mError] mError("library frame limit");
+            [] return 1;
+        }
+        [mImm, plen] mImm(1, plen + 1);
+        [mRaw] mRaw("f3a6");
+        [mRip] mRip("jne", "abi_missing");
+        [width] var capacity: 1..1024 = width != 0 ? width : 1;
+        [] var cp: 0..14 = 0;
+        [cp] while (cp < 14)
+            invariant [cp] cp >= 0 && cp <= 14;
+            decreases [cp] 14 - cp;
+        {
+            [mEmit, mCallbackPart, cp, api, slots, capacity] mEmit(mCallbackPart(cp, api, slots, capacity));
+            [cp] cp = cp + 1;
+        }
+        [mRip] mRip("test rax js", "abi_external");
+        [mImm, capacity] mImm(1, capacity);
+        [mRip] mRip("cmp rax rcx jne", "abi_reply");
+        [mRaw] mRaw("4c89f6");
+    }
+    [mNewLabel] var repeat: 80000..262143 = mNewLabel();
+    [width] if (width != 0) {
+        [mImm, width] mImm(1, width);
+        [mRaw] mRaw("6a00 e2fc 4889e7 4889e0");
+        [mEmit, mLocal, k] mEmit(mLocal(k, 1));
+        [mImm, width] mImm(14, width);
+        [mMark, repeat] mMark(repeat);
+    }
+    [mRaw, mFrameRead, realVar, rowId] mRaw(mFrameRead(realVar[rowId]));
+    [mGuard, key] mGuard(key, "abi_range");
+    [width] if (width != 0) {
+        [mRaw] mRaw("48ab 49ffce");
+        [mRip, repeat] mRip("jne", repeat);
+    } else {
+        [mEmit, mLocal, k] mEmit(mLocal(k, 1));
+    }
+    [] return 0;
+}
+
+intent MachineAppLibWrite<i64>(s: 1..1408, provided: 0..8) -> 0..0 {
+    uses [ParameterRow, MachineEmit, MachineImm, MachineRaw, MachineNewLabel, MachineSlotLoad, MachineMark, MachineFrameWrite, MachineRip];
+    effects [extent, updateCount, realVar, realOutLow, mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
+}
+proc mAppLibWrite implements MachineAppLibWrite {
+    [] var k: 0..9 = 0;
+    [k, provided] while (k <= provided)
+        invariant [k] k >= 0 && k <= 9;
+        decreases [k] 9 - k;
+    {
+        [k, provided] if (k < provided) {
+            [s, k] var key: 8..11271 = s * 8 + k;
+            [parameterRow, key] var rowId: 16392..27655 = parameterRow(key);
+            [extent, rowId] var width: 0..2097152 = extent[rowId];
+            [width] if (width <= 1024) {
+                [updateCount, key] if (updateCount[key] == 0) {
+                    [mImm, width] mImm(1, width != 0 ? 8 * width : 8);
+                    [mRaw] mRaw("4801cf");
+                } else {
+                    [mNewLabel] var again: 80000..262143 = mNewLabel();
+                    [mEmit, mSlotLoad, k] mEmit(mSlotLoad(k, 6));
+                    [mImm, width] mImm(14, width);
+                    [mMark, again] mMark(again);
+                    [mRaw] mRaw("48ad");
+                    [mRaw, mFrameWrite, realVar, rowId, width] mRaw(mFrameWrite(realVar[rowId] != 0 ? 1 : 0, width));
+                    [width] if (width != 0) {
+                        [mRip, again] mRip("jne", again);
+                    }
+                }
+            }
+        } else {
+            [mRaw] mRaw("488b45b8");
+            [mRaw, mFrameWrite, realOutLow, s] mRaw(mFrameWrite(realOutLow[s] != 0 ? 1 : 0, 0));
+        }
+        [k] k = k + 1;
+    }
+    [] return 0;
+}
+
+intent MachineAppLibrary<i64>(f: 1..1408, s: 1..1408, n: 0..8, api: 0..1, events: 0..1, prov: 0..65535, isText: 0..1) -> 0..0 {
+    uses [MachineError, ParameterRow, MachineRaw, MachineAbiArgs, MachineEmit, MachineFrameProbe, MachineFrameTail, MachineRip, MachineFrameBranch, MachineAbiTarget, MachineAppLibArg, MachineCheckedCall, MachineFrameResult, MachineAppLibWrite, MachineMark, MachineImm, MachineCString];
+    effects [extent, paramUnit, lengthName, realVar, updateCount, realOutLow, lower, upper, mEventId, pre, mLinkSlot, op, val, target, slot, child, count, arity, spec, wide, outUnit, effectList, size, lengthSlot, eTop, outLo, outHi, loc, nf, mShaderMem, mWords, mFlags, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mNext, mSymbols, mLiteral, mValues, mValueCount, mDataBytes, warn, warnNum, files, mSourcePages, mRecords, mModuleName, mFileModule, byte, len, failAt];
+    diverges;
+    ensures result == 0;
+}
+proc mAppLibrary implements MachineAppLibrary {
+    [events, prov, isText, n] if (events != 0 && prov == 0 || isText != 0 || prov != 0 && n == 0) {
+        [mError] return mError("library requires a numeric non-event entry");
+    }
+    [n, prov] var provided: 0..8 = prov != 0 ? n - 1 : n;
+    [] var slots: 1..8193 = 1;
+    [] var wi: 0..8 = 0;
+    [wi, provided] while (wi < provided)
+        invariant [wi, slots] wi >= 0 && wi <= 8 && slots >= 1 && slots <= 8193;
+        decreases [wi] 8 - wi;
+    {
+        [extent, parameterRow, s, wi] var ww: 0..2097152 = extent[parameterRow(s * 8 + wi)];
+        [ww] if (ww > 1024) {
+            [mError] return mError("library frame limit");
+        }
+        [ww] var inc: 1..1024 = ww == 0 ? 1 : ww;
+        [slots, inc] if (slots + inc > 8193) {
+            [mError] return mError("library frame limit");
+        }
+        [slots, inc] slots = slots + inc;
+        [wi] wi = wi + 1;
+    }
+    [mRaw, mAbiArgs, api, prov] mRaw(mAbiArgs(api, prov != 0 ? 1 : 0));
+    [] var gate: 0..5 = 0;
+    [gate] while (gate < 5)
+        invariant [gate] gate >= 0 && gate <= 5;
+        decreases [gate] 5 - gate;
+    {
+        [mEmit, mFrameProbe, gate, slots, prov] mEmit(mFrameProbe(gate, slots, prov != 0 ? 1 : 0));
+        [mEmit, mFrameTail, gate, slots] mEmit(mFrameTail(gate, slots));
+        [mRip, mFrameBranch, mAbiTarget, gate] mRip(mFrameBranch(gate), mAbiTarget(gate < 2 ? gate + 1 : 3));
+        [gate] gate = gate + 1;
+    }
+    [mRaw] mRaw("4989f5");
+    [] var k: 0..8 = 0;
+    [k, n] while (k < n)
+        invariant [k] k >= 0 && k <= 8;
+        decreases [k] 8 - k;
+    {
+        [mAppLibArg, f, s, k, provided, api, slots, prov] if (mAppLibArg(f, s, k, provided, api, slots, prov) != 0) {
+            [] return 0;
+        }
+        [k] k = k + 1;
+    }
+    [mCheckedCall, f] mCheckedCall(f, "abi_pre", 0);
+    [mEmit, mFrameResult] mEmit(mFrameResult());
+    [mAppLibWrite, s, provided] mAppLibWrite(s, provided);
+    [prov] var maxStatus: 6..10 = prov != 0 ? 10 : 6;
+    [] var status: 0..11 = 0;
+    [status, maxStatus] while (status <= maxStatus)
+        invariant [status] status >= 0 && status <= 11;
+        decreases [status] 11 - status;
+    {
+        [status] if (status > 0 && status <= 10) {
+            [mMark, mAbiTarget, status] mMark(mAbiTarget(status));
+        }
+        [mImm, status] mImm(0, status);
+        [mRip] mRip("jmp", "abi_return");
+        [status] status = status + 1;
+    }
+    [prov] if (prov != 0) {
+        [mMark] mMark("abi_name");
+        [mCString, prov] mCString(prov);
+    }
+    [mMark] mMark("abi_return");
+    [mRaw] return mRaw("410fae9700feffff 4c89fc 415f 415e 415d 415c 5f 5e 5b 5d c3");
+}
+
+intent MachineAppConsolePrefix<i64>(s: 1..1408, startup: 0..8, events: 0..1, owned: 0..11271) -> 0..1 {
+    uses [ParameterRow, MachineEventStorage, MachineError, MachineArgument, MachineGuard, MachineRaw, MachineEmit, MachineSlotLoad, MachineRip, MachineBss, MachineLocal, MachineImm, MachineElements];
+    effects [extent, mHeapUse, lengthName, lengthSlot, paramUnit, realVar, lower, upper, mWindows, mReal, mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result >= 0 && result <= 1;
+}
+proc mAppConsolePrefix implements MachineAppConsolePrefix {
+    [] var j: 0..8 = 0;
+    [j, startup] while (j < startup)
+        invariant [j] j >= 0 && j <= 8;
+        decreases [j] 8 - j;
+    {
+        [s, j] var p: 8..11271 = s * 8 + j;
+        [parameterRow, p] var d: 16392..27655 = parameterRow(p);
+        [extent, d] var w: 0..2097152 = extent[d];
+        [w] if (w > 1024) {
+            [mError] mError("invalid command width");
+            [] return 1;
+        }
+        [lengthSlot, d] var lSlot: 0..63 = lengthSlot[d];
+        [mEventStorage, mHeapUse, lengthName, d, w, j, lSlot] var storage: -2..7 =
+            mEventStorage(mHeapUse, lengthName[d] != 0 ? 1 : 0, w, j, lSlot <= 7 ? lSlot : 7);
+        [storage] if (storage == -2) {
+            [mError] mError("invalid command length slot");
+            [] return 1;
+        }
+        [storage, events, w] if (storage >= 0 ? events != 0 : w == 0) {
+            [paramUnit, p] var asText: 0..1 = paramUnit[p] == "$string" ? 1 : 0;
+            [mArgument, asText, realVar, d] mArgument(asText, realVar[d] != 0 ? 1 : 0, 0);
+            [asText] if (asText == 0) {
+                [mGuard, p] mGuard(p, "bad");
+            }
+            [storage] if (storage >= 0) {
+                [mRaw] mRaw("50");
+            }
+        }
+        [storage] if (storage >= 0) {
+            [mEmit, mSlotLoad, storage] mEmit(mSlotLoad(storage, 1));
+            [events, owned, p] if (events == 0 && owned != p) {
+                [mRip] mRip("sub r15 rcx jb", "bad");
+            }
+            [mRip] mRip("call", "alloc");
+        } else {
+            [w] if (w != 0) {
+                [mRip, mBss, w] mRip("lea rax", mBss(8 * w));
+            }
+        }
+        [mEmit, mLocal, j] mEmit(mLocal(j, 1));
+        [storage, events] if (storage >= 0 && events != 0) {
+            [mEmit, mSlotLoad, storage] mEmit(mSlotLoad(storage, 1));
+            [mRaw] mRaw("4889c7 58 f3 48 ab");
+        } else {
+            [w, owned, p] if (w != 0 && owned != p) {
+                [storage] if (storage >= 0) {
+                    [mEmit, mLocal, storage] mEmit(mLocal(storage, 0));
+                } else {
+                    [mImm, w] mImm(0, w);
+                }
+                [mElements, j, p, realVar, d] mElements(j, p, realVar[d], 1);
+            }
+        }
+        [j] j = j + 1;
+    }
+    [] return 0;
+}
+
+intent MachineAppEventsGrow<i64>(s: 1..1408, owner: 1..7, startup: 0..8) -> 0..0 {
+    uses [ParameterRow, MachineNewLabel, MachineImm, MachineRip, MachineEmit, MachineCurrentSize, MachineGrowTransfer, MachineMark];
+    effects [lengthSlot, upper, mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
+}
+proc mAppEventsGrow implements MachineAppEventsGrow {
+    [lengthSlot, parameterRow, s, owner] var cap: 0..63 = lengthSlot[parameterRow(s * 8 + owner)];
+    [cap, startup] if (cap <= 7 && startup <= 7) {
+        [mNewLabel] var dispatch: 80000..262143 = mNewLabel();
+        [mImm, upper, s, cap] mImm(1, upper[s * 8 + cap]);
+        [mRip, dispatch] mRip("cmp rax rcx ja", dispatch);
+        [mEmit, mCurrentSize, cap] mEmit(mCurrentSize(cap));
+        [mRip, dispatch] mRip("cmp rax rcx jae", dispatch);
+        [mRip] mRip("call", "try_heap");
+        [mRip, dispatch] mRip("test rax je", dispatch);
+        [] var move: 0..10 = 0;
+        [move] while (move < 10)
+            invariant [move] move >= 0 && move <= 10;
+            decreases [move] 10 - move;
+        {
+            [move] if (move == 6) {
+                [mRip] mRip("call", "free");
+            }
+            [mEmit, mGrowTransfer, move, owner, cap, startup] mEmit(mGrowTransfer(move, owner, cap, startup));
+            [move] move = move + 1;
+        }
+        [mMark, dispatch] return mMark(dispatch);
+    }
+    [] return 0;
+}
+
+intent MachineAppEventsInput<i64>(startup: 0..8, last: 8..11271, reported: 0..1, writer: 0..1) -> 0..0 {
+    uses [MachineArgument, ParameterRow, MachineGuard, MachineEmit, MachineLocal, MachineRip];
+    effects [mEventPolicy, paramUnit, realVar, lower, upper, mWindows, mReal, mNext, mSymbols, mPos, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
+}
+proc mAppEventsInput implements MachineAppEventsInput {
+    [last, reported] var input: 8..11271 = last - reported >= 8 ? last - reported : last;
+    [mEventPolicy, paramUnit, input] if (mEventPolicy[10] == 0 && paramUnit[input] != "$string") {
+        [mArgument, realVar, parameterRow, input] mArgument(0, realVar[parameterRow(input)] != 0 ? 1 : 0, 1);
+        [mGuard, input] mGuard(input, "bad");
+    }
+    [startup, writer] if (startup + writer <= 63) {
+        [mEmit, mLocal, startup, writer] mEmit(mLocal(startup + writer, 1));
+    }
+    [writer, startup] if (writer != 0 && startup <= 63) {
+        [mRip] mRip("load rax", "file_written");
+        [mEmit, mLocal, startup] return mEmit(mLocal(startup, 1));
+    }
+    [] return 0;
+}
+
+intent MachineAppEvents<i64>(f: 1..1408, s: 1..1408, n: 0..8, startup: 0..8, last: 8..11271, reported: 0..1, writer: 0..1) -> 0..0 {
+    uses [MachineRaw, MachineCheckedCall, MachineSession, MachineAppEventsInput, MachineAppEventsGrow, MachineEmit, MachineLocal];
+    effects [mEventId, mEventPolicy, paramUnit, realVar, lengthSlot, upper, lower, mWindows, mFlags, bufIndex, mReal, mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mLiteral, mValues, mValueCount, mDataBytes, pre, mLinkSlot, op, val, target, slot, child, count, arity, spec, wide, outUnit, effectList, extent, size, lengthName, eTop, outLo, outHi, loc, nf, mShaderMem, mWords, warn, warnNum, files, mSourcePages, mRecords, mModuleName, mFileModule, byte, len, failAt];
+    diverges;
+    ensures result == 0;
+}
+proc mAppEvents implements MachineAppEvents {
+    [mEventId, f] if (mEventId[0] == f) {
+        [mRaw] mRaw("4154");
+        [mCheckedCall, f] mCheckedCall(f, "bad", 1);
+        [mRaw] mRaw("415c");
+    }
+    [mSession] mSession();
+    [mAppEventsInput, startup, last, reported, writer] mAppEventsInput(startup, last, reported, writer);
+    [mEventPolicy] var owner: -1..2147483647 = mEventPolicy[9];
+    [owner] if (owner > 0 && owner <= 7) {
+        [mAppEventsGrow, s, owner, startup] mAppEventsGrow(s, owner, startup);
+    }
+    [reported, n] if (reported != 0 && n > 0) {
+        [mEmit, mLocal, n] mEmit(mLocal(n - 1, 2));
+    }
+    [] return 0;
+}
+
+intent MachineAppWriteback<i64>(s: 1..1408, n: 0..8) -> 0..0 {
+    uses [ParameterRow, MachineEmit, MachineLocal, MachineImm, MachineElements, MachineSlotLoad, MachineRip];
+    effects [updateCount, lengthName, lengthSlot, extent, realVar, lower, upper, mWindows, mReal, mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
+}
+proc mAppWriteback implements MachineAppWriteback {
+    [] var j: 0..8 = 0;
+    [j, n] while (j < n)
+        invariant [j] j >= 0 && j <= 8;
+        decreases [j] 8 - j;
+    {
+        [s, j] var key: 8..11271 = s * 8 + j;
+        [parameterRow, key] var rowId: 16392..27655 = parameterRow(key);
+        [updateCount, key] if (updateCount[key] != 0) {
+            [lengthName, rowId] if (lengthName[rowId] != 0) {
+                [mEmit, mLocal, lengthSlot, rowId] mEmit(mLocal(lengthSlot[rowId], 0));
+            } else {
+                [mImm, extent, rowId] mImm(0, extent[rowId]);
+            }
+            [mElements, j, key, realVar, rowId] mElements(j, key, realVar[rowId], 0);
+        }
+        [lengthName, rowId] if (lengthName[rowId] != 0) {
+            [mEmit, mSlotLoad, lengthSlot, rowId] mEmit(mSlotLoad(lengthSlot[rowId], 1));
+            [mEmit, mLocal, j] mEmit(mLocal(j, 0));
+            [mRip] mRip("call", "free");
+        }
+        [j] j = j + 1;
+    }
+    [] return 0;
+}
+
+intent MachineAppConsoleFinish<i64>(s: 1..1408, n: 0..8, events: 0..1, reported: 0..1, writer: 0..1, owned: 0..11271, isText: 0..1) -> 0..0 {
+    uses [MachineEmit, MachineSaveStatus, MachineRip, MachineRaw, MachineLocal, MachineMark, ParameterRow, MachineAppend, MachineOutputWindow, MachineFinish, MachineAppWriteback];
+    effects [lengthSlot, realOutLow, writeCount, updateCount, lengthName, extent, realVar, lower, upper, mWindows, mFlags, mEventPolicy, bufIndex, mReal, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mNext, byte, len, failAt];
+    ensures result == 0;
+}
+proc mAppConsoleFinish implements MachineAppConsoleFinish {
+    [writer, n] if (writer != 0 && n > 0) {
+        [mEmit, mSaveStatus, n] mEmit(mSaveStatus(n - 1));
+        [mRip] mRip("test rax js", "file_report");
+        [mRip] mRip("jne", "file_commit");
+        [mRaw] mRaw("4c89e0");
+        [mRip] mRip("test rax jns", "file_report");
+        [mEmit, mLocal, n] mEmit(mLocal(n - 1, 1));
+        [mMark] mMark("file_report");
+        [mRaw] mRaw("4c89e0");
+    }
+    [owned] if (owned >= 8) {
+        [mEmit, mLocal, lengthSlot, parameterRow, owned] mEmit(mLocal(lengthSlot[parameterRow(owned)], 0));
+    }
+    [realOutLow, s] var isReal: 0..1 = realOutLow[s] != 0 ? 1 : 0;
+    [isText, isReal] if (isText == 0 || isReal == 0) {
+        [mAppend, mOutputWindow, isText, isReal, events, writeCount, s] mAppend(
+            isText, mOutputWindow(isText, isReal, events, writeCount[s]), isReal);
+    }
+    [events] if (events != 0) {
+        [mFinish, reported, n] return mFinish(reported != 0 && n > 0 ? n - 1 : 0);
+    }
+    [mAppWriteback, s, n] mAppWriteback(s, n);
+    [mFinish] return mFinish(0);
+}
+
+intent MachineAppRequiredStep<i64>(base: 8..11264, j: 0..10, events: 0..1, startup: 0..8, required: 1..8196) -> 1..8196 {
+    uses [ParameterRow];
+    effects [lengthName, extent];
+    ensures result >= 1 && result <= 8196;
+}
+proc mAppRequiredStep implements MachineAppRequiredStep {
+    [j, startup] if (j >= startup || j >= 8) {
+        [required] return required;
+    }
+    [parameterRow, base, j] var pr: 16392..27655 = parameterRow(base + j);
+    [lengthName, pr] if (lengthName[pr] != 0) {
+        [required, events] return required + events <= 8196 ? required + events : required;
+    }
+    [extent, pr] var ww: 0..2097152 = extent[pr];
+    [ww] var step: 1..1024 = ww == 0 || ww > 1024 ? 1 : ww;
+    [required, step] return required + step <= 8196 ? required + step : required;
+}
+
+intent MachineAppConsoleStart<i64>(base: 8..11264, winApi: 0..1, events: 0..1, writer: 0..1, startup: 0..8) -> 0..0 {
+    uses [MachineAppRequiredStep, MachineEmit, MachineConsoleStart];
+    effects [mEventPolicy, lengthName, extent, mPos, mImage, mImage2, failAt];
+    ensures result == 0;
+}
+proc mAppConsoleStart implements MachineAppConsoleStart {
+    [mEventPolicy, writer] var required: 1..8196 = 1 + 2 * (mEventPolicy[10] != 0 ? 1 : 0) + writer;
+    [] var j: 0..11 = 0;
+    [j] while (j <= 10)
+        invariant [j, required] j >= 0 && j <= 11 && required >= 1 && required <= 8196;
+        decreases [j] 11 - j;
+    {
+        [required, mAppRequiredStep, base, j, events, startup] required = mAppRequiredStep(base, j, events, startup, required);
+        [mEmit, mConsoleStart, j, winApi, events, mPos, required] mEmit(mConsoleStart(j, winApi, events, mPos[0], required));
+        [j] j = j + 1;
+    }
+    [] return 0;
+}
+
+intent MachineAppConsoleStartup<i64>(n: 0..8, last: 8..11271, events: 0..1, reported: 0..1, writer: 0..1) -> -2..8 {
+    uses [ParameterRow, MachineStartup];
+    effects [extent, mRecords];
+    ensures result >= -2 && result <= 8;
+}
+proc mAppConsoleStartup implements MachineAppConsoleStartup {
+    [extent, parameterRow, last] var lastW: 0..2097152 = extent[parameterRow(last)];
+    [mRecords, last, reported] var rFirstRaw: -9223372036854775808..9223372036854775807 = mRecords[65536 + last - reported];
+    [mRecords, last] var rLastRaw: -9223372036854775808..9223372036854775807 = mRecords[65536 + last];
+    [rFirstRaw] var rFirst: 0..1048575 = rFirstRaw >= 0 && rFirstRaw <= 1048575 ? rFirstRaw : 0;
+    [rLastRaw] var rLast: 0..1048575 = rLastRaw >= 0 && rLastRaw <= 1048575 ? rLastRaw : 0;
+    [mStartup, n, lastW, events, reported, rFirst, rLast, writer] return
+        mStartup(n, n > 0 && lastW <= 1024 ? lastW : 0, events, reported, rFirst, rLast) - writer;
+}
+
+intent MachineAppConsole<i64>(f: 1..1408, s: 1..1408, n: 0..8, winApi: 0..1, events: 0..1, isText: 0..1) -> 0..0 {
+    uses [MachineError, MachineAppConsoleStartup, MachineAppConsoleStart, MachineRip, MachineRaw, MachineAppConsolePrefix, MachineAppEvents, MachineCheckedCall, MachineAppConsoleFinish];
+    effects [mEventPolicy, extent, mRecords, lengthName, mPos, heapResult, lengthSlot, realOutLow, writeCount, mHeapUse, paramUnit, realVar, updateCount, lower, upper, mWindows, mFlags, bufIndex, mReal, mEventId, pre, mLinkSlot, op, val, target, slot, child, count, arity, spec, wide, outUnit, effectList, size, eTop, outLo, outHi, loc, nf, mShaderMem, mWords, mBias, mImage, mImage2, mRefCount, mRefs, mNext, mSymbols, mLiteral, mValues, mValueCount, mDataBytes, warn, warnNum, files, mSourcePages, mModuleName, mFileModule, byte, len, failAt];
+    diverges;
+    ensures result == 0;
+}
+proc mAppConsole implements MachineAppConsole {
+    [mEventPolicy] var reported: 0..1 = mEventPolicy[4] != 0 ? 1 : 0;
+    [mEventPolicy] var writer: 0..1 = mEventPolicy[12] != 0 ? 1 : 0;
+    [s] var base: 8..11264 = s * 8;
+    [base, n] var last: 8..11271 = n > 0 ? base + n - 1 : base;
+    [mAppConsoleStartup, n, last, events, reported, writer] var startupRaw: -2..8 =
+        mAppConsoleStartup(n, last, events, reported, writer);
+    [startupRaw] if (startupRaw < 0) {
+        [mError] return mError("--events requires a final string or numeric parameter at a record boundary");
+    }
+    [startupRaw] var startup: 0..8 = startupRaw;
+    [mAppConsoleStart, base, winApi, events, writer, startup] mAppConsoleStart(base, winApi, events, writer, startup);
+    [mRip] mRip("jb", "bad");
+    [mRaw] mRaw("55 4889e5 4881ec00020000 6a00 6a00");
+    [heapResult, s] var owned: 0..11271 = heapResult[s];
+    [mAppConsolePrefix, s, startup, events, owned] if (mAppConsolePrefix(s, startup, events, owned) != 0) {
+        [] return 0;
+    }
+    [mRip] mRip("test r15 jne", "bad");
+    [events] if (events != 0) {
+        [mAppEvents, f, s, n, startup, last, reported, writer] mAppEvents(f, s, n, startup, last, reported, writer);
+    }
+    [mCheckedCall, f] mCheckedCall(f, "bad", 0);
+    [mAppConsoleFinish, s, n, events, reported, writer, owned, isText] return mAppConsoleFinish(s, n, events, reported, writer, owned, isText);
+}
+
+intent MachineApplication<i64>(f: 1..1408) -> 0..0 {
+    uses [MachineError, MachineAppShader, MachineAppLibrary, MachineAppConsole];
+    effects [arg, body, spec, arity, outUnit, mFlags, mEventPolicy, extent, mRecords, lengthName, mPos, heapResult, lengthSlot, realOutLow, writeCount, mHeapUse, paramUnit, realVar, updateCount, lower, upper, mWindows, mReal, mEventId, pre, mLinkSlot, op, val, target, slot, child, count, wide, effectList, size, eTop, outLo, outHi, loc, nf, realUse, mShaderMem, fnLine, fnIndex, bufIndex, mWords, mBias, mImage, mImage2, mRefCount, mRefs, mNext, mSymbols, mLiteral, mValues, mValueCount, mDataBytes, warn, warnNum, files, mSourcePages, mModuleName, mFileModule, byte, len, failAt];
+    diverges;
+    ensures result == 0;
+}
+proc mApplication implements MachineApplication {
+    [spec, f] var s: 0..1408 = spec[f];
+    [arity, f] var n: 0..8 = arity[f];
+    [s] if (s == 0) { [] return 0; }
+    [outUnit, s] var ou: 0..65535 = outUnit[s];
+    [ou, byte] if (ou != 0 && byte(ou, 0) == 64) {
+        [mError] return mError("variant-unhandled: build a result handler as the entry point");
+    }
+    [mFlags] var events: 0..1 = mFlags[9] != 0 ? 1 : 0;
+    [mFlags] var api: -1..2147483647 = mFlags[4];
+    [api] if (api >= 2 && api <= 4) {
+        [mAppShader, f, s, n, api] return mAppShader(f, s, n, api);
+    }
+    [api] var winApi: 0..1 = api == 1 ? 1 : 0;
+    [mEventPolicy] var provRaw: -1..2147483647 = mEventPolicy[13];
+    [provRaw] var prov: 0..65535 = provRaw > 0 && provRaw <= 65535 ? provRaw : 0;
+    [prov, mFlags] if (prov != 0 && mFlags[21] == 0) {
+        [mError] return mError("foreign event requires --library");
+    }
+    [ou] var isText: 0..1 = ou == "$string" ? 1 : 0;
+    [mFlags] if (mFlags[21] != 0) {
+        [mAppLibrary, f, s, n, winApi, events, prov, isText] return mAppLibrary(f, s, n, winApi, events, prov, isText);
+    }
+    [mAppConsole, f, s, n, winApi, events, isText] return mAppConsole(f, s, n, winApi, events, isText);
+}
+
 buffer mHost[1];
 buffer mOutput[1];
 buffer mNextOutput[1];
 
 
-unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrameProbe,mFrameTail,mFrameBranch,mFrameResult,mSaveStatus,mAbiArgs,mProviderTest,mProviderFault,mCallbackPart,mGrowTransfer,mSlotLoad,mAbiTarget,mMandatory,heapResult,writeCount,mCString,len,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputWindow,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords,fnIndex,arg,mSpvDomain,body,pre,outLo,outHi,realUse,mShaderParameter,mShaderMem,mShaderBase,eTop,lower,issue,fnLine,mShaderError,mExpr,mSpvSection,mShaderOpen,mPos] {
-    [spec,f] var s = spec[f];
-    [s] var base=s*8;
-    [outUnit,s,byte] if (outUnit[s] && byte(outUnit[s],0)==64) {
-        [mError] return mError("variant-unhandled: build a result handler as the entry point");
-    }
-    [mFlags] var events = mFlags[9];
-    [arity,f] var n = arity[f];
-    [mFlags] var api=mFlags[4];
-    [api] if (api>=2) {
-        [fnIndex,arg,f] var entry=fnIndex[arg(3)]==f;
-        [mSpvDomain,n,f,s,body,pre,mEventId,outLo,outHi,realUse,realOutLow,outUnit,entry] var valid=mSpvDomain(
-            n,body[f],pre[s],mEventId[0],entry,realUse[f] || realOutLow[s] || outUnit[s],outLo[s],outHi[s]);
-        [] var pos=0;
-        [pos,n,valid] while (valid && pos<n) {
-            [base,pos] var cell=base+pos;
-            [mShaderParameter,mShaderMem,mShaderBase,eTop,f,entry,pos,lower,upper,cell,extent,parameterRow,realVar,paramUnit] valid=mShaderParameter(
-                mShaderMem[2*(mShaderBase(eTop[0],f,entry)+1+pos),2],lower[cell],upper[cell],entry,pos,
-                extent[parameterRow(cell)] || realVar[parameterRow(cell)] || paramUnit[cell]);
-            [pos] pos=pos+1;
-        }
-        [valid] if (!valid) { [issue,fnLine,f,mShaderError,api,entry] return issue(fnLine[f],mShaderError(api,entry ? 0 : 2),"expected unsigned fn"); }
-        [entry] if (!entry) { [mExpr,f] return mExpr(f,0); }
-        [api] if (api==2) { [mRaw,mSpvSection] return mRaw(mSpvSection(2)); }
-        [mCString,mShaderOpen,mPos,api] return mCString(mShaderOpen(api,mPos[0]==0));
-    }
-    [mEventPolicy] var provider=mEventPolicy[13];
-    [provider,mFlags] if (provider && !mFlags[21]) {
-        [mError] return mError("foreign event requires --library");
-    }
-    [outUnit,s] var isText=outUnit[s]=="$string";
-    [mFlags] if (mFlags[21]) {
-        // int32_t name(uint64_t version, uint64_t slots, cl_slot *frame).
-        // Retain the caller's nonvolatile registers and MXCSR. R15 is
-        // reserved as a recovery point across all checked numeric code.
-        [events,provider,isText] if (events && !provider || isText) {
-            [mError] return mError("library requires a numeric non-event entry");
-        }
-        [n,provider] var provided=n-(provider!=0);
-        [entryOffset,provided,extent,parameterRow,base] var slots=entryOffset(1,provided,extent[parameterRow(base),8]);
-        [mRaw,mAbiArgs,api,provider] mRaw(mAbiArgs(api,provider!=0));
-        [] var gate=0;
-        [gate] while (gate<5) {
-            [mEmit,mFrameProbe,gate,slots,provider] mEmit(mFrameProbe(gate,slots,provider!=0));
-            [mEmit,mFrameTail,gate,slots] mEmit(mFrameTail(gate,slots));
-            [mRip,mFrameBranch,mAbiTarget,gate] mRip(mFrameBranch(gate),mAbiTarget(gate<2 ? gate+1 : 3));
-            [gate] gate=gate+1;
-        }
-        [mRaw] mRaw("4989f5"); // Save the caller frame in R13.
-        [] var k=0;
-        [k,n] while (k<n) {
-            [base,k] var key=base+k;
-            [parameterRow,key] var rowId=parameterRow(key);
-            [paramUnit,key,lengthName,rowId] if (paramUnit[key]=="$string" || lengthName[rowId]) {
-                [mError] return mError("library requires fixed numeric arguments");
-            }
-            [extent,rowId] var width=extent[rowId];
-            [k,provided] if (k==provided) {
-                // Check the invariant before crossing the host boundary.
-                // The reply is not an admissible invariant dependency.
-                [mCheckedCall,f] mCheckedCall(f,"abi_pre",1);
-                [] var phase=0;
-                [phase] while (phase<5) {
-                    [mRaw,mProviderTest,phase] mRaw(mProviderTest(phase));
-                    [mRip,phase,mProviderFault] mRip(phase==0 || phase==4 ? "je" : "jne",mProviderFault(phase));
-                    [phase] phase=phase+1;
-                }
-                [mRip] mRip("lea rsi","abi_name"); [mRaw] mRaw("498d7c2410");
-                [mImm,len,provider] mImm(1,len(provider)+1);
-                [mRaw] mRaw("f3a6"); [mRip] mRip("jne","abi_missing");
-
-                // Expose disjoint, call-local request and reply arrays.
-                // The callback receives neither the caller's storage nor
-                // the private, validated inputs used by the handler.
-                [width] var capacity=width ? width : 1;
-                [] phase=0;
-                [phase] while (phase<14) {
-                    [mEmit,mCallbackPart,phase,api,slots,capacity] mEmit(
-                        mCallbackPart(phase,api,slots,capacity));
-                    [phase] phase=phase+1;
-                }
-                [mRip] mRip("test rax js","abi_external");
-                [mImm,capacity] mImm(1,capacity);
-                [mRip] mRip("cmp rax rcx jne","abi_reply");
-                [mRaw] mRaw("4c89f6"); // Read the private reply from R14.
-            }
-            [mFresh,mNext] var repeat=mFresh(mNext);
-            [width] if (width) {
-                // Push one cell at a time to respect Windows stack guard
-                // pages. Borrow only this call's private copy in the body.
-                [mImm,width] mImm(1,width);
-                [mRaw] mRaw("6a00 e2fc 4889e7 4889e0");
-                [mEmit,mLocal,k] mEmit(mLocal(k,1));
-                [mImm,width] mImm(14,width);
-                [mMark,repeat] mMark(repeat);
-            }
-            [mRaw,mFrameRead,realVar,rowId] mRaw(mFrameRead(realVar[rowId]));
-            [mGuard,key] mGuard(key,"abi_range");
-            [width] if (width) {
-                [mRaw] mRaw("48ab 49ffce"); [mRip,repeat] mRip("jne",repeat);
-            } else { [mEmit,mLocal,k] mEmit(mLocal(k,1)); }
-            [k] k=k+1;
-        }
-        [mCheckedCall,f] mCheckedCall(f,"abi_pre",0);
-        [mEmit,mFrameResult] mEmit(mFrameResult());
-        [] k=0;
-        [k,provided] while (k<=provided) {
-            [base,k] var key=base+k;
-            [k,provided,parameterRow,key] var rowId=k==provided ? 0 : parameterRow(key);
-            [rowId,extent] var width=rowId ? extent[rowId] : 0;
-            [rowId,updateCount,key] if (rowId && !updateCount[key]) {
-                [mImm,width] mImm(1,width ? 8*width : 8);
-                [mRaw] mRaw("4801cf"); // Advance RDI over read-only slots.
-            } else {
-                [mFresh,mNext] var again=mFresh(mNext);
-                [rowId] if (!rowId) {
-                    [mRaw] mRaw("488b45b8"); // Reload result slot eight.
-                } else {
-                    [mEmit,mSlotLoad,k] mEmit(mSlotLoad(k,6));
-                    [mImm,width] mImm(14,width);
-                    [mMark,again] mMark(again);
-                    [mRaw] mRaw("48ad");
-                }
-                [mRaw,mFrameWrite,rowId,realOutLow,s,realVar,width] mRaw(mFrameWrite(
-                    (rowId ? realVar[rowId] : realOutLow[s])!=0,width));
-                [width] if (width) { [mRip,again] mRip("jne",again); }
-            }
-            [k] k=k+1;
-        }
-        [] var status=0;
-        [status,provider] while (status<=(provider ? 10 : 6)) {
-            [status] if (status) { [mMark,mAbiTarget,status] mMark(mAbiTarget(status)); }
-            [mImm,status] mImm(0,status);
-            [mRip] mRip("jmp","abi_return");
-            [status] status=status+1;
-        }
-        [provider] if (provider) {
-            [mMark] mMark("abi_name"); [mCString,provider] mCString(provider);
-        }
-        [mMark] mMark("abi_return");
-        [mRaw] return mRaw("410fae9700feffff 4c89fc 415f 415e 415d 415c 5f 5e 5b 5d c3");
-    }
-    [mEventPolicy] var reported = mEventPolicy[4]!=0;
-    [mEventPolicy] var writer=mEventPolicy[12]!=0;
-    [base,n] var last = base+n-1;
-    [mStartup,n,extent,parameterRow,last,events,reported,mRecords,writer] var startup =
-        mStartup(n,n ? extent[parameterRow(last)] : 0,events,reported,
-            mRecords[65536+last-reported],mRecords[65536+last])-writer;
-    [startup] if (startup<0) {
-        [mError] return mError("--events requires a final string or numeric parameter at a record boundary");
-    }
-    // R15 holds argc minus all mandatory words, including argv[0].
-    // Charge a complete loan before reading its first element. Thus
-    // a short array cannot consume a following scalar or fixed array.
-    [mEventPolicy,writer] var required=1+2*mEventPolicy[10]+writer;
-    [] var j=0;
-    [j] while (j<=10) {
-        [required,mMandatory,events,lengthName,parameterRow,base,j,extent,startup] required=
-            mMandatory(required,events,j,startup,extent[parameterRow(base),8],lengthName[parameterRow(base),8]);
-        [mEmit,mConsoleStart,j,api,events,mPos,required] mEmit(mConsoleStart(j,api,events,mPos[0],required));
-        [j] j=j+1;
-    }
-    [mRip] mRip("jb","bad");
-    [mRaw] mRaw("55 4889e5 4881ec00020000 6a00 6a00");
-    [heapResult,s] var owned=heapResult[s];
-    [] j=0;
-    [j,startup] while (j<startup) {
-        [base,j] var p=base+j;
-        [parameterRow,p] var d=parameterRow(p);
-        [extent,d] var w=extent[d];
-        [mEventStorage,mHeapUse,lengthName,d,w,j,lengthSlot] var storage=
-            mEventStorage(mHeapUse,lengthName[d]!=0,w,j,lengthSlot[d]);
-        [storage] if (storage== -2) { [mError] return mError("invalid command length slot"); }
-        // Scalars and event fills both consume one checked argument.
-        [storage,events,w] if (storage>=0 ? events : !w) {
-            [paramUnit,p] var asText=paramUnit[p]=="$string";
-            [mArgument,asText,realVar,d] mArgument(asText,realVar[d],0);
-            [asText] if (!asText) { [mGuard,p] mGuard(p,"bad"); }
-            [storage] if (storage>=0) { [mRaw] mRaw("50"); }
-        }
-        [storage] if (storage>=0) {
-            [mEmit,mSlotLoad,storage] mEmit(mSlotLoad(storage,1));
-            [events,owned,p] if (!events && owned!=p) {
-                [mRip] mRip("sub r15 rcx jb","bad");
-            }
-            [mRip] mRip("call","alloc");
-        } else {
-            [w] if (w) { [mRip,mBss,w] mRip("lea rax",mBss(8*w)); }
-        }
-        [mEmit,mLocal,j] mEmit(mLocal(j,1));
-        [storage,events] if (storage>=0 && events) {
-            [mEmit,mSlotLoad,storage] mEmit(mSlotLoad(storage,1));
-            [mRaw] mRaw("4889c7 58 f3 48 ab");
-        } else {
-            [w,owned,p] if (w && owned!=p) {
-                [storage] if (storage>=0) { [mEmit,mLocal,storage] mEmit(mLocal(storage,0)); }
-                else { [mImm,w] mImm(0,w); }
-                [mElements,j,p,realVar,d] mElements(j,p,realVar[d],1);
-            }
-        }
-        [j] j=j+1;
-    }
-    [mRip] mRip("test r15 jne","bad");
-    // Keep the frame and its array storage across calls. The line is
-    // valid only until the handler's result has been written.
-    [events] if (events) {
-        [mEventId,f] if (mEventId[0]==f) {
-            [mRaw] mRaw("4154");
-            [mCheckedCall,f] mCheckedCall(f,"bad",1);
-            [mRaw] mRaw("415c");
-        }
-        [mSession] mSession();
-        [last,reported] var input=last-reported;
-        [paramUnit,input,mEventPolicy] if (!mEventPolicy[10] && paramUnit[input]!="$string") {
-            [mArgument,realVar,parameterRow,input] mArgument(0,realVar[parameterRow(input)],1);
-            [mGuard,input] mGuard(input,"bad");
-        }
-        [mEmit,mLocal,startup,writer] mEmit(mLocal(startup+writer,1));
-        [writer] if (writer) {
-            [mRip] mRip("load rax","file_written");
-            [mEmit,mLocal,startup] mEmit(mLocal(startup,1));
-        }
-        // Each dispatch borrows a new view of the persistent owner.
-        // Ignore smaller requests, overflow and allocation failure.
-        [mEventPolicy] var owner=mEventPolicy[9];
-        [owner] if (owner) {
-            [lengthSlot,parameterRow,base,owner] var cap=lengthSlot[parameterRow(base+owner)];
-            [mFresh,mNext] var dispatch=mFresh(mNext);
-            [mImm,upper,base,cap] mImm(1,upper[base+cap]);
-            [mRip,dispatch] mRip("cmp rax rcx ja",dispatch);
-            [mEmit,mCurrentSize,cap] mEmit(mCurrentSize(cap));
-            [mRip,dispatch] mRip("cmp rax rcx jae",dispatch);
-            [mRip] mRip("call","try_heap");
-            [mRip,dispatch] mRip("test rax je",dispatch);
-            // Copy the complete old view before releasing it. The
-            // operating system supplies a zeroed suffix.
-            [] var move=0;
-            [move] while (move<10) {
-                [move] if (move==6) { [mRip] mRip("call","free"); }
-                [mEmit,mGrowTransfer,move,owner,cap,startup] mEmit(mGrowTransfer(move,owner,cap,startup));
-                [move] move=move+1;
-            }
-            [mMark,dispatch] mMark(dispatch);
-        }
-        [reported] if (reported) {
-            [mEmit,mLocal,n] mEmit(mLocal(n-1,2));
-        }
-    }
-    [mCheckedCall,f] mCheckedCall(f,"bad",0);
-    [writer] if (writer) {
-        // Commit only live blocks. The terminal callback runs after
-        // both closes, and can still reject an incomplete input.
-        [mEmit,mSaveStatus,n] mEmit(mSaveStatus(n-1));
-        [mRip] mRip("test rax js","file_report");
-        [mRip] mRip("jne","file_commit");
-        [mRaw] mRaw("4c89e0");
-        [mRip] mRip("test rax jns","file_report");
-        [mEmit,mLocal,n] mEmit(mLocal(n-1,1));
-        [mMark] mMark("file_report");
-        [mRaw] mRaw("4c89e0");
-    }
-    // A named result uses the supplied zero-filled mapping and
-    // returns its address. The public result is the checked length.
-    [owned] if (owned) {
-        [mEmit,mLocal,lengthSlot,parameterRow,owned] mEmit(mLocal(lengthSlot[parameterRow(owned)],0));
-    }
-    [realOutLow,s] var isReal=realOutLow[s]!=0;
-    [mAppend,mOutputWindow,isText,isReal,events,writeCount,s] mAppend(
-        isText,mOutputWindow(isText,isReal,events,writeCount[s]),isReal);
-    [events] if (events) { [mFinish,reported,n] return mFinish(reported ? n-1 : 0); }
-    [] j=0;
-    [j,n] while (j<n) {
-        [base,j] var key=base+j;
-        [parameterRow,key] var rowId=parameterRow(key);
-        [updateCount,key] if (updateCount[key]) {
-            [lengthName,rowId] if (lengthName[rowId]) {
-                [mEmit,mLocal,lengthSlot,rowId] mEmit(mLocal(lengthSlot[rowId],0));
-            } else { [mImm,extent,rowId] mImm(0,extent[rowId]); }
-            [mElements,j,key,realVar,rowId] mElements(j,key,realVar[rowId],0);
-        }
-        [lengthName,rowId] if (lengthName[rowId]) {
-            [mEmit,mSlotLoad,lengthSlot,rowId] mEmit(mSlotLoad(lengthSlot[rowId],1));
-            [mEmit,mLocal,j] mEmit(mLocal(j,0));
-            [mRip] mRip("call","free");
-        }
-        [j] j=j+1;
-    }
-    [mFinish] return mFinish(0);
-}
-
 // Only --self installs the binary output convention. Values 0..2 are
 // ordinary process statuses. A larger result is an exact image length.
 // Pack in place. The first bank has 8 MiB of physical space. Only
 // compilers with the plane writer populate the high bytes of bank two.
-unverified proc mProgram(f,self) uses [extent,mSymbols,mBase,fnName,size,bufIndex,mError,mInteractive,mSessionMode,mNamed,mBss,mWindows,mRip,mProofStore,mSession,nb,listedMode,mImm,mPublish,mMark,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
-    [self] if (self) {
-        [mBase,fnName,f,size,bufIndex] if (!mBase(fnName[f]=="machine",size[bufIndex["mImage"]],size[bufIndex["mImage2"]],size[bufIndex["mHost"]],size[bufIndex["mOutput"]])) {
-            [mError] return mError("invalid self interface");
-        }
-        [mInteractive,mSessionMode,size,bufIndex] mInteractive[0] = mSessionMode(size[bufIndex["mNextOutput"]],size[bufIndex["currentFn"]],size[bufIndex["pureCount"]],size[bufIndex["proofHits"]],size[bufIndex["incremental"]]);
-        [mInteractive] if (mInteractive[0]<0) {
-            [mError] return mError("invalid self session interface");
-        }
-    }
-    [mNamed,mBss] mBss(mNamed("argc",8));
-    [mNamed,mBss] mBss(mNamed("argv",8));
-    [mRip] mRip("call","sys_init");
-    [mInteractive] if (mInteractive[0]) {
-        [mWindows] if (mWindows[0]) {
-            [mNamed,mBss] mBss(mNamed("argvText",98304));
-        }
-        [mProofStore] mProofStore();
-        [mSession] mSession();
-    }
-    [mNamed,mBss] mBss(mNamed("depth",8));
-    [nb] var b = nb[0];
-    [b] while (b) {
-        [listedMode,extent,b,mSymbols] if ((listedMode[b] || extent[27656+b]) && !mSymbols[71000+b]) {
-            [mNamed,b,mBss,size] mBss(mNamed(71000+b,size[b]*8));
-        }
-        [b] b = b-1;
-    }
-    [self] if (self) {
-        [mImm,mWindows] mImm(0,mWindows[0]);
-        [mRip,bufIndex] mRip("store rax",71000+bufIndex["mHost"]);
-    }
-    [mRip,f] mRip("call",65536+f);
-    [self] if (self) {
-        [mPublish] mPublish();
-    }
-    [mInteractive] if (mInteractive[0]) {
-        [mRip] mRip("test rax jne","proof_exit");
-        [mRip,bufIndex] mRip("load rcx",71000+bufIndex["incremental"]);
-        [mRip] mRip("test rcx jne","proof_wait");
-        [mMark] mMark("proof_exit");
-    }
-    [mRuntime] mRuntime();
-    [pureCount] var i = pureCount[0];
-    [i] while (i) {
-        [reached,i,boundaryUse,mBoundary] if (reached[i] && boundaryUse[i] && mBoundary(i)) {}
-        [i] i = i-1;
-    }
-    [] return 0;
-}
-
 // Only a --self executable has this private two-generation store. Each
 // bank has two or three pointer groups then 4 MiB of (length, value[16], key).
 // Values are NUL-terminated ASCII. No interned handle crosses a round.

@@ -125,6 +125,7 @@ fn variantHandled implements VariantHandled {
 buffer updateSize[1409]: 0..16;
 buffer updateCount[11272]: 0..16;
 buffer updateIndex[22544]: 0..262143;
+buffer writeCount[1409]: 0..8;
 buffer viewCells[1409];
 
 // Every named expression checks its direct statement edge once. Calls
@@ -352,7 +353,6 @@ buffer disjointRight[32];
 
 // Each contract has at most 16 exact writes. Count both the individual
 // clauses and the distinct borrowed parameters that they may modify.
-buffer writeCount[1409];
 buffer remainingWrites[9];
 buffer updateParam[22544];
 buffer updateValue[22544];

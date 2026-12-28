@@ -2,6 +2,19 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.453
+
+Stage B2e（Issue `#46` 推進：`mProgram`、`mApplication` 驗證完成；`entry.cl` 僅餘共用 `mCompile`）：將 `compiler/machine/entry.cl` 的 `mProgram`（`109` 路徑、`diverges;`）與 `mApplication`（`902` 路徑、`diverges;`；拆出 `mAppShader`、`mAppShaderCheck`、`mAppShaderParam`、`mAppLibrary`、`mAppLibArg`、`mAppLibWrite`、`mAppConsole`、`mAppConsoleStartup`、`mAppConsoleStart`、`mAppRequiredStep`、`mAppConsolePrefix`、`mAppEvents`、`mAppEventsInput`、`mAppEventsGrow`、`mAppConsoleFinish`、`mAppWriteback`）轉換為已形式證明之嚴格效果 `<i64>` 程序，並將 11 個共用緩衝區型別化置於各檔檢查前綴：`syntax.cl`（`fnName`、`fnLine`、`nb`、`body`、`boundaryUse`、`pureCount`）、`units.cl`（`listedMode`、`reached`）、`views.cl`（`writeCount`）與 `real.cl`（`realOutLow`、`realUse`）。
+
+- **已形式證明 vs 執行期檢查與豁免**：
+  - **靜態已證明**：新增 18 份嚴格契約／效果程序（契約總數 `1,122 / 1,408`，餘量 `286`）。消除 `diverges;` 效果化程序內之區域陣列宣告（避免舊版 `runtime: buffer bounds`），並將 `mAppLibrary`（`slots <= 8193`）與 `mAppConsoleStart`（`required <= 8196`）之累計上界改為顯式檢查與單純線性不變式；著色器路徑顯式守衛 `et: 1..131071` 與 `f: 1..1024` 以符合 `MachineShaderBase` 契約；`mInteractive[0]` 透過區域 `sm: -1..1` 先行拒絕負值。
+  - **執行期強制檢查**：互遞迴 `diverges;` 程序保留 `384` 幀呼叫深度執行期守衛（`fault:call depth`）；生成之程式入口／函式庫 ABI／事件迴圈維持原有執行期引數、長度槽位、溢位與前置條件檢查。
+  - **仍豁免項目**：`compiler/self.clproj.limits.json` 由 `142` 降至 **`140`**（移除 `mApplication`、`mProgram`；零新增、零調高；`reference` `141`／`arm64` `126` 零差異／`macos` `124`／`bootstrap/exemptions.json` `141` 皆零變動）。僅 `reference`／`arm64` 的 `*_effects.json` 因共用緩衝區位置調整而刷新效果順序。
+- **驗收結果**：
+  - **Windows AMD64 四向固定點**：`build\out453\{one,two,three,cross}.exe`（`out452\two.exe` 與 `out451\two.exe` 雙種子）完全一致（SHA-256 `7F8DD338B96B14BDE057257F6EBA5684345BB0E17546A60C8463CE8FE074D7E4`）。
+  - **四前端 `check`**：`self`（`140`）、`reference`（`141`）、`arm64`（`126`）、`macos`（`124`）皆 `RC=0`。
+  - **Linux AMD64 交叉編譯與自舉稽核**：`build\out453\clself-linux`（`1,376,528` B、`8D482CEB2A32B594548D88A223177632263948D28192E8AF55E065A59F0447B8`）；`python tools/bootstrap_native.py` 通過（`569` 嚴格／`141` 豁免、`0` 變動）；`str_boundary.cl` `--strict` `check`、`build` 與執行皆 `RC=0`。
+
 ## 1.452
 
 Stage B2d（完成 Issue `#43` **12/12**，正式關閉 `#43`）：將 `compiler/machine/lowering.cl` 的 `mBlock` 與 `compiler/machine/entry.cl` 的 `mCheckedCall`、`mBoundary` 轉換為已形式證明之嚴格效果 `<i64>` 程序（`diverges;` 互遞迴與迴圈遞減量皆靜態證明），並將 18 個共用緩衝區型別化置於各檔檢查前綴：`bounds.cl`（`pre`、`divergesFn`）、`syntax.cl`（`action`、`stLine`、`lhs`、`rhs`、`yes`、`no`、`after`）、`flow.cl`（`heapCells`、`memOffset`）、`units.cl`（`paramUnit`、`varUnit`）、`views.cl`（`updateSize`、`updateCount`、`updateIndex`）、`modules.cl`（`mEventId`）與 `lowering.cl`（`mHeapLive`）。

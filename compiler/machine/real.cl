@@ -1084,6 +1084,8 @@ proc realLimbStep implements RealLimbStep {
 buffer realVar[28169]: 0..2;
 buffer realText[262144]: 0..65535;
 buffer realExpr[262144]: 0..2;
+buffer realOutLow[1409]: -65535..65535;
+buffer realUse[1409]: 0..1;
 
 // Scratch integer for decimal conversion, in 30-bit limbs.
 buffer realLimb[56];
@@ -1287,13 +1289,11 @@ unverified proc realParse(text) uses [realExponentDigit,realDecimalDigit,realLim
 buffer realTyped[28169];
 buffer realLow[28169];
 buffer realHigh[28169];
-buffer realOutLow[1409];
 buffer realOutHigh[1409];
 buffer realNode[45088];
 buffer realEdge[2];
 // A function using binary64 needs an i64 contract and typed expressions.
 // Keep its classification separate from the reusable expression rows.
-buffer realUse[1409];
 
 // Binary64 arithmetic on keys. Rounding is monotone and each operation is
 // monotone in each operand, so the corners of the operand intervals bound

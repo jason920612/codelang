@@ -69,6 +69,8 @@ fn mCallArg implements CallArgUnit {
 buffer outUnit[1409]: 0..65535;
 buffer paramUnit[11272]: 0..65535;
 buffer varUnit[28169]: 0..65535;
+buffer listedMode[513]: 0..2;
+buffer reached[1409]: 0..1;
 
 buffer strings[3];
 // Slot zero requests the value helper for the generated translation
@@ -429,7 +431,5 @@ buffer factorState[6];
 // List one record at a time in buffer declaration order. The write pass
 // drains listedMode, including cells which were only read.
 buffer edgeMode[65536];
-buffer listedMode[513];
 buffer peakCells[1409];
-buffer reached[1409];
 buffer pending[1409];

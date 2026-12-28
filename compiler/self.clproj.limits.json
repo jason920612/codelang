@@ -136,8 +136,6 @@
 "enforce":{"statements":19,"expressions":79,"dependencySlots":77},
 "diagnosticError":{"statements":28,"expressions":74,"dependencySlots":86},
 "mFunction":{"statements":129,"expressions":657,"dependencySlots":515},
-"mApplication":{"statements":226,"expressions":864,"dependencySlots":784},
-"mProgram":{"statements":37,"expressions":150,"dependencySlots":123},
 "mCompile":{"statements":54,"expressions":302,"dependencySlots":257},
 "mExemptions":{"statements":21,"expressions":95,"dependencySlots":80},
 "machine":{"statements":459,"expressions":1715,"dependencySlots":1389}

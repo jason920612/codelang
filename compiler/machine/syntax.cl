@@ -273,6 +273,12 @@ buffer rhs[16384]: 0..262143;
 buffer yes[16384]: 0..16383;
 buffer no[16384]: 0..16383;
 buffer after[16384]: 0..16383;
+buffer fnName[1409]: 0..65535;
+buffer fnLine[1409]: 0..129048577;
+buffer nb[1]: 0..512;
+buffer body[1409]: 0..16383;
+buffer boundaryUse[1409]: 0..3;
+buffer pureCount[1]: 0..1408;
 
 buffer tokens[1048576];
 buffer cursor[1];
@@ -614,8 +620,6 @@ unverified proc parseExpr(p,depth,level) uses [error,issue,primary,operandFloor,
 
 // Common function index. Parameters and local slots are scoped per function.
 // The second cell is enabled only while reading the raw suffix.
-buffer fnName[1409];
-buffer fnLine[1409];
 buffer uses[1409];
 buffer local[90176];
 // The three namespaces have independent tables indexed by interned text.
@@ -647,10 +651,8 @@ buffer nameSlots[32768];
 
 // Sequential procedures. Each statement has a declared edge set, plus its
 // predecessor in the block. Buffer writes declare the target as well.
-buffer nb[1];
 buffer bufName[513];
 buffer bufLine[513];
-buffer body[1409];
 buffer stTop[1];
 buffer deps[16384];
 buffer variable[16384];
@@ -1066,5 +1068,3 @@ buffer literalCount[1409];
 // A checked callee needs an ordinary boundary (1), a direct writer (2),
 // both (3), or neither (0). Call slots start at zero. Only the producer
 // immediately under a stream statement is marked as a direct writer.
-buffer boundaryUse[1409];
-buffer pureCount[1];
