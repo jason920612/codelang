@@ -12,8 +12,8 @@ buffer paramUnit[11272];
 buffer outUnit[1409];
 buffer declaredUnit[45088];
 buffer nodeUnit[45088];
-buffer varUnit[27656];
-buffer indexUnit[27656];
+buffer varUnit[28169];
+buffer indexUnit[28169];
 
 // Only normalized names reach the text parser. The checked rule handles
 // literals, compatible names and cancellation before any text is copied.

@@ -375,7 +375,8 @@ def guard_child(position):
 # signature zero, has eight parameter descriptors after the local rows.
 STATEMENT_ROWS = 16384
 LAST_STATEMENT = STATEMENT_ROWS - 1
-DECLARATION_ROWS = STATEMENT_ROWS + 1409 * 8
+FORMAL_ROWS = STATEMENT_ROWS + 1409 * 8
+DECLARATION_ROWS = FORMAL_ROWS + 513
 LAST_BINDING = LAST_STATEMENT + 8 + 512 + 1
 LAST_SITE = LAST_STATEMENT * 3 + 18
 
@@ -3212,8 +3213,9 @@ def check_unit_contracts(functions):
         return spec["ensures"]
 
     rule = contract_rule(functions, ("cellOwner", "beginParameter", "declareWidth"), "array declaration")
-    rule("cellOwner", [["descriptor", [1, 27655]]], [0, 1408],
-         ["?:", ["<", "descriptor", 16392], 0, ["/", ["-", "descriptor", 16384], 8]])
+    rule("cellOwner", [["descriptor", [1, DECLARATION_ROWS - 1]]], [0, 1408],
+         ["?:", ["&&", [">=", "descriptor", 16392], ["<", "descriptor", FORMAL_ROWS]],
+          ["/", ["-", "descriptor", 16384], 8], 0])
     n = at("sizeCell")
     rule("beginParameter", [["specId", [1, 1408]], ["sizeCell", [0, 8], [1]]], [0, 11271],
          ["?:", ["==", n, 8], 0, ["+", ["*", "specId", 8], n]],
@@ -4037,7 +4039,7 @@ def check_binding_rules(functions):
     bounds = either(["<", minimum, 0], ["<", maximum, 1], [">", maximum, 1024])
     mismatch = both(["!=", unit, 0], ["!=", unit, "index"])
     rule("setExtent", [["width", [0, 1024], [1]], ["position", [-1, 7], [1]], ["j", [-1, 7]],
-                       ["descriptors", [0, 27655], [8]], ["minimum", full, [8]], ["maximum", full, [8]],
+                       ["descriptors", [0, DECLARATION_ROWS - 1], [8]], ["minimum", full, [8]], ["maximum", full, [8]],
                        ["units", [0, 65535], [8]], ["index", [0, 65535]]], ["string"],
          cases([(["<", "j", 0], ["text", "unknown-value"]), (["!=", descriptor, 0], ["text", "array-length"]),
                 (bounds, ["text", "array-size"]), (mismatch, ["text", "index-unit"])], ["text", ""]),
@@ -4053,7 +4055,7 @@ def check_binding_rules(functions):
                  either(["==", unit, 0], ["==", unit, "index"]))
     bounds = either(["<", minimum, 0], ["<", maximum, 1], [">", maximum, limit])
     rule("resolveExtent", [["width", signed, [1]], ["position", [-1, 7], [1]], ["j", [-1, 7]],
-                           ["descriptors", [0, 27655], [8]], ["minimum", full, [8]], ["maximum", full, [8]],
+                           ["descriptors", [0, DECLARATION_ROWS - 1], [8]], ["minimum", full, [8]], ["maximum", full, [8]],
                            ["units", [0, 65535], [8]], ["index", [0, 65535]]], ["string"],
          cases([(["<", "j", 0], ["text", "unknown-value"]), (["!=", descriptor, 0], ["text", "array-length"]),
                 (bounds, ["text", "array-size"]), (mismatch, ["text", "index-unit"])], ["text", ""]),
@@ -4106,11 +4108,12 @@ def check_binding_rules(functions):
     faults = ("unknown-value", "immutable", "resource", "released")
     rule("bindingFault", [["code", [1, 5]]], ["string"],
          cases([(["==", "code", i], ["text", msg]) for i, msg in enumerate(faults, 1)], ["text", "read-only"]))
-    borrowed, tally = [">=", "descriptor", STATEMENT_ROWS], at("tally")
+    borrowed, tally = both([">=", "descriptor", STATEMENT_ROWS], ["<", "descriptor", FORMAL_ROWS]), at("tally")
     rule("requireWrite", [["tally", [0, 131071], [1]], ["descriptor", descriptors],
                           ["declared", [0, 16]], ["stateCode", [0, 3]]], bit,
          cases([(["==", "descriptor", 0], 0),
                 (["<", "descriptor", STATEMENT_ROWS], ["?:", ["==", "stateCode", 1], 1, 0]),
+                ([">=", "descriptor", FORMAL_ROWS], 1),
                 (["==", "declared", 0], 0)], 1), pre=["<", tally, 131071],
          writes=["tally", 0, ["?:", both(borrowed, ["!=", "declared", 0]), ["+", tally, 1], tally]])
 
@@ -4140,7 +4143,7 @@ def check_binding_rules(functions):
     moved = cases([(["==", "sameLength", 0], ["text", "move-length"]), wrong_unit,
                    (unequal, ["text", "array-range"])], ["text", ""])
     rule("loanFault", [[name, full] for name in ("actualLow", "actualHigh", "minimum", "maximum")] +
-         [["actual", [0, 65535]], ["required", [0, 65535]], ["view", [1, 27655]], ["sameLength", bit]], ["string"],
+         [["actual", [0, 65535]], ["required", [0, 65535]], ["view", [1, DECLARATION_ROWS - 1]], ["sameLength", bit]], ["string"],
          cases([(["<", "view", STATEMENT_ROWS], moved), (outside, ["text", "array-range"]), wrong_unit],
                ["text", ""]), width="i64")
     heights = ("indexHeight", "valueHeight")
@@ -4403,15 +4406,15 @@ def check_binding_rules(functions):
          both(["?:", publish, both([">", "first", 0], ["<", "first", "stop"]), ["==", "stop", 0]],
               either(["!=", "probe", -65536], valid)),
          [["active", "owner", ["?:", publish, "first", at("active", "owner")]], ["active", last, end]], width="i64")
-    rule("parameterRow", [["position", [8, 1409 * 8 - 1]]], [STATEMENT_ROWS + 8, DECLARATION_ROWS - 1],
+    rule("parameterRow", [["position", [8, 1409 * 8 - 1]]], [STATEMENT_ROWS + 8, FORMAL_ROWS - 1],
          both(["==", "result", ["+", "position", STATEMENT_ROWS]],
               ["==", ["-", "result", STATEMENT_ROWS], "position"], [">", "result", LAST_STATEMENT]), full_post=True)
-    local = ["<=", "descriptor", LAST_STATEMENT]
+    local = both([">=", "descriptor", STATEMENT_ROWS + 8], ["<", "descriptor", FORMAL_ROWS])
     rule("formalPosition", [["descriptor", [1, DECLARATION_ROWS - 1]]], [0, 1409 * 8 - 1],
-         ["?:", local, 0, ["-", "descriptor", STATEMENT_ROWS]],
-         either(local, [">=", "descriptor", STATEMENT_ROWS + 8]))
+         ["?:", local, ["-", "descriptor", STATEMENT_ROWS], 0],
+         either(["<=", "descriptor", LAST_STATEMENT], [">=", "descriptor", STATEMENT_ROWS + 8]))
     rule("viewSlot", [["specId", [1, 1408]], ["position", [0, 7]], ["width", [0, 1024]]],
-         [0, DECLARATION_ROWS - 1], ["?:", ["==", "width", 0], 0,
+         [0, FORMAL_ROWS - 1], ["?:", ["==", "width", 0], 0,
          ["+", ["+", STATEMENT_ROWS, ["*", "specId", 8]], "position"]], uses=["ParameterRow"])
     sites, next_site = at("siteCount"), ["+", at("siteCount"), 1]
     rule("traceSiteId", [["siteCount", [0, LAST_SITE], [1]], ["parent", [0, LAST_SITE]]], [1, LAST_SITE],
@@ -5631,9 +5634,9 @@ def check_write_rules(functions):
     rule = contract_rule(functions, HISTORY_FUNCTIONS, "write history")
     full = [str(-(1 << 63)), str((1 << 63) - 1)]
     descriptor = [1, DECLARATION_ROWS-1]
-    denied = ["?:", ["<", "descriptor", STATEMENT_ROWS], ["!=", "stateCode", 1], ["==", "declared", 0]]
+    denied = ["?:", ["<", "descriptor", STATEMENT_ROWS], ["!=", "stateCode", 1], ["&&", ["<", "descriptor", FORMAL_ROWS], ["==", "declared", 0]]]
     mismatch = ["||", ["!=", "actualLow", "formalLow"], ["!=", "actualHigh", "formalHigh"]]
-    outward = ["&&", [">=", "descriptor", STATEMENT_ROWS], [">", "declared", 0]]
+    outward = ["&&", ["&&", [">=", "descriptor", STATEMENT_ROWS], ["<", "descriptor", FORMAL_ROWS]], [">", "declared", 0]]
     count = ["&&", ["&&", outward, ["==", "actualLow", "formalLow"]], ["==", "actualHigh", "formalHigh"]]
     rule("outputAccess", [["tally", [0, 131071], [1]], ["descriptor", descriptor], ["declared", [0, 16]],
                           ["stateCode", [0, 3]], ["actualLow", full], ["actualHigh", full],
@@ -5793,7 +5796,8 @@ def check_write_rules(functions):
          ["?:", ["&&", ["&&", [">", "site", 0], matches], [">=", "indexId", 33]], 1, 0], uses=["ViewOwner"])
 
     owner = [["owner", [1, 1408]], ["descriptor", [1, DECLARATION_ROWS - 1]]]
-    local, external = ["<", "descriptor", STATEMENT_ROWS], [">=", "descriptor", STATEMENT_ROWS]
+    local = ["||", ["<", "descriptor", STATEMENT_ROWS], [">=", "descriptor", FORMAL_ROWS]]
+    external = ["&&", [">=", "descriptor", STATEMENT_ROWS], ["<", "descriptor", FORMAL_ROWS]]
     base = ["+", STATEMENT_ROWS, ["*", "owner", 8]]
     end = ["+", STATEMENT_ROWS + 8, ["*", "owner", 8]]
     valid = ["||", local, ["&&", ["<=", base, "descriptor"], ["<", "descriptor", end]]]
@@ -5802,7 +5806,7 @@ def check_write_rules(functions):
 
     head, used, quota = at("head"), at("used"), at("remaining", pos)
     space = ["<", used, 32767]
-    spent = ["&&", ["&&", space, external], [">", quota, 0]]
+    spent = ["&&", ["&&", ["&&", space, [">=", "descriptor", STATEMENT_ROWS]], ["<", "descriptor", FORMAL_ROWS]], [">", quota, 0]]
     accepted = ["&&", space, ["||", local, ["!=", quota, 0]]]
     exhausted = ["&&", external, ["==", quota, 0]]
     status = ["?:", ["==", used, 32767], -1, ["?:", exhausted, 0, 1]]

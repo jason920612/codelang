@@ -244,7 +244,7 @@ proc copyRead implements CopyRead {
 
 // A hint is only an address to try. Index 64 means no hint. Mixing
 // the array owner keeps adjacent arrays with equal indices apart.
-intent ReadBucket<i64>(owner: 1..27655, minimum: -9223372036854775808..9223372036854775807,
+intent ReadBucket<i64>(owner: 1..28168, minimum: -9223372036854775808..9223372036854775807,
                         maximum: -9223372036854775808..9223372036854775807) -> 0..64 {
     uses [];
     ensures result == (minimum == maximum && minimum >= 0 && minimum <= 1023 ? (owner*17 + minimum) % 64 : 64);
@@ -273,8 +273,8 @@ proc readCandidate implements ReadCandidate {
 
 // A zero start always performs the original scan. A hint is usable
 // only with the same array, version, and an equal singleton index.
-intent ReadStart<i64>(position: 1..1023, ownerA: 1..27655, versionA: -1000000..131056,
-    ownerB: 1..27655, versionB: -1000000..131056, wanted: 0..1023,
+intent ReadStart<i64>(position: 1..1023, ownerA: 1..28168, versionA: -1000000..131056,
+    ownerB: 1..28168, versionB: -1000000..131056, wanted: 0..1023,
     minimum: -9223372036854775808..9223372036854775807,
     maximum: -9223372036854775808..9223372036854775807) -> 0..1023 {
     uses [SameSnapshot];
@@ -307,8 +307,8 @@ proc probeRead implements ProbeRead {
 // have been prepared. No other read may run between the two calls.
 // The third cell bounds every published version, including older reads
 // resolved later. A negative loop version cannot lower this maximum.
-intent PublishRead(owners[1]: 0..27655, indices[1]: 0..32767, versions[1]: -1000000..131056,
-    active[3]: 0..131056, owner: 1..27655, index: 33..32767, version: -1000000..131056,
+intent PublishRead(owners[1]: 0..28168, indices[1]: 0..32767, versions[1]: -1000000..131056,
+    active[3]: 0..131056, owner: 1..28168, index: 33..32767, version: -1000000..131056,
     nextCount: 1..1024) -> 0..0 {
     uses [];
     requires nextCount == active[0]+1 && active[1] <= nextCount;

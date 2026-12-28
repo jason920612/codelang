@@ -79,7 +79,7 @@ proc callArity implements CallArity {
 // each, tagged with its destination. Ordinary index names have no
 // destination. An unrelated view must not inherit the restriction.
 intent EachForward<i64>(kind:string, marker:-9223372036854775808..9223372036854775807,
-        formal:16392..27655, actual:1..27655) -> 0..1 {
+        formal:16392..27655, actual:1..28168) -> 0..1 {
     uses [];
     ensures result==(kind=="id" && marker==formal && actual>=16384 ? 1 : 0);
 }
@@ -89,8 +89,8 @@ proc eachForward implements EachForward {
 
 // The actual and formal dynamic views must use the same length slot.
 // Reading a whole dynamic parameter requires an explicit slice.
-intent NamedView(kind:string, descriptor:0..27655, named:0..1, requested:0..65535,
-        actual:0..65535, width:0..1024) -> -1..1024 {
+intent NamedView(kind:string, descriptor:0..28168, named:0..1, requested:0..65535,
+        actual:0..65535, width:0..1048576) -> -1..1048576 {
     uses [];
     ensures result==(named!=(requested==0 ? 0 : 1) || kind=="id" && descriptor>=16384 && actual!=0 ?
         -1 : descriptor>=16384 && actual!=0 ? 1024 : width);
@@ -101,6 +101,25 @@ proc namedView implements NamedView {
     [width] return width;
 }
 
+// Resolve a global typed buffer descriptor for an effectful procedure.
+intent GlobalBuffer(ctx:-65536..45087, el:0..65535, gb:0..512, ext:0..1048576) -> 0..28168 {
+    uses [];
+    ensures result == (ctx< -1 && el>0 && gb>0 && ext>0 ? 27656+gb : 0);
+}
+fn globalBuffer implements GlobalBuffer {
+    return [ctx,el,gb,ext] = ctx< -1 && el>0 && gb>0 && ext>0 ? 27656+gb : 0;
+}
+
+// Check whether a variant-returning call feeds a matching typed local.
+intent VariantHandled(site:0..16383, rhsSite:0..131071, e:1..131071,
+        act:string, vUnit:0..65535, oUnit:0..65535) -> 0..1 {
+    uses [];
+    ensures result == (site>0 && rhsSite==e && act=="var" && vUnit==oUnit ? 1 : 0);
+}
+fn variantHandled implements VariantHandled {
+    return [site,rhsSite,e,act,vUnit,oUnit] = site>0 && rhsSite==e && act=="var" && vUnit==oUnit ? 1 : 0;
+}
+
 // A fixed-length view is read-only unless its intent declares an update.
 // Parameter declarations use rows 16392..24583, disjoint from statement IDs.
 buffer viewCells[1409];
@@ -108,91 +127,92 @@ buffer viewCells[1409];
 // Every named expression checks its direct statement edge once. Calls
 // additionally require the callee's intent. An array argument must name
 // storage even if its contents happen to be scalar constants.
-unverified proc bindName(e,f,ctx,expected) uses [eachForward,updateIndex,updateCount,callArity,namedView,mRecordSymbol,realCast,outUnit,varUnit,action,mVariantName,mVariantAccess,mRecords,heapResult,writeRoot,rhs,heapCells,eachInput,parameter,lengthSlot,mCatalogName,op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,parameterRow,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,operatorClass,byte,operatorType] {
+unverified proc bindName(e,f,ctx,expected) uses [recordIndexBad,globalBuffer,variantHandled,effectList,bufIndex,eachForward,updateIndex,updateCount,callArity,namedView,mRecordSymbol,realCast,outUnit,varUnit,action,mVariantName,mVariantAccess,mRecords,heapResult,writeRoot,rhs,heapCells,eachInput,parameter,lengthSlot,mCatalogName,op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,parameterRow,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,operatorClass,byte,operatorType] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [loc,e] var at = loc[e];
+    [e] var e8 = e*8;
+    [arity,f] var af = arity[f];
     // A borrowed view is checked before entering its index. All other
     // operands are classified once, including operators and literals.
-    [k,op,child,e] var named = k=="slice" && op[child[e*8+1]]=="id";
+    [k,op,child,e8] var named = k=="slice" && op[child[e8+1]]=="id";
     // Negative expected values are restricted to the entry element
     // expression of a whole-slice update. The binder has the first
     // local slot, just as in the matching implementation.
     [expected] var mapping = expected<0 ? -expected : 0;
     [mapping] if (mapping) {
-        [child,e] var idx = child[e*8];
+        [child,e8] var idx = child[e8];
         [eachInput,k,name,parameter,mapping,op,idx,val] var leaf = eachInput(k,k=="at" ? name : 0,
             parameter[mapping-16384],op[idx],op[idx]=="id" ? val[idx] : 0);
-        [leaf] if (leaf<0) { [issue,at] issue(at,"update-element","expected entry value at each"); }
+        [leaf,issue,at] if (leaf<0 && issue(at,"update-element","expected entry value at each")) {}
         [leaf] if (leaf) {
             [slot,e,mapping] slot[e] = mapping%8;
-            [slot,idx,arity,f] slot[idx] = arity[f];
+            [slot,idx,af] slot[idx] = af;
             [target,e,mapping] target[e] = mapping;
             [] return 0;
         }
         [] expected = 0;
     }
     [] var form = 1;
+    [spec,f] var sf = spec[f];
     [expected] if (expected) {
-        [k] if (k!="id" && k!="slice") { [issue,at] issue(at,"array-argument","name required"); }
+        [k,issue,at] if (k!="id" && k!="slice" && issue(at,"array-argument","name required")) {}
     } else {
-        [k,beginExpression,name,wide,spec,f,orderedUse,strings] form = beginExpression(k,name,wide[spec[f]],orderedUse[f,1],strings[0,1],strings[1,1]);
+        [k,beginExpression,name,wide,sf,orderedUse,f,strings] form = beginExpression(k,name,wide[sf],orderedUse[f,1],strings[0,1],strings[1,1]);
     }
     [form] if (!form) { [] return 0; }
-    [form] if (form<0) { [issue,at,form,name] issue(at,form==-1 ? "range" : "slice-context",form==-1 ? "i32" : name); }
+    [form,issue,at,name] if (form<0 && issue(at,form==-1 ? "range" : "slice-context",form==-1 ? "i32" : name)) {}
     [] var g = 0;
+    [] var sg = 0;
     [] var d = 0;
     [form] if (form==1) {
         [k] if (k=="call") {
             [ctx,fnIndex,name,issue,at] g = ctx==0 || ctx==-1 ? issue(at,"contract",name) : fnIndex[name];
             [g] if (!g) { [issue,at,name,mCatalogName] issue(at,mCatalogName[name] ? "missing-dependency" : "unknown-function",name); }
         } else {
-            [slot,e,ctx,name,retSlot,arity,f,nodeCount,localIndex,local,referenceScope,flowScope,expected,nameSlots] slot[e] =
-                ctx==-1 && name=="result" ? retSlot(arity[f],nodeCount[f]) :
-                localIndex(local[f*64,64],referenceScope(ctx,arity[f],nodeCount[f],flowScope[0],!expected),name,nameSlots[name/2]);
+            [slot,e,ctx,name,retSlot,af,nodeCount,f,localIndex,local,referenceScope,flowScope,expected,nameSlots] slot[e] =
+                ctx==-1 && name=="result" ? retSlot(af,nodeCount[f]) :
+                localIndex(local[f*64,64],referenceScope(ctx,af,nodeCount[f],flowScope[0],!expected),name,nameSlots[name/2]);
         }
         [ctx] if (ctx && ctx!=-1) {
             [has,ctx,nodeDeps,name,at,referenceMark,g,slot,e] has(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,referenceMark(ctx,g!=0,slot[e]),0);
         }
         [g] if (g) {
             [writeRoot] var site=writeRoot[0];
-            [has,uses,spec,f,intentName,g,at] has(uses[spec[f]],intentName[spec[g]],at,spec[g],1);
-            [mRecords,outUnit,spec,g,byte] if (mRecords["@variant"] && outUnit[spec[g]] && byte(outUnit[spec[g]],0)==64) {
-                [site,rhs,e,action,varUnit,outUnit,spec,g] if (!site || rhs[site]!=e || action[site]!="var" ||
-                        varUnit[site]!=outUnit[spec[g]]) { [issue,at,name] issue(at,"variant-unhandled",name); }
-            }
-            [mRecords,mRecordSymbol,name,target,e] if (mRecords["@result"] && mRecords[mRecordSymbol(name,"@whole",0)] && target[e]!= -1) {
-                [issue,at,name] issue(at,"record-result-context",name);
-            }
-            [callArity,heapResult,spec,g,count,e,arity,heapCells,site,rhs] var arityFault =
-                callArity(heapResult[spec[g]],count[e],arity[g],heapCells[site],rhs[site],e);
+            [spec,g] sg = spec[g];
+            [has,uses,sf,intentName,sg,at] has(uses[sf],intentName[sg],at,sg,1);
+            [outUnit,sg] var ou = outUnit[sg];
+            [mRecords,ou,byte,variantHandled,site,rhs,e,action,varUnit,issue,at,name] if (mRecords["@variant"] && ou && byte(ou,0)==64 &&
+                    !variantHandled(site,rhs[site],e,action[site],varUnit[site],ou) && issue(at,"variant-unhandled",name)) {}
+            [mRecords,mRecordSymbol,name,target,e,issue,at] if (mRecords["@result"] && mRecords[mRecordSymbol(name,"@whole",0)] && target[e]!= -1 && issue(at,"record-result-context",name)) {}
+            [callArity,heapResult,sg,count,e,arity,g,heapCells,site,rhs] var arityFault =
+                callArity(heapResult[sg],count[e],arity[g],heapCells[site],rhs[site],e);
             [arityFault] if (arityFault!="") { [issue,at,arityFault,name] issue(at,arityFault,name); }
             [target,e,g] target[e] = g;
         } else {
-            [slot,e] if (slot[e]<0) { [issue,at,name] issue(at,"unknown-value",name); }
-            [mRecords,slot,e,arity,f] if (mRecords["@variant"] && slot[e]<arity[f]) {
-                [spec,f,slot,e] var pos=spec[f]*8+slot[e];
-                [mRecords,pos] var shape=mRecords[65536+pos];
-                [shape,mRecords,mVariantName,mVariantAccess,ctx,pos,k,target,e] if (shape%16==2 &&
-                        mRecords[mVariantName(shape/16)] && !mVariantAccess(ctx,pos,k=="id" ? target[e] : 0,k=="id")) {
-                    [issue,at,name] issue(at,"variant-access",name);
+            [slot,e] var se = slot[e];
+            [se] if (se<0) {
+                [effectList,sf] var el = effectList[sf];
+                [bufIndex,name] var gb = bufIndex[name];
+                [globalBuffer,ctx,el,gb,extent] d = globalBuffer(ctx,el,gb,extent[27656+gb]);
+                [d,issue,at,name,has,el] if ((!d && issue(at,"unknown-value",name)) || has(el,name,at,1,0)) {}
+                [slot,e] slot[e] = 63;
+            } else {
+                [mRecords,se,af] if (mRecords["@variant"] && se<af) {
+                    [sf,se] var pos=sf*8+se;
+                    [mRecords,pos] var shape=mRecords[65536+pos];
+                    [shape,mRecords,mVariantName,mVariantAccess,ctx,pos,k,target,e,issue,at,name] if (shape%16==2 &&
+                            mRecords[mVariantName(shape/16)] && !mVariantAccess(ctx,pos,k=="id" ? target[e] : 0,k=="id") && issue(at,"variant-access",name)) {}
                 }
+                [referenceView,ctx,af,se,declSlot] d = referenceView(ctx,af,se,declSlot[se]);
             }
-            [referenceView,ctx,arity,f,slot,e,declSlot] d = referenceView(ctx,arity[f],slot[e],declSlot[slot[e]]);
-            [k,target,e] if (k=="at" && target[e]) {
-                [d,mRecords] var group=d && d<16384 ? mRecords[76808+d]%65536 : 0;
-                [target,e,group] if (target[e]!=group && target[e]!= -group) {
-                    [issue,at,name] issue(at,"record-index",name);
-                }
-            }
+            [k,target,e,recordIndexBad,d,mRecords,issue,at,name] if (recordIndexBad(k=="at",target[e],d && d<16384 ? mRecords[76808+d]%65536 : 0) && issue(at,"record-index",name)) {}
             [target,e,d] target[e] = d;
-            [namedView,k,d,named,lengthName,expected,extent] var availableCells =
-                namedView(k,d,named,lengthName[expected],lengthName[d],extent[d]);
-            [viewFault,k,d,accessState,slot,e,availableCells,extent,expected,val,child,named] var fault =
-                viewFault(k,d,accessState[slot[e]],availableCells,extent[expected],
-                          named ? 1 : k=="slice" ? val[child[e*8+1]] : extent[d]);
+            [viewFault,k,d,accessState,se,namedView,named,lengthName,expected,extent,val,child,e8] var fault =
+                viewFault(k,d,accessState[se<0 ? 0 : se],namedView(k,d,named,lengthName[expected],lengthName[d],extent[d]),
+                          extent[expected],named ? 1 : k=="slice" ? val[child[e8+1]] : extent[d]);
             [fault] if (fault!="") { [issue,at,fault,name] issue(at,fault,name); }
-            [k,op,child,e,lengthName,d] if (k=="at" && (op[child[e*8]]!="num" || lengthName[d])) { [orderedUse,f] orderedUse[f] = 1; }
+            [k,op,child,e8,lengthName,d] if (k=="at" && (op[child[e8]]!="num" || lengthName[d])) { [orderedUse,f] orderedUse[f] = 1; }
         }
     }
     // Bind a named width just like the scalar argument it refers to.
@@ -201,35 +221,30 @@ unverified proc bindName(e,f,ctx,expected) uses [eachForward,updateIndex,updateC
     [] var j = 0;
     [] var bits = 0;
     [j,count,e,k,named] while (j<count[e]-(k=="slice" && !named)) {
-        [g,viewSlot,spec,j,extent,parameterRow,mapping] var param = g ? viewSlot(spec[g],j,extent[parameterRow(spec[g]*8+j)]) : -mapping;
-        [child,e,j] var argNode = child[e*8+j];
+        [g,viewSlot,sg,j,extent,parameterRow,mapping] var param = g ? viewSlot(sg,j,extent[parameterRow(sg*8+j)]) : -mapping;
+        [child,e8,j] var argNode = child[e8+j];
         [bits,bindName,argNode,f,ctx,param] bits = bits*2+bindName(argNode,f,ctx,param);
         [param,lengthName] if (param>0 && lengthName[param]) {
-            [child,e,lengthSlot,param] var sizeExpr = child[e*8+lengthSlot[param]];
+            [child,e8,lengthSlot,param] var sizeExpr = child[e8+lengthSlot[param]];
             [child,argNode] var width = child[argNode*8+1];
-            [op,sizeExpr,slot,width] if (op[sizeExpr]!="id" || slot[sizeExpr]!=slot[width]) {
-                [issue,loc,width,val] issue(loc[width],"slice-length",val[width]);
-            }
+            [op,sizeExpr,slot,width,issue,loc,val] if ((op[sizeExpr]!="id" || slot[sizeExpr]!=slot[width]) && issue(loc[width],"slice-length",val[width])) {}
             // Only a named array can have an each clause. Inspect its
             // bound marker after checking the actual argument and width.
-            [updateIndex,spec,g] var firstIdx = updateIndex[spec[g]*16];
-            [updateCount,param,eachForward,op,firstIdx,target,argNode] if (updateCount[param-16384] &&
-                eachForward(op[firstIdx],target[firstIdx],param,target[argNode])) {
-                [issue,at] issue(at,"update-context","each requires local storage");
-            }
+            [updateIndex,sg] var firstIdx = updateIndex[sg*16];
+            [updateCount,param,eachForward,op,firstIdx,target,argNode,issue,at] if (updateCount[param-16384] &&
+                eachForward(op[firstIdx],target[firstIdx],param,target[argNode]) && issue(at,"update-context","each requires local storage")) {}
         }
-        [bits,form] if (bits && form==1) { [issue,at,name] issue(at,"type",name); }
+        [bits,form,issue,at,name] if (bits && form==1 && issue(at,"type",name)) {}
         [j] j = j+1;
     }
-    [g] if (g) { [bindWriteCall,e,spec,g] return bindWriteCall(e,spec[g]); }
+    [g] if (g) { [bindWriteCall,e,sg] return bindWriteCall(e,sg); }
     [expected] if (expected) {
         [loanFault,varLo,varHi,indexUnit,d,expected] var invalid =
             loanFault(varLo[d],varHi[d],varLo[expected],varHi[expected],indexUnit[d],indexUnit[expected]);
         [invalid] if (invalid!="") { [issue,at,invalid,name] issue(at,invalid,name); }
     }
     [form] if (form==1) { [] return 0; }
-    [k,realCast,operatorClass,byte] var family = k=="neg" ? 6 : realCast(k) ? 7 : operatorClass(byte(k,0),byte(k,1));
-    [operatorType,family,j,bits] var category = operatorType(family,j,bits);
+    [operatorType,k,realCast,operatorClass,byte,j,bits] var category = operatorType(k=="neg" ? 6 : realCast(k) ? 7 : operatorClass(byte(k,0),byte(k,1)),j,bits);
     [category,issue,at,k] return category<0 ? issue(at,"type",k) : category;
 }
 // A snapshot belongs to one array on one symbolic path. Head zero is

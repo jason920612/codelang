@@ -32,7 +32,7 @@ proc heapSignature implements HeapSignature {
 
 // Entry storage for an owned output is fresh on both ABI paths.
 // Borrowed inputs retain the full element range from their contracts.
-intent FreshOwner(descriptor:0..27655, owned:0..11271) -> 0..1 {
+intent FreshOwner(descriptor:0..28168, owned:0..11271) -> 0..1 {
     uses [];
     ensures result==(owned>=9 && descriptor==16384+owned ? 1 : 0);
 }
@@ -128,7 +128,7 @@ fn heapTransfer implements HeapTransfer {
 
 // Only moved arrays have a negative tag. The tag names the first
 // declaration, never an intermediate owner or a history version.
-intent AllocationOwner<i64>(descriptor:1..27655, tag:-16383..9223372036854775807) -> 1..27655 {
+intent AllocationOwner<i64>(descriptor:1..28168, tag:-16383..9223372036854775807) -> 1..28168 {
     uses [];
     ensures result==(descriptor<16384 && tag<0 ? -tag : descriptor) &&
         (descriptor>=16384 || result<16384);
@@ -207,7 +207,7 @@ fn mappingDepth implements MappingDepth {
 
 // Only an empty history of a new allocation has a known zero value.
 // Borrowed parameters and opaque versions still need a snapshot.
-intent ZeroHistory(head:-1000000..131056, descriptor:1..27655, owned:0..11271) -> 0..1 {
+intent ZeroHistory(head:-1000000..131056, descriptor:1..28168, owned:0..11271) -> 0..1 {
     uses [FreshOwner];
     ensures result==(head==0 && (descriptor<16384 || owned>=9 && descriptor==16384+owned) ? 1 : 0);
 }
@@ -258,7 +258,7 @@ fn heapLimit implements HeapLimit {
         maximum<1 ? 1 : maximum>1048576 ? 1048576 : maximum;
 }
 intent HeapExtent<i64>(maxCells[1]: 0..1048576, position[1]: -1..7, j: -1..7,
-    descriptor: 0..27655, minimum: -9223372036854775808..9223372036854775807,
+    descriptor: 0..28168, minimum: -9223372036854775808..9223372036854775807,
     maximum: -9223372036854775808..9223372036854775807, unit: 0..65535, index: 0..65535) -> string {
     uses [];
     updates position[0] = j;
@@ -308,15 +308,95 @@ fn realRangePair implements RealRangePair {
         "-1.7976931348623157e308..1.7976931348623157e308");
 }
 
+// Compute the callee formal descriptor index for a loop-havoc offset.
+intent HavocFormal(isOffset:0..1, isId:0..1, slotVal:-1..63, sig:0..1408) -> 0..11271 {
+    uses [];
+    ensures result == (isOffset==1 && isId==1 && slotVal>=0 && slotVal<8 ? sig*8+slotVal : 0);
+}
+fn havocFormal implements HavocFormal {
+    return [isOffset,isId,slotVal,sig] = isOffset==1 && isId==1 && slotVal>=0 && slotVal<8 ? sig*8+slotVal : 0;
+}
+
+// Select the bound source for havocBlock using a safe nonnegative descriptor.
+intent HavocSelect<i64>(isId:0..1, src:0..28168,
+        lit:-9223372036854775808..9223372036854775807,
+        varB:-9223372036854775808..9223372036854775807,
+        lowB:-9223372036854775808..9223372036854775807) -> -9223372036854775808..9223372036854775807 {
+    uses [];
+    ensures result == (isId==0 ? lit : src>0 ? varB : lowB);
+}
+fn havocSelect implements HavocSelect {
+    return [isId,src,lit,varB,lowB] = isId==0 ? lit : src>0 ? varB : lowB;
+}
+
+// Test whether a descriptor belongs to an outer local or a global buffer.
+intent HavocTarget(d:0..28168, vs:0..63, n:0..64) -> 0..1 {
+    uses [];
+    ensures result == (d>=27656 || d>0 && d<16384 && vs<n ? 1 : 0);
+}
+fn havocTarget implements HavocTarget {
+    return [d,vs,n] = d>=27656 || d>0 && d<16384 && vs<n ? 1 : 0;
+}
+
+// Return the region cell limit for a havoc projection step.
+intent HavocCell(d:1..28168, offset:0..1, heap:0..1048576) -> 1024..1048576 {
+    uses [];
+    ensures result == (offset==0 && d<16384 && heap>0 ? 1048576 : 1024);
+}
+fn havocCell implements HavocCell {
+    return [d,offset,heap] = offset==0 && d<16384 && heap>0 ? 1048576 : 1024;
+}
+
+// Check whether a candidate builder returns an owned or unit result.
+intent BuilderCheck<i64>(sig:0..1408, ex:0..1, hr:0..11271,
+        oLo:-9223372036854775808..9223372036854775807,
+        oHi:-9223372036854775808..9223372036854775807,
+        oU:0..65535, rLo:0..65535) -> 0..1 {
+    uses [];
+    ensures result == (sig>0 && ex==0 && (hr>0 || oLo==0 && oHi==0 && oU==0 && rLo==0) ? 1 : 0);
+}
+fn builderCheck implements BuilderCheck {
+    return [sig,ex,hr,oLo,oHi,oU,rLo] = sig>0 && ex==0 && (hr>0 || oLo==0 && oHi==0 && oU==0 && rLo==0) ? 1 : 0;
+}
+
+// Check whether a local array declaration is missing a duplicate-free zero initializer.
+intent ZeroInitFault<i64>(n:0..64, w:0..1048576, mov:0..1, con:0..1, isNum:0..1,
+        vv:-9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result == (n==0 || w>0 && mov==0 && con==0 && (isNum==0 || vv!=0) ? 1 : 0);
+}
+fn zeroInitFault implements ZeroInitFault {
+    return [n,w,mov,con,isNum,vv] = n==0 || w>0 && mov==0 && con==0 && (isNum==0 || vv!=0) ? 1 : 0;
+}
+
+// Check whether a typed local array range includes zero.
+intent RangeHasZero<i64>(t:0..1, minV:-9223372036854775808..9223372036854775807,
+        maxV:-9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result == (t==1 && minV<=0 && maxV>=0 ? 1 : 0);
+}
+fn rangeHasZero implements RangeHasZero {
+    return [t,minV,maxV] = t==1 && minV<=0 && maxV>=0 ? 1 : 0;
+}
+
+// Return v when an expression is an identifier, otherwise zero.
+intent IdName<i64>(isId:0..1, v:-9223372036854775808..9223372036854775807) -> -9223372036854775808..9223372036854775807 {
+    uses [];
+    ensures result == (isId==1 ? v : 0);
+}
+fn idName implements IdName {
+    return [isId,v] = isId==1 ? v : 0;
+}
+
 // Contracted procedures have only local mutable state. Each local array
 // belongs to its declaration, cannot escape and has no aliases.
-buffer varLo[27656];
-buffer varHi[27656];
+buffer varLo[28169];
+buffer varHi[28169];
 // extent is the static allocation bound. A named length is an immutable
 // parameter whose actual value is the access bound at every read/write.
-buffer extent[27656];
-buffer lengthName[27656];
-buffer lengthSlot[27656];
+buffer extent[28169];
+buffer lengthName[28169];
+buffer lengthSlot[28169];
 // A heap array records its capacity here. Its extent holds at most the
 // first 1024 cells, the widest view any other rule can inspect.
 buffer heapCells[16384];
@@ -468,189 +548,192 @@ unverified proc showRange(i,json) uses [realRangePair,mRecords,mVariantMember,mV
 // Negative links skip proof annotations. A live statement's link is its
 // fall-through continuation, including exits from nested blocks.
 buffer statementAfter[16384];
-unverified proc bindFlow(f,i,n,depth,used,tail) uses [mVariantName,mRecordCopyType,mLocalRecordCollision,mRecords,heapExit,heapResult,parameter,make,heapBuilder,builderView,outLo,outHi,outUnit,realOutLow,writeCount,exempt,parameterRow,realVar,heapStorage,heapTransfer,heapLimit,reservePair,count,child,yes,moveOwner,mCatalogName,heapCells,heapExtent,prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+unverified proc bindFlow(f,i,n,depth,used,tail) uses [rangeHasZero,idName,builderCheck,zeroInitFault,body,currentFn,effectList,edge,bufIndex,lastStore,beginLoopEpoch,regionCount,epoch,error,formalPosition,mVariantName,mRecordCopyType,mLocalRecordCollision,mRecords,heapExit,heapResult,parameter,make,heapBuilder,builderView,outLo,outHi,outUnit,realOutLow,writeCount,exempt,realVar,heapStorage,heapTransfer,heapLimit,reservePair,count,child,yes,moveOwner,mCatalogName,heapCells,heapExtent,prepareLocal,orderedUse,planFlow,statementAfter,executable,local,nameSlots,varLine,requireWrite,loanCount,updateCount,loc,writeRoot,wide,spec,typed,varLo,varHi,lengthName,setExtent,lengthSlot,localIndex,arity,lower,upper,paramUnit,indexUnit,publishLocal,accessState,transition,bindingFault,bindBranches,beginBinding,writeGate,issue,stLine,fnName,action,flowScope,lhs,op,slot,val,target,declSlot,extent,bindName,deps,rhs,has,variable,fnIndex,addLocal,varSlot,memOffset,cellsUsed,scopeAt,invExpr,invDeps,rankExpr,rankDeps,after] {
+    [f] if (f<=0) {
+        [f,i,body,currentFn,effectList,spec] var ed = f ? -f : (i==body[currentFn[0]] ? effectList[spec[currentFn[0]]] : 0);
+        [ed,i] if (ed && i== -2) {
+            [beginLoopEpoch,regionCount,epoch] i = beginLoopEpoch(regionCount[2,1],epoch);
+            [i,error] if (!i && error("proof-budget")) {}
+        }
+        [ed,edge] while (edge[ed]) {
+            [lastStore,bufIndex,edge,ed,f,i] lastStore[27656+bufIndex[edge[ed]]] = f ? -8192-i : 0;
+            [ed] ed = ed+1;
+        }
+        [] return 0;
+    }
+    [arity,f] var af = arity[f];
+    [spec,f] var sf = spec[f];
+    [f] var f64 = f*64;
     [] var exits = 0;
     [i] while (i) {
         [stLine,i] var at = stLine[i];
-        [exits] if (exits) { [issue,at,fnName,f] issue(at,"dead-node",fnName[f]); }
+        [exits,issue,at,fnName,f] if (exits && issue(at,"dead-node",fnName[f])) {}
         [action,i] var k = action[i];
         [k] var copying=k=="record-copy";
-        [copying] if (copying) { [] k="var"; [action,i,k] action[i]=k; }
+        [copying] if (copying) { [] k="var"; [action,i] action[i]="var"; }
         [k] if (k=="do") { [issue,at] issue(at,"unused-result","call"); }
         [beginBinding,orderedUse,f,flowScope,n,k,scopeAt,i] var transfer = beginBinding(orderedUse[f,1],flowScope,n,k,scopeAt[i,1]);
         // A named extent is bound only in the immutable parameter prefix.
         // Resolve it before deciding whether an initializer is scalar.
         [lengthName,i] var key = lengthName[i];
+        [deps,i] var di = deps[i];
+        [indexUnit,i] var iu = indexUnit[i];
         [heapCells,i] var moving = heapCells[i]==2;
         [] var prior = 0;
         [moving] if (moving) { [] transfer = 1; }
         [key] if (key) {
-            [has,deps,i,key,at] has(deps[i],key,at,1,0);
-            [spec,f] var base = spec[f]*8;
-            [localIndex,local,f,arity,key,nameSlots] var home = localIndex(local[f*64,64],arity[f],key,nameSlots[key/2]);
+            [has,di,key,at] has(di,key,at,1,0);
+            [sf] var base = sf*8;
+            [localIndex,local,f64,af,key,nameSlots] var home = localIndex(local[f64,64],af,key,nameSlots[key/2]);
             [home,mRecords] if (home>=0 && mRecords["@variant"]) {
                 [mRecords,base,home] var shape=mRecords[65536+base+home];
-                [shape,mRecords,mVariantName] if (shape%16==2 && mRecords[mVariantName(shape/16)]) {
-                    [issue,at,key] issue(at,"variant-access",key);
-                }
+                [shape,mRecords,mVariantName,issue,at,key] if (shape%16==2 && mRecords[mVariantName(shape/16)] && issue(at,"variant-access",key)) {}
             }
             [] var status = "";
             [heapCells,i] if (heapCells[i]) {
                 [home] var argSlot = home<0 ? 0 : home;
                 [heapLimit,upper,base,argSlot,memOffset,i,moving] var limit = heapLimit(upper[base+argSlot],memOffset[i] || moving);
-                [heapExtent,heapCells,i,lengthSlot,home,declSlot,lower,base,limit,paramUnit,indexUnit,argSlot] status =
+                [heapExtent,heapCells,i,lengthSlot,home,declSlot,lower,base,limit,paramUnit,iu,argSlot] status =
                     heapExtent(heapCells[i,1],lengthSlot[i,1],home,declSlot[argSlot],
-                        lower[base+argSlot],limit,paramUnit[base+argSlot],indexUnit[i]);
+                        lower[base+argSlot],limit,paramUnit[base+argSlot],iu);
                 // Rules shared with other targets see at most 1024 cells.
                 [status] if (status=="") {
                     [extent,i,heapCells] extent[i] = heapCells[i]>1024 ? 1024 : heapCells[i];
                 }
             } else {
-                [setExtent,extent,i,lengthSlot,home,declSlot,lower,base,upper,paramUnit,indexUnit] status =
+                [setExtent,extent,i,lengthSlot,home,declSlot,lower,base,upper,paramUnit,iu] status =
                     setExtent(extent[i,1],lengthSlot[i,1],home,
-                        declSlot[0,8],lower[base,8],upper[base,8],paramUnit[base,8],indexUnit[i]);
+                        declSlot[0,8],lower[base,8],upper[base,8],paramUnit[base,8],iu);
             }
-            [status] if (status!="") {
-                [issue,at,status,key] issue(at,status,key);
-            }
+            [status,issue,at,key] if (status!="" && issue(at,status,key)) {}
         }
         [extent,i] var width = extent[i];
         [rhs,i] var value = rhs[i];
+        [value] var v8 = value*8;
+        [op,value] var ov = op[value];
+        [val,value] var vv = val[value];
         [lhs,i,transfer,value] var l = transfer ? value : lhs[i];
         [l] if (l) {
             [op,l] if (op[l]=="id") {
                 [val,l] var subject = val[l];
-                [localIndex,local,f,n,subject,nameSlots] var source = localIndex(local[f*64,64],n,subject,nameSlots[subject/2]);
-                [moving,source] if (moving && source>=0) { [accessState,source] prior = accessState[source]; }
+                [localIndex,local,f64,n,subject,nameSlots] var source = localIndex(local[f64,64],n,subject,nameSlots[subject/2]);
+                [moving,source,accessState] prior = moving && source>=0 ? accessState[source] : 0;
                 [transition,slot,l,target,accessState,declSlot,source,transfer,k] var fault =
                     transition(slot[l,1],target[l,1],accessState,declSlot,source,transfer,k=="seal");
                 // Missing dependencies precede released and read-only errors.
-                [transfer,target,l] if (transfer && target[l]) { [has,deps,i,subject,at] has(deps[i],subject,at,1,0); }
-                [fault] if (fault) { [issue,at,bindingFault,fault,subject] issue(at,bindingFault(fault),subject); }
+                [transfer,target,l] if (transfer && target[l]) { [has,di,subject,at] has(di,subject,at,1,0); }
+                [fault,issue,at,bindingFault,subject] if (fault && issue(at,bindingFault(fault),subject)) {}
             } else {
                 [transfer] if (transfer) { [issue,at] issue(at,"resource","array name required"); }
-                [bindName,l,f,deps,i] bindName(l,f,-1-deps[i],0);
+                [bindName,l,f,di] bindName(l,f,-1-di,0);
                 [extent,target,l] var d = extent[target[l]] ? target[l] : 0;
-                [requireWrite,loanCount,d,updateCount,accessState,slot,l] var allowed = requireWrite(
-                    loanCount,d,d>=16384 ? updateCount[d-16384] : 0,accessState[slot[l]]);
-                [allowed] if (!allowed) {
-                    [issue,loc,l,val,d,at] issue(d ? loc[l] : at,d ? "read-only" : "immutable",val[l]);
-                }
+                [requireWrite,loanCount,d,updateCount,formalPosition,accessState,slot,l] var allowed = requireWrite(
+                    loanCount,d,d ? updateCount[formalPosition(d)] : 0,accessState[slot[l]]);
+                [allowed] if (!allowed) { [issue,loc,l,val,d,at] issue(d ? loc[l] : at,d ? "read-only" : "immutable",val[l]); }
             }
         }
         [writeGate,writeRoot,i,k,width,l,op] var branch = writeGate(writeRoot,i,k,width,op[l]=="id",0);
-        [heapCells,i,moving,op,value] var constructing=heapCells[i] && !moving && op[value]=="call";
+        [heapCells,i,moving,ov] var constructing=heapCells[i] && !moving && ov=="call";
         [constructing] if (constructing) {
-            [fnIndex,val,value] var maker=fnIndex[val[value]];
-            [maker] if (!maker) {
-                [issue,at,mCatalogName,val,value] issue(at,mCatalogName[val[value]] ? "missing-dependency" : "unknown-function",val[value]);
-            }
+            [fnIndex,vv] var maker=fnIndex[vv];
+            [maker,issue,at,mCatalogName,vv] if (!maker && issue(at,mCatalogName[vv] ? "missing-dependency" : "unknown-function",vv)) {}
             [spec,maker] var sig=spec[maker];
             [count,value] var supplied=count[value];
             [sig,supplied] var final=sig*8+supplied%8;
-            [heapBuilder,i,n,supplied,arity,maker,writeCount,sig,updateCount,final,exempt,heapResult,outLo,outHi,outUnit,realOutLow,typed,varLo,varHi,writeRoot] writeRoot[0]=
+            [heapBuilder,i,n,supplied,arity,maker,writeCount,sig,updateCount,final,builderCheck,exempt,heapResult,outLo,outHi,outUnit,realOutLow,rangeHasZero,typed,varLo,varHi,writeRoot] writeRoot[0]=
                 heapBuilder(i,n,supplied,arity[maker],writeCount[sig],updateCount[final],
-                    sig && !exempt[maker] && (heapResult[sig] || !outLo[sig] && !outHi[sig] && !outUnit[sig] && !realOutLow[sig]),
-                    typed[i] && varLo[i]<=0 && varHi[i]>=0);
-            [writeRoot] if (!writeRoot[0]) { [issue,at,val,value] issue(at,"heap-builder",val[value]); }
-            [parameterRow,final] var formal=parameterRow(final);
-            [child,value,lengthSlot,formal] var sizeExpr=child[value*8+lengthSlot[formal]];
-            [builderView,lengthName,formal,op,sizeExpr,val,key,indexUnit,i] var problem=builderView(
-                lengthName[formal]!=0,op[sizeExpr]=="id" ? val[sizeExpr] : 0,key,indexUnit[formal],indexUnit[i]);
-            [problem] if (problem!="") { [issue,at,problem,val,value] issue(at,problem,val[value]); }
+                    builderCheck(sig,exempt[maker],heapResult[sig],outLo[sig],outHi[sig],outUnit[sig],realOutLow[sig]),
+                    rangeHasZero(typed[i],varLo[i],varHi[i]));
+            [writeRoot] if (!writeRoot[0]) { [issue,at,vv] issue(at,"heap-builder",vv); }
+            [final] var formal=16384+final;
+            [child,v8,lengthSlot,formal] var sizeExpr=child[v8+lengthSlot[formal]];
+            [builderView,lengthName,formal,idName,op,sizeExpr,val,key,indexUnit,iu] var problem=builderView(
+                lengthName[formal]!=0,idName(op[sizeExpr]=="id",val[sizeExpr]),key,indexUnit[formal],iu);
+            [problem,issue,at,vv] if (problem!="" && issue(at,problem,vv)) {}
             // A private ABI operand follows the explicit source arguments.
             // It is never counted as a child in the source dependency graph.
             [make,variable,i,at] var destArg=make("heap-output",variable[i],at,0,0);
-            [child,value,supplied,destArg] child[value*8+supplied]=destArg;
+            [child,v8,supplied,destArg] child[v8+supplied]=destArg;
             [target,destArg,i] target[destArg]=i;
             [slot,destArg,n] slot[destArg]=n;
             [accessState,n] accessState[n]=1;
         }
-        [k,op,value,val,fnIndex,mCatalogName] var reserving = k=="if" && op[value]=="call" &&
-            val[value]=="reserve" && !fnIndex[val[value]] && !mCatalogName[val[value]];
+        [k,ov,vv,fnIndex,mCatalogName] var reserving = k=="if" && ov=="call" &&
+            vv=="reserve" && !fnIndex[vv] && !mCatalogName[vv];
         [reserving] if (reserving) {
             [yes,i] var dest = yes[i];
             [count,value] var args = count[value];
-            [child,value] var first = child[value*8];
-            [heapCells,dest,first,child,value] var last = heapCells[dest]==2 ? child[value*8+1] : first;
-            [rhs,dest] var sourceExpr = rhs[dest];
-            [reservePair,dest,args,heapCells,op,first,val,sourceExpr,last,lengthName,action] var pair =
+            [child,v8] var first = child[v8];
+            [heapCells,dest,first,child,v8] var last = heapCells[dest]==2 ? child[v8+1] : first;
+            [reservePair,dest,args,heapCells,idName,op,first,val,rhs,last,lengthName,action] var pair =
                 reservePair(args,heapCells[dest],
-                    op[first]=="id" ? val[first] : 0,op[sourceExpr]=="id" ? val[sourceExpr] : 0,
-                    op[last]=="id" ? val[last] : 0,lengthName[dest],action[dest]=="var");
+                    idName(op[first]=="id",val[first]),idName(op[rhs[dest]]=="id",val[rhs[dest]]),
+                    idName(op[last]=="id",val[last]),lengthName[dest],action[dest]=="var");
             [pair] if (!pair) { [issue,at] issue(at,"reserve-pair","expected matching heap or move declaration"); }
-            [has,deps,i,at] has(deps[i],"reserve",at,1,0);
-            [pair] if (pair==2) { [has,deps,i,val,first,at] has(deps[i],val[first],at,1,0); }
-            [bindName,last,f,deps,i] bindName(last,f,-1-deps[i],0);
+            [has,di,at,pair,val,first] if (has(di,"reserve",at,1,0) || pair==2 && has(di,val[first],at,1,0)) {}
+            [bindName,last,f,di] bindName(last,f,-1-di,0);
             [args,pair] if (args==pair) {
                 // The paired declaration validates the length slot and
                 // retains the ordinary heap length diagnostics.
                 [memOffset,dest,slot,last] memOffset[dest]=slot[last]*2+1;
             } else {
-                [child,value,pair] var capExpr=child[value*8+pair];
+                [child,v8,pair] var capExpr=child[v8+pair];
                 [op,capExpr] if (op[capExpr]!="id") { [issue,at] issue(at,"heap-capacity","parameter required"); }
-                [bindName,capExpr,f,deps,i] bindName(capExpr,f,-1-deps[i],0);
+                [bindName,capExpr,f,di] bindName(capExpr,f,-1-di,0);
                 [slot,capExpr] var pos=slot[capExpr];
-                [spec,f,pos] var descriptor=spec[f]*8+pos%8;
-                [heapStorage,pos,arity,f,realVar,descriptor,lower,paramUnit,indexUnit,dest] var layout=
-                    heapStorage(pos,arity[f],realVar[16384+descriptor]!=0,lower[descriptor],paramUnit[descriptor],indexUnit[dest]);
-                [layout] if (layout<0) { [issue,at,val,capExpr] issue(at,"heap-capacity",val[capExpr]); }
+                [sf,pos] var descriptor=sf*8+pos%8;
+                [heapStorage,pos,af,realVar,descriptor,lower,paramUnit,indexUnit,dest] var layout=
+                    heapStorage(pos,af,realVar[16384+descriptor]!=0,lower[descriptor],paramUnit[descriptor],indexUnit[dest]);
+                [layout,issue,at,val,capExpr] if (layout<0 && issue(at,"heap-capacity",val[capExpr])) {}
                 [memOffset,dest,layout] memOffset[dest]=layout;
             }
             [orderedUse,f] orderedUse[f]=1;
         }
-        [k,heapResult,spec,f] var returning=k=="return" ? heapResult[spec[f]] : 0;
+        [k,heapResult,sf] var returning=k=="return" ? heapResult[sf] : 0;
         [returning] if (returning) {
-            [heapExit,slot,value,target,returning,op,val,parameter] var allowed=heapExit(
-                slot[value,1],target[value,1],returning,op[value],op[value]=="id" ? val[value] : 0,parameter[returning]);
-            [allowed] if (!allowed) {
-                [issue,at,parameter,returning] issue(at,"heap-return",parameter[returning]);
-            }
-            [has,deps,i,val,value,at] has(deps[i],val[value],at,1,0);
+            [heapExit,slot,value,target,returning,ov,idName,vv,parameter] var allowed=heapExit(
+                slot[value,1],target[value,1],returning,ov,idName(ov=="id",vv),parameter[returning]);
+            [allowed] if (!allowed) { [issue,at,parameter,returning] issue(at,"heap-return",parameter[returning]); }
+            [has,di,vv,at] has(di,vv,at,1,0);
         }
         [transfer,reserving,returning] if (!transfer && !reserving && !returning) {
-            [bindName,value,i,f,deps,branch,k] if (bindName(value,f,-1-deps[i],0)!=(branch || k=="assert")) { [issue,at,k] issue(at,"type",k); }
+            [bindName,value,f,di,branch,k,issue,at] if (bindName(value,f,-1-di,0)!=(branch || k=="assert") && issue(at,"type",k)) {}
             [writeRoot] writeRoot[0] = 0;
         }
-        [copying,k,mRecords,i] if (copying || k=="set" && mRecords[76808+i]) {
-            [l,value,op,child] var operand=l ? l : op[value]=="call" ? child[value*8] : value;
+        [mRecords,i] var mr = mRecords[76808+i];
+        [copying,k,mr] if (copying || k=="set" && mr) {
+            [l,value,ov,child,v8] var operand=l ? l : ov=="call" ? child[v8] : value;
             [operand] while (operand) {
                 [target,operand] var home=target[operand];
-                [home,operand,l,slot,arity,f,mRecords,spec] var formal=
-                    !home && operand!=l && slot[operand]<arity[f] ? mRecords[65536+spec[f]*8+slot[operand]] : 0;
-                [home,mRecordCopyType,mRecords,i,formal] if (home>=16384 ||
-                        !mRecordCopyType(mRecords[76808+i],mRecords[76808+home],formal)) {
-                    [issue,at,val,operand] issue(at,"record-binding",val[operand]);
-                }
+                [home,operand,l,slot,af,mRecords,sf] var formal=
+                    !home && operand!=l && slot[operand]<af ? mRecords[65536+sf*8+slot[operand]] : 0;
+                [home,mRecordCopyType,mr,mRecords,formal,issue,at,val,operand] if ((home>=16384 ||
+                        !mRecordCopyType(mr,mRecords[76808+home],formal)) &&
+                        issue(at,"record-binding",val[operand])) {}
                 [operand,l,value] operand=operand==l ? value : 0;
             }
         }
-        [has,deps,i,at] has(deps[i],0,at,0,0);
+        [has,di,at] has(di,0,at,0,0);
         [k] if (k=="var") {
             [variable,i] var name = variable[i];
             [mRecords] if (mRecords[0]) {
                 // Leaf slots store values. The first also reserves the
                 // root for exactly the enclosing lexical scope.
-                [mRecords,i] var root=mRecords[76808+i]%65536;
-                [root,fnIndex,mCatalogName] if (root>0 && (fnIndex[root] || mCatalogName[root])) { [issue,at,root] issue(at,"reserved",root); }
-                [arity,f] var live=arity[f];
+                [mr] var root=mr%65536;
+                [root,fnIndex,mCatalogName,issue,at] if (root>0 && (fnIndex[root] || mCatalogName[root]) && issue(at,"reserved",root)) {}
+                [af] var live=af;
                 [root,live,n] while (root>=0 && live<n) {
-                    [mRecords,declSlot,live] var claimed=mRecords[76808+declSlot[live]]%65536;
-                    [mLocalRecordCollision,root,claimed,local,f,live,name] if (mLocalRecordCollision(root,name,claimed,local[f*64+live])) {
-                        [issue,at,root,name] issue(at,"duplicate",root ? root : name);
-                    }
+                    [mLocalRecordCollision,root,mRecords,declSlot,live,local,f64,name,issue,at] if (mLocalRecordCollision(root,name,mRecords[76808+declSlot[live]]%65536,local[f64+live]) &&
+                        issue(at,"duplicate",root ? root : name)) {}
                     [live] live=live+1;
                 }
             }
-            [prepareLocal,typed,i,varLo,varHi,wide,spec,f,name,fnIndex,mCatalogName,varSlot,n] var invalid = prepareLocal(
-                typed[i,1],varLo[i,1],varHi[i,1],wide[spec[f]],name=="result" || fnIndex[name] || mCatalogName[name],varSlot[i,1],n);
-            [invalid] if (invalid!="") {
-                [issue,invalid,at,varLine,i,name] issue(invalid=="range" ? at : varLine[i],invalid,invalid=="range" ? "i32" : name);
-            }
-            [addLocal,local,f,n,name,nameSlots] n = addLocal(local[f*64,64],n,name,nameSlots[name/2,1]);
-            [n,width,moving,constructing,op,value,val] if (!n || width && !moving && !constructing && (op[value]!="num" || val[value])) {
-                [issue,n,at,varLine,i,name] issue(n ? at : varLine[i],n ? "zero-initializer" : "duplicate",name);
-            }
+            [prepareLocal,typed,i,varLo,varHi,wide,sf,name,fnIndex,mCatalogName,varSlot,n] var invalid = prepareLocal(
+                typed[i,1],varLo[i,1],varHi[i,1],wide[sf],name=="result" || fnIndex[name] || mCatalogName[name],varSlot[i,1],n);
+            [invalid,issue,at,varLine,i,name] if (invalid!="" && issue(invalid=="range" ? at : varLine[i],invalid,invalid=="range" ? "i32" : name)) {}
+            [addLocal,local,f64,n,name,nameSlots] n = addLocal(local[f64,64],n,name,nameSlots[name/2,1]);
+            [zeroInitFault,n,width,moving,constructing,ov,vv,issue,at,varLine,i,name] if (zeroInitFault(n,width,moving,constructing,ov=="num",vv) &&
+                issue(n ? at : varLine[i],n ? "zero-initializer" : "duplicate",name)) {}
             // Heap storage reserves no static cells, yet it is a resource
             // with the same access states as any other local array.
             [heapCells,i] var dynamic = heapCells[i]!=0;
@@ -658,22 +741,18 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mVariantName,mRecordCopyTy
                 declSlot,accessState,memOffset[i,1],cellsUsed[f,1],n,dynamic ? 0 : width,i,used);
             [moving] if (moving) {
                 [target,value] var from = target[value];
-                [moveOwner,accessState,n,prior,heapCells,from,lengthSlot,i,memOffset,indexUnit,varLo,varHi] var fault = moveOwner(
-                    accessState[n-1,1],prior,heapCells[from],lengthSlot[from]==lengthSlot[i],memOffset[i]%2,indexUnit[from],indexUnit[i],
+                [moveOwner,accessState,n,prior,heapCells,from,lengthSlot,i,memOffset,indexUnit,iu,varLo,varHi] var fault = moveOwner(
+                    accessState[n-1,1],prior,heapCells[from],lengthSlot[from]==lengthSlot[i],memOffset[i]%2,indexUnit[from],iu,
                     varLo[from]==varLo[i] && varHi[from]==varHi[i]);
-                [fault] if (fault!="") { [issue,at,fault,val,value] issue(at,fault,val[value]); }
+                [fault,issue,at,vv] if (fault!="" && issue(at,fault,vv)) {}
             } else { [dynamic] if (dynamic) { [accessState,n] accessState[n-1] = 1; } }
-            [dynamic,memOffset,i] if (dynamic && !memOffset[i]) {
-                [memOffset,i,heapTransfer,lengthSlot,moving,target,value] memOffset[i]=
-                    heapTransfer(lengthSlot[i],moving ? memOffset[target[value]] : 0,moving);
-            }
-            [used] if (used<0) { [issue,at,name] issue(at,"array-size",name); }
+            [dynamic,memOffset,i,heapTransfer,lengthSlot,moving,target,value] memOffset[i]=
+                dynamic && !memOffset[i] ? heapTransfer(lengthSlot[i],moving ? memOffset[target[value]] : 0,moving) : memOffset[i];
+            [used,issue,at,name] if (used<0 && issue(at,"array-size",name)) {}
         }
         [k] if (k=="while") {
-            [bindName,invExpr,i,f,invDeps] if (!bindName(invExpr[i],f,-1-invDeps[i],0)) { [issue,at] issue(at,"type","invariant"); }
-            [has,invDeps,i,at] has(invDeps[i],0,at,0,0);
-            [bindName,rankExpr,i,f,rankDeps] if (bindName(rankExpr[i],f,-1-rankDeps[i],0)) { [issue,at] issue(at,"type","decreases"); }
-            [has,rankDeps,i,at] has(rankDeps[i],0,at,0,0);
+            [bindName,invExpr,i,f,invDeps,issue,at,has] if ((!bindName(invExpr[i],f,-1-invDeps[i],0) && issue(at,"type","invariant")) || has(invDeps[i],0,at,0,0)) {}
+            [bindName,rankExpr,i,f,rankDeps,issue,at,has] if ((bindName(rankExpr[i],f,-1-rankDeps[i],0) && issue(at,"type","decreases")) || has(rankDeps[i],0,at,0,0)) {}
         }
         [planFlow,statementAfter,i,executable,after,tail,k] var resume = planFlow(statementAfter[i,1],i,
             executable(after[i],statementAfter[after[i]]),tail,k=="while");
@@ -681,7 +760,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mVariantName,mRecordCopyTy
         // Reuse the binding checked by the move, even if another branch
         // has since reused its destination slot.
         [reserving,op,rhs,yes,i] if (reserving && op[rhs[yes[i]]]=="id") {
-            [child,value] var subjectExpr = child[value*8];
+            [child,v8] var subjectExpr = child[v8];
             [rhs,yes,i] var original = rhs[yes[i]];
             [target,subjectExpr,original] target[subjectExpr]=target[original];
             [slot,subjectExpr,original] slot[subjectExpr]=slot[original];
@@ -694,7 +773,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mVariantName,mRecordCopyTy
 // A path appends one immutable record per dynamic write, linked to
 // earlier writes to the same declaration. Skip disjoint writes,
 // stop at a possible alias, and never assume an initial value after havoc.
-buffer lastStore[27656];
+buffer lastStore[28169];
 buffer stores[32768];
 buffer axes[1];
 // Statement IDs distinguish scalar declarations from arrays for the
@@ -787,7 +866,7 @@ unverified proc storedCell(d,x,i,at,fallback,window) uses [zeroHistory,heapResul
 // A local declaration can survive several iterations. Its declared
 // bounds, unlike the current value, apply on every visit. Parameters
 // use their immutable input range (including the current split).
-unverified proc havocBlock(i,n,site) uses [lengthName,parameterRow,rhs,op,spec,target,updateSize,updateParam,varSlot,updateIndex,writeBound,lower,upper,val,maskRegion,traceOperand,count,child,extent,lhs,localTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,heapCells,projectRegion,lastStore,regionHistory,regionCount] {
+unverified proc havocBlock(i,n,site) uses [havocFormal,havocSelect,writeBound,havocTarget,havocCell,projectRegion,effectList,bindFlow,lengthName,rhs,op,spec,target,updateSize,updateParam,varSlot,updateIndex,lower,upper,val,maskRegion,traceOperand,count,child,extent,lhs,localTag,epoch,interval,varLo,varHi,env,yes,no,havocBlock,after,slot,low,high,heapCells,lastStore,regionHistory,regionCount] {
     [i] while (i) {
         [rhs,i] var e = rhs[i];
         // A builder writes only the newly declared array in this block.
@@ -801,36 +880,33 @@ unverified proc havocBlock(i,n,site) uses [lengthName,parameterRow,rhs,op,spec,t
             [updateParam,u] var p = updateParam[u];
             [u,traceOperand,child,e,p,s,count,lhs,i] var ref = u ?
                 traceOperand(child[e*8,8],e,p-s*8,count[e]) : lhs[i];
-            [u,extent,parameterRow,p] var width = u ? extent[parameterRow(p)] : 1;
             [updateIndex,u] var idx = updateIndex[u];
             [ref,target] var d = ref ? target[ref] : 0;
-            [d,varSlot,n] if (d && d<16384 && varSlot[d]<n) {
+            [havocTarget,d,varSlot,n] if (havocTarget(d,d<16384 ? varSlot[d] : 0,n)) {
                 [extent,d] if (extent[d]) {
                     // First project a forwarded index as a single cell,
                     // then translate that region by every possible base.
                     // Only a scalar parameter may use the current split.
-                    [u] var offset = u!=0;
+                    [u,d] var offset = d>=27656 ? -1 : u!=0;
                     [] var span = 0;
                     [offset] while (offset>=0) {
                         // Only a plain index parameter has a declaration to intersect.
                         // Save its callee slot before looking up the caller expression.
-                        [offset,op,idx,slot] var argIndex = offset && op[idx]=="id" ? slot[idx] : -1;
-                        [argIndex,s] var formal = argIndex>=0 ? s*8+argIndex : 0;
-                        [formal,traceOperand,child,e,argIndex,count,offset,idx,op,ref] var key = formal ?
-                            traceOperand(child[e*8,8],e,argIndex,count[e]) : offset ? idx : op[ref]=="id" ? 0 : child[ref*8];
+                        [havocFormal,offset,op,idx,slot,s] var formal = havocFormal(offset,op[idx]=="id",slot[idx],s);
+                        [formal,traceOperand,child,e,count,offset,idx,op,ref] var key = formal ?
+                            traceOperand(child[e*8,8],e,formal%8,count[e]) : offset ? idx : op[ref]=="id" ? 0 : child[ref*8];
                         // A whole view starts at zero. Compound expressions have no direct range.
-                        [op,key,target] var src = op[key]=="id" ? target[key] : -1;
-                        [src,key,op] var known = src>=0 || !key || op[key]=="num";
-                        [key,val] var value = !key ? 0 : val[key];
-                        [heapCells,d,projectRegion,writeBound,src,value,varLo,low,slot,key,lower,formal,known,varHi,high,upper,offset,width,span] span = projectRegion(
-                            writeBound(src<0 ? value : src ? varLo[src] : low[slot[key]],lower[formal],known,formal!=0,0),
-                            writeBound(src<0 ? value : src ? varHi[src] : high[slot[key]],upper[formal],known,formal!=0,1),
-                            offset ? 1 : width,span/2097152,span%2097152,!offset && heapCells[d] ? 1048576 : 1024);
+                        [op,key] var isId = op[key]=="id";
+                        [isId,key,target] var src = isId ? target[key] : 0;
+                        [isId,key,op] var known = isId || !key || op[key]=="num";
+                        [d,offset,heapCells,projectRegion,writeBound,havocSelect,havocCell,isId,src,val,key,varLo,low,slot,lower,formal,known,varHi,high,upper,u,extent,p,span] span = projectRegion(
+                            writeBound(havocSelect(isId,src,val[key],varLo[src],low[slot[key]]),lower[formal],known,formal!=0,0),
+                            writeBound(havocSelect(isId,src,val[key],varHi[src],high[slot[key]]),upper[formal],known,formal!=0,1),
+                            offset ? 1 : u ? extent[16384+p] : 1,span/2097152,span%2097152,havocCell(d,offset,heapCells[d]));
                         [offset] offset = offset-1;
                     }
-                    [u,lengthName,parameterRow,p] if (u && lengthName[parameterRow(p)]) { [] span = 0; }
-                    [maskRegion,lastStore,d,regionHistory,regionCount,site,span] maskRegion(
-                        lastStore[d,1],regionHistory[regionCount[0],1],regionCount[0,1],site,span);
+                    [maskRegion,lastStore,d,regionHistory,regionCount,site,u,lengthName,p,span] maskRegion(
+                        lastStore[d,1],regionHistory[regionCount[0],1],regionCount[0,1],site,u && lengthName[16384+p] ? 0 : span);
                 } else {
                     [localTag,d,epoch] if (localTag[d]!=epoch[0]) {
                         [localTag,d,epoch] localTag[d] = epoch[0];
@@ -840,13 +916,14 @@ unverified proc havocBlock(i,n,site) uses [lengthName,parameterRow,rhs,op,spec,t
             }
             [k] k = k+1;
         }
-        [yes,i] if (yes[i]) { [havocBlock,yes,i,n,site] havocBlock(yes[i],n,site); }
-        [no,i] if (no[i]) { [havocBlock,no,i,n,site] havocBlock(no[i],n,site); }
+        [effectList,s,bindFlow,site] if (effectList[s] && bindFlow(-effectList[s],site,0,0,0,0)) {}
+        [yes,i,havocBlock,n,site,no] if ((yes[i] && havocBlock(yes[i],n,site)) || (no[i] && havocBlock(no[i],n,site))) {}
         [after,i] i = after[i];
     }
     [] return 0;
 }
-unverified proc proveBlock(i) uses [regionCount,nextIndex,stores,hi,narrow,memOffset,compareValues,env,lengthSlot,interval,heapCells,op,heapAction,moveHistory,localTag,lastStore,target,issue,stLine,action,proveLoop,symbolic,rhs,proveBlock,lo,yes,no,checkStore,after] {
+unverified proc proveBlock(i) uses [bindFlow,regionCount,nextIndex,stores,hi,narrow,memOffset,compareValues,env,lengthSlot,interval,heapCells,op,heapAction,moveHistory,localTag,lastStore,target,issue,stLine,action,proveLoop,symbolic,rhs,proveBlock,lo,yes,no,checkStore,after] {
+    [bindFlow,i] bindFlow(0,i,0,0,0,0);
     [i] while (i) {
         [action,i] var k = action[i];
         [k] if (k=="while") {
@@ -854,60 +931,59 @@ unverified proc proveBlock(i) uses [regionCount,nextIndex,stores,hi,narrow,memOf
             [loopOut] if (loopOut) { [loopOut] return loopOut; }
         } else {
             [rhs,i] var e = rhs[i];
+            [target,e] var te = target[e];
             [heapAction,heapCells,i,op,e] var mode = heapCells[i] ? heapAction(op[e]) : 0;
             [mode] if (mode==1) {
-                [target,e] var from=target[e];
-                [moveHistory,lastStore,from,i,stores,nextIndex,regionCount,memOffset,env,lengthSlot,localTag] var moved =
-                    moveHistory(lastStore[from,1],lastStore[i,1],stores[nextIndex(regionCount[1],32768),1],
-                        regionCount[1,1],memOffset[i]%2 ? env[lengthSlot[from]] : 0,localTag[i,1],localTag[from],from);
-                [moved] if (!moved) { [issue,stLine,i] issue(stLine[i],"proof-budget","growth history"); }
-            }
-            [mode] if (mode==2) {
+                [moveHistory,lastStore,te,i,stores,nextIndex,regionCount,memOffset,env,lengthSlot,localTag] var moved =
+                    moveHistory(lastStore[te,1],lastStore[i,1],stores[nextIndex(regionCount[1],32768),1],
+                        regionCount[1,1],memOffset[i]%2 ? env[lengthSlot[te]] : 0,localTag[i,1],localTag[te],te);
+                [moved,issue,stLine,i] if (!moved && issue(stLine[i],"proof-budget","growth history")) {}
+            } else { [mode] if (mode==2) {
                 // The mapping is zero before the call. Apply the callee's
                 // updates to that version without clearing it afterwards.
                 [lastStore,i] lastStore[i]=0;
                 [symbolic,e] symbolic(e,0,0);
-            }
-            // Only a named owned output may reach a return as a view.
-            // Its observable scalar is the declared immutable length.
-            [k,op,e,target] if (k=="return" && op[e]=="id" && target[e]>=16384) {
-                [env,lengthSlot,target,e] return env[lengthSlot[target[e]]];
-            }
-            [mode,k] if (!mode && k!="seal" && k!="release") {
-                [yes,i] var dest = yes[i];
-                [] var v = 0;
-                [k,heapCells,dest,memOffset] if (k=="if" && heapCells[dest] && memOffset[dest]%2) {
-                    // Allocation may fail independently on every attempt.
-                    // The old owner remains live until the success arm.
-                    [stLine,i] var at = stLine[i];
-                    [env,lengthSlot,dest] var requested = env[lengthSlot[dest]];
-                    [env,memOffset,dest] var reservedSize = env[memOffset[dest]/2];
-                    [op,rhs,dest,target] var owner = op[rhs[dest]]=="id" ? target[rhs[dest]] : 0;
-                    [owner,env,lengthSlot] var prior = owner ? env[lengthSlot[owner]] : 0;
-                    [owner,env,memOffset] var previous = owner ? env[memOffset[owner]/2] : 0;
-                    // Equal capacities reuse the mapping and cannot fail
-                    // after the logical length checks have passed.
-                    [compareValues,reservedSize,interval,at,e,requested,owner,prior,previous] var success =
-                        compareValues(reservedSize,interval(1048576,0,2),3,at,e,0) &&
-                        (requested==reservedSize || compareValues(requested,reservedSize,3,at,e,0)) &&
-                        (!owner || compareValues(prior,requested,3,at,e,0)) &&
-                        (!owner || prior==previous && requested==reservedSize || compareValues(previous,reservedSize,3,at,e,0)) &&
-                        (owner && compareValues(previous,reservedSize,2,at,e,0) ||
-                            compareValues(interval(0,1,0),interval(1,0,2),2,at,e,0));
-                    [success] if (success) {
-                        [narrow,lo,reservedSize,hi] narrow(lo[reservedSize,1],hi[reservedSize,1],0,1048576);
-                        [narrow,lo,requested,hi] narrow(lo[requested,1],hi[requested,1],0,1048576);
-                    }
-                    [interval,success] v=interval(success,0,2);
-                } else { [symbolic,e] v = symbolic(e,0,0); }
-                [k] if (k=="return") { [v] return v; }
-                [k,lo,v] if (k=="assert" && !lo[v]) { [issue,stLine,i] issue(stLine[i],"assertion","proof required"); }
-                [k] if (k=="if") {
-                    [proveBlock,lo,v,yes,i,no] var out = proveBlock(lo[v] ? yes[i] : no[i]);
-                    [out] if (out) { [out] return out; }
+            } else {
+                // Only a named owned output may reach a return as a view.
+                // Its observable scalar is the declared immutable length.
+                [k,op,e,te] if (k=="return" && op[e]=="id" && te>=16384) {
+                    [env,lengthSlot,te] return env[lengthSlot[te]];
                 }
-                [k] if (k=="var" || k=="set") { [checkStore,i,v] checkStore(i,v,0,0,0,0); }
-            }
+                [k] if (k!="seal" && k!="release") {
+                    [yes,i] var dest = yes[i];
+                    [] var v = 0;
+                    [k,heapCells,dest,memOffset] if (k=="if" && heapCells[dest] && memOffset[dest]%2) {
+                        // Allocation may fail independently on every attempt.
+                        // The old owner remains live until the success arm.
+                        [stLine,i] var at = stLine[i];
+                        [env,lengthSlot,dest] var requested = env[lengthSlot[dest]];
+                        [env,memOffset,dest] var reservedSize = env[memOffset[dest]/2];
+                        [op,rhs,dest,target] var owner = op[rhs[dest]]=="id" ? target[rhs[dest]] : 0;
+                        [owner,env,lengthSlot] var prior = owner ? env[lengthSlot[owner]] : 0;
+                        [owner,env,memOffset] var previous = owner ? env[memOffset[owner]/2] : 0;
+                        // Equal capacities reuse the mapping and cannot fail
+                        // after the logical length checks have passed.
+                        [compareValues,reservedSize,interval,at,e,requested,owner,prior,previous] var success =
+                            compareValues(reservedSize,interval(1048576,0,2),3,at,e,0) &&
+                            (requested==reservedSize || compareValues(requested,reservedSize,3,at,e,0)) &&
+                            (!owner || compareValues(prior,requested,3,at,e,0) &&
+                                (prior==previous && requested==reservedSize || compareValues(previous,reservedSize,3,at,e,0))) &&
+                            (owner && compareValues(previous,reservedSize,2,at,e,0) ||
+                                compareValues(interval(0,1,0),interval(1,0,2),2,at,e,0));
+                        [success] if (success) {
+                            [narrow,lo,reservedSize,hi] narrow(lo[reservedSize,1],hi[reservedSize,1],0,1048576);
+                            [narrow,lo,requested,hi] narrow(lo[requested,1],hi[requested,1],0,1048576);
+                        }
+                        [interval,success] v=interval(success,0,2);
+                    } else { [symbolic,e] v = symbolic(e,0,0); }
+                    [k] if (k=="return") { [v] return v; }
+                    else { [k] if (k=="assert") { [lo,v,issue,stLine,i] if (!lo[v] && issue(stLine[i],"assertion","proof required")) {} }
+                    else { [k] if (k=="if") {
+                        [proveBlock,lo,v,yes,i,no] var out = proveBlock(lo[v] ? yes[i] : no[i]);
+                        [out] if (out) { [out] return out; }
+                    } else { [checkStore,i,v] checkStore(i,v,0,0,0,0); } } }
+                }
+            } }
         }
         [after,i] i = after[i];
     }

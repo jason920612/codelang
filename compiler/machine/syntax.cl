@@ -642,8 +642,6 @@ buffer nb[1];
 buffer bufName[513];
 buffer bufLine[513];
 buffer size[513];
-buffer bufLo[513];
-buffer bufHi[513];
 buffer body[1409];
 buffer stTop[1];
 buffer action[16384];

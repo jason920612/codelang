@@ -188,23 +188,23 @@ fn parameterRow implements ParameterRow {
     return [position] = position + 16384;
 }
 
-intent FormalPosition(descriptor: 1..27655) -> 0..11271 {
+intent FormalPosition(descriptor: 1..28168) -> 0..11271 {
     uses [];
     requires descriptor <= 16383 || descriptor >= 16392;
-    ensures result == (descriptor <= 16383 ? 0 : descriptor - 16384);
+    ensures result == (descriptor >= 16392 && descriptor < 27656 ? descriptor - 16384 : 0);
 }
 fn formalPosition implements FormalPosition {
-    return [descriptor] = descriptor >= 16392 ? descriptor - 16384 : 0;
+    return [descriptor] = descriptor >= 16392 && descriptor < 27656 ? descriptor - 16384 : 0;
 }
 
 // Zero denotes a local declaration. Each group of eight parameter rows
 // belongs to one intent, starting at parameterRow(8).
-intent CellOwner(descriptor: 1..27655) -> 0..1408 {
+intent CellOwner(descriptor: 1..28168) -> 0..1408 {
     uses [];
-    ensures result == (descriptor < 16392 ? 0 : (descriptor - 16384) / 8);
+    ensures result == (descriptor >= 16392 && descriptor < 27656 ? (descriptor - 16384) / 8 : 0);
 }
 fn cellOwner implements CellOwner {
-    return [descriptor] = descriptor < 16392 ? 0 : (descriptor - 16384) / 8;
+    return [descriptor] = descriptor >= 16392 && descriptor < 27656 ? (descriptor - 16384) / 8 : 0;
 }
 
 intent BeginParameter(specId: 1..1408, sizeCell[1]: 0..8) -> 0..11271 {
@@ -424,7 +424,7 @@ proc writeTarget implements WriteTarget {
 // Reject a released local before inspecting its shape. An incoming
 // window is either the full extent or the literal slice width. A zero
 // required width denotes a scalar context, including text indexing.
-intent ViewFault(k: string, descriptor: 0..27655, status: 0..3,
+intent ViewFault(k: string, descriptor: 0..28168, status: 0..3,
                  physical: -1048576..1024, required: -1048577..1024, window: -1048576..1024) -> string {
     uses [];
     ensures result == (status == 3 && descriptor > 0 && descriptor < 16384 ? "released" :
@@ -447,7 +447,7 @@ intent LoanFault<i64>(actualLow: -9223372036854775808..9223372036854775807,
               actualHigh: -9223372036854775808..9223372036854775807,
               minimum: -9223372036854775808..9223372036854775807,
               maximum: -9223372036854775808..9223372036854775807,
-              actual: 0..65535, required: 0..65535, view: 1..27655, sameLength: 0..1) -> string {
+              actual: 0..65535, required: 0..65535, view: 1..28168, sameLength: 0..1) -> string {
     uses [];
     ensures result == (view<16384 ? (sameLength==0 ? "move-length" : actual!=required ? "index-unit" :
         actualLow!=minimum || actualHigh!=maximum ? "array-range" : "") :
@@ -508,7 +508,7 @@ proc actionError implements ActionError {
 // storage and negative bounds for heap storage. Only the latter may
 // exceed 1024 cells. The live length always comes from the parameter.
 intent ResolveExtent<i64>(width[1]: -1048577..1024, position[1]: -1..7, j: -1..7,
-    descriptors[8]: 0..27655, minimum[8]: -9223372036854775808..9223372036854775807,
+    descriptors[8]: 0..28168, minimum[8]: -9223372036854775808..9223372036854775807,
     maximum[8]: -9223372036854775808..9223372036854775807, units[8]: 0..65535, index: 0..65535) -> string {
     uses [];
     requires width[0]== -1048577 || width[0]== -1 || width[0]==0;
@@ -547,7 +547,7 @@ proc localGate implements LocalGate {
 // A move passes the old slot as site. All other declarations pass
 // their statement number. The access contract always names two
 // distinct cells. For a fresh declaration the second one is unchanged.
-intent PlaceLocal<i64>(declared[64]: 0..27655, access[64]: 0..3 @Access,
+intent PlaceLocal<i64>(declared[64]: 0..28168, access[64]: 0..3 @Access,
     offsetCell[1]: 0..1024 @Cells, cellPeak[1]: 0..1024 @Cells, sizeInSlots: 1..64,
     width: -1048577..1024 @Cells, site: 0..16383, used: 0..1024 @Cells) -> -1..1024 @Cells {
     uses [ReserveCells];

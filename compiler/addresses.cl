@@ -84,7 +84,7 @@ proc nextLoanPair implements NextLoanPair {
 // both symbolic start rows only for two valid slices. Scalar arguments
 // can contain any value row and must not be decoded as bindings.
 intent LoanOffsets(leftWidth:0..1024, rightWidth:0..1024,
-    leftWrites:0..16, rightWrites:0..16, left:0..905346815, right:0..905346815) -> -1..1073741823 {
+    leftWrites:0..16, rightWrites:0..16, left:0..922140383, right:0..922140383) -> -1..1073741823 {
     uses [];
     ensures result==(leftWidth==0 || rightWidth==0 || leftWrites+rightWrites==0 ? 0 :
         left<32736 || right<32736 ? -1 : left/32736!=right/32736 ? 0 :
@@ -104,14 +104,14 @@ proc loanOffsets implements LoanOffsets {
 
 // A forwarded output must preserve both ends of the element range.
 // A failed check cannot reserve a borrowed write in the enclosing loop.
-intent OutputAccess<i64>(tally[1]:0..131071, descriptor:1..27655, declared:0..16, stateCode:0..3,
+intent OutputAccess<i64>(tally[1]:0..131071, descriptor:1..28168, declared:0..16, stateCode:0..3,
         actualLow:-9223372036854775808..9223372036854775807, actualHigh:-9223372036854775808..9223372036854775807,
         formalLow:-9223372036854775808..9223372036854775807, formalHigh:-9223372036854775808..9223372036854775807) -> 0..2 {
     uses [WriteAccess];
     requires tally[0]<131071;
-    updates tally[0]=descriptor>=16384 && declared>0 && actualLow==formalLow && actualHigh==formalHigh ?
+    updates tally[0]=descriptor>=16384 && descriptor<27656 && declared>0 && actualLow==formalLow && actualHigh==formalHigh ?
         tally[0]+1 : tally[0];
-    ensures result==((descriptor<16384 ? stateCode!=1 : declared==0) ? 0 :
+    ensures result==((descriptor<16384 ? stateCode!=1 : descriptor<27656 && declared==0) ? 0 :
         actualLow!=formalLow || actualHigh!=formalHigh ? 2 : 1);
 }
 proc outputAccess implements OutputAccess {
@@ -123,11 +123,12 @@ proc outputAccess implements OutputAccess {
     }
     [tally,loan] tally[0]=tally[0]+loan[0];
     [allowed] return allowed;
+    proof { split descriptor at 16384; }
 }
 
 // A whole array overlaps every other view of it. Only a pair of
 // slices may wait for path facts. Scalar arguments are never loans.
-intent WholeConflict<i64>(writer:0..7, other:0..7, width:0..1024, owner:1..27655,
+intent WholeConflict<i64>(writer:0..7, other:0..7, width:0..1024, owner:1..28168,
         peer:-9223372036854775808..9223372036854775807, firstKind:string, secondKind:string) -> 0..1 {
     uses [];
     ensures result==(writer!=other && width>0 && owner==peer &&
@@ -267,7 +268,7 @@ proc relativeGuard implements RelativeGuard {
 // Borrowed views must still point into an ancestor or the entry block.
 // The shared subscript check also rejects every index when width is zero.
 // ViewAddress prevents the far end from spilling into the next frame.
-intent ElementAt(owner: 1..27655, baseFrame: 0..65472, startCell: 0..1049599,
+intent ElementAt(owner: 1..28168, baseFrame: 0..65472, startCell: 0..1049599,
     width: 0..1024, subscript: -2147483648..2147483647) -> -1..1049599 {
     uses [CellAddress,ViewAddress];
     requires baseFrame % 64 == 0 && (owner > 16391 || owner < 16384 && startCell < 1024);

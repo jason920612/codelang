@@ -20,13 +20,13 @@ proc declareWrite implements DeclareWrite {
 
 // Parameter owners are the eight consecutive descriptors of the
 // function being proved. Aliased slices spend the same owner's quota.
-intent WritePosition<i64>(owner: 1..1408, descriptor: 1..27655) -> 0..8 {
+intent WritePosition<i64>(owner: 1..1408, descriptor: 1..28168) -> 0..8 {
     uses [];
-    requires descriptor < 16384 || 16384 + owner * 8 <= descriptor && descriptor < 16392 + owner * 8;
-    ensures result == (descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8));
+    requires descriptor < 16384 || descriptor >= 27656 || 16384 + owner * 8 <= descriptor && descriptor < 16392 + owner * 8;
+    ensures result == (descriptor < 16384 || descriptor >= 27656 ? 8 : descriptor - (16384 + owner * 8));
 }
 fn writePosition implements WritePosition {
-    return [descriptor,owner] = descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8);
+    return [descriptor,owner] = descriptor < 16384 || descriptor >= 27656 ? 8 : descriptor - (16384 + owner * 8);
 }
 
 intent BeginWrites(head[1]: 0..131056, remaining[1]: 0..16, declared: 0..16) -> 0..0 {
@@ -148,7 +148,7 @@ proc historyParent implements HistoryParent {
 
 // Forwarded stores must name the same owner as the caller's view.
 // Only live symbolic indices can enter the history.
-intent WriteBorrow(site: 0..16383, descriptor: 0..27655, indexId: 0..32767, binding: 32736..905346815) -> 0..1 {
+intent WriteBorrow(site: 0..16383, descriptor: 0..28168, indexId: 0..32767, binding: 32736..922140383) -> 0..1 {
     uses [ViewOwner];
     ensures result == (site > 0 && descriptor == binding / 32736 && indexId >= 33 ? 1 : 0);
 }
@@ -161,20 +161,20 @@ proc writeBorrow implements WriteBorrow {
 // stores use position 8. Full history (-1) precedes exhausted quota (0).
 // Neither failure can consume a row or change the history or quota.
 intent RecordWrite<i64>(remaining[9]: 0..16, head[1]: -16383..32767, record[1]: 0..158313568272383,
-        used[1]: 0..32767, owner: 1..1408, descriptor: 1..27655, indexId: 33..32767, valueId: 33..32767) -> -1..1 {
+        used[1]: 0..32767, owner: 1..1408, descriptor: 1..28168, indexId: 33..32767, valueId: 33..32767) -> -1..1 {
     uses [HistoryEntry,WritePosition];
-    requires head[0] <= used[0] && (descriptor < 16384 || 16384 + owner * 8 <= descriptor && descriptor < 16392 + owner * 8);
-    updates remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)] = used[0] < 32767 && descriptor >= 16384 &&
-        remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)] > 0 ?
-        remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)] - 1 :
-        remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)];
-    updates record[0] = used[0] < 32767 && (descriptor < 16384 || remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)] != 0) ?
+    requires head[0] <= used[0] && (descriptor < 16384 || descriptor >= 27656 || 16384 + owner * 8 <= descriptor && descriptor < 16392 + owner * 8);
+    updates remaining[descriptor < 16384 || descriptor >= 27656 ? 8 : descriptor - (16384 + owner * 8)] = used[0] < 32767 && descriptor >= 16384 && descriptor < 27656 &&
+        remaining[descriptor < 16384 || descriptor >= 27656 ? 8 : descriptor - (16384 + owner * 8)] > 0 ?
+        remaining[descriptor < 16384 || descriptor >= 27656 ? 8 : descriptor - (16384 + owner * 8)] - 1 :
+        remaining[descriptor < 16384 || descriptor >= 27656 ? 8 : descriptor - (16384 + owner * 8)];
+    updates record[0] = used[0] < 32767 && (descriptor < 16384 || descriptor >= 27656 || remaining[descriptor < 16384 || descriptor >= 27656 ? 8 : descriptor - (16384 + owner * 8)] != 0) ?
         (head[0] + 16384) * 1073741824 + indexId * 32768 + valueId : record[0];
-    updates head[0] = used[0] < 32767 && (descriptor < 16384 || remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)] != 0) ?
+    updates head[0] = used[0] < 32767 && (descriptor < 16384 || descriptor >= 27656 || remaining[descriptor < 16384 || descriptor >= 27656 ? 8 : descriptor - (16384 + owner * 8)] != 0) ?
         used[0]+1 : head[0];
-    updates used[0] = used[0] < 32767 && (descriptor < 16384 || remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)] != 0) ?
+    updates used[0] = used[0] < 32767 && (descriptor < 16384 || descriptor >= 27656 || remaining[descriptor < 16384 || descriptor >= 27656 ? 8 : descriptor - (16384 + owner * 8)] != 0) ?
         used[0]+1 : used[0];
-    ensures result == (used[0] == 32767 ? -1 : descriptor >= 16384 && remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)] == 0 ? 0 : 1);
+    ensures result == (used[0] == 32767 ? -1 : descriptor >= 16384 && descriptor < 27656 && remaining[descriptor < 16384 || descriptor >= 27656 ? 8 : descriptor - (16384 + owner * 8)] == 0 ? 0 : 1);
 }
 proc recordWrite implements RecordWrite {
     [writePosition,owner,descriptor] var position: 0..8 = writePosition(owner,descriptor);
@@ -186,6 +186,7 @@ proc recordWrite implements RecordWrite {
     [head,status,used] head[0] = status == 1 ? used[0]+1 : head[0];
     [used,status] used[0] = status == 1 ? used[0]+1 : used[0];
     [status] return status;
+    proof { split descriptor at 16384; }
 }
 
 // All entry expressions are evaluated in slots 0..total-1. Only

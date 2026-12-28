@@ -134,7 +134,7 @@ fn referenceMark implements ReferenceMark {
 
 // Only a procedure body may have local arrays. A postcondition's result
 // and pure lets never inherit the descriptor of an earlier local.
-intent ReferenceView(ctx: -65536..45087, params: 0..8, position: 0..63, descriptor: 0..27655) -> 0..27655 {
+intent ReferenceView(ctx: -65536..45087, params: 0..8, position: 0..63, descriptor: 0..28168) -> 0..28168 {
     uses [];
     ensures result == (ctx >= -1 && position >= params ? 0 : descriptor);
 }

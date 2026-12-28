@@ -188,23 +188,23 @@ fn parameterRow implements ParameterRow {
     return [position] = position + 16384;
 }
 
-intent FormalPosition(descriptor: 1..27655) -> 0..11271 {
+intent FormalPosition(descriptor: 1..28168) -> 0..11271 {
     uses [];
     requires descriptor <= 16383 || descriptor >= 16392;
-    ensures result == (descriptor <= 16383 ? 0 : descriptor - 16384);
+    ensures result == (descriptor >= 16392 && descriptor < 27656 ? descriptor - 16384 : 0);
 }
 fn formalPosition implements FormalPosition {
-    return [descriptor] = descriptor >= 16392 ? descriptor - 16384 : 0;
+    return [descriptor] = descriptor >= 16392 && descriptor < 27656 ? descriptor - 16384 : 0;
 }
 
 // Zero denotes a local declaration. Each group of eight parameter rows
 // belongs to one intent, starting at parameterRow(8).
-intent CellOwner(descriptor: 1..27655) -> 0..1408 {
+intent CellOwner(descriptor: 1..28168) -> 0..1408 {
     uses [];
-    ensures result == (descriptor < 16392 ? 0 : (descriptor - 16384) / 8);
+    ensures result == (descriptor >= 16392 && descriptor < 27656 ? (descriptor - 16384) / 8 : 0);
 }
 fn cellOwner implements CellOwner {
-    return [descriptor] = descriptor < 16392 ? 0 : (descriptor - 16384) / 8;
+    return [descriptor] = descriptor >= 16392 && descriptor < 27656 ? (descriptor - 16384) / 8 : 0;
 }
 
 intent BeginParameter(specId: 1..1408, sizeCell[1]: 0..8) -> 0..11271 {
@@ -427,8 +427,8 @@ proc writeTarget implements WriteTarget {
 // a released local before inspecting its shape. An incoming
 // window is either the full extent or the literal slice width. A zero
 // required width denotes a scalar context, including text indexing.
-intent ViewFault(k: string, descriptor: 0..27655, status: 0..3,
-                 physical: -1..1024, required: 0..1024, window: 0..1024) -> string {
+intent ViewFault(k: string, descriptor: 0..28168, status: 0..3,
+                 physical: -1..1048576, required: 0..1024, window: 0..1048576) -> string {
     uses [];
     ensures result == (physical < 0 ? "slice-length" :
         status == 3 && descriptor > 0 && descriptor < 16384 ? "released" :
@@ -518,12 +518,56 @@ fn hasString4 implements HasString4 {
     return [inU,strTag] = inU[0] == strTag || inU[1] == strTag || inU[2] == strTag || inU[3] == strTag ? 1 : 0;
 }
 
-intent EffectHeaderError(bodyId: 0..16383, isWide: 0..1, hasString: 0..1) -> string {
+// Reject invalid match selectors (missing, string, array, or real).
+intent MatchBadSelector(atEnd:0..1, isStr:0..1, ext:0..1048576, isReal:0..2) -> 0..1 {
     uses [];
-    ensures result == (bodyId == 0 ? "effect-context" :
-        isWide == 0 ? "effect-width" : hasString == 1 ? "effect-string" : "");
+    ensures result == (atEnd==1 || isStr==1 || ext>0 || isReal>0 ? 1 : 0);
 }
-fn effectHeaderError implements EffectHeaderError {
-    return [bodyId,isWide,hasString] = bodyId == 0 ? "effect-context" :
-        isWide == 0 ? "effect-width" : hasString == 1 ? "effect-string" : "";
+fn matchBadSelector implements MatchBadSelector {
+    return [atEnd,isStr,ext,isReal] = atEnd==1 || isStr==1 || ext>0 || isReal>0 ? 1 : 0;
+}
+
+// Reject invalid record index bindings.
+intent RecordIndexBad(isAt:0..1, te:-65535..65535, grp:-65535..65535) -> 0..1 {
+    uses [];
+    ensures result == (isAt==1 && te!=0 && te!=grp && te!= -grp ? 1 : 0);
+}
+fn recordIndexBad implements RecordIndexBad {
+    return [isAt,te,grp] = isAt==1 && te!=0 && te!=grp && te!= -grp ? 1 : 0;
+}
+
+// Check whether a candidate effect header is missing a body, narrow, or returns a string.
+intent EffectHeaderCheck(bodyId:0..16383, isWide:0..1, outU:0..65535, strTag:1..65535, hasParamStr:0..1) -> string {
+    uses [];
+    ensures result == (bodyId==0 ? "effect-context" : isWide==0 ? "effect-width" : outU==strTag || hasParamStr==1 ? "effect-string" : "");
+}
+fn effectHeaderCheck implements EffectHeaderCheck {
+    return [bodyId,isWide,outU,strTag,hasParamStr] = bodyId==0 ? "effect-context" : isWide==0 ? "effect-width" : outU==strTag || hasParamStr==1 ? "effect-string" : "";
+}
+
+// Check whether an effect entry is neither a known buffer nor a builtin.
+intent BadEffect(hasBuf:0..512, hasBuiltins:0..65535, bi:-1..31) -> 0..1 {
+    uses [];
+    ensures result == (hasBuf==0 && (hasBuiltins==0 || bi<0) ? 1 : 0);
+}
+fn badEffect implements BadEffect {
+    return [hasBuf,hasBuiltins,bi] = hasBuf==0 && (hasBuiltins==0 || bi<0) ? 1 : 0;
+}
+
+// Check whether a local name collides with result, a function, or a catalog symbol.
+intent ReservedLocal(isRes:0..1, fnId:0..1408, catId:0..4096) -> 0..1 {
+    uses [];
+    ensures result == (isRes==1 || fnId>0 || catId>0 ? 1 : 0);
+}
+fn reservedLocal implements ReservedLocal {
+    return [isRes,fnId,catId] = isRes==1 || fnId>0 || catId>0 ? 1 : 0;
+}
+
+// Check whether another event parameter shares the reserved length symbol.
+intent SharedLenBad(a:0..11271, b:0..11271, l:0..65535, ep7:0..65535) -> 0..1 {
+    uses [];
+    ensures result == (a!=b && l==ep7 ? 1 : 0);
+}
+fn sharedLenBad implements SharedLenBad {
+    return [a,b,l,ep7] = a!=b && l==ep7 ? 1 : 0;
 }
