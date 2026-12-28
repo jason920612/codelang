@@ -801,424 +801,498 @@ fn mSystemCallPrep implements MachineSystemCallPrep {
 
 // One synchronous transfer. RBX = file, RSI = address, RDI = remaining.
 // Linux may interrupt a syscall before transferring a single byte.
-unverified proc mTransfer(mode) uses [mWindows,mRaw,mApi,mRip,mTransferCode,mTransferFault] {
-    [mRaw,mTransferCode,mWindows,mode] mRaw(mTransferCode(mWindows[0],mode));
-    [mWindows] if (mWindows[0]) {
-        [mApi,mode] mApi(mode==1 ? "ReadFile" : "WriteFile");
-        [mRip,mTransferFault,mode] mRip("test eax je",mTransferFault(mode));
+intent MachineTransfer<i64>(mode: 0..2) -> 0..0 {
+    uses [MachineRaw, MachineApi, MachineRip, MachineTransferCode, MachineTransferFault];
+    effects [mWindows, mFlags, bufIndex, mEventPolicy, mPos, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
+}
+proc mTransfer implements MachineTransfer {
+    [mWindows] var win: 0..1 = mWindows[0];
+    [mRaw, mTransferCode, win, mode] mRaw(mTransferCode(win, mode));
+    [win] if (win != 0) {
+        [mApi, mode] mApi(mode == 1 ? "ReadFile" : "WriteFile");
+        [mRip, mTransferFault, mode] mRip("test eax je", mTransferFault(mode));
         [mRaw] return mRaw("8b442428");
     }
-    [mRip,mTransferFault,mode] return mRip("js",mTransferFault(mode));
+    [mRip, mTransferFault, mode] return mRip("js", mTransferFault(mode));
 }
 
 // sys_init is the first call on the process stack. Linux already provides
 // byte strings. Convert the Windows UTF-16 vector once, rejecting bad UTF-16.
-unverified proc mSystem() uses [mSystemCallPrep,mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mApi,mRip,mBss,mImm,mTransfer,mBool,mLit,mOsExit,mIoReturn,mLinuxOpen,mFileErrorCode] {
+intent MachineSystem<i64>() -> 0..0 {
+    uses [MachineSystemCallPrep, MachineEmit, MachineMark, MachineRaw, MachineFrameCode, MachineApi, MachineRip, MachineBss, MachineImm, MachineTransfer, MachineBoolean, MachineLit, MachineOsExit, MachineIoReturn, MachineLinuxOpen, MachineFileErrorCode];
+    effects [mWindows, mFlags, bufIndex, mEventPolicy, mSymbols, mNext, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mLiteral, mValues, mValueCount, mDataBytes, byte, len, failAt];
+    ensures result == 0;
+}
+proc mSystem implements MachineSystem {
+    [mWindows] var win: 0..1 = mWindows[0];
     [mMark] mMark("sys_init"); [mRaw] mRaw("fc");
-    [mWindows] if (mWindows[0]) {
-        [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
+    [win] if (win != 0) {
+        [mRaw, mFrameCode, win] mRaw(mFrameCode(win, 0));
         [mApi] mApi("GetCommandLineW");
         [mRaw] mRaw("4889c1 488d542420");
         [mApi] mApi("CommandLineToArgvW");
-        [mRip] mRip("test rax je","bad");
-        [mRip] mRip("store rax","argv"); [mRaw] mRaw("4989c4 8b442420");
-        [mRip] mRip("store rax","argc"); [mRaw] mRaw("4989c5");
+        [mRip] mRip("test rax je", "bad");
+        [mRip] mRip("store rax", "argv"); [mRaw] mRaw("4989c4 8b442420");
+        [mRip] mRip("store rax", "argc"); [mRaw] mRaw("4989c5");
         // Three bytes per UTF-16 command unit, including terminators.
-        [mRip,mSymbols,mBss] mRip("lea r14",mSymbols["argvText"] ? "argvText" : mBss(98304)); [mImm] mImm(15,98304);
-        [mMark] mMark("sys_arg"); [mRip] mRip("test r15 je","bad");
-        [mRaw,mSystemCallPrep] mRaw(mSystemCallPrep(0));
+        [mSymbols, mBss] var argvLbl: 0..262143 = mSymbols["argvText"] != 0 ? "argvText" : mBss(98304);
+        [mRip, argvLbl] mRip("lea r14", argvLbl); [mImm] mImm(15, 98304);
+        [mMark] mMark("sys_arg"); [mRip] mRip("test r15 je", "bad");
+        [mRaw, mSystemCallPrep] mRaw(mSystemCallPrep(0));
         [mApi] mApi("WideCharToMultiByte");
-        [mRaw] mRaw("89c0 85c0"); [mRip] mRip("je","bad");
-        [mRaw] mRaw("4d893424 4983c408 4901c6 4929c7 49ffcd"); [mRip] mRip("jne","sys_arg");
+        [mRaw] mRaw("89c0 85c0"); [mRip] mRip("je", "bad");
+        [mRaw] mRaw("4d893424 4983c408 4901c6 4929c7 49ffcd"); [mRip] mRip("jne", "sys_arg");
     } else {
-        [mRaw] mRaw("488b442408"); [mRip] mRip("store rax","argc");
-        [mRaw] mRaw("488d442410"); [mRip] mRip("store rax","argv");
+        [mRaw] mRaw("488b442408"); [mRip] mRip("store rax", "argc");
+        [mRaw] mRaw("488d442410"); [mRip] mRip("store rax", "argv");
     }
-    [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],1));
+    [mRaw, mFrameCode, win] mRaw(mFrameCode(win, 1));
 
     // sys_write takes RAX = 1 for stdout or 2 for stderr. Complete every
     // partial transfer. Zero progress or an OS error terminates the process.
-    [mMark] mMark("sys_write"); [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
+    [mMark] mMark("sys_write"); [mRaw, mFrameCode, win] mRaw(mFrameCode(win, 0));
     [mRaw] mRaw("4889ce 4889d7");
-    [mWindows] if (mWindows[0]) {
-        [mImm] mImm(1,-10); [mRaw] mRaw("4829c1"); [mApi] mApi("GetStdHandle");
+    [win] if (win != 0) {
+        [mImm] mImm(1, -10); [mRaw] mRaw("4829c1"); [mApi] mApi("GetStdHandle");
     }
-    [mRaw] mRaw("4889c3 4885ff"); [mRip] mRip("je","sys_written");
+    [mRaw] mRaw("4889c3 4885ff"); [mRip] mRip("je", "sys_written");
     [mMark] mMark("sys_more"); [mTransfer] mTransfer(0);
-    [mRip] mRip("test rax je","bad");
-    [mRaw] mRaw("4801c6 4829c7"); [mRip] mRip("jne","sys_more");
-    [mMark] mMark("sys_written"); [mImm] mImm(0,0); [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],1));
+    [mRip] mRip("test rax je", "bad");
+    [mRaw] mRaw("4801c6 4829c7"); [mRip] mRip("jne", "sys_more");
+    [mMark] mMark("sys_written"); [mImm] mImm(0, 0); [mRaw, mFrameCode, win] mRaw(mFrameCode(win, 1));
 
     // sys_read and sys_baseline take RAX = path, RCX = bytes, RDX = size.
     // R15 is zero for reads and holds a comparison buffer for baselines.
-    [mMark] mMark("sys_read"); [mImm] mImm(15,0); [mRip] mRip("jmp","sys_file");
-    [mMark] mMark("sys_baseline"); [mRip,mBss] mRip("lea r15",mBss(4096));
-    [mMark] mMark("sys_file"); [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0)); [mRaw] mRaw("4989c4 4989cd 4989d6");
-    [mWindows] if (mWindows[0]) {
-        [mRip,mBss] mRip("lea rbx",mBss(65536)); [mRaw,mSystemCallPrep] mRaw(mSystemCallPrep(1));
-        [mApi] mApi("MultiByteToWideChar"); [mRip] mRip("test eax je","sys_file_error");
+    [mMark] mMark("sys_read"); [mImm] mImm(15, 0); [mRip] mRip("jmp", "sys_file");
+    [mMark] mMark("sys_baseline"); [mRip, mBss] mRip("lea r15", mBss(4096));
+    [mMark] mMark("sys_file"); [mRaw, mFrameCode, win] mRaw(mFrameCode(win, 0)); [mRaw] mRaw("4989c4 4989cd 4989d6");
+    [win] if (win != 0) {
+        [mRip, mBss] mRip("lea rbx", mBss(65536)); [mRaw, mSystemCallPrep] mRaw(mSystemCallPrep(1));
+        [mApi] mApi("MultiByteToWideChar"); [mRip] mRip("test eax je", "sys_file_error");
         // GENERIC_READ, share read/write, OPEN_EXISTING.
-        [mRaw,mSystemCallPrep] mRaw(mSystemCallPrep(2));
-        [mApi] mApi("CreateFileW"); [mRaw] mRaw("4883f8ff"); [mRip] mRip("je","sys_file_error");
+        [mRaw, mSystemCallPrep] mRaw(mSystemCallPrep(2));
+        [mApi] mApi("CreateFileW"); [mRaw] mRaw("4883f8ff"); [mRip] mRip("je", "sys_file_error");
     } else {
-        [mRaw,mLinuxOpen] mRaw(mLinuxOpen());
-        [mRip] mRip("test rax js","sys_file_error");
+        [mRaw, mLinuxOpen] mRaw(mLinuxOpen());
+        [mRip] mRip("test rax js", "sys_file_error");
     }
-    [mRaw] mRaw("4889c3 4d85ff"); [mRip] mRip("jne","sys_compare");
+    [mRaw] mRaw("4889c3 4d85ff"); [mRip] mRip("jne", "sys_compare");
     [mRaw] mRaw("4c89ee 4c89f7");
-    [mMark] mMark("sys_chunk"); [mRip] mRip("test rdi je","sys_done");
-    [mTransfer] mTransfer(1); [mRip] mRip("test rax je","sys_done");
-    [mRaw] mRaw("4801c6 4829c7"); [mRip] mRip("jmp","sys_chunk");
-    [mMark] mMark("sys_done"); [mRaw] mRaw("4929fe"); [mRip] mRip("jmp","sys_close");
+    [mMark] mMark("sys_chunk"); [mRip] mRip("test rdi je", "sys_done");
+    [mTransfer] mTransfer(1); [mRip] mRip("test rax je", "sys_done");
+    [mRaw] mRaw("4801c6 4829c7"); [mRip] mRip("jmp", "sys_chunk");
+    [mMark] mMark("sys_done"); [mRaw] mRaw("4929fe"); [mRip] mRip("jmp", "sys_close");
 
     // Compare the complete expected prefix. Permit only trailing CR/LF,
     // including tails that span more than one block. R14 counts bytes left.
-    [mMark] mMark("sys_compare"); [mRaw] mRaw("4d85ed"); [mRip] mRip("je","stream_no_capture");
-    [mMark] mMark("sys_block"); [mRaw] mRaw("4c89fe"); [mImm] mImm(7,4096);
-    [mTransfer] mTransfer(1); [mRip] mRip("test rax je","sys_eof");
-    [mRaw] mRaw("4889c1 4c39f1"); [mRip] mRip("jbe","sys_prefix"); [mRaw] mRaw("4c89f1");
-    [mMark] mMark("sys_prefix"); [mRaw] mRaw("4929ce 4829c8 4c89ef 4885c9"); [mRip] mRip("je","sys_tail");
-    [mRaw] mRaw("fc f3a6"); [mRip] mRip("jne","sys_mismatch"); [mRaw] mRaw("4989fd");
-    [mMark] mMark("sys_tail"); [mRip] mRip("test rax je","sys_block");
-    [mRaw] mRaw("8a16 80fa0d"); [mRip] mRip("je","sys_next"); [mRaw] mRaw("80fa0a"); [mRip] mRip("jne","sys_mismatch");
-    [mMark] mMark("sys_next"); [mRaw] mRaw("48ffc6 48ffc8"); [mRip] mRip("jmp","sys_tail");
-    [mMark] mMark("sys_mismatch"); [mImm] mImm(14,0); [mRip] mRip("jmp","sys_close");
-    [mMark] mMark("sys_eof"); [mRaw] mRaw("4d85f6"); [mEmit,mBool] mEmit(mBool(4)); [mRaw] mRaw("4989c6");
+    [mMark] mMark("sys_compare"); [mRaw] mRaw("4d85ed"); [mRip] mRip("je", "stream_no_capture");
+    [mMark] mMark("sys_block"); [mRaw] mRaw("4c89fe"); [mImm] mImm(7, 4096);
+    [mTransfer] mTransfer(1); [mRip] mRip("test rax je", "sys_eof");
+    [mRaw] mRaw("4889c1 4c39f1"); [mRip] mRip("jbe", "sys_prefix"); [mRaw] mRaw("4c89f1");
+    [mMark] mMark("sys_prefix"); [mRaw] mRaw("4929ce 4829c8 4c89ef 4885c9"); [mRip] mRip("je", "sys_tail");
+    [mRaw] mRaw("fc f3a6"); [mRip] mRip("jne", "sys_mismatch"); [mRaw] mRaw("4989fd");
+    [mMark] mMark("sys_tail"); [mRip] mRip("test rax je", "sys_block");
+    [mRaw] mRaw("8a16 80fa0d"); [mRip] mRip("je", "sys_next"); [mRaw] mRaw("80fa0a"); [mRip] mRip("jne", "sys_mismatch");
+    [mMark] mMark("sys_next"); [mRaw] mRaw("48ffc6 48ffc8"); [mRip] mRip("jmp", "sys_tail");
+    [mMark] mMark("sys_mismatch"); [mImm] mImm(14, 0); [mRip] mRip("jmp", "sys_close");
+    [mMark] mMark("sys_eof"); [mRaw] mRaw("4d85f6"); [mEmit, mBool] mEmit(mBool(4)); [mRaw] mRaw("4989c6");
     [mMark] mMark("sys_close");
-    [mWindows] if (mWindows[0]) {
-        [mRaw] mRaw("4889d9"); [mApi] mApi("CloseHandle"); [mRip] mRip("test eax je","sys_file_error");
+    [win] if (win != 0) {
+        [mRaw] mRaw("4889d9"); [mApi] mApi("CloseHandle"); [mRip] mRip("test eax je", "sys_file_error");
     } else {
-        [mRaw,mSystemCallPrep] mRaw(mSystemCallPrep(3)); [mRip] mRip("js","sys_file_error");
+        [mRaw, mSystemCallPrep] mRaw(mSystemCallPrep(3)); [mRip] mRip("js", "sys_file_error");
     }
-    [mRaw,mIoReturn,mWindows] mRaw(mIoReturn(mWindows[0],1));
+    [mRaw, mIoReturn, win] mRaw(mIoReturn(win, 1));
 
     // R12 retains the original UTF-8 path, even after conversion.
-    [mMark] mMark("sys_file_error"); [mRaw,mFileErrorCode] mRaw(mFileErrorCode());
-    [mRip] mRip("call","sys_write");
-    [mRip,mLit] mRip("lea rcx",mLit(": cannot read file\n"));
-    [mRaw,mSystemCallPrep] mRaw(mSystemCallPrep(4)); [mRip] mRip("call","sys_write");
-    [mRip] mRip("call","flush"); [mImm] mImm(0,2); [mRip] mRip("jmp","sys_exit");
+    [mMark] mMark("sys_file_error"); [mRaw, mFileErrorCode] mRaw(mFileErrorCode());
+    [mRip] mRip("call", "sys_write");
+    [mRip, mLit] mRip("lea rcx", mLit(": cannot read file\n"));
+    [mRaw, mSystemCallPrep] mRaw(mSystemCallPrep(4)); [mRip] mRip("call", "sys_write");
+    [mRip] mRip("call", "flush"); [mImm] mImm(0, 2); [mRip] mRip("jmp", "sys_exit");
     [mMark] mMark("sys_exit");
-    [mRaw,mOsExit,mWindows] mRaw(mOsExit(mWindows[0],1));
-    [mWindows,mApi] return mWindows[0] ? mApi("ExitProcess") : 0;
+    [mRaw, mOsExit, win] mRaw(mOsExit(win, 1));
+    [win, mApi] return win != 0 ? mApi("ExitProcess") : 0;
 }
 
-unverified proc mFault(group,shared) uses [mFaultStart,mFaultSymbol,mFaultText,mMark,mRip,mLit] {
-    [mFaultStart,group] var index = mFaultStart(group);
-    [mFaultStart,group] var stop = mFaultStart(group+1);
-    [index,stop] while (index<stop) {
-        [mMark,mFaultSymbol,index] mMark(mFaultSymbol(index));
-        [mRip,mLit,mFaultText,index,shared] mRip("lea rax",mLit(mFaultText(index,shared)));
-        [mRip] mRip("jmp","panic");
-        [index] index = index+1;
+intent MachineFault<i64>(group: 0..3, shared: 0..1) -> 0..0 {
+    uses [MachineFaultStart, MachineFaultSymbol, MachineFaultText, MachineMark, MachineRip, MachineLit];
+    effects [mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mLiteral, mValues, mValueCount, mDataBytes, mNext, len, failAt];
+    ensures result == 0;
+}
+proc mFault implements MachineFault {
+    [mFaultStart, group] var index: 0..26 = mFaultStart(group);
+    [mFaultStart, group] var stop: 0..26 = mFaultStart(group + 1);
+    [index, stop] while (index < stop)
+        invariant [index, stop] index >= 0 && index <= 26 && stop <= 26;
+        decreases [index] 26 - index;
+    {
+        [index] if (index >= 26) { [] return 0; }
+        [mMark, mFaultSymbol, index] mMark(mFaultSymbol(index));
+        [mRip, mLit, mFaultText, index, shared] mRip("lea rax", mLit(mFaultText(index, shared)));
+        [mRip] mRip("jmp", "panic");
+        [index] index = index + 1;
     }
     [] return 0;
 }
 
 // Pool handle zero is the empty string. Each record is a 32-bit offset
 // and 32-bit length. The tail is the offset of the last terminating NUL.
-unverified proc mPool(borrowed) uses [mBss,mMark,mRip,mRaw,mImm,mParseNumber,mDecodeEscape,mFault] {
-    [mBss] var bytesArea = mBss(4194304);
-    [mBss] var recordsArea = mBss(524288);
-    [mBss] var bucketsArea = mBss(524284);
-    [mBss] var lastHandle = mBss(8);
-    [mBss] var lastNul = mBss(8);
+intent MachinePool<i64>(borrowed: 0..1) -> 0..0 {
+    uses [MachineBss, MachineMark, MachineRip, MachineRaw, MachineImm, MachineParseNumber, MachineDecodeEscape, MachineFault];
+    effects [mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mLiteral, mValues, mValueCount, mDataBytes, byte, len, failAt];
+    ensures result == 0;
+}
+proc mPool implements MachinePool {
+    [mBss] var bytesArea: 0..262143 = mBss(4194304);
+    [mBss] var recordsArea: 0..262143 = mBss(524288);
+    [mBss] var bucketsArea: 0..262143 = mBss(524284);
+    [mBss] var lastHandle: 0..262143 = mBss(8);
+    [mBss] var lastNul: 0..262143 = mBss(8);
     [mMark] mMark("ptr");
-    [borrowed] if (borrowed) { [mRip] mRip("test rax js","source_ptr"); }
-    [mRip,lastHandle] mRip("load rcx",lastHandle); [mRip] mRip("cmp rax rcx ja","pool_invalid");
-    [mRip,recordsArea] mRip("lea r8",recordsArea); [mRaw] mRaw("418b4cc004 418b04c0");
-    [mRip,bytesArea] mRip("lea r8",bytesArea); [mRaw] mRaw("4c01c0 c3");
+    [borrowed] if (borrowed != 0) { [mRip] mRip("test rax js", "source_ptr"); }
+    [mRip, lastHandle] mRip("load rcx", lastHandle); [mRip] mRip("cmp rax rcx ja", "pool_invalid");
+    [mRip, recordsArea] mRip("lea r8", recordsArea); [mRaw] mRaw("418b4cc004 418b04c0");
+    [mRip, bytesArea] mRip("lea r8", bytesArea); [mRaw] mRaw("4c01c0 c3");
 
-    [mMark] mMark("rt_len"); [mRip] mRip("call","ptr"); [mRaw] mRaw("4889c8 c3");
-    [mMark] mMark("rt_byte"); [mRaw] mRaw("4889ca"); [mRip] mRip("call","ptr");
-    [mRip] mRip("cmp rdx rcx jae","pool_zero"); [mRaw] mRaw("0fb60410 c3");
-    [mMark] mMark("rt_part"); [mRaw] mRaw("4889ce"); [mRip] mRip("call","ptr");
-    [mRaw] mRaw("4839ce"); [mRip] mRip("ja","pool_bounds");
-    [mRaw] mRaw("4829f1 4839ca"); [mRip] mRip("ja","pool_bounds");
-    [mRaw] mRaw("4801f0 4889d1"); [mRip] mRip("jmp","intern");
-    [mMark] mMark("rt_arg"); [mRip] mRip("load rcx","argc"); [mRip] mRip("cmp rax rcx jae","pool_arg");
-    [mRip] mRip("load rcx","argv"); [mRaw] mRaw("488b04c1");
+    [mMark] mMark("rt_len"); [mRip] mRip("call", "ptr"); [mRaw] mRaw("4889c8 c3");
+    [mMark] mMark("rt_byte"); [mRaw] mRaw("4889ca"); [mRip] mRip("call", "ptr");
+    [mRip] mRip("cmp rdx rcx jae", "pool_zero"); [mRaw] mRaw("0fb60410 c3");
+    [mMark] mMark("rt_part"); [mRaw] mRaw("4889ce"); [mRip] mRip("call", "ptr");
+    [mRaw] mRaw("4839ce"); [mRip] mRip("ja", "pool_bounds");
+    [mRaw] mRaw("4829f1 4839ca"); [mRip] mRip("ja", "pool_bounds");
+    [mRaw] mRaw("4801f0 4889d1"); [mRip] mRip("jmp", "intern");
+    [mMark] mMark("rt_arg"); [mRip] mRip("load rcx", "argc"); [mRip] mRip("cmp rax rcx jae", "pool_arg");
+    [mRip] mRip("load rcx", "argv"); [mRaw] mRaw("488b04c1");
     [mMark] mMark("cstr"); [mRaw] mRaw("4889c7 4989c0 48c7c1ffffffff fc 31c0 f2ae 48f7d1 48ffc9 4c89c0");
 
     // R8 and R9 keep the input span. Reject NUL, then probe the 131071
     // buckets with the 32-bit recurrence hash = hash * 31 + byte.
-    [mMark] mMark("intern"); [mRip] mRip("test rcx je","pool_zero");
+    [mMark] mMark("intern"); [mRip] mRip("test rcx je", "pool_zero");
     [mRaw] mRaw("4989c0 4989c9 fc 31c0 31d2");
-    [mMark] mMark("pool_hash"); [mRaw] mRaw("410fb60c10 4885c9"); [mRip] mRip("je","pool_nul");
-    [mRaw] mRaw("6bc01f 01c8 48ffc2 4c39ca"); [mRip] mRip("jb","pool_hash");
-    [mImm] mImm(1,131071); [mRaw] mRaw("31d2 f7f1");
-    [mRip,bucketsArea] mRip("lea r10",bucketsArea); [mRip,recordsArea] mRip("lea r11",recordsArea);
-    [mRip,bytesArea] mRip("lea rbx",bytesArea);
-    [mMark] mMark("pool_probe"); [mRaw] mRaw("418b0492 4885c0"); [mRip] mRip("je","pool_insert");
-    [mRaw] mRaw("418b4cc304 4c39c9"); [mRip] mRip("jne","pool_next");
-    [mRaw] mRaw("418b3cc3 4801df 4c89c6 f3a6"); [mRip] mRip("je","pool_found");
-    [mMark] mMark("pool_next"); [mRaw] mRaw("ffc2"); [mImm] mImm(1,131071);
-    [mRip] mRip("cmp rdx rcx jb","pool_probe"); [mRaw] mRaw("31d2"); [mRip] mRip("jmp","pool_probe");
+    [mMark] mMark("pool_hash"); [mRaw] mRaw("410fb60c10 4885c9"); [mRip] mRip("je", "pool_nul");
+    [mRaw] mRaw("6bc01f 01c8 48ffc2 4c39ca"); [mRip] mRip("jb", "pool_hash");
+    [mImm] mImm(1, 131071); [mRaw] mRaw("31d2 f7f1");
+    [mRip, bucketsArea] mRip("lea r10", bucketsArea); [mRip, recordsArea] mRip("lea r11", recordsArea);
+    [mRip, bytesArea] mRip("lea rbx", bytesArea);
+    [mMark] mMark("pool_probe"); [mRaw] mRaw("418b0492 4885c0"); [mRip] mRip("je", "pool_insert");
+    [mRaw] mRaw("418b4cc304 4c39c9"); [mRip] mRip("jne", "pool_next");
+    [mRaw] mRaw("418b3cc3 4801df 4c89c6 f3a6"); [mRip] mRip("je", "pool_found");
+    [mMark] mMark("pool_next"); [mRaw] mRaw("ffc2"); [mImm] mImm(1, 131071);
+    [mRip] mRip("cmp rdx rcx jb", "pool_probe"); [mRaw] mRaw("31d2"); [mRip] mRip("jmp", "pool_probe");
 
     // Full tables still answer lookups. Reserve space for the terminator
     // and publish the handle only after copying the complete text.
-    [mMark] mMark("pool_insert"); [mRip,lastHandle] mRip("load rax",lastHandle); [mRaw] mRaw("48ffc0");
-    [mImm] mImm(1,65536); [mRip] mRip("cmp rax rcx jae","pool_full");
-    [mRip,lastNul] mRip("load r12",lastNul); [mRaw] mRaw("49ffc4"); [mImm] mImm(1,4194304);
-    [mRaw] mRaw("4c29e1 4939c9"); [mRip] mRip("jae","pool_full");
+    [mMark] mMark("pool_insert"); [mRip, lastHandle] mRip("load rax", lastHandle); [mRaw] mRaw("48ffc0");
+    [mImm] mImm(1, 65536); [mRip] mRip("cmp rax rcx jae", "pool_full");
+    [mRip, lastNul] mRip("load r12", lastNul); [mRaw] mRaw("49ffc4"); [mImm] mImm(1, 4194304);
+    [mRaw] mRaw("4c29e1 4939c9"); [mRip] mRip("jae", "pool_full");
     [mRaw] mRaw("4c89c6 4889df 4c01e7 4c89c9 f3a4 c60700");
-    [mRaw] mRaw("458924c3 45894cc304 4d01cc"); [mRip,lastNul] mRip("store r12",lastNul);
-    [mRaw] mRaw("41890492"); [mRip,lastHandle] mRip("store rax",lastHandle);
+    [mRaw] mRaw("458924c3 45894cc304 4d01cc"); [mRip, lastNul] mRip("store r12", lastNul);
+    [mRaw] mRaw("41890492"); [mRip, lastHandle] mRip("store rax", lastHandle);
     [mMark] mMark("pool_found"); [mRaw] mRaw("c3");
     [mMark] mMark("pool_zero"); [mRaw] mRaw("31c0 c3");
 
-    [mMark] mMark("rt_number"); [mRip] mRip("call","ptr"); [mRaw] mRaw("4889c6");
-    [mRaw,mParseNumber] mRaw(mParseNumber(0));
-    [mRip] mRip("jmp","pool_number");
+    [mMark] mMark("rt_number"); [mRip] mRip("call", "ptr"); [mRaw] mRaw("4889c6");
+    [mRaw, mParseNumber] mRaw(mParseNumber(0));
+    [mRip] mRip("jmp", "pool_number");
     // Decode up to 4096 bytes. The intern entry takes an explicit length.
-    [mBss] var decoded = mBss(4096);
-    [mMark] mMark("rt_decode"); [mRip] mRip("call","ptr"); [mRaw] mRaw("4889c6");
-    [mRip,decoded] mRip("lea rdi",decoded); [mRaw] mRaw("fc 31c9");
-    [mMark] mMark("pool_decode"); [mRaw] mRaw("ac 84c0"); [mRip] mRip("je","pool_decoded");
-    [mRaw] mRaw("3c20"); [mRip] mRip("jb","pool_literal");
-    [mRaw] mRaw("81f900100000"); [mRip] mRip("jae","pool_literal");
-    [mRaw] mRaw("3c5c"); [mRip] mRip("jne","pool_put");
-    [mRaw,mDecodeEscape] mRaw(mDecodeEscape());
-    [mRip] mRip("jne","pool_escape");
-    [mMark] mMark("pool_put"); [mRaw] mRaw("aa ffc1"); [mRip] mRip("jmp","pool_decode");
-    [mMark] mMark("pool_decoded"); [mRip,decoded] mRip("lea rax",decoded); [mRip] mRip("jmp","intern");
+    [mBss] var decoded: 0..262143 = mBss(4096);
+    [mMark] mMark("rt_decode"); [mRip] mRip("call", "ptr"); [mRaw] mRaw("4889c6");
+    [mRip, decoded] mRip("lea rdi", decoded); [mRaw] mRaw("fc 31c9");
+    [mMark] mMark("pool_decode"); [mRaw] mRaw("ac 84c0"); [mRip] mRip("je", "pool_decoded");
+    [mRaw] mRaw("3c20"); [mRip] mRip("jb", "pool_literal");
+    [mRaw] mRaw("81f900100000"); [mRip] mRip("jae", "pool_literal");
+    [mRaw] mRaw("3c5c"); [mRip] mRip("jne", "pool_put");
+    [mRaw, mDecodeEscape] mRaw(mDecodeEscape());
+    [mRip] mRip("jne", "pool_escape");
+    [mMark] mMark("pool_put"); [mRaw] mRaw("aa ffc1"); [mRip] mRip("jmp", "pool_decode");
+    [mMark] mMark("pool_decoded"); [mRip, decoded] mRip("lea rax", decoded); [mRip] mRip("jmp", "intern");
 
-    [mFault] return mFault(0,0);
+    [mFault] return mFault(0, 0);
 }
 
-unverified proc mMessage(message) uses [mRip,mLit] {
-    [mRip,mLit,message] mRip("lea rax",mLit(message)); [mRip] return mRip("call","stream_message");
+intent MachineMessage<i64>(message: 0..65535) -> 0..0 {
+    uses [MachineRip, MachineLit];
+    effects [mLiteral, mValues, mValueCount, mDataBytes, mNext, mSymbols, mPos, mImage, mImage2, mRefCount, mRefs, len, failAt];
+    ensures result == 0;
+}
+proc mMessage implements MachineMessage {
+    [mRip, mLit, message] mRip("lea rax", mLit(message)); [mRip] return mRip("call", "stream_message");
 }
 
-unverified proc mStream(borrowed) uses [mReadLimit,mFlags,size,bufIndex,mError,mBss,mMark,mRip,mRaw,mImm,mLit,mFresh,mNext,mEmit,mEscapeProbe,mRel,mPos,mRefCount,mRefs,mEscapeText,mMessage,mFault,mStreamDecimal,mStreamScan] {
+intent MachineStream<i64>(borrowed: 0..1) -> 0..0 {
+    uses [MachineReadLimit, MachineError, MachineBss, MachineMark, MachineRip, MachineRaw, MachineImm, MachineLit, MachineFresh, MachineEmit, MachineEscapeProbe, MachineRelative, MachineEscapeText, MachineMessage, MachineFault, MachineStreamDecimal, MachineStreamScan];
+    effects [mFlags, size, bufIndex, mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mLiteral, mValues, mValueCount, mDataBytes, byte, len, failAt];
+    ensures result == 0;
+}
+proc mStream implements MachineStream {
     // A null cursor selects stdout. Captured bytes reserve one extra
     // byte for the terminating NUL. Only finish allocates a text handle.
-    [mBss] var captured = mBss(4194305);
-    [mBss] var current = mBss(8);
-    [mBss] var written = mBss(16384);
-    [mBss] var pendingBytes = mBss(8);
-    [borrowed,mBss] var generation = borrowed ? mBss(8) : 0;
-    [borrowed,mBss] var length = borrowed ? mBss(8) : 0;
+    [mBss] var captured: 0..262143 = mBss(4194305);
+    [mBss] var current: 0..262143 = mBss(8);
+    [mBss] var written: 0..262143 = mBss(16384);
+    [mBss] var pendingBytes: 0..262143 = mBss(8);
+    [borrowed, mBss] var generation: 0..262143 = borrowed != 0 ? mBss(8) : 0;
+    [borrowed, mBss] var length: 0..262143 = borrowed != 0 ? mBss(8) : 0;
     // Negative handles are valid only until the next read or capture.
     // Ordinary pool handles retain their previous bounds and semantics.
-    [borrowed] if (borrowed) {
+    [borrowed] if (borrowed != 0) {
         [mMark] mMark("source_ptr");
-        [mRip,generation] mRip("load rcx",generation); [mRip] mRip("cmp rax rcx jne","pool_invalid");
-        [mRip,length] mRip("load rcx",length); [mRip] mRip("test rcx je","pool_invalid");
-        [mRip,captured] mRip("lea rax",captured); [mRaw] mRaw("c3");
+        [mRip, generation] mRip("load rcx", generation); [mRip] mRip("cmp rax rcx jne", "pool_invalid");
+        [mRip, length] mRip("load rcx", length); [mRip] mRip("test rcx je", "pool_invalid");
+        [mRip, captured] mRip("lea rax", captured); [mRaw] mRaw("c3");
     }
-    [mMark] mMark("rt_capture"); [mRip,current] mRip("load rax",current); [mRip] mRip("test rax jne","stream_nested");
-    [borrowed] if (borrowed) { [mRip,length] mRip("store rax",length); }
-    [mRip,captured] mRip("lea rax",captured); [mRip,current] mRip("store rax",current); [mRip] mRip("jmp","stream_zero");
-    [mMark] mMark("rt_matchFile"); [mRip] mRip("call","ptr"); [mRip] mRip("call","stream_take");
-    [mRip] mRip("jmp","sys_baseline");
-    [mMark] mMark("rt_finish"); [mRip] mRip("call","stream_take"); [mRip] mRip("test rcx je","stream_no_capture");
-    [mRaw] mRaw("4889c8 4889d1"); [mRip] mRip("jmp","intern");
-    [mMark] mMark("stream_take"); [mRip,current] mRip("load rdx",current); [mImm] mImm(1,0);
-    [mRip] mRip("test rdx je","stream_taken");
-    [mRaw] mRaw("c60200"); [mRip,current] mRip("store rcx",current); [mRip,captured] mRip("lea rcx",captured);
+    [mMark] mMark("rt_capture"); [mRip, current] mRip("load rax", current); [mRip] mRip("test rax jne", "stream_nested");
+    [borrowed] if (borrowed != 0) { [mRip, length] mRip("store rax", length); }
+    [mRip, captured] mRip("lea rax", captured); [mRip, current] mRip("store rax", current); [mRip] mRip("jmp", "stream_zero");
+    [mMark] mMark("rt_matchFile"); [mRip] mRip("call", "ptr"); [mRip] mRip("call", "stream_take");
+    [mRip] mRip("jmp", "sys_baseline");
+    [mMark] mMark("rt_finish"); [mRip] mRip("call", "stream_take"); [mRip] mRip("test rcx je", "stream_no_capture");
+    [mRaw] mRaw("4889c8 4889d1"); [mRip] mRip("jmp", "intern");
+    [mMark] mMark("stream_take"); [mRip, current] mRip("load rdx", current); [mImm] mImm(1, 0);
+    [mRip] mRip("test rdx je", "stream_taken");
+    [mRaw] mRaw("c60200"); [mRip, current] mRip("store rcx", current); [mRip, captured] mRip("lea rcx", captured);
     [mRaw] mRaw("4829ca");
     [mMark] mMark("stream_taken"); [mRaw] mRaw("c3");
 
     [mMark] mMark("stream_length");
     [mRaw] mRaw("4889c6 4889c7 48c7c1ffffffff 31c0 fc f2ae 48f7d1 48ffc9 4889f0 c3");
-    [mMark] mMark("rt_put"); [mRip] mRip("call","ptr"); [mRip] mRip("jmp","stream_write");
-    [mMark] mMark("rt_num"); [mRip] mRip("call","stream_decimal"); [mRip] mRip("jmp","stream_write");
-    [mMark] mMark("stream"); [mRip] mRip("call","stream_length");
-    [mMark] mMark("stream_write"); [mRaw] mRaw("4889c6"); [mRip,current] mRip("load rdi",current);
-    [mRip] mRip("test rdi je","stream_stdout");
-    [mRip,captured] mRip("lea rdx",captured); [mImm] mImm(8,4194304);
-    [mRaw] mRaw("4c01c2 4829fa 4839d1"); [mRip] mRip("ja","stream_capacity");
-    [mRaw] mRaw("fc f3a4"); [mRip,current] mRip("store rdi",current); [mRip] mRip("jmp","stream_zero");
+    [mMark] mMark("rt_put"); [mRip] mRip("call", "ptr"); [mRip] mRip("jmp", "stream_write");
+    [mMark] mMark("rt_num"); [mRip] mRip("call", "stream_decimal"); [mRip] mRip("jmp", "stream_write");
+    [mMark] mMark("stream"); [mRip] mRip("call", "stream_length");
+    [mMark] mMark("stream_write"); [mRaw] mRaw("4889c6"); [mRip, current] mRip("load rdi", current);
+    [mRip] mRip("test rdi je", "stream_stdout");
+    [mRip, captured] mRip("lea rdx", captured); [mImm] mImm(8, 4194304);
+    [mRaw] mRaw("4c01c2 4829fa 4839d1"); [mRip] mRip("ja", "stream_capacity");
+    [mRaw] mRaw("fc f3a4"); [mRip, current] mRip("store rdi", current); [mRip] mRip("jmp", "stream_zero");
 
     // Buffer 16 KiB of small writes. If a span will not fit, flush
     // the older prefix before sending that span straight to stdout.
-    [mMark] mMark("stream_stdout"); [mRip,pendingBytes] mRip("load rdx",pendingBytes);
-    [mRaw] mRaw("4889d0 4801c8"); [mImm] mImm(8,16384);
-    [mRaw] mRaw("4c39c0"); [mRip] mRip("ja","stream_direct");
-    [mRip,written] mRip("lea rdi",written); [mRaw] mRaw("4801d7 fc f3a4");
-    [mRip,pendingBytes] mRip("store rax",pendingBytes);
+    [mMark] mMark("stream_stdout"); [mRip, pendingBytes] mRip("load rdx", pendingBytes);
+    [mRaw] mRaw("4889d0 4801c8"); [mImm] mImm(8, 16384);
+    [mRaw] mRaw("4c39c0"); [mRip] mRip("ja", "stream_direct");
+    [mRip, written] mRip("lea rdi", written); [mRaw] mRaw("4801d7 fc f3a4");
+    [mRip, pendingBytes] mRip("store rax", pendingBytes);
     [mMark] mMark("stream_zero"); [mRaw] mRaw("31c0 c3");
-    [mMark] mMark("stream_direct"); [mRaw] mRaw("56 51"); [mRip] mRip("call","flush"); [mRaw] mRaw("5a 59");
-    [mRip] mRip("jmp","stream_send");
-    [mMark] mMark("flush"); [mRip,pendingBytes] mRip("load rdx",pendingBytes); [mRip] mRip("test rdx je","stream_zero");
-    [mRip,written] mRip("lea rcx",written); [mRaw] mRaw("31c0"); [mRip,pendingBytes] mRip("store rax",pendingBytes);
-    [mMark] mMark("stream_send"); [mImm] mImm(0,1); [mRip] mRip("jmp","sys_write");
+    [mMark] mMark("stream_direct"); [mRaw] mRaw("56 51"); [mRip] mRip("call", "flush"); [mRaw] mRaw("5a 59");
+    [mRip] mRip("jmp", "stream_send");
+    [mMark] mMark("flush"); [mRip, pendingBytes] mRip("load rdx", pendingBytes); [mRip] mRip("test rdx je", "stream_zero");
+    [mRip, written] mRip("lea rcx", written); [mRaw] mRaw("31c0"); [mRip, pendingBytes] mRip("store rax", pendingBytes);
+    [mMark] mMark("stream_send"); [mImm] mImm(0, 1); [mRip] mRip("jmp", "sys_write");
 
     // At most 19 digits and a sign, generated backwards by unsigned div.
-    [mMark] mMark("stream_decimal"); [mRaw] mRaw("4889c6"); [mRip,mBss] mRip("lea rdi",mBss(24));
-    [mRaw,mStreamDecimal] mRaw(mStreamDecimal());
+    [mMark] mMark("stream_decimal"); [mRaw] mRaw("4889c6"); [mRip, mBss] mRip("lea rdi", mBss(24));
+    [mRaw, mStreamDecimal] mRaw(mStreamDecimal());
 
     // Quote runs of ordinary bytes in one write. RSI resumes at the next
     // byte of the immutable input even if the current span caused a flush.
-    [mMark] mMark("rt_quote"); [mRip] mRip("call","ptr"); [mRaw] mRaw("50");
-    [mRip,mLit] mRip("lea rax",mLit("\"")); [mRip] mRip("call","stream"); [mRaw] mRaw("5e");
-    [mMark] mMark("stream_run"); [mRaw,mStreamScan] mRaw(mStreamScan());
-    [mRip] mRip("je","stream_special");
-    [mRaw] mRaw("56 4889d0 4889f1 4829d1"); [mRip] mRip("call","stream_write"); [mRaw] mRaw("5e");
-    [mMark] mMark("stream_special"); [mRaw] mRaw("0fb606 4885c0"); [mRip] mRip("je","stream_close");
+    [mMark] mMark("rt_quote"); [mRip] mRip("call", "ptr"); [mRaw] mRaw("50");
+    [mRip, mLit] mRip("lea rax", mLit("\"")); [mRip] mRip("call", "stream"); [mRaw] mRaw("5e");
+    [mMark] mMark("stream_run"); [mRaw, mStreamScan] mRaw(mStreamScan());
+    [mRip] mRip("je", "stream_special");
+    [mRaw] mRaw("56 4889d0 4889f1 4829d1"); [mRip] mRip("call", "stream_write"); [mRaw] mRaw("5e");
+    [mMark] mMark("stream_special"); [mRaw] mRaw("0fb606 4885c0"); [mRip] mRip("je", "stream_close");
     [mRaw] mRaw("48ffc6");
-    [] var step = 0;
-    [step] while (step<5) {
-        [mFresh,mNext] var nextTest = mFresh(mNext);
-        [mEmit,mEscapeProbe,step] mEmit(mEscapeProbe(step));
-        [mRel,mPos,mRefCount,mRefs,nextTest] mRel(mPos,mRefCount,mRefs[mRefCount[0],1],nextTest);
-        [mRip,mLit,mEscapeText,step] mRip("lea rax",mLit(mEscapeText(step)));
-        [mRip] mRip("jmp","stream_escaped");
-        [mMark,nextTest] mMark(nextTest);
-        [step] step = step+1;
+    [] var step: 0..5 = 0;
+    [step] while (step < 5)
+        invariant [step] step >= 0 && step <= 5;
+        decreases [step] 5 - step;
+    {
+        [mNext] if (mNext[0] < 80000 || mNext[0] >= 262144) { [mError] return mError("relocation limit"); }
+        [mFresh, mNext] var nextTest: 80000..262143 = mFresh(mNext);
+        [mEmit, mEscapeProbe, step] mEmit(mEscapeProbe(step));
+        [mPos, mRefCount] if (mPos[0] > 8388604 || mRefCount[0] >= 524288) { [mError] return mError("relocation limit"); }
+        [mRefCount] var rc: 0..524287 = mRefCount[0];
+        [mRefs, rc] if (mRefs[rc] != 0) { [mError] return mError("relocation limit"); }
+        [mRel, mPos, mRefCount, mRefs, rc, nextTest] mRel(mPos, mRefCount, mRefs[rc, 1], nextTest);
+        [mRip, mLit, mEscapeText, step] mRip("lea rax", mLit(mEscapeText(step)));
+        [mRip] mRip("jmp", "stream_escaped");
+        [mMark, nextTest] mMark(nextTest);
+        [step] step = step + 1;
     }
-    [mRip] mRip("jmp","stream_control");
-    [mMark] mMark("stream_escaped"); [mRaw] mRaw("56"); [mImm] mImm(1,2); [mRip] mRip("call","stream_write");
-    [mRaw] mRaw("5e"); [mRip] mRip("jmp","stream_run");
-    [mMark] mMark("stream_close"); [mRip,mLit] mRip("lea rax",mLit("\"")); [mRip] mRip("jmp","stream");
+    [mRip] mRip("jmp", "stream_control");
+    [mMark] mMark("stream_escaped"); [mRaw] mRaw("56"); [mImm] mImm(1, 2); [mRip] mRip("call", "stream_write");
+    [mRaw] mRaw("5e"); [mRip] mRip("jmp", "stream_run");
+    [mMark] mMark("stream_close"); [mRip, mLit] mRip("lea rax", mLit("\"")); [mRip] mRip("jmp", "stream");
 
     // Diagnostics always go to stderr. Panic preserves preceding stdout.
-    [mMark] mMark("rt_warn"); [mRip] mRip("call","ptr"); [mRip] mRip("jmp","stream_stderr");
-    [mMark] mMark("rt_warnNum"); [mRip] mRip("call","stream_decimal"); [mRip] mRip("jmp","stream_stderr");
-    [mMark] mMark("stream_message"); [mRip] mRip("call","stream_length");
-    [mMark] mMark("stream_stderr"); [mRaw] mRaw("4889ca 4889c1"); [mImm] mImm(0,2);
-    [mRip] mRip("jmp","sys_write");
-    [mMark] mMark("rt_failAt"); [mRaw] mRaw("52 51 4885c0"); [mRip] mRip("je","stream_detail");
-    [mRaw] mRaw("50"); [mRip] mRip("load rax","argc"); [mImm] mImm(1,2);
-    [mRip] mRip("cmp rax rcx jle","stream_input");
-    [mRip] mRip("load rax","argv"); [mRaw] mRaw("488b4010"); [mRip] mRip("jmp","stream_path");
-    [mMark] mMark("stream_input"); [mRip,mLit] mRip("lea rax",mLit("input"));
-    [mMark] mMark("stream_path"); [mRip] mRip("call","stream_message"); [mMessage] mMessage(":");
-    [mRaw] mRaw("58"); [mRip] mRip("call","rt_warnNum"); [mMessage] mMessage(": ");
-    [mMark] mMark("stream_detail"); [mRaw] mRaw("58"); [mRip] mRip("call","rt_warn"); [mMessage] mMessage(" ");
-    [mRaw] mRaw("58"); [mRip] mRip("call","rt_warn"); [mRip,mLit] mRip("lea rax",mLit("\n"));
-    [mMark] mMark("panic"); [mRip] mRip("call","stream_message"); [mRip] mRip("call","flush"); [mImm] mImm(0,1);
-    [mRip] mRip("jmp","sys_exit");
+    [mMark] mMark("rt_warn"); [mRip] mRip("call", "ptr"); [mRip] mRip("jmp", "stream_stderr");
+    [mMark] mMark("rt_warnNum"); [mRip] mRip("call", "stream_decimal"); [mRip] mRip("jmp", "stream_stderr");
+    [mMark] mMark("stream_message"); [mRip] mRip("call", "stream_length");
+    [mMark] mMark("stream_stderr"); [mRaw] mRaw("4889ca 4889c1"); [mImm] mImm(0, 2);
+    [mRip] mRip("jmp", "sys_write");
+    [mMark] mMark("rt_failAt"); [mRaw] mRaw("52 51 4885c0"); [mRip] mRip("je", "stream_detail");
+    [mRaw] mRaw("50"); [mRip] mRip("load rax", "argc"); [mImm] mImm(1, 2);
+    [mRip] mRip("cmp rax rcx jle", "stream_input");
+    [mRip] mRip("load rax", "argv"); [mRaw] mRaw("488b4010"); [mRip] mRip("jmp", "stream_path");
+    [mMark] mMark("stream_input"); [mRip, mLit] mRip("lea rax", mLit("input"));
+    [mMark] mMark("stream_path"); [mRip] mRip("call", "stream_message"); [mMessage] mMessage(":");
+    [mRaw] mRaw("58"); [mRip] mRip("call", "rt_warnNum"); [mMessage] mMessage(": ");
+    [mMark] mMark("stream_detail"); [mRaw] mRaw("58"); [mRip] mRip("call", "rt_warn"); [mMessage] mMessage(" ");
+    [mRaw] mRaw("58"); [mRip] mRip("call", "rt_warn"); [mRip, mLit] mRip("lea rax", mLit("\n"));
+    [mMark] mMark("panic"); [mRip] mRip("call", "stream_message"); [mRip] mRip("call", "flush"); [mImm] mImm(0, 1);
+    [mRip] mRip("jmp", "sys_exit");
 
     // The new self frontend never reads inside a capture. Check this
     // before writing any bytes. The next read invalidates even an empty span.
-    [mReadLimit,mFlags,size,bufIndex] var limit = mReadLimit(mFlags[3],size[bufIndex["mSourceWindow"]]);
-    [limit] if (limit<0) { [mError] return mError("invalid source window"); }
-    [limit] var shared = limit>1048576;
-    [shared,captured,mBss,limit] var sourceBytes = shared ? captured : mBss(limit+1);
+    [mFlags] var selfMode: 0..1 = mFlags[3] != 0 ? 1 : 0;
+    [mReadLimit, selfMode, size, bufIndex] var limit: -1..2097152 = mReadLimit(selfMode, size[bufIndex["mSourceWindow"]]);
+    [limit] if (limit < 0) { [mError] return mError("invalid source window"); }
+    [limit] var shared: 0..1 = limit > 1048576 ? 1 : 0;
+    [shared, captured, mBss, limit] var sourceBytes: 0..262143 = shared != 0 ? captured : mBss(limit + 1);
     [mMark] mMark("rt_read");
-    [shared] if (shared) {
-        [mRip,current] mRip("load rcx",current);
-        [mRip] mRip("test rcx jne","stream_nested");
+    [shared] if (shared != 0) {
+        [mRip, current] mRip("load rcx", current);
+        [mRip] mRip("test rcx jne", "stream_nested");
     }
-    [mRip] mRip("call","ptr");
-    [borrowed] if (borrowed) { [mImm] mImm(1,0); [mRip,length] mRip("store rcx",length); }
-    [mRip,sourceBytes] mRip("lea rcx",sourceBytes);
-    [mImm,limit] mImm(2,limit+1); [mRip] mRip("call","sys_read"); [mImm,limit] mImm(1,limit);
-    [mRip] mRip("cmp rax rcx ja","stream_source"); [mRaw] mRaw("4889c2 4885c0");
-    [mRip] mRip("je","stream_intern");
-    [mRaw] mRaw("4889c1"); [mRip,sourceBytes] mRip("lea rdi",sourceBytes); [mRaw] mRaw("31c0 fc f2ae");
-    [mRip] mRip("je","stream_source");
-    [borrowed] if (borrowed) {
+    [mRip] mRip("call", "ptr");
+    [borrowed] if (borrowed != 0) { [mImm] mImm(1, 0); [mRip, length] mRip("store rcx", length); }
+    [mRip, sourceBytes] mRip("lea rcx", sourceBytes);
+    [mImm, limit] mImm(2, limit + 1); [mRip] mRip("call", "sys_read"); [mImm, limit] mImm(1, limit);
+    [mRip] mRip("cmp rax rcx ja", "stream_source"); [mRaw] mRaw("4889c2 4885c0");
+    [mRip] mRip("je", "stream_intern");
+    [mRaw] mRaw("4889c1"); [mRip, sourceBytes] mRip("lea rdi", sourceBytes); [mRaw] mRaw("31c0 fc f2ae");
+    [mRip] mRip("je", "stream_source");
+    [borrowed] if (borrowed != 0) {
         // RDI points one past the checked input after REPNE SCASB.
         // Publish the length and a fresh negative generation. Reject wrap.
-        [mRaw] mRaw("c60700 4889d1"); [mRip,length] mRip("store rcx",length);
-        [mRip,generation] mRip("load rax",generation); [mRaw] mRaw("48ffc8");
-        [mRip] mRip("test rax jns","pool_invalid"); [mRip,generation] mRip("store rax",generation);
+        [mRaw] mRaw("c60700 4889d1"); [mRip, length] mRip("store rcx", length);
+        [mRip, generation] mRip("load rax", generation); [mRaw] mRaw("48ffc8");
+        [mRip] mRip("test rax jns", "pool_invalid"); [mRip, generation] mRip("store rax", generation);
         [mRaw] mRaw("c3");
     }
-    [mMark] mMark("stream_intern"); [mRip,sourceBytes] mRip("lea rax",sourceBytes); [mRaw] mRaw("4889d1");
-    [mRip] mRip("jmp","intern");
-    [mFault,shared] return mFault(1,shared);
+    [mMark] mMark("stream_intern"); [mRip, sourceBytes] mRip("lea rax", sourceBytes); [mRaw] mRaw("4889d1");
+    [mRip] mRip("jmp", "intern");
+    [mFault, shared] return mFault(1, shared);
 }
 
 // Insert immediately after calling the raw entry. Preserve its return
 // value across flush. A failed final flush exits 2, other faults exit 1.
-unverified proc mRuntime() uses [mBss,mRaw,mRip,mMark,mFault,mSystem,mPool,mStream,mFlags,mInteractive,mBorrowSource,size,bufIndex] {
-    [mBss] var finishing = mBss(8);
+intent MachineRuntime<i64>() -> 0..0 {
+    uses [MachineBss, MachineRaw, MachineRip, MachineMark, MachineFault, MachineSystem, MachinePool, MachineStream, MachineBorrowSource];
+    effects [mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mLiteral, mValues, mValueCount, mDataBytes, mWindows, mFlags, mEventPolicy, mInteractive, size, bufIndex, byte, len, failAt];
+    ensures result == 0;
+}
+proc mRuntime implements MachineRuntime {
+    [mBss] var finishing: 0..262143 = mBss(8);
     // Save the result and set EAX to 1 for the final-flush flag.
-    [mRaw] mRaw("50 b801000000"); [mRip,finishing] mRip("store rax",finishing); [mRip] mRip("call","flush");
-    [mRaw] mRaw("58"); [mRip] mRip("jmp","sys_exit");
-    [mMark] mMark("bad"); [mRip,finishing] mRip("load rax",finishing); [mRaw] mRaw("48ffc0");
-    [mRip] mRip("jmp","sys_exit");
-    [mFault] mFault(2,0);
+    [mRaw] mRaw("50 b801000000"); [mRip, finishing] mRip("store rax", finishing); [mRip] mRip("call", "flush");
+    [mRaw] mRaw("58"); [mRip] mRip("jmp", "sys_exit");
+    [mMark] mMark("bad"); [mRip, finishing] mRip("load rax", finishing); [mRaw] mRaw("48ffc0");
+    [mRip] mRip("jmp", "sys_exit");
+    [mFault] mFault(2, 0);
     // No application receives access to the proof store.
-    [mInteractive] if (!mInteractive[0]) {
+    [mInteractive] if (mInteractive[0] == 0) {
         [mMark] mMark("rt_cacheOpen"); [mMark] mMark("rt_cacheGet"); [mMark] mMark("rt_cachePut");
     }
     [mMark] mMark("rt_cacheCommit");
     [mRaw] mRaw("31c0 c3");
-    [mMark] mMark("rt_nargs"); [mRip] mRip("load rax","argc"); [mRaw] mRaw("c3");
-    [mBorrowSource,mFlags,size,bufIndex] var borrowed =
-        mBorrowSource(mFlags[3],size[bufIndex["mSourceWindow"]],size[bufIndex["mSourcePages"]]);
-    [mSystem] mSystem(); [mPool,borrowed] mPool(borrowed);
-    [mStream,borrowed] return mStream(borrowed);
+    [mMark] mMark("rt_nargs"); [mRip] mRip("load rax", "argc"); [mRaw] mRaw("c3");
+    [mFlags] var selfMode: 0..1 = mFlags[3] != 0 ? 1 : 0;
+    [mBorrowSource, selfMode, size, bufIndex] var borrowed: 0..1 =
+        mBorrowSource(selfMode, size[bufIndex["mSourceWindow"]], size[bufIndex["mSourcePages"]]);
+    [mSystem] mSystem(); [mPool, borrowed] mPool(borrowed);
+    [mStream, borrowed] return mStream(borrowed);
 }
 
 // A line already has a byte pointer. A command-line argument comes
 // from the next slot and uses two-byte characters only on Windows.
-buffer mReal[1];
-unverified proc mArgument(asText,asReal,fromLine) uses [mRaw,mRip,mBss,mWindows,mReal,mImm,mCharacterWidth] {
-    [mRaw,fromLine] mRaw(fromLine ? "4889c6" : "498b3424 4983c408");
-    [asText] if (asText) {
-        [mRip,mBss] mRip("lea rax",mBss(4097));
-        [mRip] return mRip("call","io_string");
-    }
-    [mCharacterWidth,fromLine,mWindows] var width = mCharacterWidth(fromLine,mWindows[0]);
-    [asReal] if (asReal) {
-        [mReal] mReal[0] = 1;
-        [mImm,width] mImm(2,width);
-        [mRip] mRip("call","real_read");
-        [mRip] return mRip("jb","bad");
-    }
-    [mRip,width] return mRip("call",width==2 ? "wide_integer" : "io_integer");
+buffer mReal[1]: 0..1;
+
+intent MachineArgument<i64>(asText: 0..1, asReal: 0..1, fromLine: 0..1) -> 0..0 {
+    uses [MachineRaw, MachineRip, MachineBss, MachineImm, MachineCharacterWidth];
+    effects [mWindows, mReal, mNext, mSymbols, mPos, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
 }
+proc mArgument implements MachineArgument {
+    [mRaw, fromLine] mRaw(fromLine != 0 ? "4889c6" : "498b3424 4983c408");
+    [asText] if (asText != 0) {
+        [mRip, mBss] mRip("lea rax", mBss(4097));
+        [mRip] return mRip("call", "io_string");
+    }
+    [mCharacterWidth, fromLine, mWindows] var width: 1..2 = mCharacterWidth(fromLine, mWindows[0]);
+    [asReal] if (asReal != 0) {
+        [mReal] mReal[0] = 1;
+        [mImm, width] mImm(2, width);
+        [mRip] mRip("call", "real_read");
+        [mRip] return mRip("jb", "bad");
+    }
+    [mRip, width] return mRip("call", width == 2 ? "wide_integer" : "io_integer");
+}
+
 // A nonzero window starts the result. Later cells reuse the same
 // allocation, flushing before each separator if necessary.
-unverified proc mAppend(asText,window,asReal) uses [mReal,mRip,mRaw,mNext,mSymbols,mBegin,mEmit,mError,mOutputSetup,mOutputCopy] {
-    [window] if (window) {
-        [mBegin,mNext,mSymbols,window] var limit=mBegin(mNext[1,1],mSymbols["io_buffer",1],window);
-        [limit] if (!limit) { [mError] return mError("invalid BSS reservation"); }
-        [mRip] mRip("lea rdi","io_buffer");
-        [mEmit,limit] mEmit(limit);
-        [asText] if (asText) {
-            [mRaw,mOutputSetup,window] mRaw(mOutputSetup(window));
-            [mRip] mRip("call","length");
-            [mRaw,mOutputCopy] return mRaw(mOutputCopy());
+intent MachineAppend<i64>(asText: 0..1, window: 0..65536, asReal: 0..1) -> 0..0 {
+    uses [MachineRip, MachineRaw, MachineBegin, MachineEmit, MachineError, MachineOutputSetup, MachineOutputCopy];
+    effects [mReal, mNext, mSymbols, mPos, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
+}
+proc mAppend implements MachineAppend {
+    [window] if (window != 0) {
+        [window] if (window < 20) { [mError] return mError("invalid BSS reservation"); }
+        [mBegin, mNext, mSymbols, window] var limit: 0..144115188075855871 = mBegin(mNext[1, 1], mSymbols["io_buffer", 1], window);
+        [limit] if (limit == 0) { [mError] return mError("invalid BSS reservation"); }
+        [mRip] mRip("lea rdi", "io_buffer");
+        [mEmit, limit] mEmit(limit);
+        [asText] if (asText != 0) {
+            [window] if (window < 4096) { [mError] return mError("invalid BSS reservation"); }
+            [mRaw, mOutputSetup, window] mRaw(mOutputSetup(window));
+            [mRip] mRip("call", "length");
+            [mRaw, mOutputCopy] return mRaw(mOutputCopy());
         }
     } else {
-        [mRip] mRip("call","io_room");
-        [mRaw,mOutputSetup] mRaw(mOutputSetup(0));
+        [mRip] mRip("call", "io_room");
+        [mRaw, mOutputSetup] mRaw(mOutputSetup(0));
     }
-    [asReal] if (asReal) {
+    [asReal] if (asReal != 0) {
         [mReal] mReal[0] = 1;
-        [mRip] mRip("call","real_write");
-        [mRip] return mRip("jb","bad");
+        [mRip] mRip("call", "real_write");
+        [mRip] return mRip("jb", "bad");
     }
-    [mRip] return mRip("call","io_decimal");
+    [mRip] return mRip("call", "io_decimal");
 }
-unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mSymbols,mPos,mBias,mDecimalCode,mEmit,mLocal,mRaw,mRip,mWindows,mImm,mApi,mMark,mTransfer,mOsExit,mIoReturn,mArgumentSetup,mParseNumber,mFlags] {
+
+intent MachineFinish<i64>(terminalSlot: 0..63) -> 0..0 {
+    uses [MachineRealText, MachineDecimalCode, MachineEmit, MachineLocal, MachineRaw, MachineRip, MachineImm, MachineApi, MachineMark, MachineTransfer, MachineOsExit, MachineIoReturn, MachineArgumentSetup, MachineParseNumber];
+    effects [mWindows, mFlags, mEventPolicy, bufIndex, mReal, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
+}
+proc mFinish implements MachineFinish {
+    [mWindows] var win: 0..1 = mWindows[0];
+    [mFlags] var ev: 0..1 = mFlags[9] != 0 ? 1 : 0;
+    [mEventPolicy] var fsrc: 0..1 = mEventPolicy[10] != 0 ? 1 : 0;
     // The newline has its own reserved slot.
-    [mRaw] mRaw("c6070a 48ffc7"); [mRip] mRip("call","io_flush");
-    [mFlags] if (mFlags[9]) {
+    [mRaw] mRaw("c6070a 48ffc7"); [mRip] mRip("call", "io_flush");
+    [ev] if (ev != 0) {
         // A status slot always follows a payload, so zero means the
         // legacy interface. The handler cannot change scalar arguments.
-        [terminalSlot] if (terminalSlot) {
-            [mEmit,mLocal,terminalSlot] mEmit(mLocal(terminalSlot,0));
-            [mEventPolicy] if (mEventPolicy[10]) {
-                [mRip] mRip("test rax je","event_end");
-                [mRip] mRip("js","file_failure");
+        [terminalSlot] if (terminalSlot != 0) {
+            [mEmit, mLocal, terminalSlot] mEmit(mLocal(terminalSlot, 0));
+            [fsrc] if (fsrc != 0) {
+                [mRip] mRip("test rax je", "event_end");
+                [mRip] mRip("js", "file_failure");
             } else {
                 [mRaw] mRaw("4883f801");
-                [mRip] mRip("je","event_end");
-                [mRip] mRip("ja","bad");
+                [mRip] mRip("je", "event_end");
+                [mRip] mRip("ja", "bad");
             }
         }
-        [mRip] mRip("jmp","event_next");
+        [mRip] mRip("jmp", "event_next");
         [mMark] mMark("event_end");
     }
-    [mWindows] var statusReg = mWindows[0] ? 1 : 7;
-    [mImm,statusReg] mImm(statusReg,0); [mRip] mRip("jmp","io_exit");
-    [mEventPolicy] if (mEventPolicy[10]) {
+    [win] var statusReg: 1..7 = win != 0 ? 1 : 7;
+    [mImm, statusReg] mImm(statusReg, 0); [mRip] mRip("jmp", "io_exit");
+    [fsrc] if (fsrc != 0) {
         [mMark] mMark("file_failure");
-        [mImm,statusReg] mImm(statusReg,1);
-        [mRip] mRip("jmp","io_exit");
+        [mImm, statusReg] mImm(statusReg, 1);
+        [mRip] mRip("jmp", "io_exit");
     }
-    [mMark] mMark("bad"); [mImm,statusReg] mImm(statusReg,2);
+    [mMark] mMark("bad"); [mImm, statusReg] mImm(statusReg, 2);
     [mMark] mMark("io_exit");
-    [mRaw,mOsExit,mWindows] mRaw(mOsExit(mWindows[0],0));
-    [mWindows] if (mWindows[0]) { [mApi] mApi("ExitProcess"); }
+    [mRaw, mOsExit, win] mRaw(mOsExit(win, 0));
+    [win] if (win != 0) { [mApi] mApi("ExitProcess"); }
 
     // Reserve one separator and the longest signed binary64 spelling.
     // Preserve the pending value, string cursor and outer call frame.
@@ -1227,46 +1301,46 @@ unverified proc mFinish(terminalSlot) uses [mEventPolicy,mReal,mRealText,mSymbol
     [mRaw] mRaw("488d4f19 4c39f9 7701 c3");
     [mMark] mMark("io_flush");
     [mRaw] mRaw("50 56 55 4889e5 4883e4f0 4883ec30");
-    [mRip] mRip("lea rsi","io_buffer");
+    [mRip] mRip("lea rsi", "io_buffer");
     [mRaw] mRaw("4829f7");
-    [mWindows] if (mWindows[0]) {
-        [mImm] mImm(1,-11);
+    [win] if (win != 0) {
+        [mImm] mImm(1, -11);
         [mApi] mApi("GetStdHandle"); [mRaw] mRaw("4889c3");
-    } else { [mImm] mImm(3,1); }
+    } else { [mImm] mImm(3, 1); }
     [mMark] mMark("io_write"); [mTransfer] mTransfer(0);
-    [mRip] mRip("test rax jle","bad");
-    [mRaw] mRaw("4801c6 4829c7"); [mRip] mRip("jne","io_write");
-    [mRip] mRip("lea rdi","io_buffer");
+    [mRip] mRip("test rax jle", "bad");
+    [mRaw] mRaw("4801c6 4829c7"); [mRip] mRip("jne", "io_write");
+    [mRip] mRip("lea rdi", "io_buffer");
     [mRaw] mRaw("c9 5e 58 c3");
 
     // Keep each decoded argument independent. Include the terminator
     // in the conversion limit on both operating systems.
     [mMark] mMark("io_string");
-    [mRaw,mArgumentSetup,mWindows] mRaw(mArgumentSetup(mWindows[0]));
-    [mWindows] if (mWindows[0]) {
-        [mApi] mApi("WideCharToMultiByte"); [mRip] mRip("test eax je","bad");
+    [mRaw, mArgumentSetup, win] mRaw(mArgumentSetup(win));
+    [win] if (win != 0) {
+        [mApi] mApi("WideCharToMultiByte"); [mRip] mRip("test eax je", "bad");
     } else {
-        [mRip] mRip("jne","bad");
+        [mRip] mRip("jne", "bad");
     }
-    [mRaw,mIoReturn,mWindows] mRaw(mIoReturn(mWindows[0],0));
+    [mRaw, mIoReturn, win] mRaw(mIoReturn(win, 0));
     // Windows event programs also read narrow text from the stream.
-    [mMark,mWindows] mMark(mWindows[0] ? "wide_integer" : "io_integer");
-    [mRaw,mParseNumber,mWindows] mRaw(mParseNumber(mWindows[0]));
-    [mRip] mRip("jmp","bad");
-    [mWindows,mFlags] if (mWindows[0] && mFlags[9]) {
+    [mMark, win] mMark(win != 0 ? "wide_integer" : "io_integer");
+    [mRaw, mParseNumber, win] mRaw(mParseNumber(win));
+    [mRip] mRip("jmp", "bad");
+    [win, ev] if (win != 0 && ev != 0) {
         [mMark] mMark("io_integer");
-        [mRaw,mParseNumber] mRaw(mParseNumber(0));
-        [mRip] mRip("jmp","bad");
+        [mRaw, mParseNumber] mRaw(mParseNumber(0));
+        [mRip] mRip("jmp", "bad");
     }
 
     // Print signed results from 24 bytes of temporary stack space.
-    [mMark] mMark("io_decimal"); [mRaw,mDecimalCode] mRaw(mDecimalCode());
-    [mRip] mRip("ja","bad");
+    [mMark] mMark("io_decimal"); [mRaw, mDecimalCode] mRaw(mDecimalCode());
+    [mRip] mRip("ja", "bad");
     [mRaw] mRaw("f3a4 4883c418 c3");
-    [mReal] if (mReal[0]) {
-        [mRealText,mSymbols,mPos,mBias] var realCode=mRealText(
-            mSymbols["real_read",1],mSymbols["real_write",1],mPos,mBias);
-        [mRaw,realCode] mRaw(realCode);
+    [mReal] if (mReal[0] != 0) {
+        [mRealText, mSymbols, mPos, mBias] var realCode: 0..65535 = mRealText(
+            mSymbols["real_read", 1], mSymbols["real_write", 1], mPos, mBias);
+        [mRaw, realCode] mRaw(realCode);
     }
     [] return 0;
 }

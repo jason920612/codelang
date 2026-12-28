@@ -2,6 +2,19 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.445
+
+Stage B2a（Issue `#45` 完成並關閉：`compiler/machine/runtime.cl` 清零）：一次將 `runtime.cl` 全部 10 個剩餘豁免程序（`mTransfer`、`mSystem`、`mFault`、`mPool`、`mMessage`、`mStream`、`mRuntime`、`mArgument`、`mAppend`、`mFinish`）轉換為已形式證明的效果化 `<i64>` 程序，並將 `compiler/machine/syntax.cl` 的 `size[513]: 0..1048576` 與 `compiler/machine/runtime.cl` 的 `mReal[1]: 0..1` 型別化。在 `mSystem` 與 `mFinish` 頂端單次綁定 `win`／`ev`／`fsrc` 以收斂路徑數，於 `mStream` 補上標籤／重定位／`mRefs` 界限守衛與 `while (step < 5)` 遞減量，並於 `mAppend` 的文字輸出分支補上 `MachineOutputSetup` 要求的 `window >= 4096` 守衛。**`compiler/machine/runtime.cl`（`#45`，共 17 個豁免程序）全部清零。**
+
+- **已形式證明 vs 執行期檢查與豁免**：
+  - **靜態已證明**：新增 `MachineTransfer`、`MachineSystem`、`MachineFault`、`MachinePool`、`MachineMessage`、`MachineStream`、`MachineRuntime`、`MachineArgument`、`MachineAppend`、`MachineFinish` 十份嚴格效果契約，`self.clproj` 合約總數升至 **`1,066 / 1,408`**。全部 BSS 配置範圍、重定位表索引、故障群組迴圈（`mFault`）、跳脫探測迴圈（`mStream`）、視窗容量（`mAppend`）與跨平台旗標分流皆已靜態證明。
+  - **執行期強制檢查**：各程序透過 Stage B1e 邊界呼叫純 `$string`／更新型 `$string` 契約（`mTransferCode`、`mTransferFault`、`mFrameCode`、`mOsExit`、`mIoReturn`、`mLinuxOpen`、`mFileErrorCode`、`mFaultSymbol`、`mFaultText`、`mParseNumber`、`mDecodeEscape`、`mStreamDecimal`、`mStreamScan`、`mEscapeText`、`mArgumentSetup`、`mOutputSetup`、`mOutputCopy`、`mDecimalCode`、`mRealText`），前置條件與邊界仍由 `mBoundary` 執行期檢查。產出之執行檔對作業系統呼叫（Win32／Linux syscall）仍依賴 OS 回傳契約。
+  - **仍豁免項目**：`compiler/self.clproj.limits.json` 由 `165` 降至 **`155`**（移除上述 10 個程序；零新增、零調高；`reference` `141`／`arm64` `126` 零差異／`macos` `124`／`bootstrap/exemptions.json` `141` 皆零變動）。僅 `reference_effects.json` 與 `arm64_effects.json` 因 `size[513]` 宣告位置調整而刷新效果順序。
+- **驗收結果**：
+  - **Windows AMD64 四向固定點**：`build\out445\{two,three,pinned2}.exe`（`out444` 與 `out443` 雙種子）完全一致（SHA-256 `578C4CD3A9A7E365FDEE4AA672B98DB8DADF381EFD137CF9344AFAD513BCA379`）。
+  - **四前端 `check`**：`self`（`155`）、`reference`（`141`）、`arm64`（`126`）、`macos`（`124`）皆 `RC=0`。
+  - **Linux AMD64 交叉編譯與自舉稽核**：`build\out445\two-linux-amd64`（`1,363,760` B、`61CA461BD5F7F3CF777520C953D9930E7C771FC6B6A90B7F7A4A5D53109A1137`）；`python tools/bootstrap_native.py` 通過（`569` 嚴格／`141` 豁免、`0` 變動）；`str_boundary.cl` `--strict` 編譯與執行皆 `RC=0`。
+
 ## 1.444
 
 Stage B1g（Issue `#44` 完成並關閉：`compiler/machine/images.cl` 清零）：將 `images.cl` 最後 3 個豁免程序 `mApi`、`mImports`、`mLink` 轉換為已形式證明的效果化 `<i64>` 程序。為控制符號路徑數並將 `MachineHeap` 的 `windows` 分支固定為常數 `0`／`1`（消除 `mImports` 呼叫 `mHeap` 時的 `runtime.cl:571` `inconsistent comparison`），抽出 `MachineEmitHeap`／`mEmitHeap`（`88` 路徑）、`MachineEmitMap`／`mEmitMap`（`45` 路徑）與 `MachineLinkTail`／`mLinkTail`；將 `MachineImports<i64>`、`MachineHeapImports<i64>` 的 `directory` 上界擴至 `4294967295`，`MachineInit`／`MachineSeal<i64>` 標籤上界擴至 `0..2147483647` 並將 `mSeal` 哨兵 `-1` 改為 `1`；同步將 12 個共用緩衝區型別化並置於未型別化緩衝區前：`entry.cl`（`mInteractive`）、`lowering.cl`（`mHeapUse`、`mHistory`）、`syntax.cl`（`mSourcePages`、`files`、`bufIndex`）、`modules.cl`（`mEventPolicy`、`mModuleName`、`mFileModule`）、`proof_pass.cl`（`incremental`、`codeHits`、`emitted`）。**`#44` 涵蓋的三個模組（`amd64_symbols.cl`、`assembler.cl`、`images.cl`，共 16 個豁免程序）全部清零。**

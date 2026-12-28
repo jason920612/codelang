@@ -254,6 +254,7 @@ proc mCoordinate implements SourceCoordinate {
 buffer mSourcePages[4096]: 0..65568;
 buffer files[1025]: 0..65535;
 buffer bufIndex[65536]: 0..512;
+buffer size[513]: 0..1048576;
 
 buffer tokens[1048576];
 buffer cursor[1];
@@ -642,7 +643,6 @@ buffer nameSlots[32768];
 buffer nb[1];
 buffer bufName[513];
 buffer bufLine[513];
-buffer size[513];
 buffer body[1409];
 buffer stTop[1];
 buffer action[16384];
