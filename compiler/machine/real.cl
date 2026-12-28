@@ -1082,6 +1082,8 @@ proc realLimbStep implements RealLimbStep {
 }
 
 buffer realVar[28169]: 0..2;
+buffer realText[262144]: 0..65535;
+buffer realExpr[262144]: 0..2;
 
 // Scratch integer for decimal conversion, in 30-bit limbs.
 buffer realLimb[56];
@@ -1281,8 +1283,6 @@ unverified proc realParse(text) uses [realExponentDigit,realDecimalDigit,realLim
 // A binary64 literal is an integer node holding its key. The spelling
 // marks the node and is short enough to quote. Declaration rows keep
 // both spelled endpoints for the same reason.
-buffer realText[262144];
-buffer realExpr[262144];
 // A local with a declared range. Other locals take the kind of their value.
 buffer realTyped[28169];
 buffer realLow[28169];

@@ -2,6 +2,19 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.451
+
+Stage B2c（Issue `#43` 進度 `5/12 -> 9/12`：**首度驗證互相遞迴的 `diverges;` 效果化 `<i64>` 程序**）：將 `compiler/machine/lowering.cl` 的 4 個遞迴／互遞迴運算式降階程序轉換為已形式證明之嚴格效果程序：`mLane`（`371` 路徑、`diverges;`）、`mAddress`（拆出 `mAddressBounds`，`216` 路徑、`diverges;`）、`mExpr`（拆出 `mExprShaderArg`、`mExprShaderStep`、`mExprShaderLoop`、`mExprShader`、`mExprCallNamed`、`mExprCallEmit`、`mExprCall`、`mExprUnary`、`mExprDiv`、`mExprOp`，`312`／`146`／`18` 路徑、`diverges;`）與 `mVector`（`18` 路徑、`diverges;`）；新增 `mShaderMem[286752]: 0..4294967297` 取代 `entry.cl` 的 `flowMemory`、`mNewLabel` 與 `mShaderIssue`，並將 17 個共用緩衝區型別化置於各檔檢查前綴：`syntax.cl`（`eTop`、`op`、`val`、`loc`、`count`、`child`、`slot`、`target`、`nf`）、`bounds.cl`（`wide`、`outLo`、`outHi`、`effectList`）、`flow.cl`（`extent`、`lengthName`）、`units.cl`（`outUnit`）、`real.cl`（`realText`、`realExpr`）、`modules.cl`（`mLinkSlot`、`mRecords`）。
+
+- **已形式證明 vs 執行期檢查與豁免**：
+  - **靜態已證明**：新增 16 份嚴格契約／效果程序（含互遞迴 `diverges;`），全部陣列／運算式／標籤／著色器索引與迴圈遞減量皆靜態證明；GPU 著色器路徑仍守衛 `131,071` 上界以配合既有著色器契約，其餘運算式路徑支援完整 `262,143` 上界。
+  - **執行期強制檢查**：互遞迴 `diverges;` 程序保留 `384` 幀呼叫深度執行期守衛（`fault:call depth`）；純 `$string` 邊界呼叫仍經 Stage B1e 執行期把關。
+  - **仍豁免項目**：`compiler/self.clproj.limits.json` 由 `149` 降至 **`145`**（移除 `mAddress`、`mExpr`、`mLane`、`mVector`；零新增、零調高；`reference` `141`／`arm64` `126` 零差異／`macos` `124`／`bootstrap/exemptions.json` `141` 皆零變動）。僅 `reference`／`arm64`／`macos` 的 `*_effects.json` 因共用緩衝區位置調整而刷新效果順序。
+- **驗收結果**：
+  - **Windows AMD64 四向固定點**：`build\out451\{two,three,cross2}.exe`（`out450\two.exe` 與 `out450\one.exe` 雙種子）完全一致（SHA-256 `56B6994F3441716497F8DB1DA146443DB1097127B19BBAB5F88A65A59DBE03F3`）。
+  - **四前端 `check`**：`self`（`145`）、`reference`（`141`）、`arm64`（`126`）、`macos`（`124`）皆 `RC=0`。
+  - **Linux AMD64 交叉編譯與自舉稽核**：`build\out451\clself-linux`（`1,372,320` B、`80C9794DE1CA2496D763254D0DF5BA7A6065475E3743007FF930F63ACD8F88A0`）；`python tools/bootstrap_native.py` 通過（`569` 嚴格／`141` 豁免、`0` 變動）；`str_boundary.cl` `--strict` 編譯與執行皆 `RC=0`。
+
 ## 1.450
 
 正式啟用 **`262,144`** AST 運算式節點容量（解除 `cli.cl:684: limit expressions` 瓶頸，供後續驗證 `lowering.cl` 與其餘 149 個豁免程序使用）：將 `compiler/machine/syntax.cl` 的 `op`、`val`、`loc`、`count`、`height`、`slot`、`target` 擴至 `[262144]`、`child` 擴至 `[2097152]`、`make` 內 `nextIndex(eTop[0], 262144)`；同步將 `compiler/machine/real.cl`（`realText`、`realExpr`）、`compiler/machine/views.cl`（`writeSite`）與 `compiler/machine/reference_heap.cl`（`parentEdge`）擴至 `[262144]`。零修改 `compiler/*.cl`、`compiler/macos/*`、`bootstrap/*`、`tools/*`。

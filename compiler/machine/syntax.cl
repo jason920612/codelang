@@ -257,6 +257,15 @@ buffer bufIndex[65536]: 0..512;
 buffer size[513]: 0..2097152;
 buffer arity[1409]: 0..8;
 buffer fnIndex[65536]: 0..1408;
+buffer eTop[1]: 0..262143;
+buffer op[262144]: 0..65535;
+buffer val[262144]: -9223372036854775808..9223372036854775807;
+buffer loc[262144]: 0..129048577;
+buffer count[262144]: 0..8;
+buffer child[2097152]: 0..262143;
+buffer slot[262144]: -1..63;
+buffer target[262144]: -1..65535;
+buffer nf[2]: 0..1408;
 
 buffer tokens[1048576];
 buffer cursor[1];
@@ -426,16 +435,8 @@ buffer edgeTop[1];
 buffer edgeIndex[65536];
 buffer edgeWindow[4];
 // Shared expression graph. Nodes have up to eight ordered operand edges.
-buffer eTop[1];
-buffer op[262144];
-buffer val[262144];
-buffer loc[262144];
-buffer count[262144];
-buffer child[2097152];
 // Magnitude is height. Negative iff the subtree reads result.
 buffer height[262144];
-buffer slot[262144];
-buffer target[262144];
 // Children are finished before the parent is allocated. The current
 // level's slots cannot be reused by any nested expression. Both input
 // formats agree on edge order, unary minus and literal slice widths.
@@ -606,7 +607,6 @@ unverified proc parseExpr(p,depth,level) uses [error,issue,primary,operandFloor,
 
 // Common function index. Parameters and local slots are scoped per function.
 // The second cell is enabled only while reading the raw suffix.
-buffer nf[2];
 buffer fnName[1409];
 buffer fnLine[1409];
 buffer uses[1409];

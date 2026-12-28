@@ -1769,7 +1769,7 @@ unverified proc mCheckedCall(f,fault,mode) uses [mLinkId,mLinkSlot,mEmit,mCallGu
     [mEmit,mCallFrame,j] return mEmit(mCallFrame(j,0));
 }
 
-unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrameProbe,mFrameTail,mFrameBranch,mFrameResult,mSaveStatus,mAbiArgs,mProviderTest,mProviderFault,mCallbackPart,mGrowTransfer,mSlotLoad,mAbiTarget,mMandatory,heapResult,writeCount,mCString,len,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputWindow,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords,fnIndex,arg,mSpvDomain,body,pre,outLo,outHi,realUse,mShaderParameter,flowMemory,mShaderBase,eTop,lower,issue,fnLine,mShaderError,mExpr,mSpvSection,mShaderOpen,mPos] {
+unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrameProbe,mFrameTail,mFrameBranch,mFrameResult,mSaveStatus,mAbiArgs,mProviderTest,mProviderFault,mCallbackPart,mGrowTransfer,mSlotLoad,mAbiTarget,mMandatory,heapResult,writeCount,mCString,len,byte,upper,mImm,mMark,mFresh,mNext,mEventStorage,mHeapUse,lengthSlot,lengthName,realVar,realOutLow,mEmit,mEventId,mEventPolicy,mOutputWindow,spec,mConsoleStart,entryOffset,arity,extent,parameterRow,mRaw,mRip,mBss,mLocal,mElements,updateCount,paramUnit,mArgument,mGuard,mCheckedCall,outUnit,mAppend,mFinish,mFlags,mStartup,mError,mSession,mRecords,fnIndex,arg,mSpvDomain,body,pre,outLo,outHi,realUse,mShaderParameter,mShaderMem,mShaderBase,eTop,lower,issue,fnLine,mShaderError,mExpr,mSpvSection,mShaderOpen,mPos] {
     [spec,f] var s = spec[f];
     [s] var base=s*8;
     [outUnit,s,byte] if (outUnit[s] && byte(outUnit[s],0)==64) {
@@ -1785,8 +1785,8 @@ unverified proc mApplication(f) uses [mFrameRead,mFrameWrite,mCurrentSize,mFrame
         [] var pos=0;
         [pos,n,valid] while (valid && pos<n) {
             [base,pos] var cell=base+pos;
-            [mShaderParameter,flowMemory,mShaderBase,eTop,f,entry,pos,lower,upper,cell,extent,parameterRow,realVar,paramUnit] valid=mShaderParameter(
-                flowMemory[2*(mShaderBase(eTop[0],f,entry)+1+pos),2],lower[cell],upper[cell],entry,pos,
+            [mShaderParameter,mShaderMem,mShaderBase,eTop,f,entry,pos,lower,upper,cell,extent,parameterRow,realVar,paramUnit] valid=mShaderParameter(
+                mShaderMem[2*(mShaderBase(eTop[0],f,entry)+1+pos),2],lower[cell],upper[cell],entry,pos,
                 extent[parameterRow(cell)] || realVar[parameterRow(cell)] || paramUnit[cell]);
             [pos] pos=pos+1;
         }
@@ -2202,7 +2202,7 @@ unverified proc mProgram(f,self) uses [extent,mSymbols,mBase,fnName,size,bufInde
 // summarize marks only dependencies of this entry. Emit each reachable
 // function once in dependency order. For SPIR-V a negative rank first
 // visits the same rows to put constants before all function bodies.
-unverified proc mCompile(f,platform,self) uses [effectList,summarize,scheduled,edge,uses,spec,mRaw,mSpvSection,mShaderHex,mShaderBound,eTop,nf,mSpvStart,schedule,reached,mApplication,nodeCount,nodeExpr,order,count,child,mSpvPhase,op,val,issue,loc,mShaderError,mExpr,mSpvLeft,slot,arity,mShaderBase,flowMemory,mSpvRange,mCString,mShaderLine,mShaderOp,mPos,mSpvWords,mWords,mRecord,mSpvTail,mShaderText,mProgram,mFunction,mNamed,mBss,mLink] {
+unverified proc mCompile(f,platform,self) uses [effectList,summarize,scheduled,edge,uses,spec,mRaw,mSpvSection,mShaderHex,mShaderBound,eTop,nf,mSpvStart,schedule,reached,mApplication,nodeCount,nodeExpr,order,count,child,mSpvPhase,op,val,issue,loc,mShaderError,mExpr,mSpvLeft,slot,arity,mShaderBase,mShaderMem,mSpvRange,mCString,mShaderLine,mShaderOp,mPos,mSpvWords,mWords,mRecord,mSpvTail,mShaderText,mProgram,mFunction,mNamed,mBss,mLink] {
     [summarize,f] summarize(f);
     [] var i=0;
     [platform] if (platform>=2) {
@@ -2235,8 +2235,8 @@ unverified proc mCompile(f,platform,self) uses [effectList,summarize,scheduled,e
                                 [mSpvLeft,code,val,i,slot,nodeExpr,g,child,arity,isEntry,eTop,mShaderBase] var a=mSpvLeft(code,val[i],slot[i],nodeExpr[g*32,32],child[i*8],arity[g],mShaderBase(eTop[0],g,isEntry));
                                 [count,child,i] var b=count[i]>=2 ? child[i*8+1] : 0;
                                 [code,child,i] var c=code==169 ? child[i*8+2] : 0;
-                                [flowMemory,mSpvRange,i,code,a,b,c] var resultType=mSpvRange(flowMemory[i*2,2],code,a,
-                                    flowMemory[code==43 ? 0 : a*2,2],flowMemory[b*2,2],flowMemory[c*2,2]);
+                                [mShaderMem,mSpvRange,i,code,a,b,c] var resultType=mSpvRange(mShaderMem[i*2,2],code,a,
+                                    mShaderMem[code==43 ? 0 : a*2,2],mShaderMem[b*2,2],mShaderMem[c*2,2]);
                                 [resultType] if (!resultType) {
                                     [issue,loc,i,mShaderError,platform,code] return issue(loc[i],mShaderError(platform,code),"need unsigned operands and positive divisors");
                                 }

@@ -1816,6 +1816,8 @@ fn mPackageConflict implements PackageConflict {
 buffer mEventPolicy[14]: -1..2147483647;
 buffer mModuleName[1025]: 0..65535;
 buffer mFileModule[1025]: 0..1024;
+buffer mLinkSlot[1409]: 0..4096;
+buffer mRecords[93192]: -9223372036854775808..9223372036854775807;
 
 buffer mSourceWindow[2];
 // Manifest line, handler name, input name and dependency list.
@@ -1841,7 +1843,6 @@ buffer mModulePublic[65536];
 buffer mModuleLeft[1025];
 buffer mModuleSlots[1025];
 // Cell zero counts assignments, then selects the current proof cache row.
-buffer mLinkSlot[1409];
 // Persistent rows are indexed by project ordinal. The intent and
 // function name spaces are independent, including identical spellings.
 buffer mCatalog[4097];
@@ -1882,7 +1883,6 @@ buffer mEnumIndex[65536];
 // Slots 65536+p hold the formal shapes.
 // 76808+i stores +(type*65536+root) on the first local leaf and
 // its negative on later leaves. Copy assignments use type*65536.
-buffer mRecords[93192];
 
 buffer mBodyStart[4097];
 buffer mBodyEnd[4097];
