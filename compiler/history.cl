@@ -188,9 +188,9 @@ proc recordWrite implements RecordWrite {
     [status] return status;
 }
 
-// The first pass checks pairs (1..n-1), then every declaration
-// (0..n-1) is matched to a recorded write.
-intent UpdatePosition(pass: 1..31, total: 1..16) -> 0..15 {
+// All entry expressions are evaluated in slots 0..total-1. Only
+// forwarded writes visit the same slots again, in the same order.
+intent UpdatePosition(pass: 0..31, total: 1..16) -> 0..15 {
     uses [];
     requires pass < 2 * total;
     ensures result == (pass < total ? pass : pass - total) && result < total;
@@ -198,6 +198,72 @@ intent UpdatePosition(pass: 1..31, total: 1..16) -> 0..15 {
 proc updatePosition implements UpdatePosition {
     [pass,total] if (pass >= total) { [pass,total] return pass - total; }
     [pass] return pass;
+}
+
+// A contract owns exactly sixteen slots, including its unused suffix.
+intent UpdateRow(owner: 1..1024, position: 0..15) -> 16..16399 {
+    uses [];
+    ensures result == owner*16+position && result/16 == owner && result%16 == position;
+}
+fn updateRow implements UpdateRow {
+    return [owner,position] = owner*16+position;
+}
+
+// Decode both phases through the same row selection. A publication
+// can only refer to the row used in its own staging phase.
+intent UpdateSlot(owner: 1..1024, pass: 0..31, total: 1..16) -> 16..16399 {
+    uses [UpdatePosition,UpdateRow];
+    requires pass < 2*total;
+    ensures result == owner*16+(pass<total ? pass : pass-total) &&
+        result/16 == owner && result%16 < total && result%16 == (pass<total ? pass : pass-total);
+}
+proc updateSlot implements UpdateSlot {
+    [updatePosition,pass,total] var position = updatePosition(pass,total);
+    [updateRow,owner,position] return updateRow(owner,position);
+}
+
+// Changing the cursor and staging both rows are one operation. The
+// definition check uses frame zero and skips the publication phase.
+// A call can enter publication only after the final key and value.
+intent StageWrite(keys[16]: 0..32767, values[16]: 0..32767, position: 0..15,
+        total: 1..16, frame: 0..65472, indexId: 33..32767, valueId: 33..32767) -> 1..32 {
+    uses [];
+    requires position < total;
+    updates keys[position] = indexId;
+    updates values[position] = valueId;
+    ensures result == (position+1 < total ? position+1 : frame==0 ? 2*total : total) &&
+        result > position && result <= 2*total &&
+        (result == total ? frame > 0 && position+1 == total : result < total || result == 2*total);
+}
+proc stageWrite implements StageWrite {
+    [keys,position,indexId] keys[position] = indexId;
+    [values,position,valueId] values[position] = valueId;
+    [frame,position,total] if (frame==0 && position+1==total) { [total] return 2*total; }
+    [position] return position+1;
+}
+
+// Enumerate h<k before matching a single declaration. Row total is
+// reserved for the match pass, which visits columns 0..total-1.
+intent UpdateCheck(owner: 1..1024, groupId: 1..16, priorId: 0..15, total: 1..16) -> 16..16399 {
+    uses [UpdateRow];
+    requires priorId < groupId && groupId <= total;
+    ensures result == owner*16+(groupId == total ? priorId : groupId) &&
+        result/16 == owner && result%16 < total && result%16 == (groupId == total ? priorId : groupId);
+}
+proc updateCheck implements UpdateCheck {
+    [groupId,total,priorId] var position = groupId == total ? priorId : groupId;
+    [updateRow,owner,position] return updateRow(owner,position);
+}
+intent NextUpdateCheck(groupId: 1..16, priorId: 0..15) -> 17..272 {
+    uses [];
+    requires priorId < groupId;
+    ensures result == (priorId+1 == groupId ? (groupId+1)*16 : groupId*16+(priorId+1)) &&
+        result > groupId*16+priorId && result/16 == (priorId+1==groupId ? groupId+1 : groupId) &&
+        result%16 == (priorId+1==groupId ? 0 : priorId+1) && result%16 < result/16;
+}
+proc nextUpdateCheck implements NextUpdateCheck {
+    [groupId,priorId] if (priorId+1 == groupId) { [groupId] return (groupId+1)*16; }
+    [groupId,priorId] return groupId*16+(priorId+1);
 }
 
 // The upper half searches for a known equality before the lower half

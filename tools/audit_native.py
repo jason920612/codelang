@@ -5619,7 +5619,8 @@ def check_argument_layout(procedures, functions):
 
 HISTORY_FUNCTIONS = ("outputAccess", "wholeConflict", "sameName", "writeTarget", "nextIndex", "writeBorrow", "writePosition", "recordWrite",
                      "historyPrevious", "historyFirst", "historySecond", "beginWrites", "writeDebt", "finishWrites",
-                     "storeIndex", "storeStep", "updatePosition",
+                     "storeIndex", "storeStep", "updatePosition", "updateRow", "updateSlot",
+                     "stageWrite", "updateCheck", "nextUpdateCheck",
                      "writeBound", "projectRegion", "encodeRegion", "maskRegion", "regionParent", "maskMatch",
                      "historyWindow", "takeHistory", "walkStep", "historyParent",
                      "localProof", "loopPredicate", "loopOperands", "loopTurn")
@@ -5702,9 +5703,54 @@ def check_write_rules(functions):
          [0, 8199], first, writes=snapshots + [["head", i, 0] for i in range(8)], uses=["WriteDebt"])
 
     pos = ["?:", ["<", "pass", "total"], "pass", ["-", "pass", "total"]]
-    rule("updatePosition", [["pass", [1, 31]], ["total", [1, 16]]], [0, 15],
+    rule("updatePosition", [["pass", [0, 31]], ["total", [1, 16]]], [0, 15],
          ["&&", ["==", "result", pos], ["<", "result", "total"]],
          ["<", "pass", ["*", 2, "total"]], full_post=True)
+    owner = ["owner", [1, 1024]]
+    count = ["total", [1, 16]]
+    group, prior = ["groupId", [1, 16]], ["priorId", [0, 15]]
+    position = ["position", [0, 15]]
+    limit = ["*", 2, "total"]
+    row_owner = ["==", ["/", "result", 16], "owner"]
+    slot = ["%", "result", 16]
+
+    def selection(offset):
+        address = ["+", ["*", "owner", 16], offset]
+        return ["&&", ["&&", ["&&", ["==", "result", address], row_owner],
+                       ["<", slot, "total"]], ["==", slot, offset]]
+
+    rule("updateRow", [owner, position], [16, 16399],
+         ["&&", ["&&", ["==", "result", ["+", ["*", "owner", 16], "position"]], row_owner],
+          ["==", slot, "position"]], full_post=True)
+    rule("updateSlot", [owner, ["pass", [0, 31]], count], [16, 16399], selection(pos),
+         ["<", "pass", limit], uses=["UpdatePosition", "UpdateRow"], full_post=True)
+
+    # The second pass is unreachable during a definition check. A real
+    # call must stage exactly one matching key/value pair before advancing.
+    step = ["+", "position", 1]
+    following = ["?:", ["<", step, "total"], step, ["?:", ["==", "frame", 0], limit, "total"]]
+    boundary = ["?:", ["==", "result", "total"], ["&&", [">", "frame", 0], ["==", step, "total"]],
+                ["||", ["<", "result", "total"], ["==", "result", limit]]]
+    rule("stageWrite", [["keys", [0, 32767], [16]], ["values", [0, 32767], [16]], position, count,
+                        ["frame", [0, 65472]], ["indexId", [33, 32767]], ["valueId", [33, 32767]]],
+         [1, 32], ["&&", ["&&", ["&&", ["==", "result", following], [">", "result", "position"]],
+                           ["<=", "result", limit]], boundary], ["<", "position", "total"],
+         writes=[["keys", "position", "indexId"], ["values", "position", "valueId"]], full_post=True)
+    earlier = ["<", "priorId", "groupId"]
+    rule("updateCheck", [owner, group, prior, count], [16, 16399],
+         selection(["?:", ["==", "groupId", "total"], "priorId", "groupId"]),
+         ["&&", earlier, ["<=", "groupId", "total"]], uses=["UpdateRow"], full_post=True)
+    column = ["+", "priorId", 1]
+    end = ["==", column, "groupId"]
+    new_group = ["+", "groupId", 1]
+    first = ["*", "groupId", 16]
+    group_out = ["/", "result", 16]
+    transition = ["?:", end, ["*", new_group, 16], ["+", first, column]]
+    progress = ["&&", ["==", "result", transition], [">", "result", ["+", first, "priorId"]]]
+    row_check = ["==", group_out, ["?:", end, new_group, "groupId"]]
+    col_check = ["==", slot, ["?:", end, 0, column]]
+    rule("nextUpdateCheck", [group, prior], [17, 272],
+         ["&&", ["&&", ["&&", progress, row_check], col_check], ["<", slot, group_out]], earlier, full_post=True)
     row = ["?:", ["<", "current", radix], "current", ["-", "current", radix]]
     rule("storeIndex", [["current", [1, 65535]]], [1, radix - 1], row, ["!=", "current", radix])
     # Only parameter histories have a nonnegative predecessor. The saved
@@ -5924,7 +5970,10 @@ def check_write_history(procedures):
         ("regionParent", set()), ("maskMatch", {"storedCell"}), ("encodeRegion", set()),
         ("historyParent", {"storedCell"}), ("walkStep", {"storedCell"}), ("takeHistory", set()), ("historyWindow", set()),
         ("historyFirst", {"storedCell", "proveUpdate"}), ("historyPrevious", set()),
-        ("storeIndex", {"proveUpdate"}), ("storeStep", {"proveUpdate"}), ("updatePosition", {"proveUpdate"}),
+        ("storeIndex", {"proveUpdate"}), ("storeStep", {"proveUpdate"}), ("updatePosition", set()),
+        ("stageWrite", {"applyUpdate"}), ("updateSlot", {"applyUpdate"}), ("updateRow", {"proveUpdate"}),
+        ("updateCheck", {"proveUpdate"}), ("nextUpdateCheck", {"proveUpdate"}),
+        ("plannedKey", {"applyUpdate", "proveUpdate"}), ("plannedValue", {"applyUpdate", "proveUpdate"}),
         ("historySecond", {"storedCell"}),
         ("recordWrite", {"checkStore"}), ("writeBorrow", {"checkStore"}),
         ("checkStore", {"proveBlock", "applyUpdate"}), ("applyUpdate", {"symbolicCall", "proveUpdate"}),
@@ -6006,23 +6055,27 @@ def check_write_history(procedures):
 
     # Resolve every index and value before recording any callee write.
     line, key, value = at("updateLine", "u"), at("plannedKey", "k"), at("plannedValue", "k")
-    header = [["var", "u", clause], ["var", "p", at("updateParam", "u")]]
     done = ["return", 0]
-    empty = ["if", ["!", total], [done], []]
-    require(bodies["applyUpdate"][:2] == [["var", "k", 0], loop("k", total, *header,
+    read_total = ["var", "total", total]
+    label = at("parameter", ["-", "d", 16384])
+    argument = ["%", "d", 8]
+    binding = at("env", ["+", "base", argument])
+    index = ["?:", "base", call("add", call("viewOffset", binding), "x", 0, line), "x"]
+    stage = [
         ["var", "x", call("symbolic", at("updateIndex", "u"), "base", 0)],
-        fail(["!", call("inRange", "x", 0, ["-", at("extent", desc), 1])], line, "update-index", name),
+        fail(["!", call("inRange", "x", 0, ["-", at("extent", "d"), 1])], line, "update-index", label),
         ["var", "v", call("symbolic", at("updateValue", "u"), "base", 0)],
-        fail(["!", call("inRange", "v", at("varLo", desc), at("varHi", desc))], line, "update-value", name),
-        ["set", key, ["?:", "base", call("add", call("viewOffset", at("env", ["+", "base", ["%", "p", 8]])),
-                                          "x", 0, line), "x"]],
-        ["set", value, "v"])], "applyUpdate: incorrect entry expression or offset")
-    target = at("target", at("child", ["+", ["*", "e", 8], "j"]))
-    require(bodies["applyUpdate"][2:] == [["set", "k", 0],
-        ["while", ["&&", "base", ["<", "k", total]], [
-            ["var", "j", ["%", at("updateParam", clause), 8]],
-            action("checkStore", at("writeSite", "e"), value, "e", target, key, at("env", ["+", "base", "j"])),
-            advance("k")]], done], "applyUpdate: incorrect forwarded write")
+        fail(["!", call("inRange", "v", at("varLo", "d"), at("varHi", "d"))], line, "update-value", label),
+        ["set", "pass", call("stageWrite", "plannedKey", "plannedValue", "k", "total", "base", index, "v")]]
+    target = at("target", at("child", call("childEdge", "e", argument)))
+    publish = [action("checkStore", at("writeSite", "e"), value, "e", target, key, binding), advance("pass")]
+    slot = ["var", "k", ["%", "u", 16]]
+    require(bodies["applyUpdate"] == [read_total, ["var", "pass", 0],
+        ["while", ["<", "pass", ["*", 2, "total"]], [
+            ["var", "u", call("updateSlot", "s", "pass", "total")], slot,
+            ["var", "d", parameter_row(at("updateParam", "u"))],
+            ["if", ["<", "pass", "total"], stage, publish]]], done],
+        "applyUpdate: incorrect stage, forwarded write or phase transition")
 
     finish = call("finishWrites", ["slice", "lastStore", parameter_row("start"), 8],
                   "updateHead", ["slice", "remainingWrites", 0, 8], ["slice", "updateCount", "start", 8], "start")
@@ -6030,12 +6083,11 @@ def check_write_history(procedures):
                fail("missing", at("intentLine", "s"), "update-required", at("parameter", "missing"))]
     line = "at"
     other = at("plannedKey", "h")
-    shared = ["==", at("updateParam", ["+", base, "h"]), "p"]
+    shared = ["==", at("updateParam", call("updateRow", "s", "h")), "p"]
     possible = call("matchCell", key, other, line)
     apart = call("compareReads", key, other, ["text", "!="], line, "a", 0)
-    distinct = [["var", "h", 0], loop("h", "k", fail(["&&", ["&&", shared, possible], ["!", apart]],
-                                                    line, "update-overlap", name))]
-    head = at("updateHead", ["-", "p", "start"])
+    distinct = [fail(["&&", ["&&", shared, possible], ["!", apart]], line, "update-overlap", name)]
+    head = at("updateHead", ["%", "p", 8])
     entry = at("stores", call("storeIndex", "id"))
     x = call("historyFirst", "entry")
     first = [">", "id", 32768]
@@ -6048,11 +6100,14 @@ def check_write_history(procedures):
              fail(["!", "id"], line, "update-index", name),
              fail(["!", call("compareReads", found, value, ["text", "=="], at("loc", "b"), "b", 0)],
                   at("loc", "b"), "update-value", name)]
-    passes = loop("pass", ["*", 2, total], ["var", "k", call("updatePosition", "pass", total)],
-                  *header, ["var", "a", at("updateIndex", "u")], ["var", "at", at("loc", "a")],
-                  ["if", ["<", "pass", total], distinct, match])
-    require(bodies["proveUpdate"] == [empty, *restore, action("applyUpdate", 0, "s", 0),
-            ["var", "pass", 1], passes, done], "proveUpdate: incomplete write proof")
+    group = ["/", "pass", 16]
+    passes = ["while", ["<=", group, "total"], [
+        ["var", "h", ["%", "pass", 16]], ["var", "u", call("updateCheck", "s", group, "h", "total")], slot,
+        ["var", "p", at("updateParam", "u")], ["var", "a", at("updateIndex", "u")], ["var", "at", at("loc", "a")],
+        ["if", ["<", group, "total"], distinct, match], ["set", "pass", call("nextUpdateCheck", group, "h")]]]
+    empty = ["if", ["!", "total"], [done], []]
+    require(bodies["proveUpdate"] == [read_total, empty, *restore, action("applyUpdate", 0, "s", 0),
+            ["var", "pass", 16], passes, done], "proveUpdate: incomplete write proof")
     check_region_history(bodies)
     check_loop_writes(bodies)
 

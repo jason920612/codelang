@@ -252,8 +252,9 @@ unverified proc reuseProof(f,s) uses [mProofSite,mEventId,mEventPolicy,put,fnNam
 // Check distinctness before matching. Look for an already known match
 // first to avoid unnecessary path splits for writes in reverse order.
 buffer updateHead[8];
-unverified proc proveUpdate(s) uses [op,target,mEventGuard,mEventId,currentFn,pre,lo,symbolic,intentName,parameterRow,matchCell,updateSize,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,applyUpdate,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,updatePosition,storeIndex,storeStep,historyFirst,stores,plannedValue] {
-    [updateSize,s] if (!updateSize[s]) { [] return 0; }
+unverified proc proveUpdate(s) uses [op,target,mEventGuard,mEventId,currentFn,pre,lo,symbolic,intentName,parameterRow,matchCell,updateSize,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,applyUpdate,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,updateCheck,nextUpdateCheck,updateRow,storeIndex,storeStep,historyFirst,stores,plannedValue] {
+    [updateSize,s] var total = updateSize[s];
+    [total] if (!total) { [] return 0; }
     // A whole-slice loop is certified by checkUnits and the ordinary
     // induction step. Its exit has no single-cell write obligation.
     [op,updateIndex,s,target] if (op[updateIndex[s*16]]=="id" && target[updateIndex[s*16]]) { [] return 0; }
@@ -274,32 +275,30 @@ unverified proc proveUpdate(s) uses [op,target,mEventGuard,mEventId,currentFn,pr
     [applyUpdate,s] applyUpdate(0,s,0);
     // Check all pairs before matching any store. Distinct keys and
     // exact write counts make the final matching a bijection.
-    [] var pass = 1;
-    [pass,updateSize,s] while (pass<2*updateSize[s]) {
-        [updatePosition,pass,updateSize,s] var k = updatePosition(pass,updateSize[s]);
-        [s,k] var u = s*16+k;
+    [] var pass = 16;
+    [pass,total] while (pass/16<=total) {
+        [pass] var h = pass%16;
+        [updateCheck,s,pass,h,total] var u = updateCheck(s,pass/16,h,total);
+        [u] var k = u%16;
         [updateParam,u] var p = updateParam[u];
         [updateIndex,u] var a = updateIndex[u];
         [loc,a] var at = loc[a];
-        [pass,updateSize,s] if (pass<updateSize[s]) {
-            [] var h = 0;
-            [h,k] while (h<k) {
-                [updateParam,s,h,p,matchCell,plannedKey,k,at,a,compareReads] if (updateParam[s*16+h]==p &&
-                    matchCell(plannedKey[k],plannedKey[h],at) &&
-                    !compareReads(plannedKey[k],plannedKey[h],"!=",at,a,0)) {
-                    [issue,at,parameter,p] issue(at,"update-overlap",parameter[p]);
-                }
-                [h] h = h+1;
+        [pass,total] if (pass/16<total) {
+            [updateParam,updateRow,s,h,p,matchCell,plannedKey,k,at,a,compareReads] if (updateParam[updateRow(s,h)]==p &&
+                matchCell(plannedKey[k],plannedKey[h],at) &&
+                !compareReads(plannedKey[k],plannedKey[h],"!=",at,a,0)) {
+                [issue,at,parameter,p] issue(at,"update-overlap",parameter[p]);
             }
         } else {
             [updateValue,u] var b = updateValue[u];
             // Prefer an established equality. Only restart with branch
             // splitting after every row in the saved history missed.
-            [updateHead,p,start] var id = updateHead[p-start];
+            // writeTarget restricts p to s*8..s*8+7.
+            [updateHead,p] var id = updateHead[p%8];
             [id] while (id>0) {
                 [stores,storeIndex,id] var entry = stores[storeIndex(id)];
-                [storeStep,id,updateHead,p,start,entry,matchCell,historyFirst,plannedKey,k,at,a,compareReads]
-                    id = storeStep(id,updateHead[p-start],entry,
+                [storeStep,id,updateHead,p,entry,matchCell,historyFirst,plannedKey,k,at,a,compareReads]
+                    id = storeStep(id,updateHead[p%8],entry,
                         id>32768 ? matchCell(historyFirst(entry),plannedKey[k],at) :
                         compareReads(historyFirst(entry),plannedKey[k],"==",at,a,0));
             }
@@ -308,7 +307,7 @@ unverified proc proveUpdate(s) uses [op,target,mEventGuard,mEventId,currentFn,pr
                 [issue,loc,b,parameter,p] issue(loc[b],"update-value",parameter[p]);
             }
         }
-        [pass] pass = pass+1;
+        [nextUpdateCheck,pass,h] pass = nextUpdateCheck(pass/16,h);
     }
     [] return 0;
 }

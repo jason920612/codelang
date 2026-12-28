@@ -279,28 +279,27 @@ unverified proc proveLoans(e,s,base) uses [parameterRow,writeCount,inputs,extent
 // value before changing any chain, including those of other arguments.
 buffer plannedKey[16];
 buffer plannedValue[16];
-unverified proc applyUpdate(e,s,base) uses [checkStore,writeSite,target,child,parameterRow,add,viewOffset,env,updateSize,updateParam,symbolic,updateIndex,updateValue,inRange,extent,issue,updateLine,parameter,varLo,varHi,plannedKey,plannedValue] {
-    // readClause stores s*8+j with 0 <= j < 8. Both passes use j.
-    [] var k = 0;
-    [k,updateSize,s] while (k<updateSize[s]) {
-        [s,k] var u = s*16+k;
-        [updateParam,u] var p = updateParam[u];
-        [symbolic,updateIndex,u,base] var x = symbolic(updateIndex[u],base,0);
-        [parameterRow,inRange,x,extent,p] if (!inRange(x,0,extent[parameterRow(p)]-1)) { [issue,updateLine,u,parameter,p] issue(updateLine[u],"update-index",parameter[p]); }
-        [symbolic,updateValue,u,base] var v = symbolic(updateValue[u],base,0);
-        [parameterRow,inRange,v,varLo,p,varHi] if (!inRange(v,varLo[parameterRow(p)],varHi[parameterRow(p)])) { [issue,updateLine,u,parameter,p] issue(updateLine[u],"update-value",parameter[p]); }
-        [plannedKey,k,base,add,viewOffset,env,p,x,updateLine,u] plannedKey[k] =
-            base ? add(viewOffset(env[base+p%8]),x,0,updateLine[u]) : x;
-        [plannedValue,k,v] plannedValue[k] = v;
-        [k] k = k+1;
-    }
-    // With base zero the caller only needs the staged entry expressions.
-    [] k = 0;
-    [base,k,updateSize,s] while (base && k<updateSize[s]) {
-        [updateParam,s,k] var j = updateParam[s*16+k]%8;
-        [checkStore,writeSite,e,plannedValue,k,target,child,j,plannedKey,env,base] checkStore(
-            writeSite[e],plannedValue[k],e,target[child[e*8+j]],plannedKey[k],env[base+j]);
-        [k] k = k+1;
+unverified proc applyUpdate(e,s,base) uses [checkStore,writeSite,target,child,childEdge,parameterRow,add,viewOffset,env,updateSize,updateSlot,updateParam,symbolic,updateIndex,updateValue,inRange,extent,issue,updateLine,parameter,varLo,varHi,stageWrite,plannedKey,plannedValue] {
+    // A definition stops after staging. A call publishes the same slots
+    // in order, only after every right hand side has seen the entry state.
+    [updateSize,s] var total = updateSize[s];
+    [] var pass = 0;
+    [pass,total] while (pass<2*total) {
+        [updateSlot,s,pass,total] var u = updateSlot(s,pass,total);
+        [u] var k = u%16;
+        [parameterRow,updateParam,u] var d = parameterRow(updateParam[u]);
+        [pass,total] if (pass<total) {
+            [symbolic,updateIndex,u,base] var x = symbolic(updateIndex[u],base,0);
+            [inRange,x,extent,d] if (!inRange(x,0,extent[d]-1)) { [issue,updateLine,u,parameter,d] issue(updateLine[u],"update-index",parameter[d-16384]); }
+            [symbolic,updateValue,u,base] var v = symbolic(updateValue[u],base,0);
+            [inRange,v,varLo,d,varHi] if (!inRange(v,varLo[d],varHi[d])) { [issue,updateLine,u,parameter,d] issue(updateLine[u],"update-value",parameter[d-16384]); }
+            [stageWrite,plannedKey,plannedValue,k,total,base,add,viewOffset,env,d,x,updateLine,u,v] pass =
+                stageWrite(plannedKey,plannedValue,k,total,base,base ? add(viewOffset(env[base+d%8]),x,0,updateLine[u]) : x,v);
+        } else {
+            [checkStore,writeSite,e,plannedValue,k,target,child,childEdge,d,plannedKey,env,base] checkStore(
+                writeSite[e],plannedValue[k],e,target[child[childEdge(e,d%8)]],plannedKey[k],env[base+d%8]);
+            [pass] pass = pass+1;
+        }
     }
     [] return 0;
 }
@@ -308,8 +307,9 @@ unverified proc applyUpdate(e,s,base) uses [checkStore,writeSite,target,child,pa
 // Check distinctness before matching. Look for an already known match
 // first to avoid unnecessary path splits for writes in reverse order.
 buffer updateHead[8];
-unverified proc proveUpdate(s) uses [parameterRow,matchCell,updateSize,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,applyUpdate,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,updatePosition,storeIndex,storeStep,historyFirst,stores,plannedValue] {
-    [updateSize,s] if (!updateSize[s]) { [] return 0; }
+unverified proc proveUpdate(s) uses [parameterRow,matchCell,updateSize,updateCount,updateHead,lastStore,finishWrites,remainingWrites,issue,intentLine,parameter,applyUpdate,updateParam,updateIndex,updateValue,compareReads,plannedKey,loc,updateCheck,nextUpdateCheck,updateRow,storeIndex,storeStep,historyFirst,stores,plannedValue] {
+    [updateSize,s] var total = updateSize[s];
+    [total] if (!total) { [] return 0; }
     // Restore every parameter before evaluating any entry expression.
     [s] var start = s*8;
     [finishWrites,lastStore,parameterRow,start,updateHead,remainingWrites,updateCount] var missing =
@@ -320,32 +320,30 @@ unverified proc proveUpdate(s) uses [parameterRow,matchCell,updateSize,updateCou
     [applyUpdate,s] applyUpdate(0,s,0);
     // Check all pairs before matching any store. Distinct keys and
     // exact write counts make the final matching a bijection.
-    [] var pass = 1;
-    [pass,updateSize,s] while (pass<2*updateSize[s]) {
-        [updatePosition,pass,updateSize,s] var k = updatePosition(pass,updateSize[s]);
-        [s,k] var u = s*16+k;
+    [] var pass = 16;
+    [pass,total] while (pass/16<=total) {
+        [pass] var h = pass%16;
+        [updateCheck,s,pass,h,total] var u = updateCheck(s,pass/16,h,total);
+        [u] var k = u%16;
         [updateParam,u] var p = updateParam[u];
         [updateIndex,u] var a = updateIndex[u];
         [loc,a] var at = loc[a];
-        [pass,updateSize,s] if (pass<updateSize[s]) {
-            [] var h = 0;
-            [h,k] while (h<k) {
-                [updateParam,s,h,p,matchCell,plannedKey,k,at,a,compareReads] if (updateParam[s*16+h]==p &&
-                    matchCell(plannedKey[k],plannedKey[h],at) &&
-                    !compareReads(plannedKey[k],plannedKey[h],"!=",at,a,0)) {
-                    [issue,at,parameter,p] issue(at,"update-overlap",parameter[p]);
-                }
-                [h] h = h+1;
+        [pass,total] if (pass/16<total) {
+            [updateParam,updateRow,s,h,p,matchCell,plannedKey,k,at,a,compareReads] if (updateParam[updateRow(s,h)]==p &&
+                matchCell(plannedKey[k],plannedKey[h],at) &&
+                !compareReads(plannedKey[k],plannedKey[h],"!=",at,a,0)) {
+                [issue,at,parameter,p] issue(at,"update-overlap",parameter[p]);
             }
         } else {
             [updateValue,u] var b = updateValue[u];
             // Prefer an established equality. Only restart with branch
             // splitting after every row in the saved history missed.
-            [updateHead,p,start] var id = updateHead[p-start];
+            // writeTarget restricts p to s*8..s*8+7.
+            [updateHead,p] var id = updateHead[p%8];
             [id] while (id>0) {
                 [stores,storeIndex,id] var entry = stores[storeIndex(id)];
-                [storeStep,id,updateHead,p,start,entry,matchCell,historyFirst,plannedKey,k,at,a,compareReads]
-                    id = storeStep(id,updateHead[p-start],entry,
+                [storeStep,id,updateHead,p,entry,matchCell,historyFirst,plannedKey,k,at,a,compareReads]
+                    id = storeStep(id,updateHead[p%8],entry,
                         id>32768 ? matchCell(historyFirst(entry),plannedKey[k],at) :
                         compareReads(historyFirst(entry),plannedKey[k],"==",at,a,0));
             }
@@ -354,7 +352,7 @@ unverified proc proveUpdate(s) uses [parameterRow,matchCell,updateSize,updateCou
                 [issue,loc,b,parameter,p] issue(loc[b],"update-value",parameter[p]);
             }
         }
-        [pass] pass = pass+1;
+        [nextUpdateCheck,pass,h] pass = nextUpdateCheck(pass/16,h);
     }
     [] return 0;
 }
