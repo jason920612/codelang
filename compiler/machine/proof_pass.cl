@@ -18,12 +18,13 @@ proc mProofCandidate implements ProofCandidate {
 // Recheck the same candidate before publishing it. No rank is visible
 // during its own proof. Only a completed check can advance the cursor.
 intent ProofAdmission(rankCell[1]:0..1408, consumed[1]:0..1408, candidate:0..1408,
-                      prior:0..1408, last:0..1408, visitState:-1..65535) -> 0..1408 {
+                      prior:0..1408, last:0..1408, visitState:-1..65535, site[3]:0..129048577) -> 0..1408 {
     uses [ProofCandidate];
     updates rankCell[0] = (prior<=consumed[0] && consumed[0]<last && prior<candidate &&
         candidate<=last && visitState== -1 && rankCell[0]==0 ? consumed[0]+1 : rankCell[0]);
     updates consumed[0] = (prior<=consumed[0] && consumed[0]<last && prior<candidate &&
         candidate<=last && visitState== -1 && rankCell[0]==0 ? consumed[0]+1 : consumed[0]);
+    updates site[0] = 0;
     ensures result == (prior<=consumed[0] && consumed[0]<last && prior<candidate &&
         candidate<=last && visitState== -1 && rankCell[0]==0 ? candidate : 0)
         && (result==0 || (result>prior && result<=last && rankCell[0]==0 && consumed[0]+1<=last));
@@ -33,6 +34,7 @@ proc mAdmitProof implements ProofAdmission {
         mProofCandidate(rankCell[0],consumed[0],candidate,prior,last,visitState);
     [rankCell,accepted,consumed] rankCell[0] = accepted!=0 ? consumed[0]+1 : rankCell[0];
     [consumed,accepted] consumed[0] = accepted!=0 ? consumed[0]+1 : consumed[0];
+    [site] site[0] = 0;
     [accepted] return accepted;
 }
 
@@ -133,20 +135,68 @@ proc trialAppend implements TrialAppend {
     [] return 0;
 }
 
+intent SolveExtreme(sol[1]:-1..131071, sides[8]:0..2, arms[8]:0..7, amount:0..8) -> 0..0 {
+    uses [ProjectSides,CommonExtreme];
+    requires amount==0 || amount>=2;
+    updates arms[0] = sol[0]==0 && amount!=0 ? sides[arms[0]] : arms[0];
+    updates arms[1] = sol[0]==0 && amount!=0 ? sides[arms[1]] : arms[1];
+    updates arms[2] = sol[0]==0 && amount!=0 ? sides[arms[2]] : arms[2];
+    updates arms[3] = sol[0]==0 && amount!=0 ? sides[arms[3]] : arms[3];
+    updates arms[4] = sol[0]==0 && amount!=0 ? sides[arms[4]] : arms[4];
+    updates arms[5] = sol[0]==0 && amount!=0 ? sides[arms[5]] : arms[5];
+    updates arms[6] = sol[0]==0 && amount!=0 ? sides[arms[6]] : arms[6];
+    updates arms[7] = sol[0]==0 && amount!=0 ? sides[arms[7]] : arms[7];
+    updates sol[0] = sol[0]==0 && amount!=0 ? (
+        sides[arms[0]]!=0 && (sides[arms[1]]-sides[arms[0]])*(sides[arms[1]]-sides[arms[0]])+
+        (amount>=3 ? (sides[arms[2]]-sides[arms[0]])*(sides[arms[2]]-sides[arms[0]]) : 0)+
+        (amount>=4 ? (sides[arms[3]]-sides[arms[0]])*(sides[arms[3]]-sides[arms[0]]) : 0)+
+        (amount>=5 ? (sides[arms[4]]-sides[arms[0]])*(sides[arms[4]]-sides[arms[0]]) : 0)+
+        (amount>=6 ? (sides[arms[5]]-sides[arms[0]])*(sides[arms[5]]-sides[arms[0]]) : 0)+
+        (amount>=7 ? (sides[arms[6]]-sides[arms[0]])*(sides[arms[6]]-sides[arms[0]]) : 0)+
+        (amount>=8 ? (sides[arms[7]]-sides[arms[0]])*(sides[arms[7]]-sides[arms[0]]) : 0)==0 ? -1 : 0) : sol[0];
+    ensures result==0;
+}
+proc mSolveExtreme implements SolveExtreme {
+    [sol,amount] if (sol[0]==0 && amount!=0) {
+        [projectSides,sides,arms] var unused: 0..0 = projectSides(sides,arms);
+        [] var p[8]: 0..2 = 0;
+        [p,arms] p[0] = arms[0]; [p,arms] p[1] = arms[1]; [p,arms] p[2] = arms[2]; [p,arms] p[3] = arms[3];
+        [p,arms] p[4] = arms[4]; [p,arms] p[5] = arms[5]; [p,arms] p[6] = arms[6]; [p,arms] p[7] = arms[7];
+        [sol,commonExtreme,p,amount] sol[0] = commonExtreme(p,amount);
+        [unused] return unused;
+    }
+    [arms] arms[0] = arms[0]; [arms] arms[1] = arms[1]; [arms] arms[2] = arms[2]; [arms] arms[3] = arms[3];
+    [arms] arms[4] = arms[4]; [arms] arms[5] = arms[5]; [arms] arms[6] = arms[6]; [arms] arms[7] = arms[7];
+    [sol] sol[0] = sol[0];
+    [] return 0;
+}
+
+intent ProofBegin(sol[1]:-1..131071, hasEffect:0..65535,
+                  site[3]:0..129048577, line:0..129048577,
+                  start[1]:0..10000000, meter[1]:0..10000000, hits:0..1408) -> 0..1408 {
+    uses [];
+    updates sol[0] = sol[0]==0 && hasEffect!=0 ? -1 : sol[0];
+    updates site[0] = line;
+    updates start[0] = meter[0];
+    ensures result==hits;
+}
+proc mProofBegin implements ProofBegin {
+    [sol,hasEffect] sol[0] = sol[0]==0 && hasEffect!=0 ? -1 : sol[0];
+    [site,line] site[0] = line;
+    [start,meter] start[0] = meter[0];
+    [hits] return hits;
+}
+
 buffer mProofRank[1409];
 buffer mProofProgress[1];
 // Active source location, uncharged cost of a denied hit and failure code.
 buffer mProofSite[3];
 
-unverified proc verify(prior,last) uses [divergesFn,mLive,mLinkId,mLinkSlot,mBudgetStart,mFlags,steps,mProofSite,proofStart,proofHits,fnLine,reportProcs,mProofRange,nf,scheduled,mProofProgress,error,schedule,mProofCandidate,mProofRank,state,currentFn,spec,uses,edge,impl,seen,mProofDependency,reached,intentIndex,exempt,warn,fnName,extremeCount,resetExtreme,resultSides,pendingArms,solution,reducedFormula,post,retSlot,arity,nodeCount,projectSides,commonExtreme,incremental,reuseProof,verifyOne,mAdmitProof] {
+unverified proc verify(prior,last) uses [mSolveExtreme,effectList,mProofBegin,divergesFn,mLive,mLinkId,mLinkSlot,mBudgetStart,mFlags,steps,mProofSite,proofStart,proofHits,fnLine,reportProcs,mProofRange,nf,scheduled,mProofProgress,error,schedule,mProofCandidate,mProofRank,state,currentFn,spec,uses,edge,impl,seen,mProofDependency,reached,intentIndex,exempt,warn,fnName,extremeCount,resetExtreme,resultSides,pendingArms,solution,reducedFormula,post,retSlot,arity,nodeCount,incremental,reuseProof,verifyOne,mAdmitProof] {
     [mProofRange,prior,last,nf,scheduled,mProofProgress] if (!mProofRange(prior,last,nf[0],scheduled[0],mProofProgress[0])) {
         [error] error("module-order");
     }
-    // resolve calls verify once per request, or once per selected module
-    // after its dependency ranks and public access have been checked.
     [mBudgetStart,steps,mFlags] mBudgetStart(steps,mFlags[19]);
-    // Imported signatures have a completed rank in this request. Rebuild
-    // their result formulas over these local parameter and expression rows.
     [] var imported = 1;
     [mProofProgress,last,imported,mLive] while (imported<=mLive[0] || mProofProgress[0]<last) {
         [imported,mLive] var restore = imported<=mLive[0];
@@ -174,25 +224,21 @@ unverified proc verify(prior,last) uses [divergesFn,mLive,mLinkId,mLinkSlot,mBud
             [resetExtreme,resultSides,pendingArms] resetExtreme(resultSides,pendingArms);
             [solution,f,reducedFormula,post,s,retSlot,arity,nodeCount] solution[f] =
                 reducedFormula(post[s],s,retSlot(arity[f],nodeCount[f]));
-            [solution,f,extremeCount] if (!solution[f] && extremeCount[0]) {
-                [projectSides,resultSides,pendingArms] projectSides(resultSides,pendingArms);
-                [solution,f,commonExtreme,pendingArms,extremeCount] solution[f] = commonExtreme(pendingArms,extremeCount[0]);
-            }
+            [mSolveExtreme,solution,f,resultSides,pendingArms,extremeCount]
+                mSolveExtreme(solution[f,1],resultSides,pendingArms,extremeCount[0]);
         }
         [restore] if (restore) { [imported] imported = imported+1; }
         else {
-            [proofHits] var hitsBefore = proofHits[0];
-            [proofStart,steps] proofStart[0] = steps[0];
-            [mProofSite,fnLine,f] mProofSite[0] = fnLine[f];
+            [mProofBegin,solution,f,effectList,s,mProofSite,fnLine,proofStart,steps,proofHits] var hitsBefore =
+                mProofBegin(solution[f,1],effectList[s],mProofSite,fnLine[f],proofStart,steps,proofHits[0]);
             [incremental] if (incremental[0]) {
                 [mLinkSlot,mLinkId,f] mLinkSlot[0] = mLinkId(f,mLinkSlot[f]);
                 [reuseProof,f,s] reuseProof(f,s);
             }
             else { [verifyOne,f,s] verifyOne(f,s); }
-            [mProofSite] mProofSite[0] = 0;
             [mFlags] if (mFlags[18]) { [reportProcs,proofHits,hitsBefore] reportProcs(4+(proofHits[0]!=hitsBefore)); }
-            [mAdmitProof,mProofRank,f,mProofProgress,prior,last,state] var committed =
-                mAdmitProof(mProofRank[f,1],mProofProgress,f,prior,last,state[f]);
+            [mAdmitProof,mProofRank,f,mProofProgress,prior,last,state,mProofSite] var committed =
+                mAdmitProof(mProofRank[f,1],mProofProgress,f,prior,last,state[f],mProofSite);
             [committed,f] if (committed!=f) { [error] error("module-order"); }
         }
     }

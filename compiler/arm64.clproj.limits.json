@@ -108,7 +108,7 @@
 "reportProcs":{"statements":91,"expressions":401,"dependencySlots":345},
 "showLocation":{"statements":10,"expressions":48,"dependencySlots":49},
 "resolve":{"statements":319,"expressions":1726,"dependencySlots":1395},
-"verify":{"statements":45,"expressions":192,"dependencySlots":212},
+"verify":{"statements":40,"expressions":186,"dependencySlots":207},
 "reuseProof":{"statements":28,"expressions":111,"dependencySlots":122},
 "proveUpdate":{"statements":35,"expressions":197,"dependencySlots":176},
 "evaluateGuard":{"statements":76,"expressions":390,"dependencySlots":306},

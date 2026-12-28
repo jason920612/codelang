@@ -2,6 +2,14 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.439
+
+Stage B1c（狀態依賴效果回傳值支援、`assembler.cl` 緩衝區全數型別化與驗證 `mPatch`）：在 `compiler/machine/proof_pass.cl` 新增嚴格契約 `ProofBegin`（`mProofBegin`，在 `sol[0] == 0 && hasEffect != 0` 時寫入既有語意哨兵 `-1`，免除 `proveUnique` 對純輸入唯一性的要求同時保留 `ensures` 與範圍證明，且同步設定 `mProofSite[0]`／`proofStart[0]` 並回傳 `hitsBefore`）、`SolveExtreme`（`mSolveExtreme`，整合 `ProjectSides` 與 `CommonExtreme`），並將 `mProofSite[0] = 0` 收合進 `ProofAdmission`（`mAdmitProof`），使 `verify` 三項指標嚴格下降（`45/192/212 -> 40/186/207`）。同步於 `compiler/machine/assembler.cl` 型別化全部 8 個剩餘緩衝區（`mNext`、`mRefs`、`mRefCount`、`mLiteral`、`mValues`、`mValueCount`、`mDataBytes`、`mPage`），並於 `compiler/machine/amd64_symbols.cl` 將 `mPatch` 轉為嚴格效果化 `<i64>` 程序 `MachinePatch`（重用 `mWordPacket` + `mEmit` 直接寫入 4 位元組小端位移，位元組等價且免去 `mPatchError` `$string` 邊界呼叫）。
+
+- **已形式證明與原生驗收**：新增 `SolveExtreme`、`ProofBegin`（`self`／`reference`／`arm64` 共用）與 `MachinePatch`（`self`）；`self.clproj` 合約總數升至 **`1,031 / 1,408`**；`build\out439\two.exe check` 通過全部四個前端（`self`／`reference`／`arm64`／`macos`，皆 `RC=0`）。`compiler/{self,reference,arm64}_{contracts,effects}.json` 與 `compiler/{self,reference,arm64}.clproj.limits.json` 已重新產生為 LF 格式。
+- **豁免與仍未實作**：`compiler/self.clproj.limits.json` 豁免程序由 `175` 降至 **`174`**（移除 `mPatch`；`verify` 在 `self`／`reference`／`arm64` 皆嚴格下降 `-5s/-6e/-5d`；`arm64` 零差異；`macos` 與 `bootstrap/exemptions.json` 零變動）。本版已啟用 `mProofBegin`，`v1.440` 隨即驗證 `mBss` 與 `mLit`，清空 `amd64_symbols.cl`。
+- **跨平台驗收**：Windows AMD64 四向固定點（`one == two == three == pinned2` = `3BBCF294A4E80A8DDDD792E0C69BC57B7F22315652410B0C7245FC36C2C020AC`）、Linux AMD64 交叉編譯（`ELF` `1,359,512` B、`971476378E5EF37F4522075F0818397CCEFCB66BA3B8036FEDC190F27485C6D8`）、`tools/bootstrap_native.py`（`569` 嚴格／`141` 豁免、`0` 變動），以及 Apple Silicon Mac ARM64 `clself`／`clself2`（`562cf5662b301299f2ce0c9c1c2351086815fa646192597fde6dee5f91d18543`，固定點一致）／`clref`（`bb3dbbc1f2d444f547e5c537fb265535055bf475526809c3bcd318a8fd293cce`）／`clarm`（`8685fb4b1fe346ac3eab2cd13e9a14a7fba35cec26e206dcb3d15fba04ca4dda`）全數通過 `codesign --verify --strict`。
+
 ## 1.438
 
 Stage B1b（Issue `#44` 續批：首次突破 `1,024` 份合約）：以具備 `[1409]` 函式表與 `mergedNames[1024]` 的 `v1.437`（`build\out437\two.exe`）作為自舉種子，將 `#44` 的 4 個豁免程序轉換為已形式證明的效果化 `<i64>` 程序：`compiler/machine/assembler.cl` 的 `mEmit`（拆分 `MachineEmitLoop<i64>` 輔助程序以避免 `mPacketSize` × `mWritePlane` 超過 1,024 條符號路徑預算）、`mRaw`（`MachineRaw<i64>`）、`mImm`（`MachineImm<i64>`）與 `compiler/machine/images.cl` 的 `mRecord`（`MachineRecord<i64>`），並將 `mImage[1048576]: 0..255`、`mImage2[1048576]: 0..72057594037927935`、`mWords[16]: 0..4294967295` 型別化且置於各自檔案第一個未型別化緩衝區之前。

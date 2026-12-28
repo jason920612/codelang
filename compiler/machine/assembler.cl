@@ -655,14 +655,14 @@ proc mImm implements MachineImm {
 }
 
 // Anonymous label cursor and BSS byte cursor, committed together.
-buffer mNext[2];
-buffer mRefs[524288];
-buffer mRefCount[1];
-buffer mLiteral[65536];
-buffer mValues[65536];
-buffer mValueCount[1];
-buffer mDataBytes[1];
-buffer mPage[1];
+buffer mNext[2]: 0..2147483647;
+buffer mRefs[524288]: 0..288230376151711743;
+buffer mRefCount[1]: 0..524288;
+buffer mLiteral[65536]: 0..262143;
+buffer mValues[65536]: 0..65535;
+buffer mValueCount[1]: 0..65536;
+buffer mDataBytes[1]: 0..8388608;
+buffer mPage[1]: 0..4294975488;
 
 // The caller supplies the same name to all three independent tables.
 // The checked boundary rejects a missing or ambiguous match.

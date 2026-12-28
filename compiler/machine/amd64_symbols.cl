@@ -366,6 +366,36 @@ proc mMark implements MachineMark {
     [mBindCode, label, mPos, mBias, mSymbols] return mBindCode(mSymbols[label, 1], mPos[0], mBias[0]);
 }
 
+intent MachinePatch<i64>() -> 0..0 {
+    uses [MachineRefLabel, MachineDestination, MachinePatchRecord, MachineWordPacket, MachineEmit, MachineError];
+    effects [mPos, mRefCount, mRefs, mImage, mImage2, mSymbols, mPage, mDataBytes, mBias, failAt];
+    ensures result == 0;
+}
+proc mPatch implements MachinePatch {
+    [mPos] var saved: 0..8388608 = mPos[0];
+    [mPage] if (mPage[0] > 8396800) {
+        [mError] return mError("invalid relocation page");
+    }
+    [] var i: 0..524288 = 0;
+    [i, mRefCount] while (i < mRefCount[0])
+        invariant [i, mRefCount] i >= 0 && i <= mRefCount[0];
+        decreases [mRefCount, i] mRefCount[0] - i;
+    {
+        [mRefs, i] var ref: 0..288230376151711743 = mRefs[i];
+        [mPatchRecord, ref, saved, mDestination, mSymbols, mRefLabel, mPage, mDataBytes, mBias] var disp: -8395776..2147483650 =
+            mPatchRecord(ref, saved, mDestination(mSymbols[mRefLabel(ref)], mPage[0], mDataBytes[0]), mBias[0]);
+        [disp] if (disp > 2147483647) {
+            [mError, disp] return mError(disp == 2147483650 ? "unresolved label" :
+                disp == 2147483649 ? "invalid relocation site" : "displacement out of range");
+        }
+        [mPos, ref] mPos[0] = ref / 262144 % 8388608;
+        [mEmit, mWordPacket, disp] mEmit(mWordPacket(disp));
+        [i] i = i + 1;
+    }
+    [mPos, saved] mPos[0] = saved;
+    [] return 0;
+}
+
 unverified proc mBss(request) uses [mReserve,mBssSlot,mNext,mSymbols,mError] {
     [mReserve,mNext,mSymbols,mBssSlot,request] var id =
         mReserve(mNext,mSymbols[mBssSlot(mNext,request),1],request);
@@ -378,20 +408,4 @@ unverified proc mLit(text) uses [mLiteral,mValues,mValueCount,mDataBytes,mInsert
     [n,mDataBytes] if (n>8388608-mDataBytes[0]) { [mError] return mError("literal data too large"); }
     [mInsertText,mLiteral,text,mValues,mValueCount,mDataBytes,mNext,mSymbols,n] return mInsertText(
         mLiteral[text,1],mValues[mValueCount[0],1],mValueCount,mDataBytes,mNext,mSymbols[mNext[0],1],text,n);
-}
-
-unverified proc mPatch() uses [mRefLabel,mRefs,mRefCount,mSymbols,mPage,mDataBytes,mBias,mPatchError,mDestination,mImage,mPatchIndex,mPatchRecord,mPatchBytes,mEmit,mPos,mError] {
-    [mPos] var saved = mPos[0];
-    [] var i = 0;
-    [i,mRefCount] while (i<mRefCount[0]) {
-        [mRefs,i] var ref = mRefs[i];
-        [mPatchBytes,mImage,mPatchIndex,ref,mPatchRecord,mPos,saved,mDestination,mSymbols,mRefLabel,mPage,mDataBytes,mBias] var packet =
-            mPatchBytes(mPos,mImage[mPatchIndex(ref),4],ref,
-                mPatchRecord(ref,saved,mDestination(mSymbols[mRefLabel(ref)],mPage[0],mDataBytes[0]),mBias[0]));
-        [packet] if (packet<0) { [mError,mPatchError,packet] return mError(mPatchError(packet)); }
-        [packet] if (packet) { [mEmit,packet] mEmit(packet); }
-        [i] i = i+1;
-    }
-    [mPos,saved] mPos[0] = saved;
-    [] return 0;
 }
