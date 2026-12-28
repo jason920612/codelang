@@ -319,6 +319,34 @@ proc builtin implements Builtin {
     proof { split width at 6; }
 }
 
+// Conservative upper bound of each builtin's runtime return value in <i64>
+// effect-verified procedures. 0 denotes void/zero, 1 boolean, 255 byte,
+// 65535 interned handle, 2147483647 length, INT64_MAX arbitrary integer.
+intent BuiltinHi<i64>(key: 0..65535, width: 0..2147483647, names[21]: 1..65535) -> 0..9223372036854775807 {
+    uses [];
+    ensures result == (
+        width == 3 ? (key == names[0] ? 65535 : key == names[1] ? 2147483647 : 0) :
+        width == 4 ? (key == names[4] || key == names[7] ? 65535 : key == names[6] ? 255 : 0) :
+        width == 5 ? (key == names[8] ? 2147483647 : 0) :
+        width == 6 ? (key == names[10] || key == names[12] ? 65535 : key == names[11] ? 9223372036854775807 : 0) :
+        width == 8 ? (key == names[16] ? 65535 : key == names[17] ? 1 : 0) :
+        width == 9 ? (key == names[18] || key == names[19] ? 1 : 0) :
+        width == 11 ? (key == names[20] ? 1 : 0) :
+        0);
+}
+fn builtinHi implements BuiltinHi {
+    return [width,key,names] =
+        width == 3 ? (key == names[0] ? 65535 : key == names[1] ? 2147483647 : 0) :
+        width == 4 ? (key == names[4] || key == names[7] ? 65535 : key == names[6] ? 255 : 0) :
+        width == 5 ? (key == names[8] ? 2147483647 : 0) :
+        width == 6 ? (key == names[10] || key == names[12] ? 65535 : key == names[11] ? 9223372036854775807 : 0) :
+        width == 8 ? (key == names[16] ? 65535 : key == names[17] ? 1 : 0) :
+        width == 9 ? (key == names[18] || key == names[19] ? 1 : 0) :
+        width == 11 ? (key == names[20] ? 1 : 0) :
+        0;
+    proof { split width at 6; }
+}
+
 // Unary minus uses subtraction with zero as its left operand.
 // Multi-character comparison and logical operators must return zero.
 intent MathOp(kind: string) -> 0..5 {
@@ -427,8 +455,18 @@ proc writeTarget implements WriteTarget {
 // a released local before inspecting its shape. An incoming
 // window is either the full extent or the literal slice width. A zero
 // required width denotes a scalar context, including text indexing.
+intent ViewWindow<i64>(k: string, named: 0..1,
+                  sliceVal: -9223372036854775808..9223372036854775807,
+                  extD: 0..1048576) -> 0..1048577 {
+    uses [];
+    ensures result == (named == 1 ? 1 : k == "slice" ? (sliceVal >= 0 && sliceVal <= 1048576 ? sliceVal : 1048577) : extD);
+}
+fn viewWindow implements ViewWindow {
+    return [named,k,sliceVal,extD] = named == 1 ? 1 : k == "slice" ? (sliceVal >= 0 && sliceVal <= 1048576 ? sliceVal : 1048577) : extD;
+}
+
 intent ViewFault(k: string, descriptor: 0..28168, status: 0..3,
-                 physical: -1..1048576, required: 0..1024, window: 0..1048576) -> string {
+                 physical: -1..1048576, required: 0..1024, window: 0..1048577) -> string {
     uses [];
     ensures result == (physical < 0 ? "slice-length" :
         status == 3 && descriptor > 0 && descriptor < 16384 ? "released" :
@@ -436,7 +474,7 @@ intent ViewFault(k: string, descriptor: 0..28168, status: 0..3,
         k != "at" && physical > 0 ? "type" : "");
 }
 proc viewFault implements ViewFault {
-    [physical] if (physical<0) { [] return "slice-length"; }
+    [physical] if (physical < 0) { [] return "slice-length"; }
     [status,descriptor] if (status == 3 && descriptor > 0 && descriptor < 16384) { [] return "released"; }
     [required] if (required == 0) { [physical,k] return physical == 0 || k == "at" ? "" : "type"; }
     [required,window,physical] return required == window && window <= physical ? "" : "array-length";
@@ -570,4 +608,40 @@ intent SharedLenBad(a:0..11271, b:0..11271, l:0..65535, ep7:0..65535) -> 0..1 {
 }
 fn sharedLenBad implements SharedLenBad {
     return [a,b,l,ep7] = a!=b && l==ep7 ? 1 : 0;
+}
+
+// Classify an unresolved call in bindName as missing-dependency, unknown-function, or arity mismatch.
+intent BuiltinCallErr(ba:-1..4, catId:0..4096, cnt:0..8, marked:0..1) -> string {
+    uses [];
+    ensures result == (marked < 0 ? "" : ba<0 ? (catId>0 ? "missing-dependency" : "unknown-function") : cnt!=ba ? "arity" : "");
+}
+fn builtinCallErr implements BuiltinCallErr {
+    return [marked,ba,catId,cnt] = marked < 0 ? "" : ba<0 ? (catId>0 ? "missing-dependency" : "unknown-function") : cnt!=ba ? "arity" : "";
+}
+
+// Select a sum-of-length form for reassociation.
+intent GroupForm(front:0..32767, kf:string, back:0..32767, kb:string) -> 0..32767 {
+    uses [];
+    ensures result == (kf=="+" && kb=="#" ? front : kb=="+" && kf=="#" ? back : 0);
+}
+fn groupForm implements GroupForm {
+    return [front,kf,back,kb] = kf=="+" && kb=="#" ? front : kb=="+" && kf=="#" ? back : 0;
+}
+
+// Check whether an unconstrained text literal comparison may introduce a choice.
+intent TextChoiceReady(ordered:0..1, prior:0..65535, frame:-32768..65535, demand:0..2, col:0..1, hasPre:0..131071, fCount:0..64) -> 0..1 {
+    uses [];
+    ensures result == (ordered+prior+demand+col+hasPre==0 && frame==0 && fCount<32 ? 1 : 0);
+}
+fn textChoiceReady implements TextChoiceReady {
+    return [ordered,prior,demand,col,hasPre,frame,fCount] = ordered+prior+demand+col+hasPre==0 && frame==0 && fCount<32 ? 1 : 0;
+}
+
+// Map a symbolic bound for lexicographic ranking (mode 0) or builtin lower bound (mode 1).
+intent SymBound<i64>(v:-9223372036854775808..9223372036854775807, mode:0..1) -> -9223372036854775808..2147483647 {
+    uses [];
+    ensures result == (mode==0 ? (v>0 ? 2147483647 : 0) : (v==9223372036854775807 ? -9223372036854775808 : 0));
+}
+fn symBound implements SymBound {
+    return [mode,v] = mode==0 ? (v>0 ? 2147483647 : 0) : (v==9223372036854775807 ? -9223372036854775808 : 0);
 }

@@ -1,14 +1,14 @@
 // A whole-slice update has one induction variable and one source cell.
 // No other reads or calls can refer to an already updated prefix.
-intent EachInput(kind:string, owner:string, required:string, indexKind:string,
-                 indexName:string) -> -1..1 {
+intent EachInput<i64>(kind:string, owner:-9223372036854775808..9223372036854775807, required:0..65535,
+                 indexKind:string, indexName:-9223372036854775808..9223372036854775807, eachName:0..65535) -> -1..1 {
     uses [];
-    ensures result==(kind=="at" ? (owner==required && indexKind=="id" && indexName=="each" ? 1 : -1) :
+    ensures result==(kind=="at" ? (owner==required && indexKind=="id" && indexName==eachName ? 1 : -1) :
         kind=="id" || kind=="call" || kind=="text" || kind=="span" || kind=="slice" ? -1 : 0);
 }
 proc eachInput implements EachInput {
     [kind] if (kind=="at") {
-        [owner,required,indexKind,indexName] return owner==required && indexKind=="id" && indexName=="each" ? 1 : -1;
+        [owner,required,indexKind,indexName,eachName] return owner==required && indexKind=="id" && indexName==eachName ? 1 : -1;
     }
     [kind] return kind=="id" || kind=="call" || kind=="text" || kind=="span" || kind=="slice" ? -1 : 0;
 }
@@ -112,12 +112,12 @@ fn globalBuffer implements GlobalBuffer {
 
 // Check whether a variant-returning call feeds a matching typed local.
 intent VariantHandled(site:0..16383, rhsSite:0..131071, e:1..131071,
-        act:string, vUnit:0..65535, oUnit:0..65535) -> 0..1 {
+        act:string, vUnit:0..65535, oUnit:0..65535, hasVar:0..4096) -> 0..1 {
     uses [];
-    ensures result == (site>0 && rhsSite==e && act=="var" && vUnit==oUnit ? 1 : 0);
+    ensures result == (hasVar==0 || site>0 && rhsSite==e && act=="var" && vUnit==oUnit ? 1 : 0);
 }
 fn variantHandled implements VariantHandled {
-    return [site,rhsSite,e,act,vUnit,oUnit] = site>0 && rhsSite==e && act=="var" && vUnit==oUnit ? 1 : 0;
+    return [hasVar,site,rhsSite,e,act,vUnit,oUnit] = hasVar==0 || site>0 && rhsSite==e && act=="var" && vUnit==oUnit ? 1 : 0;
 }
 
 // A fixed-length view is read-only unless its intent declares an update.
@@ -127,7 +127,7 @@ buffer viewCells[1409];
 // Every named expression checks its direct statement edge once. Calls
 // additionally require the callee's intent. An array argument must name
 // storage even if its contents happen to be scalar constants.
-unverified proc bindName(e,f,ctx,expected) uses [recordIndexBad,globalBuffer,variantHandled,effectList,bufIndex,eachForward,updateIndex,updateCount,callArity,namedView,mRecordSymbol,realCast,outUnit,varUnit,action,mVariantName,mVariantAccess,mRecords,heapResult,writeRoot,rhs,heapCells,eachInput,parameter,lengthSlot,mCatalogName,op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,parameterRow,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,operatorClass,byte,operatorType] {
+unverified proc bindName(e,f,ctx,expected) uses [viewWindow,builtinCallErr,builtin,builtinNames,len,recordIndexBad,globalBuffer,variantHandled,effectList,bufIndex,eachForward,updateIndex,updateCount,callArity,namedView,mRecordSymbol,realCast,outUnit,varUnit,action,mVariantName,mVariantAccess,mRecords,heapResult,writeRoot,rhs,heapCells,eachInput,parameter,lengthSlot,mCatalogName,op,val,loc,issue,beginExpression,wide,spec,orderedUse,strings,fnIndex,referenceScope,arity,nodeCount,flowScope,slot,retSlot,localIndex,local,nameSlots,has,nodeDeps,referenceMark,uses,intentName,count,target,referenceView,declSlot,viewFault,accessState,extent,child,lengthName,viewSlot,bindName,bindWriteCall,loanFault,varLo,varHi,indexUnit,graphTag,byte,operatorType] {
     [op,e] var k = op[e];
     [val,e] var name = val[e];
     [loc,e] var at = loc[e];
@@ -142,14 +142,13 @@ unverified proc bindName(e,f,ctx,expected) uses [recordIndexBad,globalBuffer,var
     [expected] var mapping = expected<0 ? -expected : 0;
     [mapping] if (mapping) {
         [child,e8] var idx = child[e8];
-        [eachInput,k,name,parameter,mapping,op,idx,val] var leaf = eachInput(k,k=="at" ? name : 0,
-            parameter[mapping-16384],op[idx],op[idx]=="id" ? val[idx] : 0);
-        [leaf,issue,at] if (leaf<0 && issue(at,"update-element","expected entry value at each")) {}
+        [eachInput,k,name,parameter,mapping,op,idx,val] var leaf = eachInput(k,name,
+            parameter[mapping-16384],op[idx],val[idx],"each");
         [leaf] if (leaf) {
             [slot,e,mapping] slot[e] = mapping%8;
             [slot,idx,af] slot[idx] = af;
             [target,e,mapping] target[e] = mapping;
-            [] return 0;
+            [leaf,issue,at] return leaf<0 && issue(at,"update-element","expected entry value at each");
         }
         [] expected = 0;
     }
@@ -166,37 +165,37 @@ unverified proc bindName(e,f,ctx,expected) uses [recordIndexBad,globalBuffer,var
     [] var sg = 0;
     [] var d = 0;
     [form] if (form==1) {
+        [effectList,sf] var el = effectList[sf];
+        [] var err = "";
         [k] if (k=="call") {
-            [ctx,fnIndex,name,issue,at] g = ctx==0 || ctx==-1 ? issue(at,"contract",name) : fnIndex[name];
-            [g] if (!g) { [issue,at,name,mCatalogName] issue(at,mCatalogName[name] ? "missing-dependency" : "unknown-function",name); }
+            [ctx,fnIndex,name,issue,at] g = !ctx || ctx==-1 ? issue(at,"contract",name) : fnIndex[name];
         } else {
             [slot,e,ctx,name,retSlot,af,nodeCount,f,localIndex,local,referenceScope,flowScope,expected,nameSlots] slot[e] =
                 ctx==-1 && name=="result" ? retSlot(af,nodeCount[f]) :
                 localIndex(local[f*64,64],referenceScope(ctx,af,nodeCount[f],flowScope[0],!expected),name,nameSlots[name/2]);
         }
-        [ctx] if (ctx && ctx!=-1) {
-            [has,ctx,nodeDeps,name,at,referenceMark,g,slot,e] has(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,referenceMark(ctx,g!=0,slot[e]),0);
-        }
+        [ctx,has,nodeDeps,name,at,referenceMark,k,slot,e] if (ctx && ctx!=-1 && has(ctx<0 ? -1-ctx : nodeDeps[ctx],name,at,referenceMark(ctx,k=="call",slot[e]),0)) {}
         [g] if (g) {
             [writeRoot] var site=writeRoot[0];
             [spec,g] sg = spec[g];
             [has,uses,sf,intentName,sg,at] has(uses[sf],intentName[sg],at,sg,1);
             [outUnit,sg] var ou = outUnit[sg];
-            [mRecords,ou,byte,variantHandled,site,rhs,e,action,varUnit,issue,at,name] if (mRecords["@variant"] && ou && byte(ou,0)==64 &&
-                    !variantHandled(site,rhs[site],e,action[site],varUnit[site],ou) && issue(at,"variant-unhandled",name)) {}
+            [mRecords,ou,byte,variantHandled,site,rhs,e,action,varUnit,issue,at,name] if (ou && byte(ou,0)==64 &&
+                    !variantHandled(site,rhs[site],e,action[site],varUnit[site],ou,mRecords["@variant"]) && issue(at,"variant-unhandled",name)) {}
             [mRecords,mRecordSymbol,name,target,e,issue,at] if (mRecords["@result"] && mRecords[mRecordSymbol(name,"@whole",0)] && target[e]!= -1 && issue(at,"record-result-context",name)) {}
-            [callArity,heapResult,sg,count,e,arity,g,heapCells,site,rhs] var arityFault =
+            [callArity,heapResult,sg,count,e,arity,g,heapCells,site,rhs] err =
                 callArity(heapResult[sg],count[e],arity[g],heapCells[site],rhs[site],e);
-            [arityFault] if (arityFault!="") { [issue,at,arityFault,name] issue(at,arityFault,name); }
             [target,e,g] target[e] = g;
+        } else { [k] if (k=="call") {
+            [ctx,el,builtinNames,builtin,name,len] var ba = ctx< -1 && el && builtinNames[0] ? builtin(name,len(name),builtinNames) : -1;
+            [ba,has,el,name,at,builtinCallErr,mCatalogName,count,e] err = builtinCallErr(ba,mCatalogName[name],count[e],ba>=0 && has(el,name,at,1,0));
         } else {
             [slot,e] var se = slot[e];
             [se] if (se<0) {
-                [effectList,sf] var el = effectList[sf];
-                [bufIndex,name] var gb = bufIndex[name];
-                [globalBuffer,ctx,el,gb,extent] d = globalBuffer(ctx,el,gb,extent[27656+gb]);
+                [globalBuffer,ctx,el,bufIndex,name,extent] d = globalBuffer(ctx,el,bufIndex[name],extent[27656+bufIndex[name]]);
                 [d,issue,at,name,has,el] if ((!d && issue(at,"unknown-value",name)) || has(el,name,at,1,0)) {}
                 [slot,e] slot[e] = 63;
+                [] se = 0;
             } else {
                 [mRecords,se,af] if (mRecords["@variant"] && se<af) {
                     [sf,se] var pos=sf*8+se;
@@ -206,14 +205,14 @@ unverified proc bindName(e,f,ctx,expected) uses [recordIndexBad,globalBuffer,var
                 }
                 [referenceView,ctx,af,se,declSlot] d = referenceView(ctx,af,se,declSlot[se]);
             }
-            [k,target,e,recordIndexBad,d,mRecords,issue,at,name] if (recordIndexBad(k=="at",target[e],d && d<16384 ? mRecords[76808+d]%65536 : 0) && issue(at,"record-index",name)) {}
+            [k,target,e,recordIndexBad,d,mRecords,issue,at,name] if (recordIndexBad(k=="at",target[e],d<16384 ? mRecords[76808+d]%65536 : 0) && issue(at,"record-index",name)) {}
             [target,e,d] target[e] = d;
-            [viewFault,k,d,accessState,se,namedView,named,lengthName,expected,extent,val,child,e8] var fault =
-                viewFault(k,d,accessState[se<0 ? 0 : se],namedView(k,d,named,lengthName[expected],lengthName[d],extent[d]),
-                          extent[expected],named ? 1 : k=="slice" ? val[child[e8+1]] : extent[d]);
-            [fault] if (fault!="") { [issue,at,fault,name] issue(at,fault,name); }
+            [viewFault,k,d,accessState,se,namedView,named,lengthName,expected,extent,viewWindow,val,child,e8] err =
+                viewFault(k,d,accessState[se],namedView(k,d,named,lengthName[expected],lengthName[d],extent[d]),
+                          extent[expected],viewWindow(k,named,val[child[e8+1]],extent[d]));
             [k,op,child,e8,lengthName,d] if (k=="at" && (op[child[e8]]!="num" || lengthName[d])) { [orderedUse,f] orderedUse[f] = 1; }
-        }
+        } }
+        [err,issue,at,name] if (err!="" && issue(at,err,name)) {}
     }
     // Bind a named width just like the scalar argument it refers to.
     // Literal widths carry no dependency. A call may publish
@@ -221,7 +220,7 @@ unverified proc bindName(e,f,ctx,expected) uses [recordIndexBad,globalBuffer,var
     [] var j = 0;
     [] var bits = 0;
     [j,count,e,k,named] while (j<count[e]-(k=="slice" && !named)) {
-        [g,viewSlot,sg,j,extent,parameterRow,mapping] var param = g ? viewSlot(sg,j,extent[parameterRow(sg*8+j)]) : -mapping;
+        [g,viewSlot,sg,j,extent,mapping] var param = g ? viewSlot(sg,j,extent[16384+sg*8+j]) : -mapping;
         [child,e8,j] var argNode = child[e8+j];
         [bits,bindName,argNode,f,ctx,param] bits = bits*2+bindName(argNode,f,ctx,param);
         [param,lengthName] if (param>0 && lengthName[param]) {
@@ -230,9 +229,8 @@ unverified proc bindName(e,f,ctx,expected) uses [recordIndexBad,globalBuffer,var
             [op,sizeExpr,slot,width,issue,loc,val] if ((op[sizeExpr]!="id" || slot[sizeExpr]!=slot[width]) && issue(loc[width],"slice-length",val[width])) {}
             // Only a named array can have an each clause. Inspect its
             // bound marker after checking the actual argument and width.
-            [updateIndex,sg] var firstIdx = updateIndex[sg*16];
-            [updateCount,param,eachForward,op,firstIdx,target,argNode,issue,at] if (updateCount[param-16384] &&
-                eachForward(op[firstIdx],target[firstIdx],param,target[argNode]) && issue(at,"update-context","each requires local storage")) {}
+            [updateCount,param,eachForward,op,updateIndex,sg,target,argNode,issue,at] if (updateCount[param-16384] &&
+                eachForward(op[updateIndex[sg*16]],target[updateIndex[sg*16]],param,target[argNode]) && issue(at,"update-context","each requires local storage")) {}
         }
         [bits,form,issue,at,name] if (bits && form==1 && issue(at,"type",name)) {}
         [j] j = j+1;
@@ -241,10 +239,10 @@ unverified proc bindName(e,f,ctx,expected) uses [recordIndexBad,globalBuffer,var
     [expected] if (expected) {
         [loanFault,varLo,varHi,indexUnit,d,expected] var invalid =
             loanFault(varLo[d],varHi[d],varLo[expected],varHi[expected],indexUnit[d],indexUnit[expected]);
-        [invalid] if (invalid!="") { [issue,at,invalid,name] issue(at,invalid,name); }
+        [invalid,issue,at,name] if (invalid!="" && issue(at,invalid,name)) {}
     }
     [form] if (form==1) { [] return 0; }
-    [operatorType,k,realCast,operatorClass,byte,j,bits] var category = operatorType(k=="neg" ? 6 : realCast(k) ? 7 : operatorClass(byte(k,0),byte(k,1)),j,bits);
+    [operatorType,k,realCast,graphTag,j,bits] var category = operatorType(k=="neg" ? 6 : realCast(k) ? 7 : graphTag(k),j,bits);
     [category,issue,at,k] return category<0 ? issue(at,"type",k) : category;
 }
 // A snapshot belongs to one array on one symbolic path. Head zero is

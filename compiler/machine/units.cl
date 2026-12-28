@@ -31,21 +31,20 @@ unverified proc unitPair(a,b,mode,at) uses [mRecords,mVariantPair,byte,unitRule,
     [parseFactors,b,mode,at] parseFactors(b,mode,at);
     [canonicalUnit,at] return canonicalUnit(at);
 }
-unverified proc measure(e,f) uses [factorState,parseFactors,exponent,realRootUnit,canonicalUnit,realCast,mRecords,mVariantName,mVariantMember,byte,realSpelling,strings,ownedText,extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
+unverified proc measure(e,f) uses [effectList,factorState,parseFactors,exponent,realRootUnit,canonicalUnit,realCast,mRecords,mVariantName,mVariantMember,byte,realSpelling,strings,ownedText,extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
     [realSpelling,op,e] var k = realSpelling(op[e]);
     [loc,e] var at = loc[e];
-    [k] if (k=="text") { [] return "$string"; }
+    [e] var e8 = e*8;
+    [k] if (k=="text") { [effectList,spec,f] return effectList[spec[f]] ? 0 : "$string"; }
     // The target of a nominal literal is its unit. A plain number can
     // still adapt to the surrounding unit, including in old graphs.
     [target,e] var d = target[e];
     [k] if (k=="num") { [d] return d ? d : 65536; }
     [k] if (k=="call") {
-        // A checked reserve guard repeats the declaration's operands.
-        [d] if (!d) { [] return 0; }
         [spec,d] var s = spec[d];
         [] var j = 0;
         [j,count,e] while (j<count[e]) {
-            [child,e,j] var argExpr = child[e*8+j];
+            [child,e8,j] var argExpr = child[e8+j];
             [unitPair,paramUnit,s,j,measure,argExpr,f,loc] unitPair(paramUnit[s*8+j],measure(argExpr,f),0,loc[argExpr]);
             [j] j = j+1;
         }
@@ -60,7 +59,7 @@ unverified proc measure(e,f) uses [factorState,parseFactors,exponent,realRootUni
         [k,mRecords,mVariantMember,d] return k=="/" ? mRecords[mVariantMember(d,"#")] : 0;
     }
     // Identifiers and text views resolve their source from the same binding.
-    [k,measure,child,e,f] var a = k=="id" ? 0 : measure(child[e*8],f);
+    [k,measure,child,e8,f] var a = k=="id" ? 0 : measure(child[e8],f);
     [k,extent,d] if (k=="id" || k=="span" || k=="at" && !extent[d]) {
         [slot,e] var idx = slot[e];
         [val,e,outUnit,spec,f,idx,arity,paramUnit,d,varUnit,nodeUnit] var source =
@@ -70,7 +69,7 @@ unverified proc measure(e,f) uses [factorState,parseFactors,exponent,realRootUni
         [source] if (source!="$string") { [issue,at,val,e] issue(at,"type",val[e]); }
         [unitPair,a,at] unitPair(0,a,0,at);
         [k] if (k=="span") {
-            [unitPair,measure,child,e,f,at] unitPair(0,measure(child[e*8+1],f),0,at);
+            [unitPair,measure,child,e8,f,at] unitPair(0,measure(child[e8+1],f),0,at);
             [strings] strings[2] = 1;
             [ownedText,f] ownedText[f] = 1;
             [source] return source;
@@ -103,13 +102,13 @@ unverified proc measure(e,f) uses [factorState,parseFactors,exponent,realRootUni
         }
         [a] return a;
     }
-    [measure,child,e,f] var b = measure(child[e*8+1],f);
+    [measure,child,e8,f] var b = measure(child[e8+1],f);
     [k,d] if (k=="+" && d) {
         [unitPair,b,at] unitPair(0,b,0,at);
         [mVariantName,d] return mVariantName(d);
     }
     [k] if (k=="?:") {
-        [unitPair,b,measure,child,e,f,at] return unitPair(b,measure(child[e*8+2],f),0,at);
+        [unitPair,b,measure,child,e8,f,at] return unitPair(b,measure(child[e8+2],f),0,at);
     }
     [stringRule,a,b,k] var textOp = stringRule(a=="$string",b=="$string",k);
     [textOp] if (textOp<0) { [issue,at,k] issue(at,"type",k); }
@@ -118,12 +117,8 @@ unverified proc measure(e,f) uses [factorState,parseFactors,exponent,realRootUni
         [textOp] if (textOp==3) { [ownedText,f] ownedText[f] = 1; [] return "$string"; }
         [] return 0;
     }
-    [k] if (k=="*" || k=="/") {
-        [unitPair,a,b,k,at] return unitPair(a,b,k=="*" ? 1 : -1,at);
-    }
-    [unitPair,a,b,at] var merged = unitPair(a,b,0,at);
-    [k] if (k=="+" || k=="-" || k=="%") { [concreteUnit,merged] return concreteUnit(merged); }
-    [] return 0;
+    [unitPair,a,b,k,at] var merged = unitPair(a,b,k=="*" ? 1 : k=="/" ? -1 : 0,at);
+    [k,merged,concreteUnit] return k=="*" || k=="/" ? merged : k=="+" || k=="-" || k=="%" ? concreteUnit(merged) : 0;
 }
 
 unverified proc measureBlock(i,f) uses [heapResult,ownedText,issue,action,measure,rhs,stLine,unitPair,varUnit,lhs,outUnit,spec,invExpr,rankExpr,yes,no,measureBlock,after] {
@@ -147,21 +142,20 @@ unverified proc measureBlock(i,f) uses [heapResult,ownedText,issue,action,measur
 unverified proc classifyNode(e,f) uses [realExpr,realUse,wide,realResultKind,realSpelling,realCast,realConversion,realCastName,op,loc,val,realText,spec,target,count,child,classifyNode,classify,parameterRow,extent,realVar,realOutLow,issue,slot,arity,realNode,realRename,operatorClass,byte] {
     [op,e] var k = op[e];
     [loc,e] var at = loc[e];
+    [e] var e8 = e*8;
     [] var kind=0;
     [k] if (k=="call") {
-        [target,e] if (target[e]) {
-            [spec,target,e] var s = spec[target[e]];
-            [] var j = 0;
-            [j,count,e] while (j<count[e]) {
-                [child,e,j] var argExpr = child[e*8+j];
-                [classifyNode,argExpr,f] var actual=classifyNode(argExpr,f);
-                [realVar,parameterRow,s,j] var expected=realVar[parameterRow(s*8+j)];
-                [actual,expected] if (actual!=expected) {
-                    [issue,loc,argExpr,actual,expected] issue(loc[argExpr],"type",
-                        expected==2 || actual==2 ? "f32 argument" : "f64 argument");
-                }
-                [j] j = j+1;
-            }
+        [spec,target,e] var s = spec[target[e]];
+        [] var j = 0;
+        [j,count,e] while (j<count[e]) {
+            [child,e8,j] var argExpr = child[e8+j];
+            [classifyNode,argExpr,f] var actual=classifyNode(argExpr,f);
+            [realVar,s,j] var expected=realVar[16384+s*8+j];
+            [actual,expected,issue,loc,argExpr] if (actual!=expected && issue(loc[argExpr],"type",
+                expected==2 || actual==2 ? "f32 argument" : "f64 argument")) {}
+            [j] j = j+1;
+        }
+        [s] if (s) {
             [j,arity,target,e,realVar,parameterRow,s,realResultKind,realOutLow] kind =
                 j<arity[target[e]] ? realVar[parameterRow(s*8+j)] : realResultKind(realOutLow[s]);
         }
@@ -174,10 +168,10 @@ unverified proc classifyNode(e,f) uses [realExpr,realUse,wide,realResultKind,rea
             target[e] ? realVar[target[e]] : realNode[f*32+idx-arity[f]];
     }
     [k] if (k!="num" && k!="text" && k!="call" && k!="id") {
-        [classifyNode,child,e,f] var a = classifyNode(child[e*8],f);
+        [classifyNode,child,e8,f] var a = classifyNode(child[e8],f);
         [k] if (k=="at" || k=="slice" || k=="span") {
             [a] if (a) { [issue,at,a] issue(at,"type",a==2 ? "f32 index" : "f64 index"); }
-            [k,classifyNode,child,e,f] if (k=="span" && classifyNode(child[e*8+1],f)) { [issue,at] issue(at,"type","f64 index"); }
+            [k,classifyNode,child,e8,f,issue,at] if (k=="span" && classifyNode(child[e8+1],f) && issue(at,"type","f64 index")) {}
             [k,extent,target,e] if (k=="slice" || k=="at" && extent[target[e]]) {
                 [realVar,target,e] kind=realVar[target[e]];
             }
@@ -191,9 +185,9 @@ unverified proc classifyNode(e,f) uses [realExpr,realUse,wide,realResultKind,rea
             [k,a] if (k=="!" && a) { [issue,at,k] issue(at,"type",k); }
             [cast,k] if (!cast && k!="!" && k!="#") {
                 // A negation has one operand, standing for both sides below.
-                [k,a,classifyNode,child,e,f] var b = k=="neg" || k=="fneg" || k=="sneg" ? a : classifyNode(child[e*8+1],f);
+                [k,a,classifyNode,child,e8,f] var b = k=="neg" || k=="fneg" || k=="sneg" ? a : classifyNode(child[e8+1],f);
                 [k] if (k=="?:") {
-                    [classifyNode,child,e,f] var c = classifyNode(child[e*8+2],f);
+                    [classifyNode,child,e8,f] var c = classifyNode(child[e8+2],f);
                     [a,b,c] if (a || b!=c) { [issue,at,a,b,c] issue(at,"type",a==2 || b==2 || c==2 ? "f32 operand" : "f64 operand"); }
                     [b] kind=b;
                 } else {
