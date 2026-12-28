@@ -1454,8 +1454,8 @@ proc mVariantArgument implements VariantArgument {
     [] return 1;
 }
 
-intent VariantAccess(ctx:-65536..32799, position:8..8199,
-        marker:0..24583, direct:0..1) -> 0..1 {
+intent VariantAccess(ctx:-65536..45087, position:8..11271,
+        marker:0..27655, direct:0..1) -> 0..1 {
     uses [];
     ensures result==(ctx==0 || ctx== -1 || ctx< -1 && direct==1 && marker==position ? 1 : 0);
 }
@@ -1465,7 +1465,7 @@ fn mVariantAccess implements VariantAccess {
 }
 
 intent VariantLocal(nameCell[1]:0..65535, lineCell[1]:0..129048577, typeCell[1]:0..1,
-        mark[1]:0..24583, path:1..65535, at:1..129048577, position:8..8199) -> 0..0 {
+        mark[1]:0..27655, path:1..65535, at:1..129048577, position:8..11271) -> 0..0 {
     uses [];
     updates nameCell[0]=path;
     updates lineCell[0]=at;
@@ -1612,8 +1612,8 @@ proc mEventInputs implements EventInputs {
     [width,statusNamed,integerStatus,minCode,maxCode] return width==0 && statusNamed==1 && integerStatus==1 && minCode==0 && maxCode==5 ? 1 : -1;
 }
 
-intent EventBinding(candidate:0..1024, sameEntry:0..1, visible:0..1,
-                    startup:-1..8, sameInput:0..1) -> -3..1024 {
+intent EventBinding(candidate:0..1408, sameEntry:0..1, visible:0..1,
+                    startup:-1..8, sameInput:0..1) -> -3..1408 {
     uses [];
     ensures result==(candidate==0 || sameEntry==0 ? -1 : visible==0 ? -2 :
         startup<0 || startup>=8 || sameInput==0 ? -3 : candidate)
@@ -1644,7 +1644,7 @@ proc mEventReference implements EventReference {
 // call guard. Phase 2 checks live stores on each returning write path.
 // Both induction obligations must use the same predicate. An ordinary
 // call still checks its predicate for each invocation.
-intent EventGuard(callee:1..1024, handler:0..1024, predicate:0..131071,
+intent EventGuard(callee:1..1408, handler:0..1408, predicate:0..131071,
                   phase:0..2) -> 0..131071 {
     uses [];
     ensures result==(callee==handler ? (phase==1 ? 0 : predicate) :
@@ -1658,7 +1658,7 @@ proc mEventGuard implements EventGuard {
 // An event may grow one named view before dispatch. The payload must
 // be a plain integer in the same units as its immutable length. The
 // supplied capacity name is checked against the view declaration.
-intent EventReservation(view:0..8199, startup:0..7, length:0..7,
+intent EventReservation(view:0..11271, startup:0..7, length:0..7,
         named:0..1, zeroFits:0..1, integerInput:0..1, sameInput:0..1,
         sameUnit:0..1) -> 0..7 {
     uses [];
@@ -1802,9 +1802,9 @@ buffer mEnumIndex[65536];
 // a projection, and intent/path a declaration or pending claim. Direct
 // members use type@member and type>key retains intermediate type names.
 // Slots 65536+p hold the formal shapes.
-// 73736+i stores +(type*65536+root) on the first local leaf and
+// 76808+i stores +(type*65536+root) on the first local leaf and
 // its negative on later leaves. Copy assignments use type*65536.
-buffer mRecords[90120];
+buffer mRecords[93192];
 
 buffer mBodyStart[4097];
 buffer mBodyEnd[4097];

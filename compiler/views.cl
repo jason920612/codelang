@@ -1,6 +1,6 @@
 // A fixed-length view is read-only unless its intent declares an update.
 // Parameter declarations use rows 16392..24583, disjoint from statement IDs.
-buffer viewCells[1025];
+buffer viewCells[1409];
 
 // Every named expression checks its direct statement edge once. Calls
 // additionally require the callee's intent. An array argument must name
@@ -149,14 +149,14 @@ buffer disjointRight[32];
 
 // Each contract has at most 16 exact writes. Count both the individual
 // clauses and the distinct borrowed parameters that they may modify.
-buffer updateSize[1025];
-buffer writeCount[1025];
-buffer updateCount[8200];
+buffer updateSize[1409];
+buffer writeCount[1409];
+buffer updateCount[11272];
 buffer remainingWrites[9];
-buffer updateParam[16400];
-buffer updateIndex[16400];
-buffer updateValue[16400];
-buffer updateLine[16400];
+buffer updateParam[22544];
+buffer updateIndex[22544];
+buffer updateValue[22544];
+buffer updateLine[22544];
 
 unverified proc readClause(s) uses [wire,row,currentToken,parameterRow,writeTarget,updateSize,issue,intentName,readWord,parameter,extent,declareWrite,writeCount,updateCount,updateLine,updateParam,need,updateIndex,graphExpr,updateValue] {
     [row,currentToken] var at = row(currentToken);

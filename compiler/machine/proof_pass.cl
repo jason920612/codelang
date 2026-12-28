@@ -2,8 +2,8 @@
 // half-open schedule slice [prior,last), containing IDs in (prior,last].
 // The table of ranks is initially empty. Once occupied, a slot cannot
 // advance the cursor twice, even in different modules or on a cache hit.
-intent ProofCandidate(oldRank:0..1024, done:0..1024, candidate:0..1024,
-                      prior:0..1024, last:0..1024, visitState:-1..65535) -> 0..1024 {
+intent ProofCandidate(oldRank:0..1408, done:0..1408, candidate:0..1408,
+                      prior:0..1408, last:0..1408, visitState:-1..65535) -> 0..1408 {
     uses [];
     ensures result==(prior<=done && done<last && prior<candidate && candidate<=last &&
                       visitState== -1 && oldRank==0 ? candidate : 0)
@@ -17,8 +17,8 @@ proc mProofCandidate implements ProofCandidate {
 
 // Recheck the same candidate before publishing it. No rank is visible
 // during its own proof. Only a completed check can advance the cursor.
-intent ProofAdmission(rankCell[1]:0..1024, consumed[1]:0..1024, candidate:0..1024,
-                      prior:0..1024, last:0..1024, visitState:-1..65535) -> 0..1024 {
+intent ProofAdmission(rankCell[1]:0..1408, consumed[1]:0..1408, candidate:0..1408,
+                      prior:0..1408, last:0..1408, visitState:-1..65535) -> 0..1408 {
     uses [ProofCandidate];
     updates rankCell[0] = (prior<=consumed[0] && consumed[0]<last && prior<candidate &&
         candidate<=last && visitState== -1 && rankCell[0]==0 ? consumed[0]+1 : rankCell[0]);
@@ -38,8 +38,8 @@ proc mAdmitProof implements ProofAdmission {
 
 // No gap between batches. A zero-length batch still has to match both
 // cursors. In particular a missing last row cannot end the pass early.
-intent ProofRange(prior:0..1024, last:0..1024, total:0..1024,
-                  filled:0..1024, consumed:0..1024) -> 0..1 {
+intent ProofRange(prior:0..1408, last:0..1408, total:0..1408,
+                  filled:0..1408, consumed:0..1408) -> 0..1 {
     uses [];
     ensures result == (prior<=last && last<=total && filled==last && consumed==prior ? 1 : 0);
 }
@@ -49,9 +49,9 @@ fn mProofRange implements ProofRange {
 
 // Binding and scheduling must agree with the declaration used to plan
 // code reachability. Do not accept a later or still unprocessed provider.
-intent ProofDependency(providerRank:0..1024, callerRank:1..1024,
+intent ProofDependency(providerRank:0..1408, callerRank:1..1408,
                        needCaller:0..1, needProvider:0..1,
-                       declared:0..1024, bound:0..1024) -> 0..1 {
+                       declared:0..1408, bound:0..1408) -> 0..1 {
     uses [];
     ensures result==(providerRank>0 && providerRank<callerRank && needProvider>=needCaller &&
         declared==bound && bound>0 ? 1 : 0);
@@ -135,7 +135,7 @@ proc trialAppend implements TrialAppend {
     [] return 0;
 }
 
-buffer mProofRank[1025];
+buffer mProofRank[1409];
 buffer mProofProgress[1];
 // Active source location, uncharged cost of a denied hit and failure code.
 buffer mProofSite[3];
@@ -204,7 +204,7 @@ unverified proc verify(prior,last) uses [mLive,mLinkId,mLinkSlot,mBudgetStart,mF
 buffer incremental[1];
 // Zero means changed or not yet checked. Only a confirmed match can
 // enable reuse in a direct caller.
-buffer interfaceMatch[1025];
+buffer interfaceMatch[1409];
 buffer proofHits[1];
 buffer codeHits[1];
 buffer emitted[1];

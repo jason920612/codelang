@@ -614,7 +614,7 @@ buffer fnIndex[65536];
 // Read the identifier once, before publishing any part of its row.
 // Intent and implementation names are allowed to coincide.
 unverified proc readDeclaration(isIntent) uses [realCast,nextIndex,nf,ns,error,row,currentToken,readWord,registerSymbol,intentIndex,intentName,intentLine,fnIndex,fnName,fnLine,issue] {
-    [nextIndex,isIntent,ns,nf] var id = nextIndex(isIntent ? ns[0] : nf[0],nf[1] && !isIntent ? nf[1]+1 : 1025);
+    [nextIndex,isIntent,ns,nf] var id = nextIndex(isIntent ? ns[0] : nf[0],nf[1] && !isIntent ? nf[1]+1 : 1409);
     [id] if (!id) { [error] error("limit"); }
     [row,currentToken] var at = row(currentToken);
     [readWord] var name = readWord(-2);
@@ -717,7 +717,7 @@ unverified proc laneCopy(e,lane,level,keep) uses [target,op,loc,val,count,child,
 // Called once for each parsed statement, before it is linked to the next.
 // The result is the last statement of the expansion, or the statement itself.
 unverified proc laneExpand(i,safe) uses [mVariantMember,storeBounds,varLo,varHi,mVariantLimit,typed,readOperands,mMatchStatement,mVariantName,mRecordMapEdge,mRecordMapSelect,mRecordMapName,mRecordMapLeaf,count,mRecordInitializer,edges,need,row,graphExpr,mRecordCopyEdge,edge,edgeWindow,edgeTop,edgeIndex,declareEdge,finishEdges,seen,nextIndex,has,tokenText,mRecordCopyForm,child,mLocalRecordId,mLocalRecordCheck,mLocalRecordField,mLocalRecordType,target,mRecordChild,mRecordSymbol,mRecordKey,mRecords,mEnumIndex,currentFn,nf,contract,variable,varUnit,lengthName,indexUnit,extent,op,val,realText,realVar,varLine,setToken,cursor,currentToken,tokens,readWord,readRange,make,peek,len,byte,part,wire,lhs,rhs,laneWidth,mLaneCount,issue,stLine,storeRow,stTop,error,action,deps,after,laneCopy] {
-    [mRecords,i] var copying=mRecords[73736+i];
+    [mRecords,i] var copying=mRecords[76808+i];
     [] var selected=0;
     [action,i] if (action[i]=="record") {
         [variable,i] var root=variable[i];
@@ -832,7 +832,7 @@ unverified proc laneExpand(i,safe) uses [mVariantMember,storeBounds,varLo,varHi,
             }
             [peek,currentToken] if (peek(currentToken,"$string")!=":") { [issue,at,path] issue(at,"record-storage",path); }
             [mLocalRecordField,variable,r,extent,indexUnit,path,width,tag,mRecords,i,root,mLocalRecordId,schema] mLocalRecordField(
-                variable[r,1],extent[r,1],indexUnit[r,1],path,width,tag,mRecords[73736+r,1],mLocalRecordId(schema,root,r==i));
+                variable[r,1],extent[r,1],indexUnit[r,1],path,width,tag,mRecords[76808+r,1],mLocalRecordId(schema,root,r==i));
             [readRange,r,varUnit] if (readRange(r) || varUnit[r]=="$string") { [issue,at,path] issue(at,"record-storage",path); }
             [action,r,copying] action[r]=copying ? "record-copy" : "var";
             [varLine,r,i] varLine[r]=varLine[i];
@@ -948,7 +948,7 @@ unverified proc laneExpand(i,safe) uses [mVariantMember,storeBounds,varLo,varHi,
             [dest,source] if (!dest || !source) { [issue,stLine,i,schema] issue(stLine[i],"record-field-limit",schema); }
             [sink] if (sink) {
                 [val,lhs,r,dest] val[lhs[r]]=dest;
-                [mRecords,r,schema] mRecords[73736+r]=schema*65536;
+                [mRecords,r,schema] mRecords[76808+r]=schema*65536;
             }
             [member,selected,mRecordMapLeaf,whole,value] var nodeId=mRecordMapLeaf(member,selected,whole,value);
             [rhs,r,laneCopy,nodeId] rhs[r]=laneCopy(nodeId,0,0,0);
@@ -1036,13 +1036,13 @@ unverified proc procBlock(safe,json) uses [mRecords,varUnit,need,storeRow,stTop,
         (k=="set" || action[i]=="record") && safe && !json &&
         tokenKind(currentToken[0])==1 && mRecords[tokenText(currentToken[0])]>=16777216 &&
         tokenText(tokens[nextToken(cursor,currentToken)])=="{") {
-        [mRecords,i,readWord] mRecords[73736+i]=readWord(-2);
+        [mRecords,i,readWord] mRecords[76808+i]=readWord(-2);
         [need] need("{");
     }
     [k] var branch = k=="if" || k=="while";
     [branch,json] if (branch && !json) { [need] need("("); }
     [rhs,i,k,json,first,graphExpr] rhs[i] = !json && k=="do" ? first : graphExpr(json);
-    [mRecords,i] if (mRecords[73736+i]) { [need] need("}"); }
+    [mRecords,i] if (mRecords[76808+i]) { [need] need("}"); }
     [branch] if (branch) {
         [need,json] need(json ? "," : ")");
     } else {
@@ -1066,5 +1066,5 @@ buffer literalCount[1409];
 // A checked callee needs an ordinary boundary (1), a direct writer (2),
 // both (3), or neither (0). Call slots start at zero. Only the producer
 // immediately under a stream statement is marked as a direct writer.
-buffer boundaryUse[1025];
+buffer boundaryUse[1409];
 buffer pureCount[1];

@@ -40,7 +40,7 @@ fn armCallExit implements ArmCallExit {
 // Both boundary modes (-1 and -2) clear X8 to accumulate argument tags.
 // Commands (-3) preserve argc in W20 and argv+1 in X19. Their
 // descriptors drive input directly, so there are no arguments to copy.
-intent ArmFrame(signature:-3..1024,n:0..8) -> string {
+intent ArmFrame(signature:-3..1408,n:0..8) -> string {
     uses [];
     ensures result == (signature== -3 ? "hex f403002a 33200091 fd7bbfa9 ff0308d1 fd030091 080080d2;" :
         (signature== -1 ? "hex 0a0080d2;" : signature==0 ?
@@ -188,7 +188,7 @@ fn armTag implements ArmTag {
 // Tag bits 13..14 carry the numeric kind. Bits 2..12 encode a fixed
 // width or a preceding scalar argument.
 // The command reader resolves it once, before consuming any view cells.
-intent ArmDescriptor(width:0..1024, name:0..65535, position:0..7, writes:0..16, unitName:string, outputId:0..8199, key:8..8199, kind:0..2) -> 0..20546 {
+intent ArmDescriptor(width:0..1024, name:0..65535, position:0..7, writes:0..16, unitName:string, outputId:0..11271, key:8..11271, kind:0..2) -> 0..20546 {
     uses [ArmTag];
     requires (writes==0 || width>0) && (unitName!="$string" || width==0 && kind==0) && (name==0 || width==1) && (outputId!=key || name!=0 && writes>0);
     ensures result == kind*8192+(unitName=="$string" ? 1 : 4*(name==0 ? width : 1025+position+(outputId==key ? 8 : 0))+(writes>0 ? 2 : 0));

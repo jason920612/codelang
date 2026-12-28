@@ -45,7 +45,7 @@ fn refStorage implements RefStorage {
 
 // 0 fixed, 1 direct integer loans, 2 conversion or owned storage.
 // Only the selected entry can request storage for a public boundary.
-intent RefViewKind(prior:0..2, loan:0..65535, real:0..2, owned:0..8199) -> 0..2 {
+intent RefViewKind(prior:0..2, loan:0..65535, real:0..2, owned:0..11271) -> 0..2 {
     uses [];
     ensures result==(owned!=0 || prior==2 || loan!=0 && real!=0 ? 2 :
         loan!=0 || prior==1 ? 1 : 0);

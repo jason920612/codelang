@@ -135,7 +135,7 @@ fn traceParameter implements TraceParameter {
     return [position] = position + 1;
 }
 
-intent TraceParameterCell(callee: 1..1024, position: 0..7, total: 1..8) -> 64..65543 {
+intent TraceParameterCell(callee: 1..1408, position: 0..7, total: 1..8) -> 64..90119 {
     uses [TraceParameter];
     requires position < total;
     ensures result == callee * 64 + position && result / 64 == callee &&
@@ -182,7 +182,7 @@ proc traceRoot implements TraceRoot {
 
 // A write through an array argument is also a read of that argument.
 // Index expressions, literal widths and other operands are read only.
-intent TraceInputMode(contractId: 0..1024, writes[8]: 0..16, position: 0..7, total: 1..8) -> 1..3 {
+intent TraceInputMode(contractId: 0..1408, writes[8]: 0..16, position: 0..7, total: 1..8) -> 1..3 {
     uses [];
     requires position < total;
     ensures result == (contractId != 0 && writes[position] != 0 ? 3 : 1);

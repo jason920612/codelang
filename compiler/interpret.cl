@@ -86,9 +86,9 @@ unverified proc stepFlow(f,i,frame,l) uses [frameSlot,argumentSlot,logicalWidth,
 
 // Acyclic calls have at most one live activation per function. The caller
 // and its pending expression survive the callee without a native C frame.
-buffer stepId[1025];
-buffer returnPoint[1025];
-buffer callParent[1025];
+buffer stepId[1409];
+buffer returnPoint[1409];
+buffer callParent[1409];
 
 // With e == 0, start the guard or body. Completing a guard enters the
 // same body path. Only a completed body returns zero to the caller.

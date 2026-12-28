@@ -26,7 +26,7 @@ buffer steps[1];
 buffer proofStart[1];
 buffer env[65536];
 buffer nextFrame[1];
-buffer paths[1025];
+buffer paths[1409];
 buffer corner[1];
 buffer witness[1];
 buffer low[8];
@@ -556,7 +556,7 @@ unverified proc isolate(a,b,s,r) uses [op,slot,child,isolate,mentions,height,ide
 // only after proving the original postcondition on the implementation.
 // 0: no structural proof. -1: injective, but no substitution. Positive:
 // an expression in the original contract, evaluated on the entry state.
-buffer solution[1025];
+buffer solution[1409];
 // Only the top-level conjunction is visited below. A conditional
 // comparison must never supply a bound for an entire contract.
 buffer resultSides[8];

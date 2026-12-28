@@ -7,7 +7,7 @@ fn argumentSlot implements ArgumentSlot {
     return [frameSlot,baseFrame,position] = frameSlot(baseFrame,position);
 }
 
-intent DataSlot(baseFrame: 0..65472, params: 0..8, functionId: 1..1024, rowId: 32..32799,
+intent DataSlot(baseFrame: 0..65472, params: 0..8, functionId: 1..1408, rowId: 32..45087,
                 nodes: 1..32) -> 0..65511 {
     uses [FrameSlot];
     requires baseFrame % 64 == 0 && rowId >= functionId * 32 && rowId < functionId * 32 + nodes;

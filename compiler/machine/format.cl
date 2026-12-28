@@ -1,6 +1,6 @@
 // Accept only a non-exempt, single-result string contract. Zero is
 // the missing-function sentinel. Raw procedures follow the checked set.
-intent StreamTarget(callee: 0..1408, limit: 0..1024, skipped: 0..1,
+intent StreamTarget(callee: 0..1408, limit: 0..1408, skipped: 0..1,
                     relationOnly: 0..1, textResult: 0..1) -> 0..1 {
     uses [];
     ensures result == (callee > 0 && callee <= limit && skipped == 0 &&
@@ -263,7 +263,7 @@ proc reportHead implements ReportHead {
 // Start a direct-effect record with the function's declared identity.
 // A raw record opens its argument list. Contracted views report the
 // total input cells before any writable names.
-intent EffectHead(name: string, mode: 2..3, rule: 0..1024, skipped: 0..1, cells: 0..1024) -> string {
+intent EffectHead(name: string, mode: 2..3, rule: 0..1408, skipped: 0..1, cells: 0..1024) -> string {
     uses [];
     requires #name > 0 && #name <= 63;
     ensures result == (mode == 3 ? ",\"directEffects\":" : "") + "{\"name\":\"" + name +

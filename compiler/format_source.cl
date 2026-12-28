@@ -1,6 +1,6 @@
 // Accept only a non-exempt, single-result string contract. Zero is
 // the missing-function sentinel. Raw procedures follow the checked set.
-intent StreamTarget(callee: 0..1024, limit: 0..1024, skipped: 0..1,
+intent StreamTarget(callee: 0..1408, limit: 0..1408, skipped: 0..1,
                     relationOnly: 0..1, textResult: 0..1) -> 0..1 {
     uses [];
     ensures result == (callee > 0 && callee <= limit && skipped == 0 &&
@@ -143,7 +143,7 @@ proc reportHead implements ReportHead {
 // Start a direct-effect record with the function's declared identity.
 // A raw record opens its argument list. Contracted views report the
 // total input cells before any writable names.
-intent EffectHead(name: string, mode: 2..3, rule: 0..1024, skipped: 0..1, cells: 0..1024) -> string {
+intent EffectHead(name: string, mode: 2..3, rule: 0..1408, skipped: 0..1, cells: 0..1024) -> string {
     uses [];
     requires #name > 0 && #name <= 63;
     ensures result == (mode == 3 ? ",\"directEffects\":" : "") + "{\"name\":\"" + name +
@@ -243,7 +243,7 @@ proc proofHead implements ProofHead {
 // Raw procedures have no intent name. Their uses list is followed
 // directly by the body, with no implementation declaration.
 intent ImplementationHead(name: string, rule: string, skipped: 0..1, block: 0..1,
-                          json: 0..1, signature: 0..1024) -> string {
+                          json: 0..1, signature: 0..1408) -> string {
     uses [];
     requires #name > 0 && #name <= 63 && #rule <= 63 &&
         (signature == 0 ? #rule == 0 && block == 1 : #rule > 0);
@@ -330,7 +330,7 @@ proc argumentLabel implements ArgumentLabel {
 }
 
 // The scheduled prefix includes every definition before the raw procedures.
-intent ReportIndex(i: 0..1023, prefixCount: 0..1024, definitionId: 0..1024) -> 1..1024 {
+intent ReportIndex(i: 0..1407, prefixCount: 0..1408, definitionId: 0..1408) -> 1..1408 {
     uses [];
     requires i >= prefixCount || definitionId > 0 && definitionId <= prefixCount;
     ensures result == (i < prefixCount ? definitionId : i+1);
@@ -339,7 +339,7 @@ proc reportIndex implements ReportIndex {
     [i,prefixCount,definitionId] return i < prefixCount ? definitionId : i+1;
 }
 
-intent ReportSeparator(layout: 0..3, i: 0..1023, prefixCount: 0..1024, raw: 0..1024) -> string {
+intent ReportSeparator(layout: 0..3, i: 0..1407, prefixCount: 0..1408, raw: 0..1024) -> string {
     uses [];
     ensures result == (layout == 3 ? (i == 0 ? "],\"functions\":[" : ",") :
         layout != 1 ? "" : i == prefixCount ? "],\"procedures\":[\n" : i == 0 ? "" :

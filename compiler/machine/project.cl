@@ -55,7 +55,7 @@ fn mRecordClause implements RecordClause {
 // Checked declarations never use the raw suffix. After the pure
 // prefix has been verified, extra procedure labels may occupy the gap
 // below the first boundary stub (67001). Buffer IDs start at 71001.
-intent ProcedureLimit(checkedCount:0..1024) -> 1024..1408 {
+intent ProcedureLimit(checkedCount:0..1408) -> 1024..1408 {
     uses [];
     ensures result==(checkedCount<384 ? checkedCount+1024 : 1408) &&
         result-checkedCount<=1024 && 65536+result<67001 &&
@@ -1455,7 +1455,7 @@ unverified proc loadProgram(root,entryName,separate,preview) uses [mFileEventOut
                 [fileId,fileCount,line] while (fileId<fileCount[0] && line) {
                     [mClearFields,line,action,stLine,deps,lhs,rhs,yes,no,after] mClearFields(
                         action[line,1],stLine[line,1],deps[line,1],lhs[line,1],rhs[line,1],yes[line,1],no[line,1],after[line,1]);
-                    [mRecords,line] mRecords[73736+line]=0;
+                    [mRecords,line] mRecords[76808+line]=0;
                     [mClearFields,line,variable,varLine,varLo,varHi,extent,lengthName,lengthSlot,heapCells] mClearFields(
                         variable[line,1],varLine[line,1],varLo[line,1],varHi[line,1],extent[line,1],lengthName[line,1],lengthSlot[line,1],heapCells[line,1]);
                     [mClearFields,line,typed,varSlot,memOffset,invDeps,invExpr,rankDeps,rankExpr,scopeAt] mClearFields(

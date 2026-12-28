@@ -112,7 +112,7 @@ proc mIntOp implements MachineIntOp {
 // Startup checks the handler once. An ordinary dispatch relies on
 // that invariant only for the handler itself. Raw tail transfers always
 // require the predicate, even if the handler identifier were to match.
-intent MachineCallGuard(callee:1..1024, handler:0..1024, predicate:0..131071,
+intent MachineCallGuard(callee:1..1408, handler:0..1408, predicate:0..131071,
                         mode:0..2) -> 0..131071 {
     uses [EventGuard];
     ensures result==(mode==2 ? predicate : mode==1 ? (callee==handler ? predicate : 0) :

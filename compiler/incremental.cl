@@ -3,7 +3,7 @@
 buffer incremental[1];
 // Zero means changed or not yet checked. Only a confirmed match can
 // enable reuse in a direct caller.
-buffer interfaceMatch[1025];
+buffer interfaceMatch[1409];
 buffer proofHits[1];
 buffer codeHits[1];
 buffer emitted[1];

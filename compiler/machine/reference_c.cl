@@ -125,7 +125,7 @@ proc refCFinish implements RefCFinish {
     [marker,alternative,following] return marker[0]<0 ? alternative : following;
 }
 
-buffer refCBody[1025];
+buffer refCBody[1409];
 buffer refCBlocks[98];
 buffer refCOuter[64];
 

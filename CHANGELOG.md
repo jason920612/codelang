@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.429
+
+將五個前端的契約定義表容量上限由 `1,024` 提升至 `1,408`（對齊機器後端既有上限：`parameter` `11272`、`varLo/varHi/extent/lastStore` `27656`、`update*` `22544`、`node*` `45088`、`local` `90176`、`SymbolicView`／`ViewOwner`／`WriteBorrow`／`LoanOffsets` 上界 `905346815`，`mRecords` 本地欄位起點移至 `76808`、總長 `93192`）。`AccessPrefix` 移除對 `WidthText` 的依賴並改以基數 `2000` 格式化四位數 `0..1408`。為維持 `v1.331` 與 `v1.428` 的自舉相容，`entry.cl` 放寬 `mLinkSlot` 檢查為 `size < 1025` 並暫留 `buffer mLinkSlot[1025]`（`self.clproj` 目前有 `986` 份契約 ≤ `1,024`，下一階段擴充 `mLinkSlot` 至 `1409`）。完整驗證步數略降至 `915,167`（`self`，-6）／`971,720`（`1.331` 種子，-6）；四份 `*.limits.json` 位元組完全一致、豁免數量零回退。已完成 Windows／Linux AMD64 四向固定點、C／Python 種子稽核（`569` 嚴格／`141` 豁免，`seed.json` `1,007,910` B ≤ 1 MiB，位元組一致）及 Apple Silicon Mac ARM64 三代 `clself`／`clarm`／`clref` 簽章重建。
+
 ## 1.428
 
 將形式驗證步數上限由 `1,000,000` 提升 10 倍至 `10,000,000`，以提供後續消除核心豁免程序的證明餘裕。`PackProof` 與 `RestoreProof`（`compiler/bookkeeping.cl`、`compiler/machine/bookkeeping.cl`）升級為 `<i64>` 並改用基數 `10000001`（上限 `10250001024`，11 位數仍可放入 15 位元組快取欄位）；同步更新 `RemainingSteps`、`ChargeSteps`、`BeginProof`、`TakeHistory`、`WalkStep`、`EnterNode`、`ProbeRead`、`ProofBudgetDigit`、`ProofBudgetStart`、`ProofCost`、`reuseProof`、`machine/cli.cl`、`machine/graph.cl`、`tools/audit_native.py` 與 `README.md`，保留 `-1000000..131056` 快照版本邊界不變。完整驗證步數維持 `915,173`（`self`）／`971,726`（`1.331` 種子）零回退；`--proof-steps 10000000` 通過、`10000001` 被拒（退出碼 2）。已完成 Windows／Linux AMD64 四向固定點、1.331 種子、C／Python 種子稽核（`569` 嚴格／`141` 豁免，位元組一致）及 Apple Silicon Mac ARM64 三代 `clself`／`clarm`／`clref` 簽章重建。

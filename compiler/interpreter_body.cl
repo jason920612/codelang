@@ -20,7 +20,7 @@ intent PublishPure<i64>(cursorCell[1]: 0..32,
     resultCell[1]: -9223372036854775808..9223372036854775807,
     value: -9223372036854775808..9223372036854775807, nodes: 1..32,
     orderedRows[32]: -9223372036854775808..9223372036854775807,
-    functionId: 1..1024) -> 0..32799 {
+    functionId: 1..1408) -> 0..45087 {
     uses [];
     requires cursorCell[0] < nodes && (cursorCell[0] + 1 == nodes ||
         orderedRows[cursorCell[0]+1] >= functionId*32 && orderedRows[cursorCell[0]+1] < functionId*32+nodes);

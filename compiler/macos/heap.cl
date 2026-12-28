@@ -91,9 +91,9 @@ fn armRealRuntime implements ArmRealRuntime {
 }
 
 // The bootstrap subset has no named heap results.
-buffer heapResult[1025];
-buffer realVar[24584];
-buffer realOutLow[1025];
+buffer heapResult[1409];
+buffer realVar[27656];
+buffer realOutLow[1409];
 unverified proc bounds(s,p) uses [armTextType,currentToken,readWord,wide,paramUnit,outUnit,dimension,wire,need,integer,error,lower,upper,outLo,outHi,storeBounds] {
     // Quoted integers still take the numeric path. Both spellings
     // publish one checked interval and its unit after the closing token.

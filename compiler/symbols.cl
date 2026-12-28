@@ -1,8 +1,8 @@
 // Interned names are nonzero, stable handles for one compilation.
 // Borrow just the forward cell selected by the name and the next row
 // of the reverse and location tables. Duplicate keys leave all four cells intact.
-intent RegisterSymbol(forward[1]: 0..1024, reverse[1]: 0..65535, total[1]: 0..1024,
-                      location[1]: 0..129048577, key: 1..65535, id: 1..1024, at: 1..129048577) -> 0..1024 {
+intent RegisterSymbol(forward[1]: 0..1408, reverse[1]: 0..65535, total[1]: 0..1408,
+                      location[1]: 0..129048577, key: 1..65535, id: 1..1408, at: 1..129048577) -> 0..1408 {
     uses [];
     requires id == total[0] + 1 && forward[0] <= total[0] && reverse[0] == 0 && location[0] == 0;
     updates forward[0] = forward[0] == 0 ? id : forward[0];
@@ -12,7 +12,7 @@ intent RegisterSymbol(forward[1]: 0..1024, reverse[1]: 0..65535, total[1]: 0..10
     ensures result == (forward[0] == 0 ? id : 0);
 }
 proc registerSymbol implements RegisterSymbol {
-    [forward] var prior: 0..1024 = forward[0];
+    [forward] var prior: 0..1408 = forward[0];
     [forward,prior,id] forward[0] = prior == 0 ? id : prior;
     [reverse,prior,key] reverse[0] = prior == 0 ? key : 0;
     [total,prior,id] total[0] = prior == 0 ? id : total[0];
@@ -110,8 +110,8 @@ proc linkView implements LinkView {
 
 // A full set of rows has no next slot. Leave every line unchanged
 // and return zero, outside every valid owner's interval.
-intent Node(owner: 1..1024, used[1]: 0..32, lines[32]: 0..129048577,
-            position: 1..129048577) -> 0..32799 {
+intent Node(owner: 1..1408, used[1]: 0..32, lines[32]: 0..129048577,
+            position: 1..129048577) -> 0..45087 {
     uses [];
     updates lines[used[0] == 32 ? 31 : used[0]] = used[0] == 32 ? lines[31] : position;
     updates used[0] = used[0] == 32 ? 32 : used[0] + 1;
@@ -132,7 +132,7 @@ proc node implements Node {
 
 // Reference 1 denotes a call. Local slots are recorded as slot + 2.
 // A parameter has no producer node. The result may not be an input.
-intent DataParent(owner: 1..1024, params: 0..8, total: 1..32, reference: 1..40) -> -1..32798 {
+intent DataParent(owner: 1..1408, params: 0..8, total: 1..32, reference: 1..40) -> -1..45086 {
     uses [];
     ensures result == (reference > params + total ? -1 : reference <= params + 1 ?
         0 : owner * 32 + reference - params - 2);
@@ -162,8 +162,8 @@ intent NextWave(prior: 1..32, predecessor: 1..31) -> 2..32 {
 fn nextWave implements NextWave {
     return [prior,predecessor] = prior <= predecessor ? predecessor + 1 : prior;
 }
-intent FinishNode(status[1]: -1..32, scheduleCell[1]: 0..32799,
-                  owner: 1..1024, rowId: 32..32799, placed: 0..31, total: 1..32,
+intent FinishNode(status[1]: -1..32, scheduleCell[1]: 0..45087,
+                  owner: 1..1408, rowId: 32..45087, placed: 0..31, total: 1..32,
                   level: 1..32) -> 1..32 {
     uses [];
     requires status[0] == -1 && scheduleCell[0] == 0 && placed < total &&
@@ -180,7 +180,7 @@ proc finishNode implements FinishNode {
 
 // IDs 1..16383 name local declarations. Eight unused slots for
 // signature zero keep every real parameter in 16392..24583.
-intent ParameterRow(position: 8..8199) -> 16392..24583 {
+intent ParameterRow(position: 8..11271) -> 16392..27655 {
     uses [];
     ensures result == position + 16384 && result - 16384 == position && result > 16383;
 }
@@ -188,7 +188,7 @@ fn parameterRow implements ParameterRow {
     return [position] = position + 16384;
 }
 
-intent FormalPosition(descriptor: 1..24583) -> 0..8199 {
+intent FormalPosition(descriptor: 1..27655) -> 0..11271 {
     uses [];
     requires descriptor <= 16383 || descriptor >= 16392;
     ensures result == (descriptor <= 16383 ? 0 : descriptor - 16384);
@@ -199,7 +199,7 @@ fn formalPosition implements FormalPosition {
 
 // Zero denotes a local declaration. Each group of eight parameter rows
 // belongs to one intent, starting at parameterRow(8).
-intent CellOwner(descriptor: 1..24583) -> 0..1024 {
+intent CellOwner(descriptor: 1..27655) -> 0..1408 {
     uses [];
     ensures result == (descriptor < 16392 ? 0 : (descriptor - 16384) / 8);
 }
@@ -207,7 +207,7 @@ fn cellOwner implements CellOwner {
     return [descriptor] = descriptor < 16392 ? 0 : (descriptor - 16384) / 8;
 }
 
-intent BeginParameter(specId: 1..1024, sizeCell[1]: 0..8) -> 0..8199 {
+intent BeginParameter(specId: 1..1408, sizeCell[1]: 0..8) -> 0..11271 {
     uses [];
     updates sizeCell[0] = sizeCell[0] < 8 ? sizeCell[0]+1 : 8;
     ensures result == (sizeCell[0] == 8 ? 0 : specId * 8 + sizeCell[0]);
@@ -218,7 +218,7 @@ proc beginParameter implements BeginParameter {
     [n,specId] return n < 8 ? specId * 8 + n : 0;
 }
 
-intent ViewSlot(specId: 1..1024, position: 0..7, width: 0..1024) -> 0..24583 {
+intent ViewSlot(specId: 1..1408, position: 0..7, width: 0..1024) -> 0..27655 {
     uses [ParameterRow];
     ensures result == (width == 0 ? 0 : 16384 + specId * 8 + position);
 }
@@ -337,7 +337,7 @@ proc mathOp implements MathOp {
 
 // A local declaration may not shadow a buffer, function or built-in.
 // Builtin returns -1 for a miss. Zero is a valid arity.
-intent GlobalName(bufferId: 0..512, functionId: 0..1024, builtinArity: -1..4) -> 0..1 {
+intent GlobalName(bufferId: 0..512, functionId: 0..1408, builtinArity: -1..4) -> 0..1 {
     uses [];
     ensures result == (bufferId != 0 || functionId != 0 || builtinArity >= 0 ? 1 : 0);
 }
@@ -398,7 +398,7 @@ fn sameName implements SameName {
 }
 
 // Names are nonzero and unused cells are zero. Take the first match.
-intent WriteTarget<i64>(names[8]: 0..65535, owner: 1..1024, name: 1..65535) -> 0..8199 {
+intent WriteTarget<i64>(names[8]: 0..65535, owner: 1..1408, name: 1..65535) -> 0..11271 {
     uses [SameName];
     ensures result == ((name-names[0])*(name-names[0]) == 0 ? owner*8+0 :
         (name-names[1])*(name-names[1]) == 0 ? owner*8+1 :
@@ -424,7 +424,7 @@ proc writeTarget implements WriteTarget {
 // Reject a released local before inspecting its shape. An incoming
 // window is either the full extent or the literal slice width. A zero
 // required width denotes a scalar context, including text indexing.
-intent ViewFault(k: string, descriptor: 0..24583, status: 0..3,
+intent ViewFault(k: string, descriptor: 0..27655, status: 0..3,
                  physical: -1048576..1024, required: -1048577..1024, window: -1048576..1024) -> string {
     uses [];
     ensures result == (status == 3 && descriptor > 0 && descriptor < 16384 ? "released" :
@@ -447,7 +447,7 @@ intent LoanFault<i64>(actualLow: -9223372036854775808..9223372036854775807,
               actualHigh: -9223372036854775808..9223372036854775807,
               minimum: -9223372036854775808..9223372036854775807,
               maximum: -9223372036854775808..9223372036854775807,
-              actual: 0..65535, required: 0..65535, view: 1..24583, sameLength: 0..1) -> string {
+              actual: 0..65535, required: 0..65535, view: 1..27655, sameLength: 0..1) -> string {
     uses [];
     ensures result == (view<16384 ? (sameLength==0 ? "move-length" : actual!=required ? "index-unit" :
         actualLow!=minimum || actualHigh!=maximum ? "array-range" : "") :
@@ -508,7 +508,7 @@ proc actionError implements ActionError {
 // storage and negative bounds for heap storage. Only the latter may
 // exceed 1024 cells. The live length always comes from the parameter.
 intent ResolveExtent<i64>(width[1]: -1048577..1024, position[1]: -1..7, j: -1..7,
-    descriptors[8]: 0..24583, minimum[8]: -9223372036854775808..9223372036854775807,
+    descriptors[8]: 0..27655, minimum[8]: -9223372036854775808..9223372036854775807,
     maximum[8]: -9223372036854775808..9223372036854775807, units[8]: 0..65535, index: 0..65535) -> string {
     uses [];
     requires width[0]== -1048577 || width[0]== -1 || width[0]==0;
@@ -547,7 +547,7 @@ proc localGate implements LocalGate {
 // A move passes the old slot as site. All other declarations pass
 // their statement number. The access contract always names two
 // distinct cells. For a fresh declaration the second one is unchanged.
-intent PlaceLocal<i64>(declared[64]: 0..24583, access[64]: 0..3 @Access,
+intent PlaceLocal<i64>(declared[64]: 0..27655, access[64]: 0..3 @Access,
     offsetCell[1]: 0..1024 @Cells, cellPeak[1]: 0..1024 @Cells, sizeInSlots: 1..64,
     width: -1048577..1024 @Cells, site: 0..16383, used: 0..1024 @Cells) -> -1..1024 @Cells {
     uses [ReserveCells];

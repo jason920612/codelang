@@ -29,12 +29,12 @@ fn reportSize implements ReportSize {
     return [section,buffers,builtins,definitions] = section > 2 ? definitions : section == 2 ? builtins : buffers;
 }
 
-intent AccessPrefix<i64>(digits: string, entry: -1..1408, section: 0..5, total: 0..1024) -> string {
-    uses [WidthText];
+intent AccessPrefix<i64>(digits: string, entry: -1..1408, section: 0..5, total: 0..1408) -> string {
+    uses [];
     requires digits == "0123456789" && (entry == -1 ? section >= 4 : entry == 0 ? section < 2 : section < 4);
     ensures result == (section == 5 ? "" : section == 4 ?
-        "{\"ok\":true,\"contracted\":" + (digits[1:1+total/1000] + digits[total/100%10:total/100%10+(total+924)/1024] +
-        digits[total/10%10:total/10%10+(total+1014)/1024] + digits[total%10:total%10+1]) + ",\"exemptions\":[" :
+        "{\"ok\":true,\"contracted\":" + (digits[1:1+total/1000] + digits[total/100%10:total/100%10+(total+1900)/2000] +
+        digits[total/10%10:total/10%10+(total+1990)/2000] + digits[total%10:total%10+1]) + ",\"exemptions\":[" :
         section == 3 ? "],\"exemptions\":[" : section == 2 ? "],\"builtins\":[" :
         section == 1 ? "],\"writes\":[" : entry > 0 ? ",\"reachableEffects\":{\"reads\":[" : "],\"reads\":[");
 }
@@ -46,7 +46,7 @@ proc accessPrefix implements AccessPrefix {
     [section] if (section == 2) { [] return "],\"builtins\":["; }
     [section] if (section == 3) { [] return "],\"exemptions\":["; }
     [section] if (section == 4) {
-        [widthText,digits,total] return "{\"ok\":true,\"contracted\":" + widthText(digits,total) + ",\"exemptions\":[";
+        [digits,total] return "{\"ok\":true,\"contracted\":" + (digits[1:1+total/1000] + digits[total/100%10:total/100%10+(total+1900)/2000] + digits[total/10%10:total/10%10+(total+1990)/2000] + digits[total%10:total%10+1]) + ",\"exemptions\":[";
     }
     [] return "";
 }
@@ -54,7 +54,7 @@ proc accessPrefix implements AccessPrefix {
 // Only writing the second list consumes a buffer's access flags.
 // Other lists use the empty slot zero and must leave it empty.
 intent ReportMember(section: 0..5, modeCell[1]: 0..3, active: 0..1, definition: 1..1408,
-                    contractsEnd: 0..1024, optedOut: 0..1, multiple: 0..1) -> 0..1 {
+                    contractsEnd: 0..1408, optedOut: 0..1, multiple: 0..1) -> 0..1 {
     uses [TakeAccess,StrictViolation];
     requires section < 2 || modeCell[0] == 0;
     updates modeCell[0] = section == 1 ? 0 : modeCell[0];
@@ -88,8 +88,8 @@ proc reportLabel implements ReportLabel {
 
 // A function is unseen (0), scanning its next declared edge (positive),
 // or already scheduled (-1). A root has no parent.
-intent StartVisit(scanCell[1]: -1..65535, callerCell[1]: 0..1024,
-                  caller: 0..1024, callee: 1..1024, firstEdge: 1..65535) -> 1..1024 {
+intent StartVisit(scanCell[1]: -1..65535, callerCell[1]: 0..1408,
+                  caller: 0..1408, callee: 1..1408, firstEdge: 1..65535) -> 1..1408 {
     uses [];
     requires caller != callee && scanCell[0] == 0 && callerCell[0] == 0;
     updates scanCell[0] = firstEdge;
@@ -104,8 +104,8 @@ proc startVisit implements StartVisit {
 
 // A scheduled edge must resolve in both directions to the same intent.
 // The last cell is always a terminator, so a real edge can advance once.
-intent AdvanceVisit(scanCell[1]: 1..65535, declared: 1..65535, binding: 0..1024,
-                    mappedIntent: 0..1024, mappedName: 0..65535, callee: 0..1024) -> 0..1024 {
+intent AdvanceVisit(scanCell[1]: 1..65535, declared: 1..65535, binding: 0..1408,
+                    mappedIntent: 0..1408, mappedName: 0..65535, callee: 0..1408) -> 0..1408 {
     uses [];
     requires scanCell[0] < 65535;
     updates scanCell[0] = scanCell[0] + 1;
@@ -121,7 +121,7 @@ proc advanceVisit implements AdvanceVisit {
 // Only one callee frame is active at a time. An already scheduled
 // child contributes its final peak just like a newly completed child.
 // The root has no caller and must leave slot zero unchanged.
-intent IncludePeak(caller: 0..1024, prior: 0..1048576 @Cells, calleePeak: 0..1048576 @Cells) -> 0..1048576 @Cells {
+intent IncludePeak(caller: 0..1408, prior: 0..1048576 @Cells, calleePeak: 0..1048576 @Cells) -> 0..1048576 @Cells {
     uses [];
     ensures result == (caller != 0 && calleePeak > prior ? calleePeak : prior);
 }
@@ -131,12 +131,12 @@ fn includePeak implements IncludePeak {
 
 // Before publishing the next function, at most 1023 completed frames
 // can contribute to a nested peak. Each frame has at most 1024 cells.
-intent FinishVisit(scanCell[1]: -1..65535, callerCell[1]: 0..1024,
-                   orderCell[1]: 0..1024, totalCell[1]: 0..1024, current: 1..1024,
+intent FinishVisit(scanCell[1]: -1..65535, callerCell[1]: 0..1408,
+                   orderCell[1]: 0..1408, totalCell[1]: 0..1408, current: 1..1408,
                    ownPeak[1]: 0..1048576 @Cells, parentPeak[1]: 0..1048576 @Cells,
-                   localSize: 0..1024 @Cells) -> 0..1024 {
+                   localSize: 0..1024 @Cells) -> 0..1408 {
     uses [IncludePeak];
-    requires scanCell[0] > 0 && callerCell[0] != current && orderCell[0] == 0 && totalCell[0] < 1024 &&
+    requires scanCell[0] > 0 && callerCell[0] != current && orderCell[0] == 0 && totalCell[0] < 1408 &&
         ownPeak[0] <= 1047552;
     updates scanCell[0] = -1;
     updates callerCell[0] = 0;
@@ -148,7 +148,7 @@ intent FinishVisit(scanCell[1]: -1..65535, callerCell[1]: 0..1024,
     ensures result == callerCell[0];
 }
 proc finishVisit implements FinishVisit {
-    [callerCell] var resumeAt: 0..1024 = callerCell[0];
+    [callerCell] var resumeAt: 0..1408 = callerCell[0];
     [scanCell] scanCell[0] = -1;
     [callerCell] callerCell[0] = 0;
     [orderCell,current] orderCell[0] = current;
@@ -161,7 +161,7 @@ proc finishVisit implements FinishVisit {
 // Contracted callers declare intent names, raw callers declare names
 // directly. An intent must resolve to an implementation even if its
 // spelling also names a different function or a buffer.
-intent CalledFunction(ownerSpec: 0..1024, bound: 0..1024, named: 0..1408) -> 0..1408 {
+intent CalledFunction(ownerSpec: 0..1408, bound: 0..1408, named: 0..1408) -> 0..1408 {
     uses [];
     requires ownerSpec == 0 || bound > 0;
     ensures result == (ownerSpec == 0 ? named : bound);
@@ -189,7 +189,7 @@ proc pushEffect implements PushEffect {
 
 // Raw procedures follow all contracted definitions. A contracted
 // function can opt out independently. A closure selects only its members.
-intent IsExempt(selected: 0..1, definition: 1..1408, contractsEnd: 0..1024, optedOut: 0..1) -> 0..1 {
+intent IsExempt(selected: 0..1, definition: 1..1408, contractsEnd: 0..1408, optedOut: 0..1) -> 0..1 {
     uses [];
     ensures result == (selected == 1 && (definition > contractsEnd || optedOut == 1) ? 1 : 0);
 }
@@ -199,7 +199,7 @@ fn isExempt implements IsExempt {
 
 // The first error for a definition wins. A raw or opted-out body
 // takes priority over a non-unique contract on the same definition.
-intent StrictViolation(definition: 1..1408, contractsEnd: 0..1024, optedOut: 0..1, multiple: 0..1) -> 0..2 {
+intent StrictViolation(definition: 1..1408, contractsEnd: 0..1408, optedOut: 0..1, multiple: 0..1) -> 0..2 {
     uses [IsExempt];
     ensures result == (definition > contractsEnd || optedOut == 1 ? 1 : multiple == 1 ? 2 : 0);
 }
@@ -252,7 +252,7 @@ fn packProof implements PackProof {
 
 // Only the terminal edge completes an import scan. A missed interface
 // (including an unvisited producer) or a mismatched binding stops it.
-intent NextImport(position: 1..65535, requested: 0..65535, binding: 0..1024,
+intent NextImport(position: 1..65535, requested: 0..65535, binding: 0..1408,
                   registered: 0..65535, matched: 0..1) -> -1..65535 {
     uses [];
     ensures result == (requested == 0 && binding == 0 ? 0 :
@@ -268,10 +268,10 @@ proc nextImport implements NextImport {
 // Returning 0 requests a fresh proof. Only a valid hit consumes its
 // recorded cost. A hit over budget returns -1 without charging it.
 // Callers see this function's interface even if its body needs a proof.
-intent RestoreProof<i64>(savedPaths[1]: 0..1024, budget[1]: 0..10000000, hits[1]: 0..1024,
+intent RestoreProof<i64>(savedPaths[1]: 0..1024, budget[1]: 0..10000000, hits[1]: 0..1408,
                     published[1]: 0..1, own: 0..1, imports: -1..0, packed: 0..10250001024) -> -1..1 {
     uses [Reuse,RemainingSteps];
-    requires savedPaths[0] == 0 && hits[0] < 1024 && published[0] == 0 &&
+    requires savedPaths[0] == 0 && hits[0] < 1408 && published[0] == 0 &&
         (packed == 0 || packed >= 10000001);
     updates savedPaths[0] = packed != 0 && own == 1 && imports == 0 && budget[0] + packed % 10000001 <= 10000000 ?
         packed / 10000001 : 0;

@@ -1,7 +1,7 @@
 // The declaration counters describe all writes, the distinct owners
 // and the total declarations for this particular owner.
 intent DeclareWrite(total[1]: 0..16, owners[1]: 0..8, countCell[1]: 0..16,
-                    specId: 1..1024) -> 16..16399 {
+                    specId: 1..1408) -> 16..22543 {
     uses [];
     requires total[0] < 16 && countCell[0] <= total[0] &&
         (countCell[0] != 0 || owners[0] < 8);
@@ -11,7 +11,7 @@ intent DeclareWrite(total[1]: 0..16, owners[1]: 0..8, countCell[1]: 0..16,
     ensures result == specId * 16 + total[0];
 }
 proc declareWrite implements DeclareWrite {
-    [specId,total] var clause: 16..16399 = specId * 16 + total[0];
+    [specId,total] var clause: 16..22543 = specId * 16 + total[0];
     [owners,countCell] owners[0] = countCell[0] == 0 ? owners[0] + 1 : owners[0];
     [countCell] countCell[0] = countCell[0] + 1;
     [total] total[0] = total[0] + 1;
@@ -20,7 +20,7 @@ proc declareWrite implements DeclareWrite {
 
 // Parameter owners are the eight consecutive descriptors of the
 // function being proved. Aliased slices spend the same owner's quota.
-intent WritePosition<i64>(owner: 1..1024, descriptor: 1..24583) -> 0..8 {
+intent WritePosition<i64>(owner: 1..1408, descriptor: 1..27655) -> 0..8 {
     uses [];
     requires descriptor < 16384 || 16384 + owner * 8 <= descriptor && descriptor < 16392 + owner * 8;
     ensures result == (descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8));
@@ -148,7 +148,7 @@ proc historyParent implements HistoryParent {
 
 // Forwarded stores must name the same owner as the caller's view.
 // Only live symbolic indices can enter the history.
-intent WriteBorrow(site: 0..16383, descriptor: 0..24583, indexId: 0..32767, binding: 32736..804781823) -> 0..1 {
+intent WriteBorrow(site: 0..16383, descriptor: 0..27655, indexId: 0..32767, binding: 32736..905346815) -> 0..1 {
     uses [ViewOwner];
     ensures result == (site > 0 && descriptor == binding / 32736 && indexId >= 33 ? 1 : 0);
 }
@@ -161,7 +161,7 @@ proc writeBorrow implements WriteBorrow {
 // stores use position 8. Full history (-1) precedes exhausted quota (0).
 // Neither failure can consume a row or change the history or quota.
 intent RecordWrite<i64>(remaining[9]: 0..16, head[1]: -16383..32767, record[1]: 0..158313568272383,
-        used[1]: 0..32767, owner: 1..1024, descriptor: 1..24583, indexId: 33..32767, valueId: 33..32767) -> -1..1 {
+        used[1]: 0..32767, owner: 1..1408, descriptor: 1..27655, indexId: 33..32767, valueId: 33..32767) -> -1..1 {
     uses [HistoryEntry,WritePosition];
     requires head[0] <= used[0] && (descriptor < 16384 || 16384 + owner * 8 <= descriptor && descriptor < 16392 + owner * 8);
     updates remaining[descriptor < 16384 ? 8 : descriptor - (16384 + owner * 8)] = used[0] < 32767 && descriptor >= 16384 &&
@@ -201,7 +201,7 @@ proc updatePosition implements UpdatePosition {
 }
 
 // A contract owns exactly sixteen slots, including its unused suffix.
-intent UpdateRow(owner: 1..1024, position: 0..15) -> 16..16399 {
+intent UpdateRow(owner: 1..1408, position: 0..15) -> 16..22543 {
     uses [];
     ensures result == owner*16+position && result/16 == owner && result%16 == position;
 }
@@ -211,7 +211,7 @@ fn updateRow implements UpdateRow {
 
 // Decode both phases through the same row selection. A publication
 // can only refer to the row used in its own staging phase.
-intent UpdateSlot(owner: 1..1024, pass: 0..31, total: 1..16) -> 16..16399 {
+intent UpdateSlot(owner: 1..1408, pass: 0..31, total: 1..16) -> 16..22543 {
     uses [UpdatePosition,UpdateRow];
     requires pass < 2*total;
     ensures result == owner*16+(pass<total ? pass : pass-total) &&
@@ -244,7 +244,7 @@ proc stageWrite implements StageWrite {
 
 // Enumerate h<k before matching a single declaration. Row total is
 // reserved for the match pass, which visits columns 0..total-1.
-intent UpdateCheck(owner: 1..1024, groupId: 1..16, priorId: 0..15, total: 1..16) -> 16..16399 {
+intent UpdateCheck(owner: 1..1408, groupId: 1..16, priorId: 0..15, total: 1..16) -> 16..22543 {
     uses [UpdateRow];
     requires priorId < groupId && groupId <= total;
     ensures result == owner*16+(groupId == total ? priorId : groupId) &&
@@ -330,7 +330,7 @@ proc writeDebt implements WriteDebt {
 // Zero cannot start a search. The ninth counter, reserved for local
 // arrays, is outside this slice.
 intent FinishWrites(head[8]: 0..32767, saved[8]: 0..1073741823,
-        remaining[8]: 0..16, declared[8]: 0..16, start: 8..8192) -> 0..8199 {
+        remaining[8]: 0..16, declared[8]: 0..16, start: 8..11264) -> 0..11271 {
     uses [WriteDebt,StoreStart];
     updates saved[0] = head[0]*32768+head[0];
     updates saved[1] = head[1]*32768+head[1];

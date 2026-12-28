@@ -19,8 +19,8 @@ proc moveOwner implements MoveOwner {
     [reason] return reason;
 }
 
-intent HeapSignature(s:1..1024, n:0..8, named:0..1, dynamic:0..1,
-        zeroFits:0..1) -> 0..8199 {
+intent HeapSignature(s:1..1408, n:0..8, named:0..1, dynamic:0..1,
+        zeroFits:0..1) -> 0..11271 {
     uses [];
     ensures result==(n>=2 && named==1 && dynamic==1 && zeroFits==1 ? s*8+n-1 : 0)
         && (result==0 || result>=9 && result>=s*8 && result<s*8+8);
@@ -32,7 +32,7 @@ proc heapSignature implements HeapSignature {
 
 // Entry storage for an owned output is fresh on both ABI paths.
 // Borrowed inputs retain the full element range from their contracts.
-intent FreshOwner(descriptor:0..24583, owned:0..8199) -> 0..1 {
+intent FreshOwner(descriptor:0..27655, owned:0..11271) -> 0..1 {
     uses [];
     ensures result==(owned>=9 && descriptor==16384+owned ? 1 : 0);
 }
@@ -42,7 +42,7 @@ fn freshOwner implements FreshOwner {
 
 // Every return must reference exactly the designated output, never
 // a borrowed input, an unrelated local or a scalar pointer value.
-intent HeapExit(position[1]:-1..63, dest[1]:0..65535, p:9..8199,
+intent HeapExit(position[1]:-1..63, dest[1]:0..65535, p:9..11271,
         kind:string, actual:0..65535, declared:1..65535) -> 0..1 {
     uses [ParameterRow];
     updates position[0]=p%8;
@@ -128,7 +128,7 @@ fn heapTransfer implements HeapTransfer {
 
 // Only moved arrays have a negative tag. The tag names the first
 // declaration, never an intermediate owner or a history version.
-intent AllocationOwner<i64>(descriptor:1..24583, tag:-16383..9223372036854775807) -> 1..24583 {
+intent AllocationOwner<i64>(descriptor:1..27655, tag:-16383..9223372036854775807) -> 1..27655 {
     uses [];
     ensures result==(descriptor<16384 && tag<0 ? -tag : descriptor) &&
         (descriptor>=16384 || result<16384);
@@ -207,7 +207,7 @@ fn mappingDepth implements MappingDepth {
 
 // Only an empty history of a new allocation has a known zero value.
 // Borrowed parameters and opaque versions still need a snapshot.
-intent ZeroHistory(head:-1000000..131056, descriptor:1..24583, owned:0..8199) -> 0..1 {
+intent ZeroHistory(head:-1000000..131056, descriptor:1..27655, owned:0..11271) -> 0..1 {
     uses [FreshOwner];
     ensures result==(head==0 && (descriptor<16384 || owned>=9 && descriptor==16384+owned) ? 1 : 0);
 }
@@ -216,7 +216,7 @@ proc zeroHistory implements ZeroHistory {
     [descriptor,freshOwner,owned] return descriptor<16384 ? 1 : freshOwner(descriptor,owned);
 }
 
-intent ViewLength<i64>(p:8..8199, q:0..8199, width:0..1024, real:0..1,
+intent ViewLength<i64>(p:8..11271, q:0..11271, width:0..1024, real:0..1,
         minimum:-9223372036854775808..9223372036854775807,
         maximum:-9223372036854775808..9223372036854775807,
         unit:0..65535, index:0..65535) -> string {
@@ -258,7 +258,7 @@ fn heapLimit implements HeapLimit {
         maximum<1 ? 1 : maximum>1048576 ? 1048576 : maximum;
 }
 intent HeapExtent<i64>(maxCells[1]: 0..1048576, position[1]: -1..7, j: -1..7,
-    descriptor: 0..24583, minimum: -9223372036854775808..9223372036854775807,
+    descriptor: 0..27655, minimum: -9223372036854775808..9223372036854775807,
     maximum: -9223372036854775808..9223372036854775807, unit: 0..65535, index: 0..65535) -> string {
     uses [];
     updates position[0] = j;
@@ -310,13 +310,13 @@ fn realRangePair implements RealRangePair {
 
 // Contracted procedures have only local mutable state. Each local array
 // belongs to its declaration, cannot escape and has no aliases.
-buffer varLo[24584];
-buffer varHi[24584];
+buffer varLo[27656];
+buffer varHi[27656];
 // extent is the static allocation bound. A named length is an immutable
 // parameter whose actual value is the access bound at every read/write.
-buffer extent[24584];
-buffer lengthName[24584];
-buffer lengthSlot[24584];
+buffer extent[27656];
+buffer lengthName[27656];
+buffer lengthSlot[27656];
 // A heap array records its capacity here. Its extent holds at most the
 // first 1024 cells, the widest view any other rule can inspect.
 buffer heapCells[16384];
@@ -325,7 +325,7 @@ buffer varSlot[16384];
 // Temporary descriptors for the current lexical scope only.
 buffer declSlot[64];
 buffer memOffset[16384];
-buffer cellsUsed[1025];
+buffer cellsUsed[1409];
 buffer invDeps[16384];
 buffer invExpr[16384];
 buffer rankDeps[16384];
@@ -612,14 +612,14 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mVariantName,mRecordCopyTy
             [bindName,value,i,f,deps,branch,k] if (bindName(value,f,-1-deps[i],0)!=(branch || k=="assert")) { [issue,at,k] issue(at,"type",k); }
             [writeRoot] writeRoot[0] = 0;
         }
-        [copying,k,mRecords,i] if (copying || k=="set" && mRecords[73736+i]) {
+        [copying,k,mRecords,i] if (copying || k=="set" && mRecords[76808+i]) {
             [l,value,op,child] var operand=l ? l : op[value]=="call" ? child[value*8] : value;
             [operand] while (operand) {
                 [target,operand] var home=target[operand];
                 [home,operand,l,slot,arity,f,mRecords,spec] var formal=
                     !home && operand!=l && slot[operand]<arity[f] ? mRecords[65536+spec[f]*8+slot[operand]] : 0;
                 [home,mRecordCopyType,mRecords,i,formal] if (home>=16384 ||
-                        !mRecordCopyType(mRecords[73736+i],mRecords[73736+home],formal)) {
+                        !mRecordCopyType(mRecords[76808+i],mRecords[76808+home],formal)) {
                     [issue,at,val,operand] issue(at,"record-binding",val[operand]);
                 }
                 [operand,l,value] operand=operand==l ? value : 0;
@@ -631,11 +631,11 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mVariantName,mRecordCopyTy
             [mRecords] if (mRecords[0]) {
                 // Leaf slots store values. The first also reserves the
                 // root for exactly the enclosing lexical scope.
-                [mRecords,i] var root=mRecords[73736+i]%65536;
+                [mRecords,i] var root=mRecords[76808+i]%65536;
                 [root,fnIndex,mCatalogName] if (root>0 && (fnIndex[root] || mCatalogName[root])) { [issue,at,root] issue(at,"reserved",root); }
                 [arity,f] var live=arity[f];
                 [root,live,n] while (root>=0 && live<n) {
-                    [mRecords,declSlot,live] var claimed=mRecords[73736+declSlot[live]]%65536;
+                    [mRecords,declSlot,live] var claimed=mRecords[76808+declSlot[live]]%65536;
                     [mLocalRecordCollision,root,claimed,local,f,live,name] if (mLocalRecordCollision(root,name,claimed,local[f*64+live])) {
                         [issue,at,root,name] issue(at,"duplicate",root ? root : name);
                     }
@@ -694,7 +694,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [mVariantName,mRecordCopyTy
 // A path appends one immutable record per dynamic write, linked to
 // earlier writes to the same declaration. Skip disjoint writes,
 // stop at a possible alias, and never assume an initial value after havoc.
-buffer lastStore[24584];
+buffer lastStore[27656];
 buffer stores[32768];
 buffer axes[1];
 // Statement IDs distinguish scalar declarations from arrays for the

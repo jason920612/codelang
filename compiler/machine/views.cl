@@ -48,7 +48,7 @@ proc eachRegion implements EachRegion {
 }
 
 intent EachRecord(kind[1]:0..65535, lengthRow[1]:-1024..32767, clause[1]:0..32767,
-                  tag:1..65535, sizeRow:33..32767, updateId:16..16399) -> 0..0 {
+                  tag:1..65535, sizeRow:33..32767, updateId:16..22543) -> 0..0 {
     uses [];
     updates kind[0]=tag;
     updates lengthRow[0]=sizeRow;
@@ -64,7 +64,7 @@ proc eachRecord implements EachRecord {
 
 // A full argument list cannot omit the implicit destination of a
 // heap builder. Only its initializing expression can omit one slot.
-intent CallArity(owned:0..8199, supplied:0..8, required:0..8,
+intent CallArity(owned:0..11271, supplied:0..8, required:0..8,
         heap:0..1048576, rootId:0..131071, expr:1..131071) -> string {
     uses [];
     ensures result==(supplied==required ? (owned==0 ? "" : "heap-context") :
@@ -79,7 +79,7 @@ proc callArity implements CallArity {
 // each, tagged with its destination. Ordinary index names have no
 // destination. An unrelated view must not inherit the restriction.
 intent EachForward<i64>(kind:string, marker:-9223372036854775808..9223372036854775807,
-        formal:16392..24583, actual:1..24583) -> 0..1 {
+        formal:16392..27655, actual:1..27655) -> 0..1 {
     uses [];
     ensures result==(kind=="id" && marker==formal && actual>=16384 ? 1 : 0);
 }
@@ -89,7 +89,7 @@ proc eachForward implements EachForward {
 
 // The actual and formal dynamic views must use the same length slot.
 // Reading a whole dynamic parameter requires an explicit slice.
-intent NamedView(kind:string, descriptor:0..24583, named:0..1, requested:0..65535,
+intent NamedView(kind:string, descriptor:0..27655, named:0..1, requested:0..65535,
         actual:0..65535, width:0..1024) -> -1..1024 {
     uses [];
     ensures result==(named!=(requested==0 ? 0 : 1) || kind=="id" && descriptor>=16384 && actual!=0 ?
@@ -103,7 +103,7 @@ proc namedView implements NamedView {
 
 // A fixed-length view is read-only unless its intent declares an update.
 // Parameter declarations use rows 16392..24583, disjoint from statement IDs.
-buffer viewCells[1025];
+buffer viewCells[1409];
 
 // Every named expression checks its direct statement edge once. Calls
 // additionally require the callee's intent. An array argument must name
@@ -180,7 +180,7 @@ unverified proc bindName(e,f,ctx,expected) uses [eachForward,updateIndex,updateC
             }
             [referenceView,ctx,arity,f,slot,e,declSlot] d = referenceView(ctx,arity[f],slot[e],declSlot[slot[e]]);
             [k,target,e] if (k=="at" && target[e]) {
-                [d,mRecords] var group=d && d<16384 ? mRecords[73736+d]%65536 : 0;
+                [d,mRecords] var group=d && d<16384 ? mRecords[76808+d]%65536 : 0;
                 [target,e,group] if (target[e]!=group && target[e]!= -group) {
                     [issue,at,name] issue(at,"record-index",name);
                 }
@@ -336,14 +336,14 @@ buffer disjointRight[32];
 
 // Each contract has at most 16 exact writes. Count both the individual
 // clauses and the distinct borrowed parameters that they may modify.
-buffer updateSize[1025];
-buffer writeCount[1025];
-buffer updateCount[8200];
+buffer updateSize[1409];
+buffer writeCount[1409];
+buffer updateCount[11272];
 buffer remainingWrites[9];
-buffer updateParam[16400];
-buffer updateIndex[16400];
-buffer updateValue[16400];
-buffer updateLine[16400];
+buffer updateParam[22544];
+buffer updateIndex[22544];
+buffer updateValue[22544];
+buffer updateLine[22544];
 
 unverified proc readClause(s) uses [lengthName,op,val,target,wire,row,currentToken,parameterRow,writeTarget,updateSize,issue,intentName,readWord,parameter,extent,declareWrite,writeCount,updateCount,updateLine,updateParam,need,updateIndex,graphExpr,updateValue] {
     [row,currentToken] var at = row(currentToken);

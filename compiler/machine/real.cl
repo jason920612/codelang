@@ -1209,18 +1209,18 @@ unverified proc realParse(text) uses [realExponentDigit,realDecimalDigit,realLim
 // both spelled endpoints for the same reason.
 buffer realText[131072];
 buffer realExpr[131072];
-buffer realVar[24584];
+buffer realVar[27656];
 // A local with a declared range. Other locals take the kind of their value.
-buffer realTyped[24584];
-buffer realLow[24584];
-buffer realHigh[24584];
-buffer realOutLow[1025];
-buffer realOutHigh[1025];
-buffer realNode[32800];
+buffer realTyped[27656];
+buffer realLow[27656];
+buffer realHigh[27656];
+buffer realOutLow[1409];
+buffer realOutHigh[1409];
+buffer realNode[45088];
 buffer realEdge[2];
 // A function using binary64 needs an i64 contract and typed expressions.
 // Keep its classification separate from the reusable expression rows.
-buffer realUse[1025];
+buffer realUse[1409];
 
 // Binary64 arithmetic on keys. Rounding is monotone and each operation is
 // monotone in each operand, so the corners of the operand intervals bound

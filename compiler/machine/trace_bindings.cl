@@ -182,7 +182,7 @@ proc traceRoot implements TraceRoot {
 
 // A write through an array argument is also a read of that argument.
 // Index expressions, literal widths and other operands are read only.
-intent TraceInputMode(contractId: 0..1024, writes[8]: 0..16, position: 0..7, total: 1..8) -> 1..3 {
+intent TraceInputMode(contractId: 0..1408, writes[8]: 0..16, position: 0..7, total: 1..8) -> 1..3 {
     uses [];
     requires position < total;
     ensures result == (contractId != 0 && writes[position] != 0 ? 3 : 1);

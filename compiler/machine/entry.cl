@@ -1748,7 +1748,7 @@ unverified proc mProofStore() uses [mEmit,mError,size,mNamed,mBss,mRip,mMark,mRa
     [mRip] mRip("ja","bad");
     [history] if (history) { [mRip] mRip("je","proof_slot"); }
     [bufIndex] var selector = bufIndex["mLinkSlot"];
-    [selector,size] if (selector && size[selector]!=1025) { [mError] return mError("invalid link slot table"); }
+    [selector,size] if (selector && size[selector]<1025) { [mError] return mError("invalid link slot table"); }
     [mRip,selector,bufIndex] mRip("load r8",71000+(selector ? selector : bufIndex["currentFn"]));
     [history] if (history) { [mMark] mMark("proof_slot"); }
     [mRaw,expanded] mRaw(expanded ? "49ffc8 4981f8ff0f0000" : "49ffc8 4981f8ff030000");

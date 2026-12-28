@@ -1,18 +1,18 @@
 // Contracted procedures have only local mutable state. Each local array
 // belongs to its declaration, cannot escape and has no aliases.
-buffer varLo[24584];
-buffer varHi[24584];
+buffer varLo[27656];
+buffer varHi[27656];
 // extent is the static allocation bound. A named length is an immutable
 // parameter whose actual value is the access bound at every read/write.
-buffer extent[24584];
-buffer lengthName[24584];
-buffer lengthSlot[24584];
+buffer extent[27656];
+buffer lengthName[27656];
+buffer lengthSlot[27656];
 buffer typed[16384];
 buffer varSlot[16384];
 // Temporary descriptors for the current lexical scope only.
 buffer declSlot[64];
 buffer memOffset[16384];
-buffer cellsUsed[1025];
+buffer cellsUsed[1409];
 buffer invDeps[16384];
 buffer invExpr[16384];
 buffer rankDeps[16384];
@@ -135,7 +135,7 @@ unverified proc bindFlow(f,i,n,depth,used,tail) uses [prepareLocal,orderedUse,pl
 // A path appends one immutable record per dynamic write, linked to
 // earlier writes to the same declaration. Skip disjoint writes,
 // stop at a possible alias, and never assume an initial value after havoc.
-buffer lastStore[24584];
+buffer lastStore[27656];
 buffer stores[32768];
 buffer axes[1];
 buffer havocTag[16384];

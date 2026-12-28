@@ -110,7 +110,7 @@ proc operatorType implements OperatorType {
 // A block can see only the active scalar and array declarations. A pure
 // let may name another let, including a forward reference, for scalar
 // reads and byte indexing. No let can supply an array view.
-intent ReferenceScope(ctx: -65536..32799, params: 0..8, nodes: 1..32,
+intent ReferenceScope(ctx: -65536..45087, params: 0..8, nodes: 1..32,
                       active: 0..64, bare: 0..1) -> 0..64 {
     uses [];
     ensures result == (ctx < -1 ? active : ctx > 0 && bare == 1 ? params + nodes - 1 : params);
@@ -124,7 +124,7 @@ proc referenceScope implements ReferenceScope {
 // Zero means unused in the edge table. Calls and statement-local names
 // use marker 1. Pure reads use slot + 2. A miss still checks the edge
 // before the binder diagnoses the unknown name.
-intent ReferenceMark(ctx: -65536..32799, invoked: 0..1, position: -1..63) -> 1..65 {
+intent ReferenceMark(ctx: -65536..45087, invoked: 0..1, position: -1..63) -> 1..65 {
     uses [];
     ensures result == (ctx > 0 && invoked == 0 ? position + 2 : 1);
 }
@@ -134,7 +134,7 @@ fn referenceMark implements ReferenceMark {
 
 // Only a procedure body may have local arrays. A postcondition's result
 // and pure lets never inherit the descriptor of an earlier local.
-intent ReferenceView(ctx: -65536..32799, params: 0..8, position: 0..63, descriptor: 0..24583) -> 0..24583 {
+intent ReferenceView(ctx: -65536..45087, params: 0..8, position: 0..63, descriptor: 0..27655) -> 0..27655 {
     uses [];
     ensures result == (ctx >= -1 && position >= params ? 0 : descriptor);
 }
@@ -144,8 +144,8 @@ fn referenceView implements ReferenceView {
 
 // The selected contract must have the requested name. No implementation
 // may replace a previously linked one, even if both use the same intent.
-intent LinkDefinition(implementation[1]: 0..1024, declaration[1]: 0..1024,
-                      fnId: 1..1024, specId: 1..1024,
+intent LinkDefinition(implementation[1]: 0..1408, declaration[1]: 0..1408,
+                      fnId: 1..1408, specId: 1..1408,
                       requested: 1..65535, registered: 1..65535) -> 0..1 {
     uses [];
     requires declaration[0] == 0 && requested == registered;
@@ -154,7 +154,7 @@ intent LinkDefinition(implementation[1]: 0..1024, declaration[1]: 0..1024,
     ensures result == (implementation[0] == 0 ? 1 : 0);
 }
 proc linkDefinition implements LinkDefinition {
-    [implementation] var prior: 0..1024 = implementation[0];
+    [implementation] var prior: 0..1408 = implementation[0];
     [implementation,prior,fnId] implementation[0] = prior == 0 ? fnId : prior;
     [declaration,prior,specId] declaration[0] = prior == 0 ? specId : 0;
     [prior] return prior == 0 ? 1 : 0;
@@ -164,8 +164,8 @@ proc linkDefinition implements LinkDefinition {
 // sentinel, allowed only for a read-only miss or a completed list.
 // Negative results reject missing (-1), unused (-2) and inconsistent
 // (-3) dependencies. No failure or query can change the binding.
-intent RecordDependency(binding[1]: 0..1024, declared: 0..65535,
-        requested: 0..65535, reference: -1..1024, position: 0..65534,
+intent RecordDependency(binding[1]: 0..1408, declared: 0..65535,
+        requested: 0..65535, reference: -1..1408, position: 0..65534,
         first: 0..65535) -> -3..65534 {
     uses [];
     requires requested == 0 && reference == 0 || requested > 0 && reference != 0;
@@ -219,7 +219,7 @@ fn edgeFault implements EdgeFault {
 // Publish a disjoint list only when its sentinel is still clean. The
 // empty list and the last legal sentinel both use the same rule.
 intent FinishEdges(cursorCell[1]: 0..65535, first: 1..65535, stop: 1..65535,
-                   terminal: 0..65535, marker: 0..1024) -> 1..65535 {
+                   terminal: 0..65535, marker: 0..1408) -> 1..65535 {
     uses [];
     requires first == cursorCell[0] + 1 && first < stop + 1 && terminal == 0 && marker == 0;
     updates cursorCell[0] = stop;
@@ -235,7 +235,7 @@ proc finishEdges implements FinishEdges {
 // instead asks for the first unused declaration, with no scan cutoff.
 // -65536 requests a lookup in the owner's already published interval.
 intent ScanEdge(first: 1..65535, position: 1..65535, declared: 0..65535,
-                requested: 0..65535, binding: 0..1024, cached: 0..65535) -> -65536..65535 {
+                requested: 0..65535, binding: 0..1408, cached: 0..65535) -> -65536..65535 {
     uses [];
     requires first < position + 1 && (declared == 0 ? binding == 0 : position < 65535);
     ensures result == (requested != 0 && cached == first ? -65536 : declared == 0 ? 0 : requested != 0 && position >= first + 8 ? -65535 :

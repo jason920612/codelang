@@ -7,13 +7,13 @@
 buffer strings[3];
 // Slot zero requests the value helper for the generated translation
 // unit. A positive slot marks only bodies that need the new layout.
-buffer ownedText[1025];
-buffer paramUnit[8200];
-buffer outUnit[1025];
-buffer declaredUnit[32800];
-buffer nodeUnit[32800];
-buffer varUnit[24584];
-buffer indexUnit[24584];
+buffer ownedText[1409];
+buffer paramUnit[11272];
+buffer outUnit[1409];
+buffer declaredUnit[45088];
+buffer nodeUnit[45088];
+buffer varUnit[27656];
+buffer indexUnit[27656];
 
 // Only normalized names reach the text parser. The checked rule handles
 // literals, compatible names and cancellation before any text is copied.
@@ -148,6 +148,6 @@ buffer factorState[6];
 // drains listedMode, including cells which were only read.
 buffer edgeMode[65536];
 buffer listedMode[513];
-buffer peakCells[1025];
-buffer reached[1025];
-buffer pending[1025];
+buffer peakCells[1409];
+buffer reached[1409];
+buffer pending[1409];

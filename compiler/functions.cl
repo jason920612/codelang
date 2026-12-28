@@ -249,11 +249,11 @@ unverified proc readPure() uses [wire,field,need,readWord,graphFn,peek,error,sou
 
 // Bind values and calls without expanding a callee. Local and global
 // topological orders are independent.
-buffer order[32800];
-buffer wave[32800];
-buffer state[1025];
-buffer visitParent[1025];
-buffer schedule[1025];
+buffer order[45088];
+buffer wave[45088];
+buffer state[1409];
+buffer visitParent[1409];
+buffer schedule[1409];
 buffer scheduled[1];
 
 unverified proc link() uses [parameterRow,nameSlots,varLo,varHi,lower,upper,varUnit,paramUnit,argLine,nodeIdLine,linkView,nf,ns,intentName,intentIndex,contract,issue,fnLine,linkDefinition,impl,spec,arity,inputs,nodeCount,parameter,nodeName,fnIndex,addLocal,local,intentLine] {
@@ -293,7 +293,7 @@ unverified proc link() uses [parameterRow,nameSlots,varLo,varHi,lower,upper,varU
 // In a checked block, -(edge list + 1) identifies the current statement.
 // A comparison may need its signed difference elsewhere in this body
 // or contract. Compute eligibility once during binding, before replay.
-buffer orderedUse[1025];
+buffer orderedUse[1409];
 
 // Bind once, then follow the recorded slots in declared dependency order.
 // A shared predecessor has already published its wave and order position.

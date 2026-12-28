@@ -1,6 +1,6 @@
 // Direct labels form a disjoint bank below the ordinary and streaming
 // entry points. Only raw-to-checked calls cross either boundary.
-intent ArmCallee(caller:0..1024,callee:0..1024,streaming:0..1,id:1..1024) -> 65537..70024 {
+intent ArmCallee(caller:0..1408,callee:0..1408,streaming:0..1,id:1..1408) -> 65537..70408 {
     uses [];
     ensures result==id+(caller!=0 || callee==0 ? 65536 : streaming==0 ? 67000 : 69000);
 }
@@ -33,7 +33,7 @@ fn armSliceGuard implements ArmSliceGuard {
 
 // The dataflow row must belong to this function. Its position follows
 // the parameters in the frame and determines STR X0's scaled offset.
-intent ArmNodeStore<i64>(params:0..8, f:1..1024, rowId:32..32799, nodes:1..32) -> 4177527712..4177567648 {
+intent ArmNodeStore<i64>(params:0..8, f:1..1408, rowId:32..45087, nodes:1..32) -> 4177527712..4177567648 {
     uses [];
     requires rowId>=f*32 && rowId<f*32+nodes;
     ensures result == 4177527712+1024*(params+rowId-f*32);
@@ -48,7 +48,7 @@ fn armNodeStore implements ArmNodeStore {
 // or the sign extension of INT32_MIN (2) in X2 before CCMP.
 // CMN sets Z exactly for -1. MOVN and MOVK preserve it. CCMP
 // compares X0 with the minimum only when Z was set, clearing Z otherwise.
-intent ArmDivisionGuard(signature:0..1024,kind:string,narrowInt:0..1) -> string {
+intent ArmDivisionGuard(signature:0..1408,kind:string,narrowInt:0..1) -> string {
     uses [];
     requires kind=="/" || kind=="%";
     ensures result == "hex 3f0001ea;b.eq "+(signature!=0 ? "bad" : kind=="/" ? "fault:invalid division" : "fault:invalid remainder")+";hex 3f0400b1;"+
@@ -175,7 +175,7 @@ fn armReserve implements ArmReserve {
 // Indexed stores pop a previously checked effective address. Heap
 // declarations load the immutable count from its argument slot.
 // A fixed local is cleared on every visit, after saving its address.
-intent ArmFinish(k:2..7,indexed:0..1,j:0..64,isText:0..1,signature:0..1024,
+intent ArmFinish(k:2..7,indexed:0..1,j:0..64,isText:0..1,signature:0..1408,
                  table:string,width: -1052738..1024,source:0..7) -> string {
     uses [ArmReturn];
     requires table=="03070b0f13171b1f23272b2f33373b3f43474b4f53575b5f63676b6f73777b7f83878b8f93979b9fa3a7abafb3b7bbbfc3c7cbcfd3d7dbdfe3e7ebeff3f7fbff0123456789abcdef" && (k>=4 || indexed==1 || j<64);

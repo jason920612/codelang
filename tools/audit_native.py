@@ -188,7 +188,7 @@ def check_dispatch_tables(graph):
             "incorrect global name table size")
     taken = ["||", ["!=", "bufferId", 0], ["!=", "functionId", 0]]
     answer = ["?:", ["||", taken, [">=", "builtinArity", 0]], 1, 0]
-    contract("globalName", [["bufferId", [0, 512]], ["functionId", [0, 1024]], ["builtinArity", [-1, 4]]],
+    contract("globalName", [["bufferId", [0, 512]], ["functionId", [0, 1408]], ["builtinArity", [-1, 4]]],
              [0, 1], answer, [["return", answer]])
 
     require(tuple(ARITH.values()) == tuple("+-*/%"), "incorrect arithmetic helpers")
@@ -375,7 +375,7 @@ def guard_child(position):
 # signature zero, has eight parameter descriptors after the local rows.
 STATEMENT_ROWS = 16384
 LAST_STATEMENT = STATEMENT_ROWS - 1
-DECLARATION_ROWS = STATEMENT_ROWS + 1025 * 8
+DECLARATION_ROWS = STATEMENT_ROWS + 1409 * 8
 LAST_BINDING = LAST_STATEMENT + 8 + 512 + 1
 LAST_SITE = LAST_STATEMENT * 3 + 18
 
@@ -387,7 +387,7 @@ def parameter_row(position):
 def check_definition_storage(buffers):
     """Every row includes a sentinel unless it uses a zero-based frame offset."""
     from prove_runtime import require
-    rows, globals_, frames = 1024 + 1, 512 + 1, 1024
+    rows, globals_, frames = 1408 + 1, 512 + 1, 1024
     layout = {
         rows: ("fnName fnLine arity uses body lastGuard scratch literalCount wide intentName intentLine "
                "impl spec contract exempt inputs outLo outHi pre post multiResult nodeCount split splitSlot "
@@ -414,7 +414,7 @@ def check_definition_storage(buffers):
         96: "termOp termA termB termValue termBase termOffset termTrial termChain",
         64: "traceSlots readHint declSlot",
         64 + 512 + 2: "traceRefs",
-        rows + 32: "traceCalls",
+        1025 + 32: "traceCalls",
         (65535 + 31) // 32: "traceBits",
     }
     for size, names in layout.items():
@@ -431,7 +431,7 @@ def check_expression_storage(procedures, buffers):
     # ownership checks below apply only to the parser's layout.
     require(all(buffers.get(k) == 131072 for k in ("slot", "target", "evalValue", "parentEdge")),
             "incorrect bound expression table capacity")
-    guards = dict(loanTerms=16, guardPairs=STATEMENT_ROWS, lastGuard=1025, writeSite=131072)
+    guards = dict(loanTerms=16, guardPairs=STATEMENT_ROWS, lastGuard=1409, writeSite=131072)
     require(all(buffers.get(k) == n for k, n in guards.items()), "incorrect guard table capacity")
     require(all(buffers.get(k) == n for k, n in layout.items()), "incorrect expression table capacity")
     owners = {p["proc"]: p for p in procedures}
@@ -996,7 +996,7 @@ def check_definition_rules(functions):
          ["?:", block, "dataRoot", "statementRoot"],
          ["?:", block, both(["==", "head", 0], [">", "dataRoot", 0]),
           both([">=", "head", "block"], [">", "statementRoot", 0])], ["cursorCell", 0, "head"])
-    fn, node, count, position = [1, 1024], [32, 32799], [1, 32], [0, 32799]
+    fn, node, count, position = [1, 1408], [32, 45087], [1, 32], [0, 45087]
     start, end = ["*", "owner", 32], ["+", "placed", 1]
     rule("finishNode", [["status", [-1, 32], [1]], ["scheduleCell", position, [1]], ["owner", fn],
                         ["rowId", node], ["placed", [0, 31]], ["total", count], ["level", count]], count,
@@ -1082,7 +1082,7 @@ def check_definition_rules(functions):
     # identifier can leave the temporary cursor unchanged.
     whole = both(["==", "identifier", 1], ["!=", "binding", 0])
     valid = ["||", ["==", "identifier", 0], ["<=", "binding", 512]]
-    rule("advanceTemp", [["priorSlot", [0, 64]], ["identifier", bit], ["binding", [0, 1024]]],
+    rule("advanceTemp", [["priorSlot", [0, 64]], ["identifier", bit], ["binding", [0, 1408]]],
          [0, 64], ["?:", whole, "priorSlot", ["+", "priorSlot", 1]],
          pre=both(valid, ["||", ["<", "priorSlot", 64], whole]))
     rule("tempUse", [["peakWords", [0, 71]], ["retained", [0, 8]]], [-1, 64],
@@ -1099,7 +1099,7 @@ def check_peak_rules(functions):
     rule = contract_rule(functions, PEAK_FUNCTIONS, "schedule")
     full = [str(-(1 << 63)), str((1 << 63) - 1)]
     rule("max", [["a", full], ["b", full]], full, ["?:", [">=", "a", "b"], "a", "b"], width="i64")
-    slots, row = [0, 1024], [1, 1024]
+    slots, row = [0, 1408], [1, 1408]
     local, peak = [0, 1024, "Cells"], [0, 1024 * 1024, "Cells"]
     used = ["+", "prior", "needCells"]
     invalid = ["||", ["==", "needCells", 0], [">", "needCells", ["-", 1024, "prior"]]]
@@ -1122,7 +1122,7 @@ def check_peak_rules(functions):
     done = ["+", at("ownPeak"), "localSize"]
     keep = ["||", ["==", caller, 0], [">=", parent, done]]
     checks = [[">", scan, 0], ["!=", caller, "current"], ["==", at("orderCell"), 0],
-              ["<", total, 1024], ["<=", at("ownPeak"), 1023 * 1024]]
+              ["<", total, 1408], ["<=", at("ownPeak"), 1023 * 1024]]
     rule("finishVisit", visit + [["orderCell", slots, [1]], ["totalCell", slots, [1]], ["current", row],
                                  ["ownPeak", peak, [1]], ["parentPeak", peak, [1]], ["localSize", local]],
          slots, caller, reduce(lambda a, b: ["&&", a, b], checks),
@@ -1988,7 +1988,7 @@ def decimal_digit(index, length=1):
 def count_text(key):
     # With 0 <= key <= base and place > 0, key + base - place
     # reaches base exactly at the first significant digit, never 2*base.
-    base = 131072 if key == "literals" else 1024
+    base = 131072 if key == "literals" else 2000 if key == "total" else 1024
     top = {"position": 10, "words": 10, "buffers": 100, "literals": 100000}.get(key, 1000)
     place, result = top, None
     while place > 1:
@@ -2057,7 +2057,7 @@ def check_format_contracts(functions):
     for condition in (["<=", "callee", "limit"], ["==", "skipped", 0],
                       ["==", "relationOnly", 0], ["==", "textResult", 1]):
         allowed = ["&&", allowed, condition]
-    rule("streamTarget", [["callee", [0, 1024]], ["limit", [0, 1024]], ["skipped", bit],
+    rule("streamTarget", [["callee", [0, 1408]], ["limit", [0, 1408]], ["skipped", bit],
                           ["relationOnly", bit], ["textResult", bit]], bit,
          ["==", "result", ["?:", allowed, 1, 0]])
     cut = ["#", "prefix"]
@@ -2268,7 +2268,7 @@ def check_format_contracts(functions):
     raw = ["==", "signature", 0]
     valid_rule = ["?:", raw, ["&&", ["==", ["#", "rule"], 0], ["==", "block", 1]], [">", ["#", "rule"], 0]]
     rule("implementationHead", [["name", ["string"]], ["rule", ["string"]], ["skipped", bit],
-                                ["block", bit], ["json", bit], ["signature", [0, 1024]]], ["string"],
+                                ["block", bit], ["json", bit], ["signature", [0, 1408]]], ["string"],
          ["==", "result", ["?:", raw, choice("json", ',"body":', " "), ["?:", graph, record, source]]],
          ["&&", ["&&", name_limit, ["<=", ["#", "rule"], 63]], valid_rule])
     unit = ["?:", empty, ["text", '","depends":'],
@@ -2349,12 +2349,12 @@ def check_format_contracts(functions):
                    select(five, 1, select(four, select(["==", "owner", "allNames"], 2, 0), -1)))
     modes("contextMode", [("argc", [3, 5]), ("links", bit), ("owner", handle), ("selectorId", handle),
                           ("allNames", [1, 65535]), ("withLinks", [1, 65535])], [-1, 2], query)
-    layout, count, index = [0, 3], [0, 1024], [0, 1023]
+    layout, count, index = [0, 3], [0, 1024], [0, 1407]
     version = select([">", "raw", 0], ["text", '{"version":2,"functions":['], ["text", '{"version":1,"functions":[\n'])
     modes("reportOpening", [("mode", layout), ("raw", count)], ["string"],
           select(equal("mode", 3), ["text", '{"version":1,"buffers":['], select(["!=", "mode", 1], ["text", ""], version)))
     scheduled = ["&&", [">", "definitionId", 0], ["<=", "definitionId", "prefixCount"]]
-    rule("reportIndex", [["i", index], ["prefixCount", count], ["definitionId", count]], [1, 1024],
+    rule("reportIndex", [["i", index], ["prefixCount", [0, 1408]], ["definitionId", [0, 1408]]], [1, 1408],
          ["==", "result", select(["<", "i", "prefixCount"], "definitionId", ["+", "i", 1])],
          ["||", [">=", "i", "prefixCount"], scheduled])
     # Empty pure sections still need the graph's procedures field before the first raw record.
@@ -2362,7 +2362,7 @@ def check_format_contracts(functions):
     separator = select(equal("i", 0), ["text", ""], select(compact, ["text", ","], ["text", ",\n"]))
     separator = select(["==", "i", "prefixCount"], ["text", '],"procedures":[\n'], separator)
     first_effect = select(equal("i", 0), ["text", '],"functions":['], ["text", ","])
-    modes("reportSeparator", [("layout", layout), ("i", index), ("prefixCount", count), ("raw", count)], ["string"],
+    modes("reportSeparator", [("layout", layout), ("i", index), ("prefixCount", [0, 1408]), ("raw", count)], ["string"],
           select(equal("layout", 3), first_effect, select(["!=", "layout", 1], ["text", ""], separator)))
     label = ["?:", ["==", "skipped", 1], ["text", "EXEMPT "],
              ["?:", ["==", "relationOnly", 1], ["text", "RELATION "], ["text", "VERIFIED "]]]
@@ -2374,7 +2374,7 @@ def check_format_contracts(functions):
     tail = select(raw, ["text", ',"args":['], select(equal("cells", 0), ["text", ""], ["text", ',"inputCells":']))
     head = join(select(equal("mode", 3), ["text", ',"directEffects":'], ["text", ""]),
                 ["text", '{"name":"'], "name", ["text", '","unverified":'], flag, tail)
-    rule("effectHead", [["name", ["string"]], ["mode", [2, 3]], ["rule", count], ["skipped", bit], ["cells", count]],
+    rule("effectHead", [["name", ["string"]], ["mode", [2, 3]], ["rule", [0, 1408]], ["skipped", bit], ["cells", count]],
          ["string"], ["==", "result", head], name_limit)
     selector = ["?:", ["==", "selector", ["text", "--locals"]], ["text", "null"],
                 join(["text", '"'], "selector", ["text", '"'])]
@@ -3212,10 +3212,10 @@ def check_unit_contracts(functions):
         return spec["ensures"]
 
     rule = contract_rule(functions, ("cellOwner", "beginParameter", "declareWidth"), "array declaration")
-    rule("cellOwner", [["descriptor", [1, 24583]]], [0, 1024],
+    rule("cellOwner", [["descriptor", [1, 27655]]], [0, 1408],
          ["?:", ["<", "descriptor", 16392], 0, ["/", ["-", "descriptor", 16384], 8]])
     n = at("sizeCell")
-    rule("beginParameter", [["specId", [1, 1024]], ["sizeCell", [0, 8], [1]]], [0, 8199],
+    rule("beginParameter", [["specId", [1, 1408]], ["sizeCell", [0, 8], [1]]], [0, 11271],
          ["?:", ["==", n, 8], 0, ["+", ["*", "specId", 8], n]],
          writes=["sizeCell", 0, ["?:", ["<", n, 8], ["+", n, 1], 8]])
     cells, total, view = [0, 1024, "Cells"], at("total"), [">", "ownerId", 0]
@@ -3591,7 +3591,7 @@ def check_unit_storage(procedures, buffers):
         return call("measure", node, "f")
 
     require(buffers.get("strings") == 3, "incorrect string flag storage")
-    require(buffers.get("ownedText") == 1025 and buffers.get("joinSize") == 32768,
+    require(buffers.get("ownedText") == 1409 and buffers.get("joinSize") == 32768,
             "incorrect string storage dimensions")
     owned = ["set", at("ownedText", "f"), 1]
     marker = text("$string")
@@ -3922,16 +3922,16 @@ def check_registration(functions):
     """The two maps, count and location must all observe the same prior key."""
     from functools import reduce
     rule = contract_rule(functions, ("registerSymbol",), "symbol registration")
-    cells = (("forward", 1024, "id"), ("reverse", 65535, "key"),
-             ("total", 1024, "id"), ("location", 129048577, "at"))
+    cells = (("forward", 1408, "id"), ("reverse", 65535, "key"),
+             ("total", 1408, "id"), ("location", 129048577, "at"))
     fresh = ["==", at("forward"), 0]
     ready = reduce(lambda x, y: ["&&", x, y], (
         ["==", "id", ["+", at("total"), 1]], ["<=", at("forward"), at("total")],
         ["==", at("reverse"), 0], ["==", at("location"), 0]))
     inputs = [[name, [0, limit], [1]] for name, limit, _ in cells]
-    inputs.extend([["key", [1, 65535]], ["id", [1, 1024]], ["at", [1, 129048577]]])
+    inputs.extend([["key", [1, 65535]], ["id", [1, 1408]], ["at", [1, 129048577]]])
     writes = [[name, 0, ["?:", fresh, value, at(name)]] for name, _, value in cells]
-    rule("registerSymbol", inputs, [0, 1024], ["?:", fresh, "id", 0], pre=ready, writes=writes)
+    rule("registerSymbol", inputs, [0, 1408], ["?:", fresh, "id", 0], pre=ready, writes=writes)
 
 
 def check_declarations(procedures):
@@ -3954,7 +3954,7 @@ def check_declarations(procedures):
     def reject(slot):
         return ["if", ["!", slot], duplicate, []]
     used = ["?:", "isIntent", at("ns"), at("nf")]
-    require(operations(declarations["readDeclaration"]["body"]) == reservation("id", used, 1025) + [
+    require(operations(declarations["readDeclaration"]["body"]) == reservation("id", used, 1409) + [
         ["if", "isIntent", [["set", "id", register("intent", "ns", "id")]],
          [["set", "id", register("fn", "nf", "id")]]],
         reject("id"), ["return", "id"]], "readDeclaration: incorrect symbol registration")
@@ -4037,7 +4037,7 @@ def check_binding_rules(functions):
     bounds = either(["<", minimum, 0], ["<", maximum, 1], [">", maximum, 1024])
     mismatch = both(["!=", unit, 0], ["!=", unit, "index"])
     rule("setExtent", [["width", [0, 1024], [1]], ["position", [-1, 7], [1]], ["j", [-1, 7]],
-                       ["descriptors", [0, 24583], [8]], ["minimum", full, [8]], ["maximum", full, [8]],
+                       ["descriptors", [0, 27655], [8]], ["minimum", full, [8]], ["maximum", full, [8]],
                        ["units", [0, 65535], [8]], ["index", [0, 65535]]], ["string"],
          cases([(["<", "j", 0], ["text", "unknown-value"]), (["!=", descriptor, 0], ["text", "array-length"]),
                 (bounds, ["text", "array-size"]), (mismatch, ["text", "index-unit"])], ["text", ""]),
@@ -4053,7 +4053,7 @@ def check_binding_rules(functions):
                  either(["==", unit, 0], ["==", unit, "index"]))
     bounds = either(["<", minimum, 0], ["<", maximum, 1], [">", maximum, limit])
     rule("resolveExtent", [["width", signed, [1]], ["position", [-1, 7], [1]], ["j", [-1, 7]],
-                           ["descriptors", [0, 24583], [8]], ["minimum", full, [8]], ["maximum", full, [8]],
+                           ["descriptors", [0, 27655], [8]], ["minimum", full, [8]], ["maximum", full, [8]],
                            ["units", [0, 65535], [8]], ["index", [0, 65535]]], ["string"],
          cases([(["<", "j", 0], ["text", "unknown-value"]), (["!=", descriptor, 0], ["text", "array-length"]),
                 (bounds, ["text", "array-size"]), (mismatch, ["text", "index-unit"])], ["text", ""]),
@@ -4140,7 +4140,7 @@ def check_binding_rules(functions):
     moved = cases([(["==", "sameLength", 0], ["text", "move-length"]), wrong_unit,
                    (unequal, ["text", "array-range"])], ["text", ""])
     rule("loanFault", [[name, full] for name in ("actualLow", "actualHigh", "minimum", "maximum")] +
-         [["actual", [0, 65535]], ["required", [0, 65535]], ["view", [1, 24583]], ["sameLength", bit]], ["string"],
+         [["actual", [0, 65535]], ["required", [0, 65535]], ["view", [1, 27655]], ["sameLength", bit]], ["string"],
          cases([(["<", "view", STATEMENT_ROWS], moved), (outside, ["text", "array-range"]), wrong_unit],
                ["text", ""]), width="i64")
     heights = ("indexHeight", "valueHeight")
@@ -4321,7 +4321,7 @@ def check_binding_rules(functions):
     rule("operatorType", [["family", [0, 7]], ["width", count], ["flags", byte]], [-1, 1],
          cases(types, -1), uses=["OperandShape"])
 
-    ctx, params, nodes = ["ctx", [-65536, 32799]], ["params", count], ["nodes", [1, 32]]
+    ctx, params, nodes = ["ctx", [-65536, 45087]], ["params", count], ["nodes", [1, 32]]
     total = ["+", "params", "nodes"]
     from prove_runtime import require
     result = next(f for f in functions if f["fn"] == "retSlot")
@@ -4335,7 +4335,7 @@ def check_binding_rules(functions):
          ["?:", both(body, ["==", "invoked", 0]), ["+", "position", 2], 1])
     # The same rows are shared by the parser, binder and import cache.
     # Check the mathematical rules independently of the compiler's lock.
-    row, field, mark = [1, 65535], [0, 65535], [0, 1024]
+    row, field, mark = [1, 65535], [0, 65535], [0, 1408]
     first, stop = ["first", row], ["stop", row]
     position, declared = ["position", row], ["declared", field]
     successor = ["+", "position", 1]
@@ -4364,7 +4364,7 @@ def check_binding_rules(functions):
     preserve = either(sentinel, absent, before, empty, wrong, ["<=", "reference", 0], ["!=", bound, 0])
     miss = cases([(either(["!=", "declared", 0], ["!=", bound, 0]), -3), ([">", "reference", 0], -1)], 0)
     accepted = either(["==", "reference", -1], ["==", bound, 0], ["==", bound, "reference"])
-    rule("recordDependency", [["binding", mark, [1]], declared, ["requested", field], ["reference", [-1, 1024]],
+    rule("recordDependency", [["binding", mark, [1]], declared, ["requested", field], ["reference", [-1, 1408]],
                               ["position", [0, 65534]], ["first", field]], [-3, 65534],
          cases([(sentinel, miss), (either(absent, before, empty), -3), (closing, -2), (wrong, -3),
                 (accepted, "position")], -1),
@@ -4403,14 +4403,14 @@ def check_binding_rules(functions):
          both(["?:", publish, both([">", "first", 0], ["<", "first", "stop"]), ["==", "stop", 0]],
               either(["!=", "probe", -65536], valid)),
          [["active", "owner", ["?:", publish, "first", at("active", "owner")]], ["active", last, end]], width="i64")
-    rule("parameterRow", [["position", [8, 1025 * 8 - 1]]], [STATEMENT_ROWS + 8, DECLARATION_ROWS - 1],
+    rule("parameterRow", [["position", [8, 1409 * 8 - 1]]], [STATEMENT_ROWS + 8, DECLARATION_ROWS - 1],
          both(["==", "result", ["+", "position", STATEMENT_ROWS]],
               ["==", ["-", "result", STATEMENT_ROWS], "position"], [">", "result", LAST_STATEMENT]), full_post=True)
     local = ["<=", "descriptor", LAST_STATEMENT]
-    rule("formalPosition", [["descriptor", [1, DECLARATION_ROWS - 1]]], [0, 1025 * 8 - 1],
+    rule("formalPosition", [["descriptor", [1, DECLARATION_ROWS - 1]]], [0, 1409 * 8 - 1],
          ["?:", local, 0, ["-", "descriptor", STATEMENT_ROWS]],
          either(local, [">=", "descriptor", STATEMENT_ROWS + 8]))
-    rule("viewSlot", [["specId", [1, 1024]], ["position", [0, 7]], ["width", [0, 1024]]],
+    rule("viewSlot", [["specId", [1, 1408]], ["position", [0, 7]], ["width", [0, 1024]]],
          [0, DECLARATION_ROWS - 1], ["?:", ["==", "width", 0], 0,
          ["+", ["+", STATEMENT_ROWS, ["*", "specId", 8]], "position"]], uses=["ParameterRow"])
     sites, next_site = at("siteCount"), ["+", at("siteCount"), 1]
@@ -4576,9 +4576,9 @@ def check_cursor_contracts(functions):
     full = ["==", used, 32]
     slots = ["+", ["*", "owner", 32], used]
     require(node and node.get("unverified") is False and node.get("uses") == []
-            and node["inputs"] == [["owner", [1, 1024]], ["used", [0, 32], [1]],
+            and node["inputs"] == [["owner", [1, 1408]], ["used", [0, 32], [1]],
                                    ["lines", [0, 129048577], [32]], ["position", [1, 129048577]]]
-            and node["output"] == [0, 32799] and node.get("requires") is None
+            and node["output"] == [0, 45087] and node.get("requires") is None
             and node.get("updates") == [
                 ["lines", ["?:", full, 31, used], ["?:", full, at("lines", 31), "position"]],
                 ["used", 0, ["?:", full, 32, ["+", used, 1]]]]
@@ -5654,8 +5654,8 @@ def check_write_rules(functions):
     for j in reversed(range(8)):
         delta = ["-", "name", at("names", j)]
         target = ["?:", ["==", ["*", delta, delta], 0], ["+", ["*", "owner", 8], j], target]
-    rule("writeTarget", [["names", [0, 65535], [8]], ["owner", [1, 1024]], ["name", [1, 65535]]],
-         [0, 8199], target, uses=["SameName"], width="i64")
+    rule("writeTarget", [["names", [0, 65535], [8]], ["owner", [1, 1408]], ["name", [1, 65535]]],
+         [0, 11271], target, uses=["SameName"], width="i64")
     predicate = 0
     for token, code in reversed((("==", 2), ("!=", 5), ("<", 1), ("<=", 3), (">", 4), (">=", 6))):
         value = code if code in (2, 5) else ["?:", ["==", "orderedText", 1], -1, code]
@@ -5713,14 +5713,14 @@ def check_write_rules(functions):
          ["&&", start, ["||", ["==", "result", 0], [">", low, 0]]], full_post=True)
     snapshots = [["saved", i, cursor(at("head", i), at("head", i))] for i in range(8)]
     rule("finishWrites", [["head", [0, radix - 1], [8]], ["saved", [0, maximum], [8]],
-                          ["remaining", [0, 16], [8]], ["declared", [0, 16], [8]], ["start", [8, 8192]]],
-         [0, 8199], first, writes=snapshots + [["head", i, 0] for i in range(8)], uses=["WriteDebt", "StoreStart"])
+                          ["remaining", [0, 16], [8]], ["declared", [0, 16], [8]], ["start", [8, 11264]]],
+         [0, 11271], first, writes=snapshots + [["head", i, 0] for i in range(8)], uses=["WriteDebt", "StoreStart"])
 
     pos = ["?:", ["<", "pass", "total"], "pass", ["-", "pass", "total"]]
     rule("updatePosition", [["pass", [0, 31]], ["total", [1, 16]]], [0, 15],
          ["&&", ["==", "result", pos], ["<", "result", "total"]],
          ["<", "pass", ["*", 2, "total"]], full_post=True)
-    owner = ["owner", [1, 1024]]
+    owner = ["owner", [1, 1408]]
     count = ["total", [1, 16]]
     group, prior = ["groupId", [1, 16]], ["priorId", [0, 15]]
     position = ["position", [0, 15]]
@@ -5733,10 +5733,10 @@ def check_write_rules(functions):
         return ["&&", ["&&", ["&&", ["==", "result", address], row_owner],
                        ["<", slot, "total"]], ["==", slot, offset]]
 
-    rule("updateRow", [owner, position], [16, 16399],
+    rule("updateRow", [owner, position], [16, 22543],
          ["&&", ["&&", ["==", "result", ["+", ["*", "owner", 16], "position"]], row_owner],
           ["==", slot, "position"]], full_post=True)
-    rule("updateSlot", [owner, ["pass", [0, 31]], count], [16, 16399], selection(pos),
+    rule("updateSlot", [owner, ["pass", [0, 31]], count], [16, 22543], selection(pos),
          ["<", "pass", limit], uses=["UpdatePosition", "UpdateRow"], full_post=True)
 
     # The second pass is unreachable during a definition check. A real
@@ -5751,7 +5751,7 @@ def check_write_rules(functions):
                            ["<=", "result", limit]], boundary], ["<", "position", "total"],
          writes=[["keys", "position", "indexId"], ["values", "position", "valueId"]], full_post=True)
     earlier = ["<", "priorId", "groupId"]
-    rule("updateCheck", [owner, group, prior, count], [16, 16399],
+    rule("updateCheck", [owner, group, prior, count], [16, 22543],
          selection(["?:", ["==", "groupId", "total"], "priorId", "groupId"]),
          ["&&", earlier, ["<=", "groupId", "total"]], uses=["UpdateRow"], full_post=True)
     column = ["+", "priorId", 1]
@@ -5792,7 +5792,7 @@ def check_write_rules(functions):
                          ["indexId", [0, 32767]], ["binding", [radix, DECLARATION_ROWS * radix - 1]]], [0, 1],
          ["?:", ["&&", ["&&", [">", "site", 0], matches], [">=", "indexId", 33]], 1, 0], uses=["ViewOwner"])
 
-    owner = [["owner", [1, 1024]], ["descriptor", [1, DECLARATION_ROWS - 1]]]
+    owner = [["owner", [1, 1408]], ["descriptor", [1, DECLARATION_ROWS - 1]]]
     local, external = ["<", "descriptor", STATEMENT_ROWS], [">=", "descriptor", STATEMENT_ROWS]
     base = ["+", STATEMENT_ROWS, ["*", "owner", 8]]
     end = ["+", STATEMENT_ROWS + 8, ["*", "owner", 8]]
@@ -7918,7 +7918,7 @@ def check_policy(procedures, functions, block):
     rule = contract_rule(functions, POLICY_RULES, "project policy")
     bit, path = [0, 1], [0, 65535]
     exempt = ["||", [">", "definition", "contractsEnd"], ["==", "optedOut", 1]]
-    rule("strictViolation", [["definition", [1, 1024]], ["contractsEnd", [0, 1024]],
+    rule("strictViolation", [["definition", [1, 1408]], ["contractsEnd", [0, 1408]],
                              ["optedOut", bit], ["multiple", bit]], [0, 2],
          ["?:", exempt, 1, ["?:", ["==", "multiple", 1], 2, 0]], uses=["IsExempt"])
 
@@ -7926,7 +7926,7 @@ def check_policy(procedures, functions, block):
     opted_out = ["==", "optedOut", 1]
     violation = ["||", [">", "definition", "endId"], opted_out]
     contracted = ["&&", ["==", "mode", 2], ["<=", "definition", "endId"]]
-    rule("admission", [["mode", [0, 2]], ["locked", bit], ["definition", [1, 1408]], ["endId", [0, 1024]],
+    rule("admission", [["mode", [0, 2]], ["locked", bit], ["definition", [1, 1408]], ["endId", [0, 1408]],
                        ["optedOut", bit], ["multiple", bit]], [-1, 1],
          ["?:", strict, ["?:", violation, 0, ["?:", ["==", "multiple", 1], 1, -1]],
           ["?:", ["&&", contracted, opted_out], 0, -1]], uses=["StrictViolation"])
@@ -7981,7 +7981,7 @@ def check_reachability(procedures, functions, block, record):
     """Bind first-visit, first-use and exemption rules to the same traversal."""
     from prove_runtime import require
     specs = {f["fn"]: f for f in functions}
-    bit, count = [0, 1], [0, 1024]
+    bit, count = [0, 1], [0, 1408]
     first = ["==", at("seenCell"), 0]
     selected = ["&&", ["==", "selected", 1],
                 ["||", [">", "definition", "contractsEnd"], ["==", "optedOut", 1]]]
@@ -7990,11 +7990,11 @@ def check_reachability(procedures, functions, block, record):
          ["||", ["==", "ownerSpec", 0], [">", "bound", 0]], None,
          ["?:", ["==", "ownerSpec", 0], "named", "bound"]),
         ("pushEffect", [["seenCell", bit, [1]], ["queueSlot", count, [1]],
-                        ["tail", count], ["callee", [1, 1024]]], [1, 1024],
-         ["&&", ["==", at("queueSlot"), 0], ["?:", first, ["<", "tail", 1024], [">", "tail", 0]]],
+                        ["tail", count], ["callee", [1, 1408]]], [1, 1408],
+         ["&&", ["==", at("queueSlot"), 0], ["?:", first, ["<", "tail", 1408], [">", "tail", 0]]],
          [["seenCell", 0, 1], ["queueSlot", 0, ["?:", first, "callee", 0]]],
          ["?:", first, ["+", "tail", 1], "tail"]),
-        ("isExempt", [["selected", bit], ["definition", [1, 1024]], ["contractsEnd", count],
+        ("isExempt", [["selected", bit], ["definition", [1, 1408]], ["contractsEnd", count],
                       ["optedOut", bit]], bit, None, None, ["?:", selected, 1, 0])):
         f = specs.get(name)
         require(f and f.get("unverified") is False and f.get("uses") == [] and
@@ -8118,7 +8118,7 @@ def check_trace_references(functions):
     count, mode, access = [0, limit], [1, 3], at("access")
     identifier, value = [1, LAST_BINDING], [0, LAST_BINDING]
     writable = ["&&", ["!=", "contractId", 0], ["!=", at("writes", "position"), 0]]
-    rule("traceInputMode", [["contractId", [0, 1024]], ["writes", [0, 16], [8]],
+    rule("traceInputMode", [["contractId", [0, 1408]], ["writes", [0, 16], [8]],
                             ["position", [0, 7]], ["total", [1, 8]]],
          mode, ["?:", writable, 3, 1], ["<", "position", "total"])
     first = ["==", access, 0]
@@ -8148,14 +8148,14 @@ def check_trace_references(functions):
         return ["==", "section", i]
 
     direct, diagnostic = ["==", "entry", 0], ["==", "entry", -1]
-    entry, part = ["entry", [-1, 1024]], ["section", [0, 5]]
+    entry, part = ["entry", [-1, 1408]], ["section", [0, 5]]
     rule("reportLimit", [entry], [2, 6], ["?:", diagnostic, 6, ["?:", direct, 2, 4]])
-    rule("reportSize", [part, ["buffers", [0, 512]], ["builtins", [0, 21]], ["definitions", [0, 1024]]],
-         [0, 1024], ["?:", ["<", "section", 2], "buffers", ["?:", section(2), "builtins", "definitions"]])
+    rule("reportSize", [part, ["buffers", [0, 512]], ["builtins", [0, 21]], ["definitions", [0, 1408]]],
+         [0, 1408], ["?:", ["<", "section", 2], "buffers", ["?:", section(2), "builtins", "definitions"]])
     exempt = ["||", [">", "definition", "contractsEnd"], ["==", "optedOut", 1]]
     chosen = ["?:", exempt, ["?:", section(4), 1, ["?:", section(3), "active", 0]], ["?:", section(5), "multiple", 0]]
-    rule("reportMember", [part, ["modeCell", [0, 3], [1]], ["active", bit], ["definition", [1, 1024]],
-                          ["contractsEnd", [0, 1024]], ["optedOut", bit], ["multiple", bit]], bit,
+    rule("reportMember", [part, ["modeCell", [0, 3], [1]], ["active", bit], ["definition", [1, 1408]],
+                          ["contractsEnd", [0, 1408]], ["optedOut", bit], ["multiple", bit]], bit,
          ["?:", section(0), ["%", mode_cell, 2], ["?:", section(1), ["/", mode_cell, 2], ["?:", section(2), 1, chosen]]],
          ["||", ["<", "section", 2], ["==", mode_cell, 0]],
          ["modeCell", 0, ["?:", section(1), 0, mode_cell]], uses=["TakeAccess", "StrictViolation"])
@@ -8164,9 +8164,9 @@ def check_trace_references(functions):
         label = ["?:", section(i), ["text", '],"' + name + '":['], label]
     header = ["+", ["+", ["text", '{"ok":true,"contracted":'], count_text("total")], ["text", ',"exemptions":[']]
     valid = ["?:", diagnostic, [">=", "section", 4], ["?:", direct, ["<", "section", 2], ["<", "section", 4]]]
-    rule("accessPrefix", [["digits", ["string"]], entry, part, ["total", [0, 1024]]], ["string"],
+    rule("accessPrefix", [["digits", ["string"]], entry, part, ["total", [0, 1408]]], ["string"],
          ["?:", section(5), ["text", ""], ["?:", section(4), header, label]],
-         ["&&", ["==", "digits", DECIMAL_DIGITS], valid], uses=["WidthText"], width="i64")
+         ["&&", ["==", "digits", DECIMAL_DIGITS], valid], width="i64")
     first = ["?:", section(5), ["text", '],"relations":["'], ["text", '"']]
     lead = ["?:", ["==", "found", 1], ["text", ',"'], first]
     rule("reportLabel", [["name", ["string"]], ["found", bit], part], ["string"],
@@ -8240,8 +8240,8 @@ def check_binding_records(functions):
     boundary = ["?:", ["==", "cursorId", "total"], end, ["?:", empty, ["-", ["-", "cursorId"], 1], "following"]]
     progress = ["?:", [">", "result", 0], ["<=", "result", end],
                 ["&&", [">", ["-", "result"], "cursorId"], ["<=", ["-", "result"], "total"]]]
-    rule("bodyStop", [["cursorId", [1, 1024]], ["total", [1, 1024]], ["following", [0, 16383]],
-                      ["rowTotal", [0, 16383]]], [-1024, 16384],
+    rule("bodyStop", [["cursorId", [1, 1408]], ["total", [1, 1408]], ["following", [0, 16383]],
+                      ["rowTotal", [0, 16383]]], [-1408, 16384],
          ["&&", ["==", "result", boundary], progress],
          ["&&", ["&&", ["<=", "cursorId", "total"], ["<=", "following", "rowTotal"]], ["||", before, empty]],
          width="i32", full_post=True)

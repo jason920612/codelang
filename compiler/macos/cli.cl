@@ -65,7 +65,7 @@ proc armRequest implements ArmRequest {
 
 // A raw build must enter a zero-argument raw procedure, a checked
 // build must enter the contracted prefix.
-intent ArmEntry(raw:0..1, mixed:0..1, id:1..1024, endId:0..1024, args:0..8) -> 0..1 {
+intent ArmEntry(raw:0..1, mixed:0..1, id:1..1408, endId:0..1408, args:0..8) -> 0..1 {
     uses [];
     ensures result==(raw!=mixed || (mixed==1 ? id<=endId || args!=0 : id>endId) ? 0 : 1);
 }

@@ -136,9 +136,9 @@ proc refPlan implements RefPlan {
     [looping,here,links] return looping==1 ? here : links[0];
 }
 
-buffer stepId[1025];
-buffer returnPoint[1025];
-buffer callParent[1025];
+buffer stepId[1409];
+buffer returnPoint[1409];
+buffer callParent[1409];
 buffer parentEdge[131072];
 buffer refFlow[32768];
 buffer refLive[1];
