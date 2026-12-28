@@ -1207,7 +1207,7 @@ def check_window_rules(functions):
          [[k, [1, 1024]] for k in ("widthA", "widthB")], [-1, 1],
          ["?:", apart, 1, ["?:", overlap, 0, -1]], ["<=", "lowGap", "highGap"])
     valid = ["<=", "lowEnd", "highEnd"]
-    rule("sliceLimit", [["available", [0, 1048576]], width], [-1, 1048575],
+    rule("sliceLimit", [["available", [0, 2097152]], width], [-1, 2097151],
          ["?:", ["<", "available", "width"], -1, ["-", "available", "width"]])
     def limit(n):
         return ["?:", ["<", n, "width"], -1, ["-", n, "width"]]

@@ -2,6 +2,19 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.448
+
+檢視與切片寬度契約擴張（讓 `v1.449` 可啟用 `child[2097152]` 而不觸發 `bindName`／`proveWindow` 執行期 `argument-range`）：將 `compiler/machine/views.cl` 的 `NamedView`（`0..2097152 -> -1..2097152`）、`compiler/machine/binding_limits.cl` 的 `ViewWindow`（`extD: 0..2097152 -> 0..2097153`）與 `ViewFault`（`physical: -1..2097152`、`window: 0..2097153`），以及 `compiler/checked.cl` 的 `SliceLimit`（`available: 0..2097152 -> -1..2097151`）與 `tools/audit_native.py` 規則同步放寬至 `2,097,152`。
+
+- **已形式證明 vs 執行期檢查與豁免**：
+  - **靜態已證明**：`compiler/contracts.json` 與四個 `.clproj` 契約／效果基線全面同步；`tools/audit_native.py` 對應更新，`SliceLimit`／`NamedView`／`ViewWindow`／`ViewFault` 全部通過。
+  - **執行期強制檢查**：`bootstrap/seed.json`（SHA-256 `d2f964b8051eb2163f563e535c54d1cd161b503aa31da6157d6cd9820e025394`）與 `bootstrap/seed.c`（僅 `z_sliceLimit` `1048576 -> 2097152` 單行差異）同步更新。
+  - **仍豁免項目**：五份豁免上限檔**零變動**（`self` `149`、`reference` `141`、`arm64` `126` 零差異、`macos` `124`、`bootstrap/exemptions.json` `141`）。
+- **驗收結果**：
+  - **Windows AMD64 四向固定點**：`build\out448\{two,three,cross2}.exe`（`out447` 與 `out446` 雙種子）完全一致（SHA-256 `FE50311A70D5D481B6BD162BA37A5D8B6EA3DFEBC7F38D605557C08241E39830`）。
+  - **四前端 `check`**：`self`（`149`）、`reference`（`141`）、`arm64`（`126`）、`macos`（`124`）皆 `RC=0`。
+  - **Linux AMD64 交叉編譯與自舉稽核**：`build\out448\clself-linux`（`1,363,784` B、`1E21873C162E1304D604B20EAD3CEC3570E5AD468EBAC084C07A1AE5AC3099D4`）；`python tools/bootstrap_native.py` 通過（`569` 嚴格／`141` 豁免、`0` 變動）；`str_boundary.cl` `--strict` 編譯與執行皆 `RC=0`。
+
 ## 1.447
 
 AST 節點容量擴張前置作業（為 `v1.448` 啟用 `262,144` 運算式節點做準備）：`self.clproj` 在驗證 `lowering.cl` 遞迴運算式降階程序時觸及 `eTop == 131,072` 上限（`cli.cl:684: limit expressions`）。本版先將 `BufferSize`（`binding_limits.cl`、`syntax.cl`、`views.cl`、`entry.cl`、`interface.cl`、`runtime.cl`、`macos/entry.cl`、`macos/lowering.cl`）上限由 `1,048,576` 擴至 **`2,097,152`**，並將共用 `compiler/*.cl`、`compiler/machine/*.cl`、`compiler/macos/*.cl` 與 `tools/audit_native.py` 中所有運算式編號契約上界由 `131,071` 擴至 **`262,143`**（`ChoiceSite` 基數 `131,072 -> 262,144`、`MachineResource`／`mRefs` 擴至 `2^36 - 1`／`2^59 - 1`、`MachineDataMarker` 偏移 `-500000 -> -600000`、`evalValue` 先擴至 `262,144`），同步保留 `child[1048576]` 與 `lowering.cl` 既有邏輯以便 `out446` 與 `clc-native` 無縫自舉；實際啟用 `262,144` 運算式緩衝區與 `lowering.cl` 4 程序驗證移至 `v1.448`。

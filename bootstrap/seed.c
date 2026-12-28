@@ -436,7 +436,7 @@ long long v2=(v0 - v1);
 return v2;
 }
 static V z_sliceLimit(V v0,V v1){
-if(v0<0LL||v0>1048576LL) cl_stop("argument-range");
+if(v0<0LL||v0>2097152LL) cl_stop("argument-range");
 if(v1<1LL||v1>1024LL) cl_stop("argument-range");
 return f_sliceLimit(v0,v1);}
 static long long f_symbolicView(long long v0, long long v1) {

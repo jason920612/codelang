@@ -27,13 +27,13 @@ proc cellAddress implements CellAddress {
 
 // Bound the first element of a nonempty window without computing
 // start + width on a potentially untrusted caller's index.
-intent SliceLimit(available: 0..1048576, width: 1..1024) -> -1..1048575 {
+intent SliceLimit(available: 0..2097152, width: 1..1024) -> -1..2097151 {
     uses [];
     ensures result == (available < width ? -1 : available - width);
 }
 proc sliceLimit implements SliceLimit {
     [width,available] if (width > available) { [] return -1; }
-    [available,width] var lastStart: 0..1048575 = available - width;
+    [available,width] var lastStart: 0..2097151 = available - width;
     [lastStart,width,available] assert lastStart + width == available;
     [lastStart] return lastStart;
 }

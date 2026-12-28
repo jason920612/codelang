@@ -90,7 +90,7 @@ proc eachForward implements EachForward {
 // The actual and formal dynamic views must use the same length slot.
 // Reading a whole dynamic parameter requires an explicit slice.
 intent NamedView(kind:string, descriptor:0..28168, named:0..1, requested:0..65535,
-        actual:0..65535, width:0..1048576) -> -1..1048576 {
+        actual:0..65535, width:0..2097152) -> -1..2097152 {
     uses [];
     ensures result==(named!=(requested==0 ? 0 : 1) || kind=="id" && descriptor>=16384 && actual!=0 ?
         -1 : descriptor>=16384 && actual!=0 ? 1024 : width);

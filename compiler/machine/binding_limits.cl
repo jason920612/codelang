@@ -457,16 +457,16 @@ proc writeTarget implements WriteTarget {
 // required width denotes a scalar context, including text indexing.
 intent ViewWindow<i64>(k: string, named: 0..1,
                   sliceVal: -9223372036854775808..9223372036854775807,
-                  extD: 0..1048576) -> 0..1048577 {
+                  extD: 0..2097152) -> 0..2097153 {
     uses [];
-    ensures result == (named == 1 ? 1 : k == "slice" ? (sliceVal >= 0 && sliceVal <= 1048576 ? sliceVal : 1048577) : extD);
+    ensures result == (named == 1 ? 1 : k == "slice" ? (sliceVal >= 0 && sliceVal <= 2097152 ? sliceVal : 2097153) : extD);
 }
 fn viewWindow implements ViewWindow {
-    return [named,k,sliceVal,extD] = named == 1 ? 1 : k == "slice" ? (sliceVal >= 0 && sliceVal <= 1048576 ? sliceVal : 1048577) : extD;
+    return [named,k,sliceVal,extD] = named == 1 ? 1 : k == "slice" ? (sliceVal >= 0 && sliceVal <= 2097152 ? sliceVal : 2097153) : extD;
 }
 
 intent ViewFault(k: string, descriptor: 0..28168, status: 0..3,
-                 physical: -1..1048576, required: 0..1024, window: 0..1048577) -> string {
+                 physical: -1..2097152, required: 0..1024, window: 0..2097153) -> string {
     uses [];
     ensures result == (physical < 0 ? "slice-length" :
         status == 3 && descriptor > 0 && descriptor < 16384 ? "released" :
