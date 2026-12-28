@@ -91,7 +91,7 @@
     "proveLoans": {"statements": 27, "expressions": 158, "dependencySlots": 120},
     "proveLoop": {"statements": 37, "expressions": 132, "dependencySlots": 128},
     "proveUnique": {"statements": 36, "expressions": 159, "dependencySlots": 173},
-    "proveUpdate": {"statements": 30, "expressions": 161, "dependencySlots": 147},
+    "proveUpdate": {"statements": 30, "expressions": 161, "dependencySlots": 146},
     "proveWindow": {"statements": 41, "expressions": 225, "dependencySlots": 208},
     "readCell": {"statements": 121, "expressions": 736, "dependencySlots": 593},
     "readClause": {"statements": 19, "expressions": 89, "dependencySlots": 89},

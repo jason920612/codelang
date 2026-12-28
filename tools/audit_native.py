@@ -5619,7 +5619,7 @@ def check_argument_layout(procedures, functions):
 
 HISTORY_FUNCTIONS = ("outputAccess", "wholeConflict", "sameName", "writeTarget", "nextIndex", "writeBorrow", "writePosition", "recordWrite",
                      "historyPrevious", "historyFirst", "historySecond", "beginWrites", "writeDebt", "finishWrites",
-                     "storeIndex", "storeStep", "updatePosition", "updateRow", "updateSlot",
+                     "storeStart", "storeIndex", "storeStep", "updatePosition", "updateRow", "updateSlot",
                      "stageWrite", "updateCheck", "nextUpdateCheck",
                      "writeBound", "projectRegion", "encodeRegion", "maskRegion", "regionParent", "maskMatch",
                      "historyWindow", "takeHistory", "walkStep", "historyParent",
@@ -5697,10 +5697,19 @@ def check_write_rules(functions):
     for i in reversed(range(8)):
         pending = debt(at("declared", i), at("remaining", i), at("head", i))
         first = ["?:", [">", pending, 0], ["+", "start", i] if i else "start", first]
-    snapshots = [["saved", i, ["+", radix, at("head", i)]] for i in range(8)]
-    rule("finishWrites", [["head", [0, radix - 1], [8]], ["saved", [0, 65535], [8]],
+    def cursor(first, current):
+        return ["+", ["*", first, radix], current]
+
+    maximum = radix**2 - 1
+    high, low = ["/", "result", radix], ["%", "result", radix]
+    start = ["==", "result", cursor("first", "first")]
+    start = ["&&", ["&&", start, ["==", high, "first"]], ["==", low, "first"]]
+    rule("storeStart", [["first", [0, radix - 1]]], [0, maximum],
+         ["&&", start, ["||", ["==", "result", 0], [">", low, 0]]], full_post=True)
+    snapshots = [["saved", i, cursor(at("head", i), at("head", i))] for i in range(8)]
+    rule("finishWrites", [["head", [0, radix - 1], [8]], ["saved", [0, maximum], [8]],
                           ["remaining", [0, 16], [8]], ["declared", [0, 16], [8]], ["start", [8, 8192]]],
-         [0, 8199], first, writes=snapshots + [["head", i, 0] for i in range(8)], uses=["WriteDebt"])
+         [0, 8199], first, writes=snapshots + [["head", i, 0] for i in range(8)], uses=["WriteDebt", "StoreStart"])
 
     pos = ["?:", ["<", "pass", "total"], "pass", ["-", "pass", "total"]]
     rule("updatePosition", [["pass", [0, 31]], ["total", [1, 16]]], [0, 15],
@@ -5751,25 +5760,25 @@ def check_write_rules(functions):
     col_check = ["==", slot, ["?:", end, 0, column]]
     rule("nextUpdateCheck", [group, prior], [17, 272],
          ["&&", ["&&", ["&&", progress, row_check], col_check], ["<", slot, group_out]], earlier, full_post=True)
-    row = ["?:", ["<", "current", radix], "current", ["-", "current", radix]]
-    rule("storeIndex", [["current", [1, 65535]]], [1, radix - 1], row, ["!=", "current", radix])
-    # Only parameter histories have a nonnegative predecessor. The saved
-    # cursor is already in the first pass. Matches yield the stored value.
-    head = ["-", "saved", radix]
+    row = ["%", "current", radix]
+    rule("storeIndex", [["current", [1, maximum]]], [1, radix - 1], row, [">", row, 0])
+    # The high field survives a miss until the oldest record. Carrying
+    # the saved head into the low field then prevents a second restart.
     prior = ["-", ["/", upper, radix], 16384]
     value = ["%", "entry", radix]
-    pre = ["&&", ["!=", "current", radix], [">=", value, 33]]
-    pre = ["&&", ["&&", pre, ["<=", row, head]], ["<", prior, row]]
-    restart = ["?:", ["==", prior, 0], head, ["+", radix, prior]]
-    step = ["?:", ["==", "verdict", 1], ["-", value], ["?:", ["<", "current", radix], prior, restart]]
-    decoded = ["?:", [">", "result", radix], ["-", "result", radix], "result"]
+    valid = ["||", ["==", "first", 0], ["<=", "current", "first"]]
+    pre = ["&&", ["&&", valid, [">=", value, 33]], ["<", prior, "current"]]
+    miss = ["?:", ["==", prior, 0], "first", cursor("first", prior)]
+    step = ["?:", ["==", "verdict", 1], ["-", value], miss]
+    next_head = ["||", ["==", high, 0], ["&&", ["==", high, "first"], ["<=", low, high]]]
+    live = ["||", ["<=", "result", 0], ["&&", [">", low, 0], next_head]]
     post = ["==", "result", step]
-    for bound in (["<", "result", "current"], ["!=", "result", radix],
-                  ["<=", decoded, head], ["||", [">=", "result", 0], [">=", ["-", "result"], 33]]):
+    for bound in (["<", "result", cursor("first", "current")], live,
+                  ["||", [">=", "result", 0], [">=", ["-", "result"], 33]]):
         post = ["&&", post, bound]
     limits = [16384 * radix**2, (16384 + radix) * radix**2 - 1]
-    rule("storeStep", [["current", [1, 65535]], ["saved", [radix + 1, 65535]],
-                       ["entry", limits], ["verdict", [-1, 1]]], [-32767, 65535], post, pre,
+    rule("storeStep", [["first", [0, radix - 1]], ["current", [1, radix - 1]],
+                       ["entry", limits], ["verdict", [-1, 1]]], [-32767, maximum], post, pre,
          uses=["HistoryPrevious", "HistorySecond"], width="i64", full_post=True)
 
     radix = 32768 - 32
@@ -6093,7 +6102,7 @@ def check_write_history(procedures):
     first = [">", "id", 32768]
     verdict = ["?:", first, call("matchCell", x, key, line),
                call("compareReads", x, key, ["text", "=="], line, "a", 0)]
-    step = call("storeStep", "id", head, "entry", verdict)
+    step = call("storeStep", ["/", "id", 32768], call("storeIndex", "id"), "entry", verdict)
     found = ["-", "id"]
     match = [["var", "b", at("updateValue", "u")], ["var", "id", head],
              ["while", [">", "id", 0], [["var", "entry", entry], ["set", "id", step]]],

@@ -200,36 +200,6 @@ unverified proc bindUpdate(f,s) uses [parameterRow,updateSize,body,issue,intentL
 buffer writeRoot[1];
 buffer loanCount[1];
 buffer writeSite[131072];
-// The bound child already identifies each written array. Only the
-// statement of the fully checked root call needs a separate link.
-unverified proc bindWriteCall(e,s) uses [parameterRow,formalPosition,writeContext,loanCount,accessState,slot,op,writeCount,writeRoot,rhs,issue,loc,val,inputs,updateCount,child,outputAccess,wholeConflict,varLo,varHi,extent,target,writeSite] {
-    [writeContext,writeCount,s,writeRoot,rhs,e] var i = writeContext(writeCount[s],writeRoot[0],rhs[writeRoot[0]],e);
-    [i] if (i<=0) { [i,issue,loc,e,val] return i ? issue(loc[e],"update-context",val[e]) : 0; }
-    [s] var p = s*8;
-    [p,s,inputs] while (p<s*8+inputs[s]) {
-        [updateCount,p] if (updateCount[p]) {
-            [child,e,p] var argNode = child[e*8+p%8];
-            [target,argNode] var d = target[argNode];
-            [outputAccess,loanCount,d,updateCount,formalPosition,accessState,slot,argNode,varLo,varHi,parameterRow,p] var allowed =
-                outputAccess(loanCount,d,updateCount[formalPosition(d)],accessState[slot[argNode]],
-                    varLo[d],varHi[d],varLo[parameterRow(p)],varHi[parameterRow(p)]);
-            [allowed] if (allowed!=1) {
-                [issue,loc,allowed,e,argNode,val] issue(loc[allowed ? e : argNode],allowed ? "array-range" : "read-only",val[argNode]);
-            }
-            [] var h = 0;
-            [h,inputs,s] while (h<inputs[s]) {
-                [wholeConflict,p,h,extent,parameterRow,s,d,target,child,e,op,argNode] if (wholeConflict(
-                    p%8,h,extent[parameterRow(s*8+h)],d,target[child[e*8+h]],op[argNode],op[child[e*8+h]])) {
-                    [issue,loc,e,val,argNode] issue(loc[e],"update-alias",val[argNode]);
-                }
-                [h] h = h+1;
-            }
-        }
-        [p] p = p+1;
-    }
-    [writeSite,e,i] writeSite[e] = i;
-    [] return 0;
-}
 
 // Check the argument regions before taking any facts from the callee.
 // Offsets are saved once. Every pair involving a writer must be disjoint,
@@ -338,12 +308,12 @@ unverified proc proveUpdate(s) uses [parameterRow,matchCell,updateSize,updateCou
             [updateValue,u] var b = updateValue[u];
             // Prefer an established equality. Only restart with branch
             // splitting after every row in the saved history missed.
-            // writeTarget restricts p to s*8..s*8+7.
+            // The cursor already contains the head for a possible retry.
             [updateHead,p] var id = updateHead[p%8];
             [id] while (id>0) {
                 [stores,storeIndex,id] var entry = stores[storeIndex(id)];
-                [storeStep,id,updateHead,p,entry,matchCell,historyFirst,plannedKey,k,at,a,compareReads]
-                    id = storeStep(id,updateHead[p%8],entry,
+                [storeStep,id,storeIndex,entry,matchCell,historyFirst,plannedKey,k,at,a,compareReads]
+                    id = storeStep(id/32768,storeIndex(id),entry,
                         id>32768 ? matchCell(historyFirst(entry),plannedKey[k],at) :
                         compareReads(historyFirst(entry),plannedKey[k],"==",at,a,0));
             }

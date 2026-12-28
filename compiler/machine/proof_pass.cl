@@ -293,12 +293,12 @@ unverified proc proveUpdate(s) uses [op,target,mEventGuard,mEventId,currentFn,pr
             [updateValue,u] var b = updateValue[u];
             // Prefer an established equality. Only restart with branch
             // splitting after every row in the saved history missed.
-            // writeTarget restricts p to s*8..s*8+7.
+            // The cursor already contains the head for a possible retry.
             [updateHead,p] var id = updateHead[p%8];
             [id] while (id>0) {
                 [stores,storeIndex,id] var entry = stores[storeIndex(id)];
-                [storeStep,id,updateHead,p,entry,matchCell,historyFirst,plannedKey,k,at,a,compareReads]
-                    id = storeStep(id,updateHead[p%8],entry,
+                [storeStep,id,storeIndex,entry,matchCell,historyFirst,plannedKey,k,at,a,compareReads]
+                    id = storeStep(id/32768,storeIndex(id),entry,
                         id>32768 ? matchCell(historyFirst(entry),plannedKey[k],at) :
                         compareReads(historyFirst(entry),plannedKey[k],"==",at,a,0));
             }

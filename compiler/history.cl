@@ -266,37 +266,48 @@ proc nextUpdateCheck implements NextUpdateCheck {
     [groupId,priorId] return groupId*16+(priorId+1);
 }
 
-// The upper half searches for a known equality before the lower half
-// may split paths. The gap at 32768 never denotes a live row.
-intent StoreIndex(current: 1..65535) -> 1..32767 {
+// The high field is the original parameter history for the first
+// search. The low field is the current row. A second search starts
+// at the original head with the high field cleared, exactly once.
+intent StoreStart(first:0..32767) -> 0..1073741823 {
     uses [];
-    requires current != 32768;
-    ensures result == (current < 32768 ? current : current - 32768);
+    ensures result==first*32768+first && result/32768==first && result%32768==first &&
+        (result==0 || result%32768>0);
 }
-fn storeIndex implements StoreIndex {
-    return [current] = current > 32768 ? current - 32768 : current;
+proc storeStart implements StoreStart {
+    [first] if (first==0) { [] return 0; }
+    [first] return first*32768+first;
 }
 
-// A successful comparison yields the recorded symbolic value directly.
-// Only live values have IDs above 32. Zero means no match in either pass.
-intent StoreStep<i64>(current: 1..65535, saved: 32769..65535,
-        entry: 17592186044416..52776558133247, verdict: -1..1) -> -32767..65535 {
+intent StoreIndex(current:1..1073741823) -> 1..32767 {
+    uses [];
+    requires current%32768>0;
+    ensures result==current%32768;
+}
+fn storeIndex implements StoreIndex {
+    return [current] = current%32768;
+}
+
+// Every positive transition decreases the cursor. A hit returns
+// the negated value row and zero means there was no match.
+// Only an older row is a valid predecessor of a parameter store.
+intent StoreStep<i64>(first:0..32767, current:1..32767, entry:17592186044416..52776558133247,
+        verdict:-1..1) -> -32767..1073741823 {
     uses [HistoryPrevious,HistorySecond];
-    requires current != 32768 && entry % 32768 >= 33 &&
-        (current < 32768 ? current : current - 32768) <= saved - 32768 &&
-        entry / 32768 / 32768 - 16384 < (current < 32768 ? current : current - 32768);
-    ensures result == (verdict == 1 ? -(entry % 32768) :
-        current < 32768 ? entry / 32768 / 32768 - 16384 :
-        entry / 32768 / 32768 - 16384 == 0 ? saved - 32768 : 32768 + (entry / 32768 / 32768 - 16384))
-        && result < current && result != 32768
-        && (result > 32768 ? result - 32768 : result) <= saved - 32768 &&
-        (result >= 0 || -result >= 33);
+    requires (first==0 || current<=first) &&
+        entry%32768>=33 && entry/32768/32768-16384<current;
+    ensures result==(verdict==1 ? -(entry%32768) :
+        entry/32768/32768-16384==0 ? first :
+        first*32768+(entry/32768/32768-16384)) &&
+        result<first*32768+current && (result<=0 || result%32768>0 &&
+            (result/32768==0 || result/32768==first && result%32768<=result/32768)) &&
+        (result>=0 || -result>=33);
 }
 proc storeStep implements StoreStep {
     [historyPrevious,entry] var prior = historyPrevious(entry);
-    [verdict] if (verdict == 1) { [historySecond,entry] return -historySecond(entry); }
-    [current] if (current < 32768) { [prior] return prior; }
-    [prior,saved] return prior == 0 ? saved - 32768 : 32768 + prior;
+    [verdict] if (verdict==1) { [historySecond,entry] return -historySecond(entry); }
+    [prior] if (prior==0) { [first] return first; }
+    [first,prior] return first*32768+prior;
 }
 
 // A declared write must spend its full quota and leave a nonempty
@@ -314,21 +325,21 @@ proc writeDebt implements WriteDebt {
     [declared,remaining] return declared * remaining;
 }
 
-// Tag each chain head for the first search and restore the input views.
+// Save each first-pass cursor and restore the input views together.
 // Return the first missing parameter's table index, or zero on success.
-// A zero head encodes as 32768 and cannot start a search. The ninth
-// counter, reserved for local arrays, is outside this slice.
-intent FinishWrites(head[8]: 0..32767, saved[8]: 0..65535,
+// Zero cannot start a search. The ninth counter, reserved for local
+// arrays, is outside this slice.
+intent FinishWrites(head[8]: 0..32767, saved[8]: 0..1073741823,
         remaining[8]: 0..16, declared[8]: 0..16, start: 8..8192) -> 0..8199 {
-    uses [WriteDebt];
-    updates saved[0] = 32768 + head[0];
-    updates saved[1] = 32768 + head[1];
-    updates saved[2] = 32768 + head[2];
-    updates saved[3] = 32768 + head[3];
-    updates saved[4] = 32768 + head[4];
-    updates saved[5] = 32768 + head[5];
-    updates saved[6] = 32768 + head[6];
-    updates saved[7] = 32768 + head[7];
+    uses [WriteDebt,StoreStart];
+    updates saved[0] = head[0]*32768+head[0];
+    updates saved[1] = head[1]*32768+head[1];
+    updates saved[2] = head[2]*32768+head[2];
+    updates saved[3] = head[3]*32768+head[3];
+    updates saved[4] = head[4]*32768+head[4];
+    updates saved[5] = head[5]*32768+head[5];
+    updates saved[6] = head[6]*32768+head[6];
+    updates saved[7] = head[7]*32768+head[7];
     updates head[0] = 0;
     updates head[1] = 0;
     updates head[2] = 0;
@@ -357,7 +368,7 @@ proc finishWrites implements FinishWrites {
         [missing,writeDebt,declared,j,remaining,head] if (missing == 8 && writeDebt(declared[j],remaining[j],head[j]) > 0) {
             [j] missing = j;
         }
-        [saved,j,head] saved[j] = 32768 + head[j];
+        [saved,j,storeStart,head] saved[j] = storeStart(head[j]);
         [head,j] head[j] = 0;
         [j] j = j+1;
     }

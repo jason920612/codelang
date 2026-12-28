@@ -421,17 +421,20 @@ proc writeTarget implements WriteTarget {
     [] return 0;
 }
 
-// Reject a released local before inspecting its shape. An incoming
+// A negative extent reports an invalid named length. Otherwise reject
+// a released local before inspecting its shape. An incoming
 // window is either the full extent or the literal slice width. A zero
 // required width denotes a scalar context, including text indexing.
 intent ViewFault(k: string, descriptor: 0..24583, status: 0..3,
-                 physical: 0..1024, required: 0..1024, window: 0..1024) -> string {
+                 physical: -1..1024, required: 0..1024, window: 0..1024) -> string {
     uses [];
-    ensures result == (status == 3 && descriptor > 0 && descriptor < 16384 ? "released" :
+    ensures result == (physical < 0 ? "slice-length" :
+        status == 3 && descriptor > 0 && descriptor < 16384 ? "released" :
         required > 0 ? (window > physical || window != required ? "array-length" : "") :
         k != "at" && physical > 0 ? "type" : "");
 }
 proc viewFault implements ViewFault {
+    [physical] if (physical<0) { [] return "slice-length"; }
     [status,descriptor] if (status == 3 && descriptor > 0 && descriptor < 16384) { [] return "released"; }
     [required] if (required == 0) { [physical,k] return physical == 0 || k == "at" ? "" : "type"; }
     [required,window,physical] return required == window && window <= physical ? "" : "array-length";
