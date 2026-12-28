@@ -255,6 +255,8 @@ buffer mSourcePages[4096]: 0..65568;
 buffer files[1025]: 0..65535;
 buffer bufIndex[65536]: 0..512;
 buffer size[513]: 0..1048576;
+buffer arity[1409]: 0..8;
+buffer fnIndex[65536]: 0..1408;
 
 buffer tokens[1048576];
 buffer cursor[1];
@@ -607,12 +609,10 @@ unverified proc parseExpr(p,depth,level) uses [error,issue,primary,operandFloor,
 buffer nf[2];
 buffer fnName[1409];
 buffer fnLine[1409];
-buffer arity[1409];
 buffer uses[1409];
 buffer local[90176];
 // The three namespaces have independent tables indexed by interned text.
 // Zero denotes absence and cannot be registered as a symbol.
-buffer fnIndex[65536];
 // Read the identifier once, before publishing any part of its row.
 // Intent and implementation names are allowed to coincide.
 unverified proc readDeclaration(isIntent) uses [realCast,nextIndex,nf,ns,error,row,currentToken,readWord,registerSymbol,intentIndex,intentName,intentLine,fnIndex,fnName,fnLine,issue] {

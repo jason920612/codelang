@@ -1,22 +1,23 @@
 // Intent contracts and pure dataflow nodes. Intent and implementation
 // names resolve after parsing, so either order is legal.
+buffer spec[1409]: 0..1408;
+buffer lower[11272]: -9223372036854775808..9223372036854775807;
+buffer upper[11272]: -9223372036854775808..9223372036854775807;
+buffer heapResult[1409]: 0..11271;
+
 buffer ns[1];
 buffer wide[1409];
 buffer intentName[1409];
 buffer intentLine[1409];
 buffer impl[1409];
-buffer spec[1409];
 buffer contract[1409];
 buffer exempt[1409];
 buffer inputs[1409];
 buffer parameter[11272];
-buffer lower[11272];
-buffer upper[11272];
 buffer outLo[1409];
 buffer outHi[1409];
 // The named output is the last view in the logical signature. The
 // machine returns its pointer, while result in ensures is its length.
-buffer heapResult[1409];
 
 buffer pre[1409];
 buffer post[1409];

@@ -2,6 +2,19 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.446
+
+Stage B2b（`#43` 與 `#46` 續批：`compiler/machine/entry.cl` 6 個非遞迴程序驗證）：將 `entry.cl` 的 6 個豁免程序轉換為已形式證明的效果化 `<i64>` 程序並移至未型別化緩衝區（`mHost`、`mOutput`、`mNextOutput`）之前：`mPrologue`（`46` 路徑）、`mGuard`（`4` 路徑）、`mElements`（`11` 路徑）屬於 `#43`；`mPublish`（`52` 路徑）、`mProofStore`（`17` 路徑）、`mSession`（將檔案事件分支拆為 `MachineSessionFile`／`mSessionFile` `20` 路徑，其餘 `mSession` `942` 路徑）屬於 `#46`。同步將 8 個共用緩衝區型別化並置於各檔檢查前綴：`bounds.cl`（`spec`、`lower`、`upper`、`heapResult`）、`flow.cl`（`lengthSlot`）、`real.cl`（`realVar`，置於 `realLimb` 之前）、`syntax.cl`（`arity`、`fnIndex`）。
+
+- **已形式證明 vs 執行期檢查與豁免**：
+  - **靜態已證明**：新增 `MachinePrologue`、`MachineGuard`、`MachineElements`、`MachinePublish`、`MachineProofStore`、`MachineSessionFile`、`MachineSession` 七份嚴格效果契約，`self.clproj` 合約總數升至 **`1,073 / 1,408`**。全部參數／迴圈索引、標籤配置（`mFresh` 前界限守衛）、重定位索引、`mEventPolicy[11]` 容量與 `mSession` 迴圈遞減量皆已靜態證明。
+  - **執行期強制檢查**：各程序透過 Stage B1e 邊界呼叫純 `$string` 契約（`mSingleKey`、`mPublishOpen`、`mFrameCode`、`mSessionOpen`、`mSessionCode`、`mSessionReadArgs`、`mInputLabel`、`mInputTarget`），前置條件與邊界仍由 `mBoundary` 執行期把關；產出執行檔對 OS 檔案／程序呼叫仍依賴作業系統契約。
+  - **仍豁免項目**：`compiler/self.clproj.limits.json` 由 `155` 降至 **`149`**（**首度跌破 150**；移除 `mElements`、`mGuard`、`mPrologue`、`mProofStore`、`mPublish`、`mSession`；零新增、零調高；`reference` `141`／`arm64` `126` 零差異／`macos` `124`／`bootstrap/exemptions.json` `141` 皆零變動）。僅 `reference_effects.json` 與 `arm64_effects.json` 因共用緩衝區位置調整而刷新效果順序。
+- **驗收結果**：
+  - **Windows AMD64 四向固定點**：`build\out446\{two,three,pinned2}.exe`（`out445` 與 `out444` 雙種子）完全一致（SHA-256 `FAAB8CBD8F51047974CF630F225E29F9F41F0B4C6879E097FC2CF79631C0E3BF`）。
+  - **四前端 `check`**：`self`（`149`）、`reference`（`141`）、`arm64`（`126`）、`macos`（`124`）皆 `RC=0`。
+  - **Linux AMD64 交叉編譯與自舉稽核**：`build\out446\two-linux-amd64`（`1,363,784` B、`4FC46656FD8A2CBA70A80176FF8CF4B57586DB099DCDE5C6E6356FA0C9550610`）；`python tools/bootstrap_native.py` 通過（`569` 嚴格／`141` 豁免、`0` 變動）；`str_boundary.cl` `--strict` 編譯與執行皆 `RC=0`。
+
 ## 1.445
 
 Stage B2a（Issue `#45` 完成並關閉：`compiler/machine/runtime.cl` 清零）：一次將 `runtime.cl` 全部 10 個剩餘豁免程序（`mTransfer`、`mSystem`、`mFault`、`mPool`、`mMessage`、`mStream`、`mRuntime`、`mArgument`、`mAppend`、`mFinish`）轉換為已形式證明的效果化 `<i64>` 程序，並將 `compiler/machine/syntax.cl` 的 `size[513]: 0..1048576` 與 `compiler/machine/runtime.cl` 的 `mReal[1]: 0..1` 型別化。在 `mSystem` 與 `mFinish` 頂端單次綁定 `win`／`ev`／`fsrc` 以收斂路徑數，於 `mStream` 補上標籤／重定位／`mRefs` 界限守衛與 `while (step < 5)` 遞減量，並於 `mAppend` 的文字輸出分支補上 `MachineOutputSetup` 要求的 `window >= 4096` 守衛。**`compiler/machine/runtime.cl`（`#45`，共 17 個豁免程序）全部清零。**

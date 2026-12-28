@@ -1081,10 +1081,13 @@ proc realLimbStep implements RealLimbStep {
     [t] return t%10;
 }
 
+buffer realVar[28169]: 0..2;
+
 // Scratch integer for decimal conversion, in 30-bit limbs.
 buffer realLimb[56];
 
 // Code 5 negates its second operand. Conversions use only the first.
+
 unverified proc realApply(code,a,b) uses [abs,realExponent,realAlignment,singlePattern,realNone,realSigned,realPack,realNormalize,realScale,singleImage,realSignificand,realMul,realDiv,realRootSource,realRootPair,realRootDigit,realRootRound,singleAdjacent,singleBridge,realAdd,max,realIntegral] {
     [code] if (code==19) { [singlePattern,a] return singlePattern(a); }
     [code] if (code==20) { [singleImage,a] return singleImage(a); }
@@ -1280,7 +1283,6 @@ unverified proc realParse(text) uses [realExponentDigit,realDecimalDigit,realLim
 // both spelled endpoints for the same reason.
 buffer realText[131072];
 buffer realExpr[131072];
-buffer realVar[28169];
 // A local with a declared range. Other locals take the kind of their value.
 buffer realTyped[28169];
 buffer realLow[28169];

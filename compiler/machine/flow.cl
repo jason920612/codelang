@@ -399,13 +399,14 @@ fn isFailAt implements IsFailAt {
 
 // Contracted procedures have only local mutable state. Each local array
 // belongs to its declaration, cannot escape and has no aliases.
+buffer lengthSlot[28169]: 0..63;
+
 buffer varLo[28169];
 buffer varHi[28169];
 // extent is the static allocation bound. A named length is an immutable
 // parameter whose actual value is the access bound at every read/write.
 buffer extent[28169];
 buffer lengthName[28169];
-buffer lengthSlot[28169];
 // A heap array records its capacity here. Its extent holds at most the
 // first 1024 cells, the widest view any other rule can inspect.
 buffer heapCells[16384];

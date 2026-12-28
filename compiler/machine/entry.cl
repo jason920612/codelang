@@ -1089,77 +1089,662 @@ fn mPublishOpen implements MachinePublishOpen {
 buffer mFlags[22]: -1..2147483647;
 buffer mInteractive[1]: 0..1;
 
-buffer mHost[1];
-buffer mOutput[1];
-buffer mNextOutput[1];
-
-unverified proc mPrologue(f,track) uses [heapResult,lengthSlot,mHeapUse,mFresh,mNext,mMark,mEmit,spec,mRip,mRaw,arity,mIncoming,mLocal] {
-    [spec,f] var s = spec[f];
-    [track] if (track) {
-        [mRip] mRip("load rax","depth");
+intent MachinePrologue<i64>(f: 1..1408, track: 0..1) -> 0..0 {
+    uses [MachineFresh, MachineMark, MachineEmit, MachineRip, MachineRaw, MachineIncoming, MachineLocal, MachineError];
+    effects [spec, arity, heapResult, lengthSlot, mHeapUse, mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
+}
+proc mPrologue implements MachinePrologue {
+    [spec, f] var s: 0..1408 = spec[f];
+    [track] if (track != 0) {
+        [mRip] mRip("load rax", "depth");
         [mRaw] mRaw("483d80010000");
-        [mRip] if (mRip("jae","fault:call depth") || mRip("inc","depth")) {}
+        [mRip] mRip("jae", "fault:call depth");
+        [mRip] mRip("inc", "depth");
         [mRaw] mRaw("55 4889e5 4881ec00020000");
     } else {
         // 64 locals, then the last text pointer and length, initially zero.
         [mRaw] mRaw("55 4889e5 4881ec00020000 6a00 6a00");
     }
-    [arity,f] var j = arity[f];
-    [j] while (j) {
-        [j] j = j-1;
-        [mEmit,mIncoming,arity,f,j] mEmit(mIncoming(arity[f],j));
-        [mEmit,mLocal,j] mEmit(mLocal(j,1));
+    [arity, f] var n: 0..8 = arity[f];
+    [n] var j: 0..8 = n;
+    [j] while (j > 0)
+        invariant [j, n] j >= 0 && j <= n && n <= 8;
+        decreases [j] j;
+    {
+        [j] j = j - 1;
+        [mEmit, mIncoming, n, j] mEmit(mIncoming(n, j));
+        [mEmit, mLocal, j] mEmit(mLocal(j, 1));
     }
     // A reservation supplies an existing, fresh zero-filled mapping.
     // A null output slot requests an allocation by this function.
-    [heapResult,s] var owned=heapResult[s];
-    [owned] if (owned) {
-        [mFresh,mNext] var ready=mFresh(mNext);
-        [mEmit,mLocal,owned] mEmit(mLocal(owned%8,0));
-        [mRip,ready] mRip("test rax jne",ready);
-        [mEmit,mLocal,lengthSlot,owned] mEmit(mLocal(lengthSlot[16384+owned],0));
+    [heapResult, s] var owned: 0..11271 = heapResult[s];
+    [owned] if (owned != 0) {
+        [mNext] if (mNext[0] < 80000 || mNext[0] >= 262144) { [mError] return mError("relocation limit"); }
+        [mFresh, mNext] var ready: 80000..262143 = mFresh(mNext);
+        [mEmit, mLocal, owned] mEmit(mLocal(owned % 8, 0));
+        [mRip, ready] mRip("test rax jne", ready);
+        [mEmit, mLocal, lengthSlot, owned] mEmit(mLocal(lengthSlot[16384 + owned], 0));
         [mRaw] mRaw("48 89 c1");
-        [mRip] mRip("call","alloc");
-        [mEmit,mLocal,owned] mEmit(mLocal(owned%8,1));
-        [mMark,ready] mMark(ready);
-        [mHeapUse] mHeapUse[0]=1;
+        [mRip] mRip("call", "alloc");
+        [mEmit, mLocal, owned] mEmit(mLocal(owned % 8, 1));
+        [mMark, ready] mMark(ready);
+        [mHeapUse] mHeapUse[0] = 1;
     }
     [] return 0;
 }
 
 // RAX holds the candidate. Use signed comparisons up to the i64 endpoints.
-unverified proc mGuard(p,fault) uses [realVar,parameterRow,mSingleKey,mRaw,mImm,lower,mRip,upper] {
-    [realVar,parameterRow,p] if (realVar[parameterRow(p)]==2) {
+intent MachineGuard<i64>(p: 8..11271, fault: 0..65535) -> 0..0 {
+    uses [ParameterRow, MachineSingleKey, MachineRaw, MachineImm, MachineRip];
+    effects [realVar, lower, upper, mPos, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
+}
+proc mGuard implements MachineGuard {
+    [realVar, parameterRow, p] if (realVar[parameterRow(p)] == 2) {
         // Text input rounds once after parsing. A raw caller must pass
         // a key already on the binary32 grid, including in borrowed arrays.
         [mRaw] mRaw("48 89 c1");
-        [mRaw,mSingleKey] mRaw(mSingleKey());
-        [fault] if (fault!="bad") { [mRip,fault] mRip("cmp rax rcx jne",fault); }
+        [mRaw, mSingleKey] mRaw(mSingleKey());
+        [fault] if (fault != "bad") { [mRip, fault] mRip("cmp rax rcx jne", fault); }
     }
-    [mImm,lower,p] mImm(1,lower[p]);
-    [mRip,fault] mRip("cmp rax rcx jl",fault);
-    [mImm,upper,p] mImm(1,upper[p]);
-    [mRip,fault] return mRip("cmp rax rcx jg",fault);
+    [mImm, lower, p] mImm(1, lower[p]);
+    [mRip, fault] mRip("cmp rax rcx jl", fault);
+    [mImm, upper, p] mImm(1, upper[p]);
+    [mRip, fault] return mRip("cmp rax rcx jg", fault);
 }
 
-unverified proc mElements(j,p,isReal,reading) uses [mViewSetup,mEmit,mFresh,mMark,mArgument,mGuard,mRaw,mAppend,mRip,mNext] {
-    [mEmit,mViewSetup,j] mEmit(mViewSetup(j));
-    [mFresh,mNext] var done=mFresh(mNext);
-    [mRip,done] mRip("test rax je",done);
-    [mFresh,mNext] var again=mFresh(mNext);
-    [mMark,again] mMark(again);
-    [reading] if (reading) {
-        [mArgument,isReal] mArgument(0,isReal,0);
-        [mGuard,p] mGuard(p,"bad");
+intent MachineElements<i64>(j: 0..7, p: 8..11271, isReal: 0..2, reading: 0..1) -> 0..0 {
+    uses [MachineViewSetup, MachineEmit, MachineFresh, MachineMark, MachineArgument, MachineGuard, MachineRaw, MachineAppend, MachineRip, MachineError];
+    effects [mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mWindows, mReal, realVar, lower, upper, byte, len, failAt];
+    ensures result == 0;
+}
+proc mElements implements MachineElements {
+    [mEmit, mViewSetup, j] mEmit(mViewSetup(j));
+    [mNext] if (mNext[0] < 80000 || mNext[0] >= 262143) { [mError] return mError("relocation limit"); }
+    [mFresh, mNext] var done: 80000..262143 = mFresh(mNext);
+    [mRip, done] mRip("test rax je", done);
+    [mFresh, mNext] var again: 80000..262143 = mFresh(mNext);
+    [mMark, again] mMark(again);
+    [isReal] var realFlag: 0..1 = isReal != 0 ? 1 : 0;
+    [reading] if (reading != 0) {
+        [mArgument, realFlag] mArgument(0, realFlag, 0);
+        [mGuard, p] mGuard(p, "bad");
         [mRaw] mRaw("49894500");
     } else {
         [mRaw] mRaw("498b4500");
-        [mAppend,isReal] mAppend(0,0,isReal);
+        [mAppend, realFlag] mAppend(0, 0, realFlag);
     }
     [mRaw] mRaw("4983c508 49ffce");
-    [mRip,again] mRip("jne",again);
-    [mMark,done] return mMark(done);
+    [mRip, again] mRip("jne", again);
+    [mMark, done] return mMark(done);
 }
+
+intent MachinePublish<i64>() -> 0..0 {
+    uses [MachinePublishOpen, MachineEmit, MachineFresh, MachineRaw, MachineRip, MachineNamed, MachineBss, MachineRegisters, MachineImm, MachineMark, MachineFrameCode, MachineApi, MachineTransfer, MachineLit, MachineError];
+    effects [mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mLiteral, mValues, mValueCount, mDataBytes, mWindows, mFlags, mEventPolicy, mInteractive, fnIndex, bufIndex, byte, len, failAt];
+    ensures result == 0;
+}
+proc mPublish implements MachinePublish {
+    [mWindows] var win: 0..1 = mWindows[0];
+    [mInteractive] var inter: 0..1 = mInteractive[0];
+    [fnIndex] var planes: 0..1 = fnIndex["mWritePlane"] != 0 ? 1 : 0;
+    [mNext] if (mNext[0] < 80000 || mNext[0] >= 262143) { [mError] return mError("relocation limit"); }
+    [mFresh, mNext] var done: 80000..262143 = mFresh(mNext);
+    [mFresh, mNext] var small: 80000..262143 = mFresh(mNext);
+    [mRaw] mRaw("4883f802");
+    [mRip, done] mRip("jbe", done);
+    [mRaw, planes] mRaw(planes != 0 ? "483d00008000" : "483d00002000");
+    [mRip] mRip("ja", "bad");
+    [inter] if (inter != 0) {
+        [mNamed, mBss] mBss(mNamed("published_bytes", 8));
+        [mRip] mRip("store rax", "published_bytes");
+    }
+    [mEmit, mRR] mEmit(mRR(137, 2, 0));
+    [mRip, bufIndex] mRip("lea rsi", 71000 + bufIndex["mImage"]);
+    [mEmit, mRR] mEmit(mRR(137, 7, 6));
+    [mEmit, mRR] mEmit(mRR(137, 1, 0));
+    [mRaw] mRaw("483d00001000");
+    [mRip, small] mRip("jbe", small);
+    [mImm] mImm(1, 1048576);
+    [mRaw] mRaw("48ad aa e2fb");
+    [mRip, bufIndex] mRip("lea rsi", 71000 + bufIndex["mImage2"]);
+    [mEmit, mRR] mEmit(mRR(137, 1, 2));
+    [mRaw] mRaw("4881e900001000");
+    [] var packed: 0..262143 = 0;
+    [planes] if (planes != 0) {
+        [mNext] if (mNext[0] < 80000 || mNext[0] >= 262143) { [mError] return mError("relocation limit"); }
+        [mFresh, mNext] var nextPlane: 80000..262143 = mFresh(mNext);
+        [mFresh, mNext] packed = mFresh(mNext);
+        // R8 points at the first selected byte. R9 counts bytes left.
+        // Each pass copies min(R9, 1 MiB) one-byte loads, stride eight.
+        // Even the last partial plane never reads a word across banks.
+        [mRaw] mRaw("4989c9 4989f0");
+        [mMark, nextPlane] mMark(nextPlane);
+        [mImm] mImm(1, 1048576);
+        [mRaw] mRaw("4c39c9 490f47c9 4929c9 4c89c6 49ffc0");
+        [mRaw] mRaw("ac aa 4883c607 e2f8 4d85c9");
+        [mRip, nextPlane] mRip("jne", nextPlane);
+        [mRip, packed] mRip("jmp", packed);
+    }
+    [mMark, small] mMark(small);
+    [mRaw] mRaw("48ad aa e2fb");
+    [planes] if (planes != 0) { [mMark, packed] mMark(packed); }
+    // A zero output handle selects stdout. Otherwise create a new path
+    // exclusively. The first filesystem write follows successful linking.
+    [mNext] if (mNext[0] < 80000 || mNext[0] >= 262142) { [mError] return mError("relocation limit"); }
+    [mFresh, mNext] var toStdout: 80000..262143 = mFresh(mNext);
+    [mFresh, mNext] var failure: 80000..262143 = mFresh(mNext);
+    [mFresh, mNext] var again: 80000..262143 = mFresh(mNext);
+    [mRip, bufIndex] mRip("load rax", 71000 + bufIndex["mOutput"]);
+    [mRip, toStdout] mRip("test rax je", toStdout);
+    [mEmit, mRR] mEmit(mRR(137, 14, 2));
+    [mRip] mRip("call", "ptr");
+    [mRaw, mFrameCode, win] mRaw(mFrameCode(win, 0));
+    [win] if (win != 0) {
+        // UTF-8 to UTF-16, GENERIC_WRITE, no sharing, CREATE_NEW.
+        [mRip, mBss] mRip("lea rbx", mBss(65536));
+        [mRaw, mPublishOpen] mRaw(mPublishOpen(0));
+        [mApi] mApi("MultiByteToWideChar");
+        [mRip, failure] mRip("test eax je", failure);
+        [mRaw, mPublishOpen] mRaw(mPublishOpen(1));
+        [mApi] mApi("CreateFileW");
+        [mRaw] mRaw("4883f8ff");
+        [mRip, failure] mRip("je", failure);
+    } else {
+        // open(path, O_WRONLY | O_CREAT | O_EXCL, 0755)
+        [mRaw] mRaw("4889c7 bec1000000 baed010000 b802000000 0f05 4885c0");
+        [mRip, failure] mRip("js", failure);
+    }
+    [mEmit, mRR] mEmit(mRR(137, 3, 0));
+    [mRip, bufIndex] mRip("lea rsi", 71000 + bufIndex["mImage"]);
+    [mEmit, mRR] mEmit(mRR(137, 7, 14));
+    [mMark, again] mMark(again);
+    [mTransfer] mTransfer(0);
+    [mRip, failure] mRip("test rax je", failure);
+    [mRaw] mRaw("4801c6 4829c7");
+    [mRip, again] mRip("jne", again);
+    [win] if (win != 0) {
+        [mEmit, mRR] mEmit(mRR(137, 1, 3));
+        [mApi] mApi("CloseHandle");
+        [mRip, failure] mRip("test eax je", failure);
+    } else {
+        [mRaw] mRaw("4889df b803000000 0f05 4885c0");
+        [mRip, failure] mRip("js", failure);
+    }
+    [inter, win] if (inter != 0 && win != 0) {
+        [mRaw] mRaw("c9");
+    }
+    [mRaw] mRaw("31c0");
+    [mRip, inter, done] mRip("jmp", inter != 0 ? done : "sys_exit");
+    [mMark, failure] mMark(failure);
+    [mRip, mLit] mRip("lea rax", mLit("cannot write output, use a new file name\n"));
+    [mRip] mRip("jmp", "panic");
+    [mMark, toStdout] mMark(toStdout);
+    [mRip, bufIndex] mRip("lea rcx", 71000 + bufIndex["mImage"]);
+    [mImm] mImm(0, 1);
+    [mRip] mRip("call", "sys_write");
+    [mRaw] mRaw("31c0");
+    [mMark, done] return mMark(done);
+}
+
+
+intent MachineProofStore<i64>() -> 0..0 {
+    uses [MachineEmit, MachineError, MachineNamed, MachineBss, MachineRip, MachineMark, MachineRaw, MachineImm, MachineRegisters];
+    effects [bufIndex, size, mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
+}
+proc mProofStore implements MachineProofStore {
+    [bufIndex] var history: 0..512 = bufIndex["mHistory"];
+    [size, history] if (history != 0 && size[history] != 1048576) {
+        [mError] return mError("invalid code cache");
+    }
+    [history] if (history != 0) {
+        [mNamed, history, mBss] mBss(mNamed(71000 + history, 8388608));
+    }
+    // Older self projects address at most 1,024 entries per group.
+    [history, size, bufIndex] var expanded: 0..1 = history != 0 && size[bufIndex["mCatalog"]] == 4097 ? 1 : 0;
+    [history, expanded] var capacity: 4210688..4292608 = expanded != 0 ? 4292608 : history != 0 ? 4218880 : 4210688;
+    [mBss] var previous: 0..262143 = mBss(8);
+    [mBss] var building: 0..262143 = mBss(8);
+    [mBss] var cursorAt: 0..262143 = mBss(8);
+    [mBss] var newRow: 0..262143 = mBss(8);
+    [mRip, mBss, capacity] mRip("lea rax", mBss(capacity));
+    [mRip, previous] mRip("store rax", previous);
+    [mRip, mBss, capacity] mRip("lea rdi", mBss(capacity));
+    [mRip] mRip("jmp", "proof_begin");
+
+    [mMark] mMark("rt_cacheOpen");
+    [mRaw, history] mRaw(history != 0 ? "b802000000 c3" : "b801000000 c3");
+    // RAX = kind. Bind both parts to the same 1-based function row.
+    // The interface key includes the function name. The body is only
+    // eligible together with its matching interface at this same row.
+    [mMark] mMark("rt_cacheGet");
+    // For a native fragment, RCX names the function being emitted.
+    [history] if (history != 0) { [mRaw] mRaw("4989c8"); }
+    [mRip] mRip("call", "stream_take");
+    [mRip] mRip("test rcx je", "stream_no_capture");
+    [mRaw, history] mRaw(history != 0 ? "48ffc8 4883f802" : "48ffc8 4883f801");
+    [mRip] mRip("ja", "bad");
+    [history] if (history != 0) { [mRip] mRip("je", "proof_slot"); }
+    [bufIndex] var selector: 0..512 = bufIndex["mLinkSlot"];
+    [selector, size] if (selector != 0 && size[selector] < 1025) { [mError] return mError("invalid link slot table"); }
+    [mRip, selector, bufIndex] mRip("load r8", 71000 + (selector != 0 ? selector : bufIndex["currentFn"]));
+    [history] if (history != 0) { [mMark] mMark("proof_slot"); }
+    [mRaw, expanded] mRaw(expanded != 0 ? "49ffc8 4981f8ff0f0000" : "49ffc8 4981f8ff030000");
+    [mRip] mRip("ja", "bad");
+    [mRaw, expanded] mRaw(expanded != 0 ? "48c1e00c 4c01c0" : "48c1e00a 4c01c0");
+    // RCX/RDX = capture address/length. R10 = next record.
+    // If it will not fit, drop this row and force a fresh proof.
+    [mRaw] mRaw("4531c0");
+    [mRip, newRow] mRip("store r8", newRow);
+    [mRip, cursorAt] mRip("load r10", cursorAt);
+    [mRip, building] mRip("load r11", building);
+    [mRaw] mRaw("4d8d441218");
+    [mImm, capacity] mImm(9, capacity);
+    [mRaw] mRaw("4d01d9 4d39c8");
+    [mRip] mRip("ja", "stream_zero");
+    [mRip, cursorAt] mRip("store r8", cursorAt);
+    [mRip, newRow] mRip("store r10", newRow);
+    [mRaw] mRaw("4d8914c3 498912 49c7420800000000");
+    [mRaw] mRaw("4889ce 498d7a18 4889d1 fc f3a4");
+    // Look up the corresponding row only in the last completed bank.
+    [mRip, previous] mRip("load rbx", previous);
+    [mRaw] mRaw("488b1cc3 4885db");
+    [mRip] mRip("je", "stream_zero");
+    [mRaw] mRaw("483913");
+    [mRip] mRip("jne", "stream_zero");
+    [mRaw] mRaw("498d7218 488d7b18 4889d1 f3a6");
+    [mRip] mRip("jne", "stream_zero");
+    [mRaw] mRaw("488d4308");
+    [mRip] mRip("jmp", "cstr");
+
+    // The paired put supplies "1" or a packed proof of at most ten digits.
+    [mMark] mMark("rt_cachePut");
+    [mRip, newRow] mRip("load rdi", newRow);
+    [mRip] mRip("test rdi je", "stream_zero");
+    [mEmit, mRR] mEmit(mRR(137, 0, 8));
+    [mRip] mRip("call", "ptr");
+    [mRaw] mRaw("4883f90f");
+    [mRip] mRip("ja", "bad");
+    [mRaw] mRaw("4883c708 4889c6 48ffc1 fc f3a4");
+    [mRip] mRip("jmp", "stream_zero");
+
+    // Recycle the older bank only after verification and output succeed.
+    [mMark] mMark("proof_rotate");
+    [mRip, previous] mRip("load rdi", previous);
+    [mRip, building] mRip("load rax", building);
+    [mRip, previous] mRip("store rax", previous);
+    [mMark] mMark("proof_begin");
+    [mRip, building] mRip("store rdi", building);
+    [mRaw, history, expanded] mRaw(expanded != 0 ? "31c0 b900300000 fc f348ab" : history != 0 ? "31c0 b9000c0000 fc f348ab" : "31c0 b900080000 fc f348ab");
+    [mRip, cursorAt] mRip("store rdi", cursorAt);
+    [mRip, newRow] mRip("store rax", newRow);
+    [] return 0;
+}
+
+// The application and compiler share the same bounded LF/CRLF reader.
+// For an event, return the byte string in RAX without interning it.
+// Only the compiler protocol rotates proof banks or clears state.
+
+intent MachineSessionFile<i64>() -> 0..0 {
+    uses [MachineSessionOpen, MachineSessionCode, MachineTransfer, MachineArgument, MachineEmit, MachineBss, MachineRip, MachineMark, MachineNamed, MachineRegisters, MachineRaw, MachineFrameCode, MachineImm, MachineApi, MachineError];
+    effects [mEventPolicy, mWindows, mFlags, bufIndex, mReal, mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
+}
+proc mSessionFile implements MachineSessionFile {
+    [mWindows] var win: 0..1 = mWindows[0];
+    // The checked startup invariant ran before opening anything.
+    // R12 points at the offset argument followed by the native path.
+    [mBss] var offset: 0..262143 = mBss(8);
+    [mBss] var handle: 0..262143 = mBss(8);
+    [mEventPolicy] var capacity: -1..2147483647 = mEventPolicy[11];
+    [capacity] if (capacity < 0 || capacity > 268435455) { [mError] return mError("invalid event capacity"); }
+    [mBss, capacity] var raw: 0..262143 = mBss(capacity);
+    [mBss, capacity] var cells: 0..262143 = mBss(capacity * 8);
+    [mEventPolicy] var writer: 0..1 = mEventPolicy[12] != 0 ? 1 : 0;
+    [] var sink: 0..262143 = 0;
+    [writer] if (writer != 0) {
+        [mNamed, mBss] mBss(mNamed("file_written", 8));
+        [mBss] sink = mBss(8);
+        [mImm] mImm(0, -1); [mRip, sink] mRip("store rax", sink);
+    }
+    [mArgument] mArgument(0, 0, 0);
+    [mRip] mRip("test rax js", "bad");
+    [mRip, offset] mRip("store rax", offset);
+    [mRaw, mFrameCode, win] mRaw(mFrameCode(win, 0));
+    [writer] if (writer != 0) {
+        // Check the reporting channel before creating any output.
+        // A closed stdout must not turn a newly allocated fd 1
+        // into both the data file and the progress stream.
+        [win] if (win != 0) {
+            [mImm] mImm(1, -11); [mApi] mApi("GetStdHandle");
+            [mRip] mRip("test rax je", "bad");
+            [mRaw] mRaw("4883f8ff"); [mRip] mRip("je", "bad");
+        } else {
+            [mRaw, mSessionCode] mRaw(mSessionCode(2));
+            [mRip] mRip("test rax js", "bad");
+            [mRaw] mRaw("a803"); [mRip] mRip("je", "bad");
+        }
+    }
+    [win] if (win != 0) {
+        // The path is already UTF-16. Open for reading, sharing
+        // reads. Never create, truncate or write the input.
+        [mRaw, mSessionOpen] mRaw(mSessionOpen(1, 0));
+        [mApi] mApi("CreateFileW");
+        [mRaw] mRaw("4883f8ff"); [mRip] mRip("je", "file_open_failed");
+    } else {
+        [mRaw, mSessionOpen] mRaw(mSessionOpen(0, 0));
+        [mRip] mRip("test rax js", "file_open_failed");
+    }
+    [mRip, handle] mRip("store rax", handle);
+    // Offset zero also works with a non-seekable input.
+    [mRip, offset] mRip("load rcx", offset);
+    [mRip] mRip("test rcx je", "file_ready");
+    [win] if (win != 0) {
+        [mRaw] mRaw("4889ca 4889c1 4531c0 4531c9");
+        [mApi] mApi("SetFilePointerEx");
+        [mRip] mRip("test eax je", "file_seek_failed");
+    } else {
+        [mRaw, mSessionCode] mRaw(mSessionCode(3));
+        [mRip] mRip("test rax js", "file_seek_failed");
+    }
+    [mMark] mMark("file_ready");
+    [writer] if (writer != 0) {
+        // Create exclusively. Never truncate an existing destination.
+        [win] if (win != 0) {
+            [mRaw, mSessionOpen] mRaw(mSessionOpen(1, 1));
+            [mApi] mApi("CreateFileW");
+            [mRaw] mRaw("4883f8ff"); [mRip] mRip("je", "file_create_failed");
+        } else {
+            [mRaw, mSessionOpen] mRaw(mSessionOpen(0, 1));
+            [mRip] mRip("test rax js", "file_create_failed");
+        }
+        [mRip, sink] mRip("store rax", sink);
+        [mRip] mRip("jmp", "file_read");
+
+        // R12 is the handler result. Pack only the requested prefix
+        // of the initialized and potentially transformed byte array.
+        [mMark] mMark("file_commit");
+        [mRaw, mFrameCode, win] mRaw(mFrameCode(win, 0));
+        [mEmit, mRR] mEmit(mRR(137, 0, 12));
+        [mImm, capacity] mImm(1, capacity);
+        [mRip] mRip("cmp rax rcx ja", "file_cancel");
+        [mRip] mRip("test rax je", "file_committed");
+        [mEmit, mRR] mEmit(mRR(137, 1, 12));
+        [mRip, cells] mRip("lea rsi", cells);
+        [mRip, raw] mRip("lea rdi", raw);
+        [mRaw, mSessionCode] mRaw(mSessionCode(0));
+        [mRip, sink] mRip("load rbx", sink);
+        [mRip, raw] mRip("lea rsi", raw);
+        [mEmit, mRR] mEmit(mRR(137, 7, 12));
+        [mMark] mMark("file_write");
+        [mTransfer] mTransfer(2);
+        [mRip] mRip("test rax jle", "file_write_failed");
+        [mEmit, mRR] mEmit(mRR(137, 1, 7));
+        [mRip] mRip("cmp rax rcx ja", "file_write_failed");
+        [mRaw] mRaw("4801c6 4829c7"); [mRip] mRip("jne", "file_write");
+        [mMark] mMark("file_committed");
+        [mRip] mRip("store r12", "file_written");
+        [win] if (win != 0) { [mRaw] mRaw("c9"); }
+        [mRip] mRip("jmp", "file_report");
+
+        [mMark] mMark("file_create_failed");
+        [mImm] mImm(12, -5); [mRip] mRip("jmp", "file_close");
+        [mMark] mMark("file_write_failed");
+        [mRaw] mRaw("4929fc"); [mRip] mRip("store r12", "file_written");
+        [mImm] mImm(12, -6); [mRip] mRip("jmp", "file_close");
+        [mMark] mMark("file_cancel");
+        [mImm] mImm(0, 0); [mRip] mRip("store rax", "file_written");
+        [mImm] mImm(12, -8); [mRip] mRip("jmp", "file_close");
+    }
+    [mRip] mRip("jmp", "file_read");
+    [mMark] mMark("event_next");
+    [mRaw, mFrameCode, win] mRaw(mFrameCode(win, 0));
+    [mMark] mMark("file_read");
+    [win] if (win != 0) {
+        [mRip, handle] mRip("load rcx", handle);
+        [mRip, raw] mRip("lea rdx", raw);
+        [mImm, capacity] mImm(8, capacity);
+        [mRaw] mRaw("4c8d4c2428 48c744242000000000");
+        [mApi] mApi("ReadFile");
+        [mRip] mRip("test eax jne", "file_count");
+        // A closed pipe and an explicit handle EOF have the same
+        // terminal event as a successful zero-byte disk read.
+        [mApi] mApi("GetLastError");
+        [mRaw] mRaw("83f86d"); [mRip] mRip("je", "file_end");
+        [mRaw] mRaw("83f826"); [mRip] mRip("je", "file_end");
+        [mRip] mRip("jmp", "file_read_failed");
+        [mMark] mMark("file_count");
+        [mRaw] mRaw("8b442428");
+    } else {
+        [mRip, handle] mRip("load rdi", handle);
+        [mRip, raw] mRip("lea rsi", raw);
+        [mImm, capacity] mImm(2, capacity);
+        [mRaw] mRaw("31c0 0f05 4883f8fc");
+        [mRip] mRip("je", "file_read");
+    }
+    [mImm, capacity] mImm(1, capacity);
+    [mRip] mRip("cmp rax rcx ja", "file_read_failed");
+    [mRip] mRip("test rax je", "file_end");
+    // Zero-extend exactly the reported prefix. Leave the count
+    // in RDX, the cursor in RDI and no stale cells after this read.
+    [mRaw] mRaw("4889c2 4889c1");
+    [mRip, raw] mRip("lea rsi", raw);
+    [mRip, cells] mRip("lea rdi", cells);
+    [mRaw, mSessionCode] mRaw(mSessionCode(1));
+    [mImm, capacity] mImm(1, capacity);
+    [mRaw] mRaw("4829d1");
+    [mRip] mRip("jmp", "file_zero");
+    // All terminal paths pass through the handler exactly once.
+    // A failed open has no handle. Close errors take precedence.
+    [mMark] mMark("file_end");
+    [mImm] mImm(12, 0); [mRip] mRip("jmp", "file_close");
+    [mMark] mMark("file_seek_failed");
+    [mImm] mImm(12, -2); [mRip] mRip("jmp", "file_close");
+    [mMark] mMark("file_read_failed");
+    [mImm] mImm(12, -3);
+    [mMark] mMark("file_close");
+    [win] if (win != 0) {
+        [mRip, handle] mRip("load rcx", handle);
+        [mApi] mApi("CloseHandle");
+        [mRip] mRip("test eax jne", "file_finish");
+    } else {
+        [mRip, handle] mRip("load rdi", handle);
+        [mRaw, mSessionCode] mRaw(mSessionCode(4));
+        [mRip] mRip("test rax je", "file_finish");
+    }
+    [mImm] mImm(12, -4);
+    [mMark] mMark("file_finish");
+    [writer] if (writer != 0) {
+        // -1 is the only invalid handle. A Linux file may have fd 0.
+        [mRip, sink] mRip("load rax", sink);
+        [mRaw] mRaw("4883f8ff"); [mRip] mRip("je", "file_terminal");
+        [win] if (win != 0) {
+            [mRaw] mRaw("4889c1"); [mApi] mApi("CloseHandle");
+            [mRip] mRip("test eax jne", "file_terminal");
+        } else {
+            [mRaw, mSessionCode] mRaw(mSessionCode(5));
+            [mRip] mRip("test rax je", "file_terminal");
+        }
+        [mImm] mImm(12, -7);
+    }
+    [mRip] mRip("jmp", "file_terminal");
+    [mMark] mMark("file_open_failed");
+    [mImm] mImm(12, -1);
+    [mMark] mMark("file_terminal");
+    [mRaw] mRaw("4c89e2");
+    [mRip, cells] mRip("lea rdi", cells);
+    [mImm, capacity] mImm(1, capacity);
+    [mMark] mMark("file_zero");
+    [mRaw] mRaw("31c0 f3 48 ab");
+    [win] if (win != 0) { [mRaw] mRaw("c9"); }
+    [mRip, cells] return mRip("lea rax", cells);
+}
+
+intent MachineSession<i64>() -> 0..262143 {
+    uses [MachineSessionFile, MachineSessionReadArgs, MachineEmit, MachineInputLabel, MachineInputProbe, MachineInputTarget, MachineRelative, MachineBss, MachineRip, MachineMark, MachineMessage, MachineRegisters, MachineRaw, MachineFrameCode, MachineImm, MachineApi, MachineFault, MachineNamed, MachineError];
+    effects [mEventPolicy, mWindows, mFlags, bufIndex, mReal, mNext, mSymbols, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mLiteral, mValues, mValueCount, mDataBytes, byte, len, failAt];
+    ensures result >= 0;
+}
+proc mSession implements MachineSession {
+    [mEventPolicy] if (mEventPolicy[10] != 0) {
+        [mSessionFile] return mSessionFile();
+    }
+    [mWindows] var win: 0..1 = mWindows[0];
+    [mBss] var line: 0..262143 = mBss(4097);
+    [mFlags] var events: 0..1 = mFlags[9] != 0 ? 1 : 0;
+    [mEventPolicy] var reported: 0..1 = mEventPolicy[4] != 0 ? 1 : 0;
+    // An event stream can contain several complete lines per read.
+    // Keep the unread suffix across handler calls. A fresh BSS starts
+    // with both pointers equal. The compiler protocol still reads just
+    // one request at a time, with no change to its published images.
+    [events, mBss] var block: 0..262143 = events != 0 ? mBss(4096) : 0;
+    [events, mBss] var head: 0..262143 = events != 0 ? mBss(8) : 0;
+    [events, mBss] var stop: 0..262143 = events != 0 ? mBss(8) : 0;
+    [events] if (events != 0) {
+        [mMark] mMark("event_next");
+    } else {
+        [mRip] mRip("jmp", "proof_round");
+        [mMark] mMark("proof_wait");
+        [mRip] mRip("call", "flush");
+        [mMessage] mMessage("incremental verified=");
+        [mRip, bufIndex] mRip("load rax", 71000 + bufIndex["pureCount"]);
+        [mRip, bufIndex] mRip("load rcx", 71000 + bufIndex["proofHits"]);
+        [mEmit, mRR] mEmit(mRR(41, 0, 1));
+        [mRip] mRip("call", "rt_warnNum");
+        [mMessage] mMessage(" proof_hits=");
+        [mRip, bufIndex] mRip("load rax", 71000 + bufIndex["proofHits"]);
+        [mRip] mRip("call", "rt_warnNum");
+        [mMessage] mMessage(" bytes=");
+        [mRip] mRip("load rax", "published_bytes");
+        [mRip] mRip("call", "rt_warnNum");
+        [mMessage] mMessage("\n");
+    }
+    [mRaw, mFrameCode, win] mRaw(mFrameCode(win, 0));
+    [mRip, line] mRip("lea r12", line);
+    [mRaw] mRaw("4c89e6 4d8dac2400100000 4531f6");
+    [win] if (win != 0) {
+        [mImm] mImm(1, -10);
+        [mApi] mApi("GetStdHandle");
+        [mEmit, mRR] mEmit(mRR(137, 3, 0));
+    }
+    [mMark] mMark("proof_read");
+    [events] if (events != 0) {
+        [mRip, head] mRip("load rax", head);
+        [mRip, stop] mRip("cmp rax", stop);
+        [mRip] mRip("jne", "event_byte");
+        [mRip, block] mRip("lea rdi", block);
+    }
+    [win] if (win != 0) {
+        [mRaw, mSessionReadArgs, events] mRaw(mSessionReadArgs(1, events));
+        [mApi] mApi("ReadFile");
+        [mRip] mRip("test eax jne", "proof_bytes");
+        // A closed anonymous pipe reports ERROR_BROKEN_PIPE. A regular
+        // file may signal ERROR_HANDLE_EOF. Other errors must fail.
+        [mApi] mApi("GetLastError");
+        [mRaw] mRaw("83f86d");
+        [mRip] mRip("je", "proof_eof");
+        [mRaw] mRaw("83f826");
+        [mRip] mRip("je", "proof_eof");
+        [mRip, mInputLabel, reported] mRip("jmp", mInputLabel(5, reported));
+        [mMark] mMark("proof_bytes");
+        [mRaw] mRaw("8b442428");
+    } else {
+        // For block reads preserve the line cursor in R8 across read(2).
+        [mRaw, mSessionReadArgs, events] mRaw(mSessionReadArgs(0, events));
+        [mRip] mRip("je", "proof_read");
+        [mRip, mInputLabel, reported] mRip("test rax js", mInputLabel(5, reported));
+    }
+    [mRip] mRip("test eax je", "proof_eof");
+    [events] if (events != 0) {
+        [mRip, block] mRip("lea rdx", block);
+        [mEmit, mRR] mEmit(mRR(1, 0, 2));
+        [mRip, stop] mRip("store rax", stop);
+        [mEmit, mRR] mEmit(mRR(137, 0, 2));
+        [mMark] mMark("event_byte");
+        [mRaw] mRaw("8a10 8816 48ffc0");
+        [mRip, head] mRip("store rax", head);
+    }
+    [] var probe: 0..7 = 0;
+    [probe] while (probe < 7)
+        invariant [probe] probe >= 0 && probe <= 7;
+        decreases [probe] 7 - probe;
+    {
+        [probe] if (probe == 5) {
+            // All byte tests fell through. Count the accepted byte.
+            [mRaw] mRaw("48ffc6");
+            [mRip] mRip("jmp", "proof_read");
+            [mMark] mMark("proof_cr");
+            [mImm] mImm(14, 1);
+            [mRip] mRip("jmp", "proof_read");
+            [mMark] mMark("proof_eof");
+        }
+        [mEmit, mInputProbe, probe] mEmit(mInputProbe(probe));
+        [mPos, mRefCount] if (mPos[0] > 8388604 || mRefCount[0] >= 524288) { [mError] return mError("relocation limit"); }
+        [mRefCount] var rc: 0..524287 = mRefCount[0];
+        [mRefs, rc] if (mRefs[rc] != 0) { [mError] return mError("relocation limit"); }
+        [mRel, mPos, mRefCount, mRefs, rc, mInputTarget, probe, reported] mRel(
+            mPos, mRefCount, mRefs[rc, 1], mInputTarget(probe, reported));
+        [probe] probe = probe + 1;
+    }
+    [events] if (events != 0) {
+        [reported] if (reported != 0) {
+            // Clean EOF falls through to 1. All terminal cases keep
+            // RSI at the first byte outside the accepted prefix.
+            [] var code: 1..6 = 1;
+            [code] while (code <= 5)
+                invariant [code] code >= 1 && code <= 6;
+                decreases [code] 6 - code;
+            {
+                [mMark, mInputLabel, code] mMark(mInputLabel(code, 1));
+                [mImm, code] mImm(2, code);
+                [mRip] mRip("jmp", "event_dispatch");
+                [code] code = code + 1;
+            }
+        } else {
+            [mRip] mRip("jmp", "event_end");
+            [mMark] mMark("proof_input_error");
+            [mMark] mMark("proof_input");
+            [mRip] mRip("jmp", "bad");
+        }
+    } else {
+        [mRaw] mRaw("31c0");
+        [mRip] mRip("jmp", "sys_exit");
+        [mFault] mFault(3, 0);
+    }
+
+    // Keep argv, input and both cache banks. Clear the whole mutable
+    // compiler, including lazily initialized literal handles, before
+    // interning the next path. Never re-run the process entry point.
+    [mMark, mInputLabel, reported] mMark(mInputLabel(0, reported));
+    [reported] if (reported != 0) {
+        [mImm] mImm(2, 0);
+        [mMark] mMark("event_dispatch");
+    }
+    [mRaw] mRaw("c60600");
+    [win] if (win != 0) {
+        [mRaw] mRaw("c9");
+    }
+    [events] if (events != 0) {
+        [mRip, line] return mRip("lea rax", line);
+    }
+    [mRip] mRip("lea rdi", "wipe_start");
+    [mRip] mRip("lea rcx", "wipe_end");
+    [mRaw] mRaw("4829f9 31c0 fc f3aa");
+    [mRip, line] mRip("lea rax", line);
+    [mRip] mRip("call", "cstr");
+    [mRip, bufIndex] mRip("store rax", 71000 + bufIndex["mNextOutput"]);
+    [mRip] mRip("jmp", "proof_rotate");
+    [mMark] mMark("proof_round");
+    [mNamed, mBss] return mBss(mNamed("wipe_start", 8));
+}
+
+
+buffer mHost[1];
+buffer mOutput[1];
+buffer mNextOutput[1];
+
 
 unverified proc mCheckedCall(f,fault,mode) uses [mLinkId,mLinkSlot,mEmit,mCallGuard,mEventId,spec,pre,mExpr,mRip,arity,mPushParam,mRaw,mForgetText,mCallFrame] {
     [mCallGuard,f,mEventId,pre,spec,mode] var guard = mCallGuard(f,mEventId[0],pre[spec[f]],mode);
@@ -1559,104 +2144,6 @@ unverified proc mBoundary(f) uses [mSlotLoad,mViewEnd,heapResult,mEmit,spec,outU
 // ordinary process statuses. A larger result is an exact image length.
 // Pack in place. The first bank has 8 MiB of physical space. Only
 // compilers with the plane writer populate the high bytes of bank two.
-unverified proc mPublish() uses [mPublishOpen,fnIndex,mEmit,mFresh,mRaw,mRip,mInteractive,mNamed,mBss,mRR,bufIndex,mImm,mMark,mFrameCode,mWindows,mApi,mTransfer,mLit,mNext] {
-    [mFresh,mNext] var done = mFresh(mNext);
-    [mFresh,mNext] var small = mFresh(mNext);
-    [mRaw] mRaw("4883f802");
-    [mRip,done] mRip("jbe",done);
-    [fnIndex] var planes = fnIndex["mWritePlane"]!=0;
-    [mRaw,planes] mRaw(planes ? "483d00008000" : "483d00002000");
-    [mRip] mRip("ja","bad");
-    [mInteractive] if (mInteractive[0]) {
-        [mNamed,mBss] mBss(mNamed("published_bytes",8));
-        [mRip] mRip("store rax","published_bytes");
-    }
-    [mEmit,mRR] mEmit(mRR(137,2,0));
-    [mRip,bufIndex] mRip("lea rsi",71000+bufIndex["mImage"]);
-    [mEmit,mRR] mEmit(mRR(137,7,6));
-    [mEmit,mRR] mEmit(mRR(137,1,0));
-    [mRaw] mRaw("483d00001000");
-    [mRip,small] mRip("jbe",small);
-    [mImm] mImm(1,1048576);
-    [mRaw] mRaw("48ad aa e2fb");
-    [mRip,bufIndex] mRip("lea rsi",71000+bufIndex["mImage2"]);
-    [mEmit,mRR] mEmit(mRR(137,1,2));
-    [mRaw] mRaw("4881e900001000");
-    [] var packed = 0;
-    [planes] if (planes) {
-        [mFresh,mNext] var nextPlane = mFresh(mNext);
-        [mFresh,mNext] packed = mFresh(mNext);
-        // R8 points at the first selected byte. R9 counts bytes left.
-        // Each pass copies min(R9, 1 MiB) one-byte loads, stride eight.
-        // Even the last partial plane never reads a word across banks.
-        [mRaw] mRaw("4989c9 4989f0");
-        [mMark,nextPlane] mMark(nextPlane);
-        [mImm] mImm(1,1048576);
-        [mRaw] mRaw("4c39c9 490f47c9 4929c9 4c89c6 49ffc0");
-        [mRaw] mRaw("ac aa 4883c607 e2f8 4d85c9");
-        [mRip,nextPlane] mRip("jne",nextPlane);
-        [mRip,packed] mRip("jmp",packed);
-    }
-    [mMark,small] mMark(small);
-    [mRaw] mRaw("48ad aa e2fb");
-    [planes] if (planes) { [mMark,packed] mMark(packed); }
-    // A zero output handle selects stdout. Otherwise create a new path
-    // exclusively. The first filesystem write follows successful linking.
-    [mFresh,mNext] var toStdout = mFresh(mNext);
-    [mFresh,mNext] var failure = mFresh(mNext);
-    [mFresh,mNext] var again = mFresh(mNext);
-    [mRip,bufIndex] mRip("load rax",71000+bufIndex["mOutput"]);
-    [mRip,toStdout] mRip("test rax je",toStdout);
-    [mEmit,mRR] mEmit(mRR(137,14,2));
-    [mRip] mRip("call","ptr");
-    [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
-    [mWindows] if (mWindows[0]) {
-        // UTF-8 to UTF-16, GENERIC_WRITE, no sharing, CREATE_NEW.
-        [mRip,mBss] mRip("lea rbx",mBss(65536));
-        [mRaw,mPublishOpen] mRaw(mPublishOpen(0));
-        [mApi] mApi("MultiByteToWideChar");
-        [mRip,failure] mRip("test eax je",failure);
-        [mRaw,mPublishOpen] mRaw(mPublishOpen(1));
-        [mApi] mApi("CreateFileW");
-        [mRaw] mRaw("4883f8ff");
-        [mRip,failure] mRip("je",failure);
-    } else {
-        // open(path, O_WRONLY | O_CREAT | O_EXCL, 0755)
-        [mRaw] mRaw("4889c7 bec1000000 baed010000 b802000000 0f05 4885c0");
-        [mRip,failure] mRip("js",failure);
-    }
-    [mEmit,mRR] mEmit(mRR(137,3,0));
-    [mRip,bufIndex] mRip("lea rsi",71000+bufIndex["mImage"]);
-    [mEmit,mRR] mEmit(mRR(137,7,14));
-    [mMark,again] mMark(again);
-    [mTransfer] mTransfer(0);
-    [mRip,failure] mRip("test rax je",failure);
-    [mRaw] mRaw("4801c6 4829c7");
-    [mRip,again] mRip("jne",again);
-    [mWindows] if (mWindows[0]) {
-        [mEmit,mRR] mEmit(mRR(137,1,3));
-        [mApi] mApi("CloseHandle");
-        [mRip,failure] mRip("test eax je",failure);
-    } else {
-        [mRaw] mRaw("4889df b803000000 0f05 4885c0");
-        [mRip,failure] mRip("js",failure);
-    }
-    [mInteractive,mWindows] if (mInteractive[0] && mWindows[0]) {
-        [mRaw] mRaw("c9");
-    }
-    [mRaw] mRaw("31c0");
-    [mRip,mInteractive,done] mRip("jmp",mInteractive[0] ? done : "sys_exit");
-    [mMark,failure] mMark(failure);
-    [mRip,mLit] mRip("lea rax",mLit("cannot write output, use a new file name\n"));
-    [mRip] mRip("jmp","panic");
-    [mMark,toStdout] mMark(toStdout);
-    [mRip,bufIndex] mRip("lea rcx",71000+bufIndex["mImage"]);
-    [mImm] mImm(0,1);
-    [mRip] mRip("call","sys_write");
-    [mRaw] mRaw("31c0");
-    [mMark,done] return mMark(done);
-}
-
 unverified proc mProgram(f,self) uses [extent,mSymbols,mBase,fnName,size,bufIndex,mError,mInteractive,mSessionMode,mNamed,mBss,mWindows,mRip,mProofStore,mSession,nb,listedMode,mImm,mPublish,mMark,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
     [self] if (self) {
         [mBase,fnName,f,size,bufIndex] if (!mBase(fnName[f]=="machine",size[bufIndex["mImage"]],size[bufIndex["mImage2"]],size[bufIndex["mHost"]],size[bufIndex["mOutput"]])) {
@@ -1712,425 +2199,6 @@ unverified proc mProgram(f,self) uses [extent,mSymbols,mBase,fnName,size,bufInde
 // bank has two or three pointer groups then 4 MiB of (length, value[16], key).
 // Values are NUL-terminated ASCII. No interned handle crosses a round.
 // Without mHistory, emit the previous two-group ABI byte for byte.
-unverified proc mProofStore() uses [mEmit,mError,size,mNamed,mBss,mRip,mMark,mRaw,bufIndex,mImm,mRR] {
-    [bufIndex] var history = bufIndex["mHistory"];
-    [size,history] if (history && size[history]!=1048576) {
-        [mError] return mError("invalid code cache");
-    }
-    [history] if (history) {
-        [mNamed,history,mBss] mBss(mNamed(71000+history,8388608));
-    }
-    // Older self projects address at most 1,024 entries per group.
-    [history,size,bufIndex] var expanded = history && size[bufIndex["mCatalog"]]==4097;
-    [history,expanded] var capacity = expanded ? 4292608 : history ? 4218880 : 4210688;
-    [mBss] var previous = mBss(8);
-    [mBss] var building = mBss(8);
-    [mBss] var cursorAt = mBss(8);
-    [mBss] var newRow = mBss(8);
-    [mRip,mBss,capacity] mRip("lea rax",mBss(capacity));
-    [mRip,previous] mRip("store rax",previous);
-    [mRip,mBss,capacity] mRip("lea rdi",mBss(capacity));
-    [mRip] mRip("jmp","proof_begin");
-
-    [mMark] mMark("rt_cacheOpen");
-    [mRaw,history] mRaw(history ? "b802000000 c3" : "b801000000 c3");
-    // RAX = kind. Bind both parts to the same 1-based function row.
-    // The interface key includes the function name. The body is only
-    // eligible together with its matching interface at this same row.
-    [mMark] mMark("rt_cacheGet");
-    // For a native fragment, RCX names the function being emitted.
-    [history] if (history) { [mRaw] mRaw("4989c8"); }
-    [mRip] mRip("call","stream_take");
-    [mRip] mRip("test rcx je","stream_no_capture");
-    [mRaw,history] mRaw(history ? "48ffc8 4883f802" : "48ffc8 4883f801");
-    [mRip] mRip("ja","bad");
-    [history] if (history) { [mRip] mRip("je","proof_slot"); }
-    [bufIndex] var selector = bufIndex["mLinkSlot"];
-    [selector,size] if (selector && size[selector]<1025) { [mError] return mError("invalid link slot table"); }
-    [mRip,selector,bufIndex] mRip("load r8",71000+(selector ? selector : bufIndex["currentFn"]));
-    [history] if (history) { [mMark] mMark("proof_slot"); }
-    [mRaw,expanded] mRaw(expanded ? "49ffc8 4981f8ff0f0000" : "49ffc8 4981f8ff030000");
-    [mRip] mRip("ja","bad");
-    [mRaw,expanded] mRaw(expanded ? "48c1e00c 4c01c0" : "48c1e00a 4c01c0");
-    // RCX/RDX = capture address/length. R10 = next record.
-    // If it will not fit, drop this row and force a fresh proof.
-    [mRaw] mRaw("4531c0");
-    [mRip,newRow] mRip("store r8",newRow);
-    [mRip,cursorAt] mRip("load r10",cursorAt);
-    [mRip,building] mRip("load r11",building);
-    [mRaw] mRaw("4d8d441218");
-    [mImm,capacity] mImm(9,capacity);
-    [mRaw] mRaw("4d01d9 4d39c8");
-    [mRip] mRip("ja","stream_zero");
-    [mRip,cursorAt] mRip("store r8",cursorAt);
-    [mRip,newRow] mRip("store r10",newRow);
-    [mRaw] mRaw("4d8914c3 498912 49c7420800000000");
-    [mRaw] mRaw("4889ce 498d7a18 4889d1 fc f3a4");
-    // Look up the corresponding row only in the last completed bank.
-    [mRip,previous] mRip("load rbx",previous);
-    [mRaw] mRaw("488b1cc3 4885db");
-    [mRip] mRip("je","stream_zero");
-    [mRaw] mRaw("483913");
-    [mRip] mRip("jne","stream_zero");
-    [mRaw] mRaw("498d7218 488d7b18 4889d1 f3a6");
-    [mRip] mRip("jne","stream_zero");
-    [mRaw] mRaw("488d4308");
-    [mRip] mRip("jmp","cstr");
-
-    // The paired put supplies "1" or a packed proof of at most ten digits.
-    [mMark] mMark("rt_cachePut");
-    [mRip,newRow] mRip("load rdi",newRow);
-    [mRip] mRip("test rdi je","stream_zero");
-    [mEmit,mRR] mEmit(mRR(137,0,8));
-    [mRip] mRip("call","ptr");
-    [mRaw] mRaw("4883f90f");
-    [mRip] mRip("ja","bad");
-    [mRaw] mRaw("4883c708 4889c6 48ffc1 fc f3a4");
-    [mRip] mRip("jmp","stream_zero");
-
-    // Recycle the older bank only after verification and output succeed.
-    [mMark] mMark("proof_rotate");
-    [mRip,previous] mRip("load rdi",previous);
-    [mRip,building] mRip("load rax",building);
-    [mRip,previous] mRip("store rax",previous);
-    [mMark] mMark("proof_begin");
-    [mRip,building] mRip("store rdi",building);
-    [mRaw,history,expanded] mRaw(expanded ? "31c0 b900300000 fc f348ab" : history ? "31c0 b9000c0000 fc f348ab" : "31c0 b900080000 fc f348ab");
-    [mRip,cursorAt] mRip("store rdi",cursorAt);
-    [mRip,newRow] mRip("store rax",newRow);
-    [] return 0;
-}
-
-// The application and compiler share the same bounded LF/CRLF reader.
-// For an event, return the byte string in RAX without interning it.
-// Only the compiler protocol rotates proof banks or clears state.
-unverified proc mSession() uses [mSessionOpen,mSessionCode,mSessionReadArgs,mTransfer,mArgument,mEmit,mFlags,mEventPolicy,mInputLabel,mInputProbe,mInputTarget,mRel,mPos,mRefCount,mRefs,mBss,mRip,mMark,mMessage,bufIndex,mRR,mRaw,mFrameCode,mWindows,mImm,mApi,mFault,mNamed] {
-    [mEventPolicy] if (mEventPolicy[10]) {
-        // The checked startup invariant ran before opening anything.
-        // R12 points at the offset argument followed by the native path.
-        [mBss] var offset=mBss(8);
-        [mBss] var handle=mBss(8);
-        [mEventPolicy] var capacity=mEventPolicy[11];
-        [mBss,capacity] var raw=mBss(capacity);
-        [mBss,capacity] var cells=mBss(capacity*8);
-        [mEventPolicy] var writer=mEventPolicy[12];
-        [] var sink=0;
-        [writer] if (writer) {
-            [mNamed,mBss] mBss(mNamed("file_written",8));
-            [mBss] sink=mBss(8);
-            [mImm] mImm(0,-1); [mRip,sink] mRip("store rax",sink);
-        }
-        [mArgument] mArgument(0,0,0);
-        [mRip] mRip("test rax js","bad");
-        [mRip,offset] mRip("store rax",offset);
-        [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
-        [writer] if (writer) {
-            // Check the reporting channel before creating any output.
-            // A closed stdout must not turn a newly allocated fd 1
-            // into both the data file and the progress stream.
-            [mWindows] if (mWindows[0]) {
-                [mImm] mImm(1,-11); [mApi] mApi("GetStdHandle");
-                [mRip] mRip("test rax je","bad");
-                [mRaw] mRaw("4883f8ff"); [mRip] mRip("je","bad");
-            } else {
-                [mRaw,mSessionCode] mRaw(mSessionCode(2));
-                [mRip] mRip("test rax js","bad");
-                [mRaw] mRaw("a803"); [mRip] mRip("je","bad");
-            }
-        }
-        [mWindows] if (mWindows[0]) {
-            // The path is already UTF-16. Open for reading, sharing
-            // reads. Never create, truncate or write the input.
-            [mRaw,mSessionOpen] mRaw(mSessionOpen(1,0));
-            [mApi] mApi("CreateFileW");
-            [mRaw] mRaw("4883f8ff"); [mRip] mRip("je","file_open_failed");
-        } else {
-            [mRaw,mSessionOpen] mRaw(mSessionOpen(0,0));
-            [mRip] mRip("test rax js","file_open_failed");
-        }
-        [mRip,handle] mRip("store rax",handle);
-        // Offset zero also works with a non-seekable input.
-        [mRip,offset] mRip("load rcx",offset);
-        [mRip] mRip("test rcx je","file_ready");
-        [mWindows] if (mWindows[0]) {
-            [mRaw] mRaw("4889ca 4889c1 4531c0 4531c9");
-            [mApi] mApi("SetFilePointerEx");
-            [mRip] mRip("test eax je","file_seek_failed");
-        } else {
-            [mRaw,mSessionCode] mRaw(mSessionCode(3));
-            [mRip] mRip("test rax js","file_seek_failed");
-        }
-        [mMark] mMark("file_ready");
-        [writer] if (writer) {
-            // Create exclusively. Never truncate an existing destination.
-            [mWindows] if (mWindows[0]) {
-                [mRaw,mSessionOpen] mRaw(mSessionOpen(1,1));
-                [mApi] mApi("CreateFileW");
-                [mRaw] mRaw("4883f8ff"); [mRip] mRip("je","file_create_failed");
-            } else {
-                [mRaw,mSessionOpen] mRaw(mSessionOpen(0,1));
-                [mRip] mRip("test rax js","file_create_failed");
-            }
-            [mRip,sink] mRip("store rax",sink);
-            [mRip] mRip("jmp","file_read");
-
-            // R12 is the handler result. Pack only the requested prefix
-            // of the initialized and potentially transformed byte array.
-            [mMark] mMark("file_commit");
-            [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
-            [mEmit,mRR] mEmit(mRR(137,0,12));
-            [mImm,capacity] mImm(1,capacity);
-            [mRip] mRip("cmp rax rcx ja","file_cancel");
-            [mRip] mRip("test rax je","file_committed");
-            [mEmit,mRR] mEmit(mRR(137,1,12));
-            [mRip,cells] mRip("lea rsi",cells);
-            [mRip,raw] mRip("lea rdi",raw);
-            [mRaw,mSessionCode] mRaw(mSessionCode(0));
-            [mRip,sink] mRip("load rbx",sink);
-            [mRip,raw] mRip("lea rsi",raw);
-            [mEmit,mRR] mEmit(mRR(137,7,12));
-            [mMark] mMark("file_write");
-            [mTransfer] mTransfer(2);
-            [mRip] mRip("test rax jle","file_write_failed");
-            [mEmit,mRR] mEmit(mRR(137,1,7));
-            [mRip] mRip("cmp rax rcx ja","file_write_failed");
-            [mRaw] mRaw("4801c6 4829c7"); [mRip] mRip("jne","file_write");
-            [mMark] mMark("file_committed");
-            [mRip] mRip("store r12","file_written");
-            [mWindows] if (mWindows[0]) { [mRaw] mRaw("c9"); }
-            [mRip] mRip("jmp","file_report");
-
-            [mMark] mMark("file_create_failed");
-            [mImm] mImm(12,-5); [mRip] mRip("jmp","file_close");
-            [mMark] mMark("file_write_failed");
-            [mRaw] mRaw("4929fc"); [mRip] mRip("store r12","file_written");
-            [mImm] mImm(12,-6); [mRip] mRip("jmp","file_close");
-            [mMark] mMark("file_cancel");
-            [mImm] mImm(0,0); [mRip] mRip("store rax","file_written");
-            [mImm] mImm(12,-8); [mRip] mRip("jmp","file_close");
-        }
-        [mRip] mRip("jmp","file_read");
-        [mMark] mMark("event_next");
-        [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
-        [mMark] mMark("file_read");
-        [mWindows] if (mWindows[0]) {
-            [mRip,handle] mRip("load rcx",handle);
-            [mRip,raw] mRip("lea rdx",raw);
-            [mImm,capacity] mImm(8,capacity);
-            [mRaw] mRaw("4c8d4c2428 48c744242000000000");
-            [mApi] mApi("ReadFile");
-            [mRip] mRip("test eax jne","file_count");
-            // A closed pipe and an explicit handle EOF have the same
-            // terminal event as a successful zero-byte disk read.
-            [mApi] mApi("GetLastError");
-            [mRaw] mRaw("83f86d"); [mRip] mRip("je","file_end");
-            [mRaw] mRaw("83f826"); [mRip] mRip("je","file_end");
-            [mRip] mRip("jmp","file_read_failed");
-            [mMark] mMark("file_count");
-            [mRaw] mRaw("8b442428");
-        } else {
-            [mRip,handle] mRip("load rdi",handle);
-            [mRip,raw] mRip("lea rsi",raw);
-            [mImm,capacity] mImm(2,capacity);
-            [mRaw] mRaw("31c0 0f05 4883f8fc");
-            [mRip] mRip("je","file_read");
-        }
-        [mImm,capacity] mImm(1,capacity);
-        [mRip] mRip("cmp rax rcx ja","file_read_failed");
-        [mRip] mRip("test rax je","file_end");
-        // Zero-extend exactly the reported prefix. Leave the count
-        // in RDX, the cursor in RDI and no stale cells after this read.
-        [mRaw] mRaw("4889c2 4889c1");
-        [mRip,raw] mRip("lea rsi",raw);
-        [mRip,cells] mRip("lea rdi",cells);
-        [mRaw,mSessionCode] mRaw(mSessionCode(1));
-        [mImm,capacity] mImm(1,capacity);
-        [mRaw] mRaw("4829d1");
-        [mRip] mRip("jmp","file_zero");
-        // All terminal paths pass through the handler exactly once.
-        // A failed open has no handle. Close errors take precedence.
-        [mMark] mMark("file_end");
-        [mImm] mImm(12,0); [mRip] mRip("jmp","file_close");
-        [mMark] mMark("file_seek_failed");
-        [mImm] mImm(12,-2); [mRip] mRip("jmp","file_close");
-        [mMark] mMark("file_read_failed");
-        [mImm] mImm(12,-3);
-        [mMark] mMark("file_close");
-        [mWindows] if (mWindows[0]) {
-            [mRip,handle] mRip("load rcx",handle);
-            [mApi] mApi("CloseHandle");
-            [mRip] mRip("test eax jne","file_finish");
-        } else {
-            [mRip,handle] mRip("load rdi",handle);
-            [mRaw,mSessionCode] mRaw(mSessionCode(4));
-            [mRip] mRip("test rax je","file_finish");
-        }
-        [mImm] mImm(12,-4);
-        [mMark] mMark("file_finish");
-        [writer] if (writer) {
-            // -1 is the only invalid handle. A Linux file may have fd 0.
-            [mRip,sink] mRip("load rax",sink);
-            [mRaw] mRaw("4883f8ff"); [mRip] mRip("je","file_terminal");
-            [mWindows] if (mWindows[0]) {
-                [mRaw] mRaw("4889c1"); [mApi] mApi("CloseHandle");
-                [mRip] mRip("test eax jne","file_terminal");
-            } else {
-                [mRaw,mSessionCode] mRaw(mSessionCode(5));
-                [mRip] mRip("test rax je","file_terminal");
-            }
-            [mImm] mImm(12,-7);
-        }
-        [mRip] mRip("jmp","file_terminal");
-        [mMark] mMark("file_open_failed");
-        [mImm] mImm(12,-1);
-        [mMark] mMark("file_terminal");
-        [mRaw] mRaw("4c89e2");
-        [mRip,cells] mRip("lea rdi",cells);
-        [mImm,capacity] mImm(1,capacity);
-        [mMark] mMark("file_zero");
-        [mRaw] mRaw("31c0 f3 48 ab");
-        [mWindows] if (mWindows[0]) { [mRaw] mRaw("c9"); }
-        [mRip,cells] return mRip("lea rax",cells);
-    }
-    [mBss] var line = mBss(4097);
-    [mFlags] var events = mFlags[9];
-    [mEventPolicy] var reported = mEventPolicy[4]!=0;
-    // An event stream can contain several complete lines per read.
-    // Keep the unread suffix across handler calls. A fresh BSS starts
-    // with both pointers equal. The compiler protocol still reads just
-    // one request at a time, with no change to its published images.
-    [events,mBss] var block = events ? mBss(4096) : 0;
-    [events,mBss] var head = events ? mBss(8) : 0;
-    [events,mBss] var stop = events ? mBss(8) : 0;
-    [events] if (events) {
-        [mMark] mMark("event_next");
-    } else {
-        [mRip] mRip("jmp","proof_round");
-        [mMark] mMark("proof_wait");
-        [mRip] mRip("call","flush");
-        [mMessage] mMessage("incremental verified=");
-        [mRip,bufIndex] mRip("load rax",71000+bufIndex["pureCount"]);
-        [mRip,bufIndex] mRip("load rcx",71000+bufIndex["proofHits"]);
-        [mEmit,mRR] mEmit(mRR(41,0,1));
-        [mRip] mRip("call","rt_warnNum");
-        [mMessage] mMessage(" proof_hits=");
-        [mRip,bufIndex] mRip("load rax",71000+bufIndex["proofHits"]);
-        [mRip] mRip("call","rt_warnNum");
-        [mMessage] mMessage(" bytes=");
-        [mRip] mRip("load rax","published_bytes");
-        [mRip] mRip("call","rt_warnNum");
-        [mMessage] mMessage("\n");
-    }
-    [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
-    [mRip,line] mRip("lea r12",line);
-    [mRaw] mRaw("4c89e6 4d8dac2400100000 4531f6");
-    [mWindows] if (mWindows[0]) {
-        [mImm] mImm(1,-10);
-        [mApi] mApi("GetStdHandle");
-        [mEmit,mRR] mEmit(mRR(137,3,0));
-    }
-    [mMark] mMark("proof_read");
-    [events] if (events) {
-        [mRip,head] mRip("load rax",head);
-        [mRip,stop] mRip("cmp rax",stop);
-        [mRip] mRip("jne","event_byte");
-        [mRip,block] mRip("lea rdi",block);
-    }
-    [mWindows] if (mWindows[0]) {
-        [mRaw,mSessionReadArgs,events] mRaw(mSessionReadArgs(1,events));
-        [mApi] mApi("ReadFile");
-        [mRip] mRip("test eax jne","proof_bytes");
-        // A closed anonymous pipe reports ERROR_BROKEN_PIPE. A regular
-        // file may signal ERROR_HANDLE_EOF. Other errors must fail.
-        [mApi] mApi("GetLastError");
-        [mRaw] mRaw("83f86d");
-        [mRip] mRip("je","proof_eof");
-        [mRaw] mRaw("83f826");
-        [mRip] mRip("je","proof_eof");
-        [mRip,mInputLabel,reported] mRip("jmp",mInputLabel(5,reported));
-        [mMark] mMark("proof_bytes");
-        [mRaw] mRaw("8b442428");
-    } else {
-        // For block reads preserve the line cursor in R8 across read(2).
-        [mRaw,mSessionReadArgs,events] mRaw(mSessionReadArgs(0,events));
-        [mRip] mRip("je","proof_read");
-        [mRip,mInputLabel,reported] mRip("test rax js",mInputLabel(5,reported));
-    }
-    [mRip] mRip("test eax je","proof_eof");
-    [events] if (events) {
-        [mRip,block] mRip("lea rdx",block);
-        [mEmit,mRR] mEmit(mRR(1,0,2));
-        [mRip,stop] mRip("store rax",stop);
-        [mEmit,mRR] mEmit(mRR(137,0,2));
-        [mMark] mMark("event_byte");
-        [mRaw] mRaw("8a10 8816 48ffc0");
-        [mRip,head] mRip("store rax",head);
-    }
-    [] var probe = 0;
-    [probe] while (probe<7) {
-        [probe] if (probe==5) {
-            // All byte tests fell through. Count the accepted byte.
-            [mRaw] mRaw("48ffc6");
-            [mRip] mRip("jmp","proof_read");
-            [mMark] mMark("proof_cr");
-            [mImm] mImm(14,1);
-            [mRip] mRip("jmp","proof_read");
-            [mMark] mMark("proof_eof");
-        }
-        [mEmit,mInputProbe,probe] mEmit(mInputProbe(probe));
-        [mRel,mPos,mRefCount,mRefs,mInputTarget,probe,reported] mRel(
-            mPos,mRefCount,mRefs[mRefCount[0],1],mInputTarget(probe,reported));
-        [probe] probe = probe+1;
-    }
-    [events] if (events) {
-        [reported] if (reported) {
-            // Clean EOF falls through to 1. All terminal cases keep
-            // RSI at the first byte outside the accepted prefix.
-            [] var code = 1;
-            [code] while (code<=5) {
-                [mMark,mInputLabel,code] mMark(mInputLabel(code,1));
-                [mImm,code] mImm(2,code);
-                [mRip] mRip("jmp","event_dispatch");
-                [code] code = code+1;
-            }
-        } else {
-            [mRip] mRip("jmp","event_end");
-            [mMark] mMark("proof_input_error");
-            [mMark] mMark("proof_input");
-            [mRip] mRip("jmp","bad");
-        }
-    } else {
-        [mRaw] mRaw("31c0");
-        [mRip] mRip("jmp","sys_exit");
-        [mFault] mFault(3,0);
-    }
-
-    // Keep argv, input and both cache banks. Clear the whole mutable
-    // compiler, including lazily initialized literal handles, before
-    // interning the next path. Never re-run the process entry point.
-    [mMark,mInputLabel,reported] mMark(mInputLabel(0,reported));
-    [reported] if (reported) {
-        [mImm] mImm(2,0);
-        [mMark] mMark("event_dispatch");
-    }
-    [mRaw] mRaw("c60600");
-    [mWindows] if (mWindows[0]) {
-        [mRaw] mRaw("c9");
-    }
-    [events] if (events) {
-        [mRip,line] return mRip("lea rax",line);
-    }
-    [mRip] mRip("lea rdi","wipe_start");
-    [mRip] mRip("lea rcx","wipe_end");
-    [mRaw] mRaw("4829f9 31c0 fc f3aa");
-    [mRip,line] mRip("lea rax",line);
-    [mRip] mRip("call","cstr");
-    [mRip,bufIndex] mRip("store rax",71000+bufIndex["mNextOutput"]);
-    [mRip] mRip("jmp","proof_rotate");
-    [mMark] mMark("proof_round");
-    [mNamed,mBss] return mBss(mNamed("wipe_start",8));
-}
-
 // summarize marks only dependencies of this entry. Emit each reachable
 // function once in dependency order. For SPIR-V a negative rank first
 // visits the same rows to put constants before all function bodies.
