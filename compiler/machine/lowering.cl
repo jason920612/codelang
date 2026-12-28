@@ -1,3 +1,21 @@
+intent MachineArithFault(isChecked:0..1, k:string) -> string {
+    uses [];
+    ensures result == (isChecked==1 ? "bad" :
+        k=="/" ? "fault:invalid division" :
+        k=="%" ? "fault:invalid remainder" :
+        k=="+" ? "fault:addition overflow" :
+        k=="*" ? "fault:multiplication overflow" :
+        "fault:subtraction overflow");
+}
+fn mArithFault implements MachineArithFault {
+    return [isChecked,k] = isChecked==1 ? "bad" :
+        k=="/" ? "fault:invalid division" :
+        k=="%" ? "fault:invalid remainder" :
+        k=="+" ? "fault:addition overflow" :
+        k=="*" ? "fault:multiplication overflow" :
+        "fault:subtraction overflow";
+}
+
 // RAX holds a finite binary64 key. Round to binary32 and widen exactly,
 // retaining a single representation for zero. RCX is preserved for guards.
 intent MachineSingleKey() -> string {
@@ -648,7 +666,7 @@ unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,si
 
 // Expression results live in RAX. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [effectList,mUnaryChecks,mUnaryLimit,mUnaryBranch,mScalarResult,mRealBinary,mIntOp,mUnaryTest,arity,mLinkId,mLinkSlot,mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mCallFrame,mLocal,mExpr,mAddress,mBinaryCode,mNext,mFlags,eTop,mShaderBase,mShaderParameter,flowMemory,outLo,outHi,mShaderPart,mShaderArgument,issue,loc,mShaderError,mSpvRoutine,mWords,mShaderBound,nf,mRecord,mCString,mShaderText,mShaderHex,mPos] {
+unverified proc mExpr(f,e) uses [mArithFault,effectList,mUnaryChecks,mUnaryLimit,mUnaryBranch,mScalarResult,mRealBinary,mIntOp,mUnaryTest,arity,mLinkId,mLinkSlot,mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mCallFrame,mLocal,mExpr,mAddress,mBinaryCode,mNext,mFlags,eTop,mShaderBase,mShaderParameter,flowMemory,outLo,outHi,mShaderPart,mShaderArgument,issue,loc,mShaderError,mSpvRoutine,mWords,mShaderBound,nf,mRecord,mCString,mShaderText,mShaderHex,mPos] {
     [op,e] var k = op[e];
     [spec,f] var s = spec[f];
     [s,effectList] var pure = s && !effectList[s];
@@ -716,10 +734,10 @@ unverified proc mExpr(f,e) uses [effectList,mUnaryChecks,mUnaryLimit,mUnaryBranc
             [mEmit,mCallFrame,n] mEmit(mCallFrame(n,1));
             [mRip,mBuiltin,v] return mRip("call",mBuiltin(v));
         }
-        // Only raw-to-checked boundaries translate text handles. A direct
-        // stream producer bypasses interning and writes its text once.
-        [mRip,s,sg,g,idx,mLinkId,mLinkSlot] mRip("call",s || !sg ?
-            65536+mLinkId(g,sg ? mLinkSlot[g] : 0) : (idx ? 69000 : 67000)+g);
+        // Only raw-to-checked and effectful-to-string boundaries translate
+        // text handles. A direct stream producer bypasses interning.
+        [mRip,s,sg,g,idx,mLinkId,mLinkSlot] mRip("call",!sg || s && !idx ?
+            65536+mLinkId(g,sg ? mLinkSlot[g] : 0) : (s || !idx ? 67000 : 69000)+g);
         [mEmit,mCallFrame,n] mEmit(mCallFrame(n,0));
         [pure,outUnit,sg] if (pure && outUnit[sg]=="$string") {
             [mRip,mResource,mBss] if (mRip("lea rdi",mResource(mBss(4097),4097)) || mRip("call","copy")) {}
@@ -733,8 +751,7 @@ unverified proc mExpr(f,e) uses [effectList,mUnaryChecks,mUnaryLimit,mUnaryBranc
     [mExpr,f,child,e8] mExpr(f,child[e8]);
     [k] if (k=="at") {
         // The remaining indexed operand is a checked string.
-        [mEmit,mRR,mLocal,idx] if (mEmit(mRR(137,2,0)) || mEmit(mLocal(idx,0))) {}
-        [mEmit,mRR] mEmit(mRR(137,6,0));
+        [mEmit,mRR,mLocal,idx] if (mEmit(mRR(137,2,0)) || mEmit(mLocal(idx,0)) || mEmit(mRR(137,6,0))) {}
         [mRip] mRip("call","length");
         [mRip] mRip("cmp rdx rax jae","bad");
         [mRaw] return mRaw("0f b6 04 16");
@@ -776,8 +793,7 @@ unverified proc mExpr(f,e) uses [effectList,mUnaryChecks,mUnaryLimit,mUnaryBranc
         }
         [mEmit,mPop] mEmit(mPop(0));
         [k,idx] if (k=="span" || k=="+" && idx==3) {
-            [mRip,mResource,mBss] mRip("lea rdi",mResource(mBss(4097),4097));
-            [mRip,k] return mRip("call",k=="span" ? "span" : "join");
+            [mRip,mResource,mBss,k] return mRip("lea rdi",mResource(mBss(4097),4097)) || mRip("call",k=="span" ? "span" : "join");
         }
         [mBinaryCode,k] var code = mBinaryCode(k);
         [code] if (code>0) {
@@ -793,7 +809,7 @@ unverified proc mExpr(f,e) uses [effectList,mUnaryChecks,mUnaryLimit,mUnaryBranc
             [mRaw] return mRaw("48 31 d0 48 29 d0");
         }
         [k] if (k=="/" || k=="%") {
-            [s,k] var fault = s ? "bad" : k=="/" ? "fault:invalid division" : "fault:invalid remainder";
+            [mArithFault,s,k] var fault = mArithFault(s!=0,k);
             [mFresh,mNext] var safe = mFresh(mNext);
             [mRip,fault] mRip("test rcx je",fault);
             [mRaw] mRaw("48 83 f9 ff");
@@ -806,8 +822,7 @@ unverified proc mExpr(f,e) uses [effectList,mUnaryChecks,mUnaryLimit,mUnaryBranc
         }
     }
     [mEmit,mIntOp,k] mEmit(mIntOp(k));
-    [mRip,s,k] mRip("jo",s ? "bad" : k=="+" ? "fault:addition overflow" :
-        k=="*" ? "fault:multiplication overflow" : "fault:subtraction overflow");
+    [mRip,mArithFault,s,k] mRip("jo",mArithFault(s!=0,k));
     [narrowInt] if (narrowInt) {
         [mRaw] mRaw("48 63 c8");
         [mRip] mRip("cmp rax rcx jne","bad");

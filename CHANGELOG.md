@@ -2,6 +2,25 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.441
+
+Stage B1e（效果化 `<i64>` 程序呼叫純 `$string` 邊界）：僅修改 `compiler/machine/{units,lowering,real}.cl`，在不觸及 `compiler/verify.cl`、`compiler/uniqueness.cl`、`compiler/macos*`、`bootstrap/*` 與 `tools/*`（保留信任根與既有 `seed.json` AST 雜湊零變動）的前提下，打通效果化 `<i64>` 程序對純 `$string` 輸入／輸出契約的跨邊界呼叫。
+
+- **設計與實作**：
+  - `compiler/machine/units.cl`：以 `CallMode`／`mCallMode` 將邊界模式編碼於 `slot[e]`（`0..3`：bit 0 = `$string` 輸出、bit 1 = `$string` 輸入），同步標記 `boundaryUse[d]` 與 `ownedText[f]`，並以 `UnitOp`／`mUnitOp`、`RootStep`／`mRootStep`、`CallArgUnit`／`mCallArg` 精簡 `measure`（`77/398/295 -> 65/398/295`）。
+  - `compiler/machine/lowering.cl`：新增 `MachineArithFault`／`mArithFault`，並在 `mExpr` 將 `slot[e] != 0` 的呼叫導向 `67000 + g`（`mBoundary` 執行期邊界包裝），`mExpr` 縮減為 `130/620/502`（原 `132/625/504`）。
+  - `compiler/machine/real.cl`：在 `symbolic` 中直接處理 `slot[e]` 邊界模式，並抽出純輔助契約 `SymJoinExt`／`mSymJoin`、`SymSpanCheck`／`mSymSpan`、`SymTextPred`／`mSymTextPred`、`SymCorner`／`mSymCorner`、`SymChoiceRow`／`mSymChoiceRow`、`SymDemandLeft`／`mSymDemandLeft`、`SymLeafKind`／`mSymLeafKind`，使 `symbolic` 在 `self`／`reference`／`arm64` 皆嚴格下降（`197/1428/1056 -> 191/1422/1055`）。
+- **已形式證明 vs 執行期檢查與豁免**：
+  - **靜態已證明**：呼叫參數範圍（`$string` 引數視為 `0..65535` ID 範圍）、緩衝區切片視窗（`proveWindow`）、`writeCount` 效果失效化（`bindFlow(-effectList[curSpec], ...)`）、無 `$string` 輸入之純被呼叫端的前置條件，以及全部新增輔助契約。`self.clproj` 合約總數升至 **`1,045 / 1,408`**（`reference` `893`、`arm64` `877`）。
+  - **執行期強制檢查**：含 `$string` 輸入之純被呼叫端的前置條件由 `mBoundary`（`67000 + g`）在執行期驗證，失敗時以 `runtime: precondition` 終止。
+  - **仍豁免項目**：全部五份限制檔零新增、零調高；`self` `172`（3 項指標下降）、`reference` `141`（2 項下降）、`arm64` `126`（2 項下降，零差異）、`macos` `124`（未變更）、`bootstrap/exemptions.json` `141`（未變更）。
+- **驗收結果**：
+  - **Windows AMD64 四向固定點**：`build\out441\{one,two,three,pinned1,pinned2}.exe` 五檔完全一致（SHA-256 `5F6D27CD7123245082042FB64A89782264AF126664AD8716E65D108F47C6FA7E`）。
+  - **四前端 `check`**：`self`、`reference`、`arm64`、`macos` 皆 `RC=0`。
+  - **`--strict` 邊界實證**：`str_boundary.cl` 編譯與執行皆 `RC=0`；`str_boundary_neg_rt.cl`（`badRun`）觸發 `runtime: precondition`（`RC=1`）；`str_boundary_neg_pre.cl` 靜態拒絕 `precondition PickStrict`；`str_boundary_neg_range.cl` 靜態拒絕 `argument-range smallArg`。
+  - **Linux AMD64 交叉編譯與自舉稽核**：`build\out441\two-linux-amd64`（`1,363,648` B、`BFB983D5AA3DCE66ACBD18365479198CB20D8B2F874CB22F4E4A3F720A64E875`）；`python tools/bootstrap_native.py` 通過（`569` 嚴格／`141` 豁免、`0` 變動）。
+  - **Mac ARM64（SSH）**：`yangchiehsheng@192.168.1.171` 驗證 `macos.clproj` 固定點（`clself == clself2` = `562cf5662b301299f2ce0c9c1c2351086815fa646192597fde6dee5f91d18543`）與 `codesign --verify --strict` 通過；遠端暫存目錄 `/tmp/cl441` 已清除。（`clself2` 對未精簡的 `arm64.clproj`／`reference.clproj`／`self.clproj` 受既有專案位元組上限限制，三者已於 Windows `out441\two.exe` 通過完整 `check`。）
+
 ## 1.440
 
 Stage B1d（Issue `#44` 續批：`compiler/machine/amd64_symbols.cl` 清零）：以具備 `mProofBegin` 的 `v1.439`（`build\out439\two.exe`）作為自舉種子，將 `compiler/machine/amd64_symbols.cl` 最後 2 個豁免程序轉換為已形式證明的效果化 `<i64>` 程序：`mBss`（`MachineBss<i64>`，`effects [mNext, mSymbols, failAt]`）與 `mLit`（`MachineLit<i64>`，`effects [mLiteral, mValues, mValueCount, mDataBytes, mNext, mSymbols, len, failAt]`，補齊 `vc >= 65536`、`lbl < 80000 || lbl >= 262144` 與 `mSymbols[lbl] != 0` 守衛）。**`compiler/machine/amd64_symbols.cl` 正式達成零豁免程序、零未型別化緩衝區。**

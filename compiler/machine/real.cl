@@ -1,3 +1,74 @@
+intent SymJoinExt(ka:string, sameL:0..1, endsA:-131071..131071,
+                 kb:string, sameR:0..1, endsB:-131071..131071) -> -131071..131071 {
+    uses [];
+    ensures result == (ka=="join" && sameL==1 ? endsA : kb=="join" && sameR==1 ? -endsB : 0);
+}
+fn mSymJoin implements SymJoinExt {
+    return [ka,sameL,endsA,kb,sameR,endsB] = ka=="join" && sameL==1 ? endsA : kb=="join" && sameR==1 ? -endsB : 0;
+}
+
+intent SymSpanCheck(ka:string, kb:string, sameOwner:0..1, sameEnd:0..1) -> 0..1 {
+    uses [];
+    ensures result == (ka=="span" && kb=="span" && sameOwner==1 && sameEnd==1 ? 1 : 0);
+}
+fn mSymSpan implements SymSpanCheck {
+    return [ka,kb,sameOwner,sameEnd] = ka=="span" && kb=="span" && sameOwner==1 && sameEnd==1 ? 1 : 0;
+}
+
+intent SymTextPred<i64>(opId:string, otherOp:string, pred:1..6 @Predicate,
+        used:0..32, lx:-9223372036854775808..9223372036854775807,
+        hx:-9223372036854775808..9223372036854775807,
+        ly:-9223372036854775808..9223372036854775807,
+        hy:-9223372036854775808..9223372036854775807) -> 0..1 {
+    uses [];
+    ensures result == (opId=="id" && otherOp=="text" && used<32 &&
+        (pred==2 || pred==5) && lx<hy && hx>ly && (lx<hx || ly<hy) ? 1 : 0);
+}
+fn mSymTextPred implements SymTextPred {
+    return [opId,otherOp,used,pred,lx,hy,hx,ly] =
+        opId=="id" && otherOp=="text" && used<32 &&
+        (pred==2 || pred==5) && lx<hy && hx>ly && (lx<hx || ly<hy) ? 1 : 0;
+}
+
+intent SymCorner<i64>(cr[1]:0..1, opA:0..1, opB:0..1,
+        orgA:-9223372036854775808..9223372036854775807,
+        orgB:-9223372036854775808..9223372036854775807, dir:0..1) -> 0..0 {
+    uses [];
+    updates cr[0] = cr[0]==1 && opA==0 && opB==0 && (orgA!=orgB ? 1 : 0)==dir ? 1 : 0;
+    ensures result == 0;
+}
+proc mSymCorner implements SymCorner {
+    [cr,opA,opB,orgA,orgB,dir] cr[0] = cr[0]==1 && opA==0 && opB==0 && (orgA!=orgB ? 1 : 0)==dir ? 1 : 0;
+    [] return 0;
+}
+
+intent SymChoiceRow(tag:1..32767, payload:0..32767, covered:0..7, rows[256]:0..32767) -> 0..32767 {
+    uses [];
+    ensures result == (tag>=33 ? (covered==0 ? tag : payload) : rows[(tag-1)*8+covered]);
+}
+proc mSymChoiceRow implements SymChoiceRow {
+    [tag] if (tag>=33) { [covered,tag,payload] return covered==0 ? tag : payload; }
+    [rows,tag,covered] return rows[(tag-1)*8+covered];
+}
+
+intent SymDemandLeft(k:string, demand:-1..2, probe:-1..6) -> -1..1 {
+    uses [];
+    ensures result == (probe!=0 || demand==0 || demand==2 ? 0 :
+        k=="!" ? -demand : k=="&&" && demand==1 ? 1 : k=="||" && demand== -1 ? -1 : 0);
+}
+fn mSymDemandLeft implements SymDemandLeft {
+    return [probe,demand,k] = probe!=0 || demand==0 || demand==2 ? 0 :
+        k=="!" ? -demand : k=="&&" && demand==1 ? 1 : k=="||" && demand== -1 ? -1 : 0;
+}
+
+intent SymLeafKind(k:string) -> 0..4 {
+    uses [];
+    ensures result == (k=="num" ? 1 : k=="text" ? 2 : k=="at" ? 3 : k=="span" ? 4 : 0);
+}
+fn mSymLeafKind implements SymLeafKind {
+    return [k] = k=="num" ? 1 : k=="text" ? 2 : k=="at" ? 3 : k=="span" ? 4 : 0;
+}
+
 // Binary64 values are ordered integer keys: the sign and the 63 magnitude
 // bits of one finite value. Integer order and equality of keys are the
 // order and equality of the numbers.
@@ -1337,34 +1408,37 @@ unverified proc realValue(e,frame,code,at) uses [singleFinite,realNormStep,realE
     [arithmeticTerm,v,op,e,x,y] return arithmeticTerm(v,op[e],x,y);
 }
 // Only proveLoop requests the entry probe (2), whose result is a bit.
-unverified proc symbolic(e,frame,demand) uses [builtinHi,builtinNames,groupForm,textChoiceReady,symBound,effectList,bindFlow,guardBasis,scalarAxis,delta,refineOrder,realCast,target,inRange,mRecords,mVariantMember,mProofSite,realOperator,realValue,loopPredicate,loopOperands,orderSign,decideRelation,widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,demandLeft,guardKind,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,containsRow,pendingArms,formKind,formA,formB,choiceCount,choiceRow,groupRow,choiceRows,groupOffset,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads,collecting,pre,spec,currentFn,facts,arity,mergeSigns,disjointCount,recordChoice,choiceInfo,choiceKind,direction,choiceSite,activeCall,recordDistinct,disjointLeft,disjointRight,corner,opaque,origin] {
+unverified proc symbolic(e,frame,demand) uses [mSymLeafKind,mSymChoiceRow,mSymDemandLeft,containsRow,mSymCorner,mSymTextPred,mSymJoin,mSymSpan,paramUnit,extent,proveWindow,lower,upper,fnName,writeCount,outLo,outHi,builtinHi,builtinNames,groupForm,textChoiceReady,symBound,effectList,bindFlow,guardBasis,scalarAxis,delta,refineOrder,realCast,target,inRange,mRecords,mVariantMember,mProofSite,realOperator,realValue,loopPredicate,loopOperands,orderSign,decideRelation,widthBase,mergeRange,abs,prefixOrder,orderAnswer,joinSize,literalId,compareValues,narrow,textEndpoint,issue,joinText,max,textConsequence,termOp,addOrder,orderLeft,orderRight,orderDir,precedes,comparisonCode,relation,strings,orderCount,termCount,textRank,textBytes,len,byte,count,partialProduct,knownOrder,collectChoices,choiceTarget,pendingArms,formKind,formA,formB,choiceRows,formRow,sameTermOperand,divisionSource,quotientPair,rejoinParts,lo,hi,resolveRead,arithmeticTerm,readCell,chargeSteps,steps,error,loc,op,interval,val,checked,refine,copyVal,env,slot,symbolicCall,symbolic,child,add,multiply,divide,compareReads,collecting,pre,spec,currentFn,facts,arity,disjointCount,recordChoice,choiceInfo,choiceKind,direction,activeCall,recordDistinct,disjointLeft,disjointRight,corner,opaque,origin] {
     [op,e] var k = op[e];
-    [slot,e] var ordered = slot[e]==2;
+    [slot,e] var mode = slot[e];
+    [mode] var ordered = mode==2;
     [e] var e8 = e*8;
     [val,e] var ve = val[e];
+    [target,e] var tg = target[e];
+    [loc,e] var at = loc[e];
+    [spec,currentFn] var curSpec = spec[currentFn[0]];
     [] var probe = 0;
     [demand] if (demand==2) {
         [loopPredicate,k,ordered] probe = loopPredicate(k,ordered);
-        [probe] if (probe<=0) { [probe,lo,symbolic,e] return probe<0 && !lo[symbolic(e,0,0)]; }
-        [loopOperands,op,child,e8] if (!loopOperands(op[child[e8]],op[child[e8+1]])) { [] return 0; }
+        [probe,loopOperands,op,child,e8] if (probe<=0 || !loopOperands(op[child[e8]],op[child[e8+1]])) {
+            [probe,lo,symbolic,e] return probe<0 && !lo[symbolic(e,0,0)];
+        }
     } else {
-        [mProofSite,loc,e] mProofSite[0] = loc[e];
+        [mProofSite,at] mProofSite[0] = at;
         [chargeSteps,steps] var charged = chargeSteps(steps,1);
         [charged,error] if (!charged && error("proof-budget")) {}
     }
-    [loc,e] var at = loc[e];
-    [k] if (k=="num" || k=="text") {
-        [interval,k,effectList,spec,currentFn,frame,ve,textRank,len] return interval(
-            k=="num" || effectList[spec[currentFn[0]]] && !frame ? ve : textRank(len(ve),ve),0,2);
+    [mSymLeafKind,k] var lk = mSymLeafKind(k);
+    [lk] if (lk) {
+        [lk,frame,checked,refine,copyVal,at,readCell,e,interval,effectList,curSpec,ve,textRank,len] return
+            lk>2 ? (frame<0 && lk==3 ? checked(refine(copyVal(-frame,0),at),at) : readCell(e,frame,0,0)) :
+            interval(lk==1 || effectList[curSpec] && !frame ? ve : textRank(len(ve),ve),0,2);
     }
-    // A restricted element expression has no free names or calls.
-    // Its sole permitted read denotes the previous version of this cell.
-    [frame,k] if (frame<0 && k=="at") { [checked,refine,copyVal,frame,at] return checked(refine(copyVal(-frame,0),at),at); }
     [k] if (k=="id") {
-        [env,frame,slot,e] var sourceRow = env[frame+slot[e]];
+        [env,frame,mode] var sourceRow = env[frame+mode];
         [opaque,sourceRow,orderCount] if (opaque[sourceRow] && orderCount[0]) {
-            [scalarAxis,sourceRow,slot,e,arity,currentFn,frame,collecting] var axis =
-                scalarAxis(sourceRow,slot[e],arity[currentFn[0]],frame,collecting[0]);
+            [scalarAxis,sourceRow,mode,arity,currentFn,frame,collecting] var axis =
+                scalarAxis(sourceRow,mode,arity[currentFn[0]],frame,collecting[0]);
             [axis,refineOrder,sourceRow] if (axis>=0 && refineOrder(-sourceRow)) {
                 [guardBasis,origin,sourceRow,delta,axis,opaque,orderCount,lo,hi] guardBasis(
                     origin[sourceRow,1],delta[sourceRow*16+axis,1],opaque[sourceRow,1],orderCount[3,1],lo[sourceRow],hi[sourceRow]);
@@ -1373,15 +1447,27 @@ unverified proc symbolic(e,frame,demand) uses [builtinHi,builtinNames,groupForm,
         [resolveRead,checked,refine,copyVal,sourceRow,at] return resolveRead(checked(refine(copyVal(sourceRow,0),at),at),at,1);
     }
     [k] if (k=="call") {
-        [target,e] if (!target[e]) {
+        [spec,tg] var cs = spec[tg];
+        [tg,mode] if (!tg || mode>1) {
             [] var bj = 0;
-            [bj,count,e] while (bj<count[e]) { [symbolic,child,e8,bj,frame] symbolic(child[e8+bj],frame,0); [bj] bj = bj+1; }
+            [bj,count,e] while (bj<count[e]) {
+                [cs,bj] var p = cs*8+bj;
+                [child,e8,bj] var callArg = child[e8+bj];
+                [cs,extent,p,proveWindow,callArg,frame,symbolic,inRange,lower,paramUnit,upper,issue,at,fnName,tg] if (
+                    cs && extent[p+16384] ? proveWindow(callArg,frame) :
+                    !inRange(symbolic(callArg,frame,0),lower[p],paramUnit[p]=="$string" ? 65535 : upper[p]) &&
+                    cs && issue(at,"argument-range",fnName[tg])) {}
+                [bj] bj = bj+1;
+            }
             [corner] corner[0] = 0;
-            [builtinNames,builtinHi,ve,len] var bhi = builtinNames[0] ? builtinHi(ve,len(ve),builtinNames) : 0;
-            [interval,symBound,bhi] return interval(symBound(bhi,1),bhi,1);
+            [cs,builtinNames,builtinHi,ve,len] var bhi = !cs && builtinNames[0] ? builtinHi(ve,len(ve),builtinNames) : 0;
+            [cs,writeCount,bindFlow,effectList,curSpec,interval,symBound,mode,bhi,outLo,outHi] return
+                cs && writeCount[cs] && bindFlow(-effectList[curSpec],-2,0,0,0,0) ? 0 :
+                interval(cs ? outLo[cs] : symBound(bhi,1),cs ? (mode%2 ? 65535 : outHi[cs]) : bhi,1);
         }
         [symbolicCall,e,frame] var out = symbolicCall(e,frame);
-        [bindFlow,effectList,spec,target,e,out] return bindFlow(-effectList[spec[target[e]]],-2,0,0,0,0) ? 0 : out;
+        [bindFlow,effectList,cs,mode,interval,out] return bindFlow(-effectList[cs],-2,0,0,0,0) ? 0 :
+            mode ? interval(0,65535,1) : out;
     }
     else {
         // Floating-point arithmetic takes no integer path below.
@@ -1394,34 +1480,31 @@ unverified proc symbolic(e,frame,demand) uses [builtinHi,builtinNames,groupForm,
         [collectChoices,child,e8,frame] var amount = collectChoices(child[e8],child[e8+1],frame,-1);
         [amount,choiceTarget] if (amount && choiceTarget[0]>=33) {
             [choiceTarget] var targetRow = choiceTarget[0];
-            [containsRow,pendingArms,amount,targetRow] if (containsRow(pendingArms,amount,targetRow)) { [interval] return interval(1,0,2); }
-            [formKind,targetRow] if (formKind[targetRow]=="choice") {
+            [containsRow,pendingArms,amount,targetRow] var matched = containsRow(pendingArms,amount,targetRow);
+            [matched,formKind,targetRow] if (!matched && formKind[targetRow]=="choice") {
                 [formA,targetRow] var tag = formA[targetRow];
-                [choiceCount,tag,formB,targetRow] var options = choiceCount(tag,formB[targetRow]);
-                [] var covered = 0;
-                [] var matched = 1;
-                [covered,options,matched] while (covered<options && matched) {
-                    [containsRow,pendingArms,amount,options,choiceRow,targetRow,tag,formB,covered,groupRow,choiceRows,groupOffset] matched = containsRow(pendingArms,amount,
-                        options==2 ? choiceRow(targetRow,tag,formB[targetRow],covered) :
-                        groupRow(choiceRows[groupOffset(tag),8],targetRow,options,covered));
-                    [covered] covered = covered+1;
+                [tag,formB,targetRow] var covered = tag<=32 ? formB[targetRow] : 2;
+                [] matched = 1;
+                [covered,matched] while (covered && matched) {
+                    [covered] covered = covered-1;
+                    [containsRow,pendingArms,amount,mSymChoiceRow,tag,formB,targetRow,covered,choiceRows] matched =
+                        containsRow(pendingArms,amount,mSymChoiceRow(tag,formB[targetRow],covered,choiceRows));
                 }
-                [matched] if (matched) { [interval] return interval(1,0,2); }
             }
+            [matched] if (matched) { [interval] return interval(1,0,2); }
         }
     }
-    [k] if (k=="at" || k=="span") { [readCell,e,frame] return readCell(e,frame,0,0); }
     // Only a terminal rejection of the entry guard can discard a sign.
     // Evaluate both sides of arithmetic and the test of ?: without a demand.
-    [symbolic,child,e8,frame,demand,probe,demandLeft,guardKind,byte,k,count,e] var x = symbolic(child[e8],frame,
-        demand && !probe ? demandLeft(guardKind(byte(k,0),byte(k,1),count[e]),demand) : 0);
-    [k] if (k=="?:") { [symbolic,child,e8,lo,x,frame,demand] return symbolic(child[e8+(lo[x] ? 1 : 2)],frame,demand); }
-    [k] if (k=="&&" || k=="||") { [k,lo,x,symbolic,child,e8,frame,demand] return (k=="&&")!=lo[x] ? x : symbolic(child[e8+1],frame,demand); }
-    [k] if (k=="!") { [interval,lo,x] return interval(!lo[x],0,2); }
-    [k] if (k=="#") {
+    [symbolic,child,e8,frame,mSymDemandLeft,k,demand,probe] var x = symbolic(child[e8],frame,mSymDemandLeft(k,demand,probe));
+    [k] if (k=="?:" || k=="&&" || k=="||") {
+        [k,lo,x,symbolic,child,e8,frame,demand] return k!="?:" && (k=="&&")!=lo[x] ? x :
+            symbolic(child[e8+(k=="?:" && !lo[x] ? 2 : 1)],frame,demand);
+    }
+    [k] if (k=="!" || k=="#") {
         // Length is monotone on ranks. Preserve the value identity on
         // repeated uses, but never infer equal contents from equal widths.
-        [checked,arithmeticTerm,k,x,at] return checked(arithmeticTerm(0,k,x,x),at);
+        [k,interval,lo,x,checked,arithmeticTerm,at] return k=="!" ? interval(!lo[x],0,2) : checked(arithmeticTerm(0,k,x,x),at);
     }
     [k] if (k=="neg") {
         [formKind,formRow,x] if (formKind[formRow[x]]=="neg") {
@@ -1433,8 +1516,8 @@ unverified proc symbolic(e,frame,demand) uses [builtinHi,builtinNames,groupForm,
     [symbolic,child,e8,frame] var y = symbolic(child[e8+1],frame,0);
     // Check the payload itself before adding the case offset. A result
     // within the full packed interval could still designate the next case.
-    [k,target,e,inRange,y,mRecords,mVariantMember,issue,at] if (k=="+" && target[e] &&
-            !inRange(y,0,mRecords[mVariantMember(target[e],":")]-1) && issue(at,"variant-range",target[e])) {}
+    [k,tg,inRange,y,mRecords,mVariantMember,issue,at] if (k=="+" && tg &&
+            !inRange(y,0,mRecords[mVariantMember(tg,":")]-1) && issue(at,"variant-range",tg)) {}
     [probe] if (probe) {
         [decideRelation,probe,orderSign,lo,x,hi,y] var truth = decideRelation(probe,orderSign(lo[x],hi[y]),orderSign(hi[x],lo[y]));
         [truth,orderAnswer,probe,knownOrder,x,y] return !(truth==2 ? orderAnswer(probe,knownOrder(x,y,0)) : truth);
@@ -1442,22 +1525,22 @@ unverified proc symbolic(e,frame,demand) uses [builtinHi,builtinNames,groupForm,
     // Preserve the original operands for contents, error order and slices.
     [x] var leftWidth = x;
     [y] var rightWidth = y;
-    [k,slot,e] var concat = k=="+" && slot[e]==3;
+    [k,mode] var concat = k=="+" && mode==3;
     [formRow,x] var a = formRow[x];
     [formRow,y] var b = formRow[y];
     [formA,a] var fa = formA[a];
     [formKind,a] var ka = formKind[a];
     [formB,a] var endsA = formB[a];
     [formB,b] var endsB = formB[b];
+    [formKind,b] var kb = formKind[b];
+    [formA,b] var fb = formA[b];
     [concat] if (concat) {
         [hi,x] if (!hi[x]) { [y] return y; }
         [hi,y] if (!hi[y]) { [x] return x; }
         // Both children have been checked. Equal lengths or a common
         // endpoint alone cannot establish a contiguous sequence of bytes.
-        [ka,formKind,b,sameTermOperand,fa,formA,formB,endsA,endsB] if (
-            ka=="span" && formKind[b]=="span" &&
-            sameTermOperand(fa,formA[b],0) &&
-            sameTermOperand(formB[endsA],formA[endsB],0)) {
+        [mSymSpan,ka,kb,sameTermOperand,fa,fb,formB,endsA,formA,endsB] if (
+            mSymSpan(ka,kb,sameTermOperand(fa,fb,0),sameTermOperand(formB[endsA],formA[endsB],0))) {
             [readCell,e,frame,a,b] return readCell(e,frame,a,b);
         }
         [checked,arithmeticTerm,x,at] leftWidth = checked(arithmeticTerm(0,"#",x,x),at);
@@ -1511,15 +1594,14 @@ unverified proc symbolic(e,frame,demand) uses [builtinHi,builtinNames,groupForm,
         [checked,arithmeticTerm,resultRow,x,y,at] return checked(arithmeticTerm(resultRow,"join",x,y),at);
     }
     [k] if (k=="+" || k=="-") {
-        [k,sameTermOperand,lo,hi,x,y] if (k=="+" || (!sameTermOperand(x,y,-1) && (lo[y] || hi[y]))) {
-            [rejoinParts,k,x,y,at] var joined = rejoinParts(k,x,y,at,0);
-            [joined] if (joined) { [checked,joined,at] return checked(joined,at); }
-        }
-        [grouped,checked,arithmeticTerm,add,x,y,k,at] return grouped ? grouped : checked(arithmeticTerm(add(x,y,k=="+" ? 1 : -1,at),k,x,y),at);
+        [k,sameTermOperand,lo,hi,x,y,rejoinParts,at] var joined =
+            k=="+" || (!sameTermOperand(x,y,-1) && (lo[y] || hi[y])) ? rejoinParts(k,x,y,at,0) : 0;
+        [joined,grouped,checked,arithmeticTerm,add,x,y,k,at] return joined ? checked(joined,at) :
+            grouped ? grouped : checked(arithmeticTerm(add(x,y,k=="+" ? 1 : -1,at),k,x,y),at);
     }
     [k] if (k=="*") {
         [ka] var leftQuotient = ka=="/";
-        [formKind,b] var rightQuotient = formKind[b]=="/";
+        [kb] var rightQuotient = kb=="/";
         [leftQuotient,sameTermOperand,endsA,y] var matchedLeft = leftQuotient && sameTermOperand(endsA,y,0);
         [quotientPair,a,b,leftQuotient,rightQuotient,matchedLeft,sameTermOperand,endsB,x] var pair =
             quotientPair(a,b,leftQuotient,rightQuotient,matchedLeft,
@@ -1527,8 +1609,8 @@ unverified proc symbolic(e,frame,demand) uses [builtinHi,builtinNames,groupForm,
         [pair] if (pair) { [checked,rejoinParts,k,x,y,at,pair] return checked(rejoinParts(k,x,y,at,pair),at); }
         [leftQuotient,partialProduct,fa,lo,endsA,hi,y,knownOrder] var partial = leftQuotient ?
             partialProduct(fa,lo[endsA],hi[endsA],lo[y],hi[y],knownOrder(y,endsA,0)) : 0;
-        [partial,rightQuotient,partialProduct,formA,b,lo,endsB,hi,x,knownOrder] partial = !partial && rightQuotient ?
-            partialProduct(formA[b],lo[endsB],hi[endsB],lo[x],hi[x],knownOrder(x,endsB,0)) : partial;
+        [partial,rightQuotient,partialProduct,fb,lo,endsB,hi,x,knownOrder] partial = !partial && rightQuotient ?
+            partialProduct(fb,lo[endsB],hi[endsB],lo[x],hi[x],knownOrder(x,endsB,0)) : partial;
         [checked,arithmeticTerm,multiply,x,y,at,partial,k] return checked(arithmeticTerm(multiply(x,y,at,partial),k,x,y),at);
     }
     [k] if (k=="/" || k=="%") {
@@ -1539,12 +1621,11 @@ unverified proc symbolic(e,frame,demand) uses [builtinHi,builtinNames,groupForm,
         [original,interval,value,x,y,checked,arithmeticTerm,k,at] return !original ? interval(0,0,2) :
             checked(value<=x || value<=y ? value : arithmeticTerm(value,k,original,y),at);
     }
-    [slot,e,ordered] if (slot[e]==1 || ordered) {
+    [mode] if (mode) {
         [comparisonCode,byte,k] var predicate = comparisonCode(byte(k,0),byte(k,1));
         // Appending bytes cannot move a prefix backwards.
-        [ka,b,sameTermOperand,fa,formA,y,x,endsA,endsB,formKind] var extension =
-            ka=="join" && sameTermOperand(fa,y,-1) ? endsA :
-            formKind[b]=="join" && sameTermOperand(formA[b],x,-1) ? -endsB : 0;
+        [mSymJoin,ka,sameTermOperand,fa,y,endsA,kb,fb,x,endsB] var extension =
+            mSymJoin(ka,sameTermOperand(fa,y,-1),endsA,kb,sameTermOperand(fb,x,-1),endsB);
         [extension] if (extension) {
             [checked,arithmeticTerm,abs,extension,at] var suffixSize = checked(arithmeticTerm(0,"#",abs(extension),abs(extension)),at);
             [orderAnswer,predicate,prefixOrder,extension,lo,suffixSize,hi] var verdict = orderAnswer(predicate,prefixOrder(extension<0,lo[suffixSize],hi[suffixSize]));
@@ -1553,14 +1634,14 @@ unverified proc symbolic(e,frame,demand) uses [builtinHi,builtinNames,groupForm,
         // Slices sharing an owner and start are ordered by their ends.
         // Without a shared prefix, orderAnswer leaves the result unknown.
         [] var sliceSide = 3;
-        [ka,formKind,b,sameTermOperand,fa,formA,endsA,endsB] if (ka=="span" && formKind[b]=="span" &&
-            sameTermOperand(fa,formA[b],0) && sameTermOperand(formA[endsA],formA[endsB],0)) {
+        [mSymSpan,ka,kb,sameTermOperand,fa,fb,formA,endsA,endsB] if (mSymSpan(ka,kb,
+            sameTermOperand(fa,fb,0),sameTermOperand(formA[endsA],formA[endsB],0))) {
             [knownOrder,formB,endsA,endsB] sliceSide = knownOrder(formB[endsA],formB[endsB],0);
         } else {
             [ka,hi,formA,endsA,sameTermOperand,fa,y] var leftPrefix =
                 ka=="span" && !hi[formA[endsA]] && sameTermOperand(fa,y,0);
-            [leftPrefix,formKind,b,hi,formA,endsB,sameTermOperand,x] if (leftPrefix ||
-                formKind[b]=="span" && !hi[formA[endsB]] && sameTermOperand(formA[b],x,0)) {
+            [leftPrefix,kb,hi,formA,endsB,sameTermOperand,fb,x] if (leftPrefix ||
+                kb=="span" && !hi[formA[endsB]] && sameTermOperand(fb,x,0)) {
                 [leftPrefix,y,x] var whole = leftPrefix ? y : x;
                 [mergeRange,leftPrefix,knownOrder,formB,endsA,endsB,checked,arithmeticTerm,whole,at] sliceSide =
                     mergeRange(leftPrefix ? -2 : 2,knownOrder(formB[leftPrefix ? endsA : endsB],checked(arithmeticTerm(0,"#",whole,whole),at),0),!leftPrefix);
@@ -1577,18 +1658,17 @@ unverified proc symbolic(e,frame,demand) uses [builtinHi,builtinNames,groupForm,
         // An unconstrained text parameter can match the literal or miss
         // it on either side. Rank order is private to the verifier. Keep
         // only equality or a symmetric exclusion, never a directed sign.
-        [textChoiceReady,ordered,prior,frame,demand,collecting,pre,spec,currentFn,facts] if (textChoiceReady(ordered,prior,frame,demand,collecting[0],pre[spec[currentFn[0]]],facts[0])) {
+        [textChoiceReady,ordered,prior,frame,demand,collecting,pre,curSpec,facts] if (textChoiceReady(ordered,prior,frame,demand,collecting[0],pre[curSpec],facts[0])) {
             [op,child,e8] var reverseText = op[child[e8]]=="text";
             [child,e8,reverseText] var subjectText = child[e8+reverseText];
-            [op,subjectText,child,e8,reverseText,slot,arity,currentFn,mergeSigns,predicate,orderSign,lo,x,hi,y,disjointCount] if (
-                    op[subjectText]=="id" && op[child[e8+1-reverseText]]=="text" && slot[subjectText]<arity[currentFn[0]] &&
-                    mergeSigns(predicate,0,0,orderSign(lo[x],hi[y]),orderSign(hi[x],lo[y]),
-                        lo[x]<hi[x] || lo[y]<hi[y],disjointCount[0])) {
+            [mSymTextPred,op,subjectText,child,e8,reverseText,predicate,slot,arity,currentFn,disjointCount,lo,x,hi,y] if (mSymTextPred(
+                    op[subjectText],op[child[e8+1-reverseText]],predicate,
+                    slot[subjectText]<arity[currentFn[0]] ? disjointCount[0] : 32,lo[x],hi[x],lo[y],hi[y])) {
                 [sameTermOperand,x,y] if (sameTermOperand(x,y,-2)) { [interval,relation,predicate] return interval(relation(predicate,1),0,2); }
                 [knownOrder,x,y] if (knownOrder(x,y,0)==3) {
                     [facts] var nextText = facts[0]+1;
-                    [recordChoice,facts,choiceInfo,nextText,choiceKind,direction,choiceSite,activeCall,e] recordChoice(
-                        facts,choiceInfo[nextText*3,3],choiceKind[nextText,1],direction[nextText,1],choiceSite(activeCall[0],e),0,1,3);
+                    [recordChoice,facts,choiceInfo,nextText,choiceKind,direction,activeCall,e] recordChoice(
+                        facts,choiceInfo[nextText*3,3],choiceKind[nextText,1],direction[nextText,1],activeCall[0]*131072+e,0,1,3);
                     [direction,nextText] if (direction[nextText]) {
                         [recordDistinct,disjointCount,disjointLeft,disjointRight,x,y] recordDistinct(
                             disjointCount,disjointLeft,disjointRight,x,y);
@@ -1597,8 +1677,8 @@ unverified proc symbolic(e,frame,demand) uses [builtinHi,builtinNames,groupForm,
                             orderCount,orderLeft,orderRight,orderDir,x,y,0,0);
                     }
                     // Keep a witness only when this choice contains the lower corner.
-                    [corner,opaque,x,y,origin,direction,nextText] corner[0] = corner[0] && !(opaque[x] || opaque[y]) &&
-                        (origin[x]!=origin[y])==direction[nextText];
+                    [mSymCorner,corner,opaque,x,y,origin,direction,nextText] mSymCorner(
+                        corner,opaque[x],opaque[y],origin[x],origin[y],direction[nextText]);
                     [interval,relation,predicate,direction,nextText] return interval(relation(predicate,direction[nextText]),0,2);
                 }
             }

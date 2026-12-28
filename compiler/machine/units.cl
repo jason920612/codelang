@@ -1,3 +1,65 @@
+intent CallMode(efCaller:0..65535, efCallee:0..65535, hasIn:0..1,
+                outU:0..65535, strTag:1..65535, flag[1]:0..1, callSlot[1]:0..3,
+                owned[1]:0..1) -> 0..65535 {
+    uses [];
+    updates flag[0] = efCaller!=0 && efCallee==0 && (hasIn==1 || outU==strTag) ? 1 : flag[0];
+    updates callSlot[0] = efCaller!=0 && efCallee==0 ?
+        (hasIn*2 + (outU==strTag ? 1 : 0)) : 0;
+    updates owned[0] = !(efCaller!=0 && efCallee==0) && outU==strTag ? 1 : owned[0];
+    ensures result == (efCaller!=0 && efCallee==0 && outU==strTag ? 0 : outU);
+}
+proc mCallMode implements CallMode {
+    [efCaller,efCallee] if (efCaller!=0 && efCallee==0) {
+        [owned] owned[0] = owned[0];
+        [hasIn] if (hasIn==1) {
+            [flag] flag[0] = 1;
+            [callSlot,outU,strTag] callSlot[0] = outU==strTag ? 3 : 2;
+            [outU,strTag] return outU==strTag ? 0 : outU;
+        }
+        [outU,strTag] if (outU==strTag) {
+            [flag] flag[0] = 1;
+            [callSlot] callSlot[0] = 1;
+            [] return 0;
+        }
+        [flag] flag[0] = flag[0];
+        [callSlot] callSlot[0] = 0;
+        [outU] return outU;
+    }
+    [flag] flag[0] = flag[0];
+    [callSlot] callSlot[0] = 0;
+    [owned,outU,strTag] owned[0] = outU==strTag ? 1 : owned[0];
+    [outU] return outU;
+}
+
+intent UnitOp(k:string, mode:0..1, a:0..65536, b:0..65536) -> -1..65536 {
+    uses [];
+    ensures result == (mode==0 ? (k=="*" ? 1 : k=="/" ? -1 : 0) :
+        (k=="*" || k=="/" ? a : k=="+" || k=="-" || k=="%" ? b : 0));
+}
+fn mUnitOp implements UnitOp {
+    return [mode,k,a,b] = mode==0 ? (k=="*" ? 1 : k=="/" ? -1 : 0) :
+        (k=="*" || k=="/" ? a : k=="+" || k=="-" || k=="%" ? b : 0);
+}
+
+intent RootStep(cell[1]:-32..32) -> 0..1 {
+    uses [RealRootUnit];
+    updates cell[0] = cell[0]%2==0 ? cell[0]/2 : 17;
+    ensures result == (cell[0]%2==0 ? 0 : 1);
+}
+proc mRootStep implements RootStep {
+    [realRootUnit,cell] var r: -16..17 = realRootUnit(cell[0]);
+    [cell,r] cell[0] = r;
+    [r] return r==17 ? 1 : 0;
+}
+
+intent CallArgUnit(mode:0..3, u:0..65535, strTag:1..65535) -> 0..65535 {
+    uses [];
+    ensures result == (mode>=2 && u==strTag ? 0 : u);
+}
+fn mCallArg implements CallArgUnit {
+    return [mode,u,strTag] = mode>=2 && u==strTag ? 0 : u;
+}
+
 // Optional nominal units are part of the contract. A plain integer value
 // has unit 0. Only integer literals can adapt to their expected unit.
 // This marker cannot be spelled as a nominal unit. Only checked code
@@ -31,27 +93,28 @@ unverified proc unitPair(a,b,mode,at) uses [mRecords,mVariantPair,byte,unitRule,
     [parseFactors,b,mode,at] parseFactors(b,mode,at);
     [canonicalUnit,at] return canonicalUnit(at);
 }
-unverified proc measure(e,f) uses [effectList,factorState,parseFactors,exponent,realRootUnit,canonicalUnit,realCast,mRecords,mVariantName,mVariantMember,byte,realSpelling,strings,ownedText,extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
+unverified proc measure(e,f) uses [hasString4,mCallMode,mUnitOp,mRootStep,mCallArg,boundaryUse,effectList,factorState,parseFactors,exponent,canonicalUnit,realCast,mRecords,mVariantName,mVariantMember,byte,realSpelling,strings,ownedText,extent,stringRule,issue,op,loc,val,outUnit,spec,slot,arity,paramUnit,target,varUnit,nodeUnit,child,indexUnit,unitPair,measure,count,concreteUnit] {
     [realSpelling,op,e] var k = realSpelling(op[e]);
     [loc,e] var at = loc[e];
     [e] var e8 = e*8;
-    [k] if (k=="text") { [effectList,spec,f] return effectList[spec[f]] ? 0 : "$string"; }
+    [spec,f] var sf = spec[f];
     // The target of a nominal literal is its unit. A plain number can
     // still adapt to the surrounding unit, including in old graphs.
     [target,e] var d = target[e];
-    [k] if (k=="num") { [d] return d ? d : 65536; }
+    [k] if (k=="text" || k=="num") { [k,d,effectList,sf] return k=="num" ? (d ? d : 65536) : effectList[sf] ? 0 : "$string"; }
     [k] if (k=="call") {
         [spec,d] var s = spec[d];
+        [s] var s8 = s*8;
+        [mCallMode,effectList,sf,s,hasString4,paramUnit,s8,outUnit,boundaryUse,d,slot,e,ownedText,f] var resultType =
+            mCallMode(effectList[sf],effectList[s],hasString4(paramUnit[s8,8],"$string"),outUnit[s],"$string",boundaryUse[d,1],slot[e,1],ownedText[f,1]);
         [] var j = 0;
         [j,count,e] while (j<count[e]) {
             [child,e8,j] var argExpr = child[e8+j];
-            [unitPair,paramUnit,s,j,measure,argExpr,f,loc] unitPair(paramUnit[s*8+j],measure(argExpr,f),0,loc[argExpr]);
+            [unitPair,mCallArg,slot,e,paramUnit,s8,j,measure,argExpr,f,loc] unitPair(
+                mCallArg(slot[e],paramUnit[s8+j],"$string"),measure(argExpr,f),0,loc[argExpr]);
             [j] j = j+1;
         }
-        [j,arity,d] if (j<arity[d]) { [paramUnit,s,j] return paramUnit[s*8+j]; }
-        [outUnit,s] var resultType = outUnit[s];
-        [resultType] if (resultType=="$string") { [ownedText,f] ownedText[f] = 1; }
-        [resultType] return resultType;
+        [j,arity,d,paramUnit,s8,resultType] return j<arity[d] ? paramUnit[s8+j] : resultType;
     }
     // Only the two projections built by the adjacent handler may
     // unpack a return word. Their input is a checked producer binding.
@@ -62,11 +125,11 @@ unverified proc measure(e,f) uses [effectList,factorState,parseFactors,exponent,
     [k,measure,child,e8,f] var a = k=="id" ? 0 : measure(child[e8],f);
     [k,extent,d] if (k=="id" || k=="span" || k=="at" && !extent[d]) {
         [slot,e] var idx = slot[e];
-        [val,e,outUnit,spec,f,idx,arity,paramUnit,d,varUnit,nodeUnit] var source =
-            val[e]=="result" ? outUnit[spec[f]] : idx<arity[f] ? paramUnit[spec[f]*8+idx] :
+        [val,e,outUnit,sf,idx,arity,f,paramUnit,d,varUnit,nodeUnit] var source =
+            val[e]=="result" ? outUnit[sf] : idx<arity[f] ? paramUnit[sf*8+idx] :
             d ? varUnit[d] : nodeUnit[f*32+idx-arity[f]];
         [k] if (k=="id") { [source] return source; }
-        [source] if (source!="$string") { [issue,at,val,e] issue(at,"type",val[e]); }
+        [source,issue,at,val,e] if (source!="$string" && issue(at,"type",val[e])) {}
         [unitPair,a,at] unitPair(0,a,0,at);
         [k] if (k=="span") {
             [unitPair,measure,child,e8,f,at] unitPair(0,measure(child[e8+1],f),0,at);
@@ -76,31 +139,25 @@ unverified proc measure(e,f) uses [effectList,factorState,parseFactors,exponent,
         }
         [] return 0;
     }
-    [a,byte,k,mRecords] if (mRecords["@variant"] && a>0 && a<65536 && byte(a,0)==64 && k!="==" && k!="!=") {
-        [issue,at,k] issue(at,"variant-type",k);
-    }
+    [a,byte,k,mRecords,issue,at] if (mRecords["@variant"] && a>0 && a<65536 && byte(a,0)==64 && k!="==" && k!="!=" && issue(at,"variant-type",k)) {}
     [k] if (k=="at" || k=="slice") {
         [unitPair,indexUnit,d,a,at] unitPair(indexUnit[d],a,0,at);
         [varUnit,d] return varUnit[d];
     }
-    [k] if (k=="#") {
-        [a,issue,at,k] return a=="$string" ? 0 : issue(at,"type",k);
-    }
-    [k,realCast] if (k=="neg" || k=="!" || realCast(k)) {
-        [a] if (a=="$string") { [issue,at,k] issue(at,"type",k); }
+    [k,realCast] if (k=="neg" || k=="!" || k=="#" || realCast(k)) {
+        [k,a,issue,at] if ((k=="#")!=(a=="$string") && issue(at,"type",k)) {}
         [k,concreteUnit,a] if (k=="sqrt" && concreteUnit(a)) {
             [factorState] factorState[0]=0;
             [parseFactors,a,at] parseFactors(a,1,at);
             [] var pos=0;
             [pos,factorState] while (pos<factorState[0]) {
-                [exponent,pos,realRootUnit] var reduced=realRootUnit(exponent[pos]);
-                [reduced] if (reduced==17) { [issue,at,a] issue(at,"sqrt-unit",a); }
-                [exponent,pos,reduced] exponent[pos]=reduced;
+                [mRootStep,exponent,pos] var odd = mRootStep(exponent[pos,1]);
+                [odd,issue,at,a] if (odd && issue(at,"sqrt-unit",a)) {}
                 [pos] pos=pos+1;
             }
             [canonicalUnit,at] return canonicalUnit(at);
         }
-        [a] return a;
+        [k,a] return k=="#" ? 0 : a;
     }
     [measure,child,e8,f] var b = measure(child[e8+1],f);
     [k,d] if (k=="+" && d) {
@@ -111,14 +168,14 @@ unverified proc measure(e,f) uses [effectList,factorState,parseFactors,exponent,
         [unitPair,b,measure,child,e8,f,at] return unitPair(b,measure(child[e8+2],f),0,at);
     }
     [stringRule,a,b,k] var textOp = stringRule(a=="$string",b=="$string",k);
-    [textOp] if (textOp<0) { [issue,at,k] issue(at,"type",k); }
+    [textOp,issue,at,k] if (textOp<0 && issue(at,"type",k)) {}
     [textOp] if (textOp) {
         [slot,e,textOp] slot[e] = textOp;
         [textOp] if (textOp==3) { [ownedText,f] ownedText[f] = 1; [] return "$string"; }
         [] return 0;
     }
-    [unitPair,a,b,k,at] var merged = unitPair(a,b,k=="*" ? 1 : k=="/" ? -1 : 0,at);
-    [k,merged,concreteUnit] return k=="*" || k=="/" ? merged : k=="+" || k=="-" || k=="%" ? concreteUnit(merged) : 0;
+    [unitPair,a,b,mUnitOp,k,at] var merged = unitPair(a,b,mUnitOp(k,0,0,0),at);
+    [mUnitOp,k,merged,concreteUnit] return mUnitOp(k,1,merged,concreteUnit(merged));
 }
 
 unverified proc measureBlock(i,f) uses [heapResult,ownedText,issue,action,measure,rhs,stLine,unitPair,varUnit,lhs,outUnit,spec,invExpr,rankExpr,yes,no,measureBlock,after] {
