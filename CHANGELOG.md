@@ -2,6 +2,20 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.449
+
+放寬 `compiler/addresses.cl` 中緩衝區借用與切片起點契約的容量上界至 `2,097,152`（為 `v1.450` 啟用 `child[2097152]` 消除最後一個 `runtime: argument-range` 障礙）：將 `ViewStarts`（`physical: 1..2097152 -> 0..2097152`）、`KnownAlias`（`capacityLimit: 1..2097152`）與 `LoanGuard`（`capacityLimit: 1..2097152`）以及 `tools/audit_native.py` 對應規則放寬至 `2,097,152`；維持 `LiteralOffset`、`LoanShift`、`RelativeGuard` 與 `loops.cl:WriteBound` 不變以避免無關漣漪。
+
+- **已形式證明 vs 執行期檢查與豁免**：
+  - **靜態已證明**：`compiler/contracts.json` 與四個 `.clproj` 契約／效果基線同步；`tools/audit_native.py`（`capacity = [1, 1 << 21]`、`viewStarts` 上界 `1 << 21`）通過。
+  - **執行期強制檢查**：`bootstrap/seed.json`（SHA-256 `f7635751b9e67f1f789f35699a88d91be86d51b62b2409cd21f9326d0c3f7648`）與 `bootstrap/seed.c`（僅 `z_viewStarts`、`z_loanGuard` 兩行差異）同步更新。
+  - **仍豁免項目**：五份豁免上限檔**零變動**（`self` `149`、`reference` `141`、`arm64` `126` 零差異、`macos` `124`、`bootstrap/exemptions.json` `141`）。
+- **驗收結果**：
+  - **2 MiB 緩衝區驗證**：`buffer b[2097152];` 透過 `bindBuffers`/`viewStarts` 進行唯讀與可寫切片呼叫（`f(b[0, 8])`、`f(b[i, 1])`）皆 `RC=0`。
+  - **Windows AMD64 四向固定點**：`build\out449\{two,three,cross2}.exe`（`out448` 與 `out447` 雙種子）完全一致（SHA-256 `0C043E380BE75962821E469A51EC9E4B743EF7065B98EC680CDD945244A35507`）。
+  - **四前端 `check`**：`self`（`149`）、`reference`（`141`）、`arm64`（`126`）、`macos`（`124`）皆 `RC=0`。
+  - **Linux AMD64 交叉編譯與自舉稽核**：`build\out449\clself-linux`（`1,363,784` B、`3C53D971F53C89FC2BA9131B0205EA9C6FC068C841EF23E236D9675CAFE9DFC8`）；`python tools/bootstrap_native.py` 通過（`569` 嚴格／`141` 豁免、`0` 變動）；`str_boundary.cl` `--strict` 編譯與執行皆 `RC=0`。
+
 ## 1.448
 
 檢視與切片寬度契約擴張（讓 `v1.449` 可啟用 `child[2097152]` 而不觸發 `bindName`／`proveWindow` 執行期 `argument-range`）：將 `compiler/machine/views.cl` 的 `NamedView`（`0..2097152 -> -1..2097152`）、`compiler/machine/binding_limits.cl` 的 `ViewWindow`（`extD: 0..2097152 -> 0..2097153`）與 `ViewFault`（`physical: -1..2097152`、`window: 0..2097153`），以及 `compiler/checked.cl` 的 `SliceLimit`（`available: 0..2097152 -> -1..2097151`）與 `tools/audit_native.py` 規則同步放寬至 `2,097,152`。

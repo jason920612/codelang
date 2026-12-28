@@ -5191,7 +5191,7 @@ return (0LL);
 return (f_sliceLimit(v0, v2) + (1LL));
 }
 static V z_viewStarts(V v0,V v1,V v2){
-if(v0<1LL||v0>1048576LL) cl_stop("argument-range");
+if(v0<1LL||v0>2097152LL) cl_stop("argument-range");
 if(v1<0LL||v1>1024LL) cl_stop("argument-range");
 if(v2<1LL||v2>1024LL) cl_stop("argument-range");
 return f_viewStarts(v0,v1,v2);}
@@ -5307,7 +5307,7 @@ static V z_loanGuard(V v0,V v1,V v2,V v3,V v4,V v5,V v6,V v7){
 if(v0<1LL||v0>512LL) cl_stop("argument-range");
 if(v1<1LL||v1>512LL) cl_stop("argument-range");
 if(v2<0LL||v2>16LL) cl_stop("argument-range");
-if(v3<1LL||v3>1048576LL) cl_stop("argument-range");
+if(v3<1LL||v3>2097152LL) cl_stop("argument-range");
 if(v4<0LL||v4>1024LL) cl_stop("argument-range");
 if(v5<0LL||v5>1024LL) cl_stop("argument-range");
 if(v6<-1LL||v6>1048575LL) cl_stop("argument-range");

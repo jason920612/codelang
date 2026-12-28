@@ -5133,7 +5133,7 @@ def check_loan_rules(functions):
     from prove_runtime import require
     rule = contract_rule(functions, LOAN_FUNCTIONS, "slice guard")
     bit, ident, site = [0, 1], [0, 65535], [0, LAST_STATEMENT]
-    mask, width, capacity = [0, (1 << 28) - 1], [0, 1024], [1, 1 << 20]
+    mask, width, capacity = [0, (1 << 28) - 1], [0, 1024], [1, 1 << 21]
     bounded, delta = [-1, (1 << 20) - 1], [1 - (1 << 20), (1 << 20) - 1]
 
     def both(*parts):
@@ -5182,7 +5182,7 @@ def check_loan_rules(functions):
     rule("loanGuard", [["firstOwner", [1, 512]], ["secondOwner", [1, 512]], ["writes", [0, 16]], *inputs],
          [-1, 1], choose(unrelated, 0, choose(whole, -1, choose(outside, 1, choose(gap, 0, -1)))), uses=["KnownAlias"])
     ok = both(["==", "window", "expected"], ["<=", "window", "physical"])
-    rule("viewStarts", [["physical", capacity], ["window", width], ["expected", [1, 1024]]], [0, 1 << 20],
+    rule("viewStarts", [["physical", capacity], ["window", width], ["expected", [1, 1024]]], [0, 1 << 21],
          choose(["==", "window", 0], choose(["==", "physical", "expected"], 1, 0),
                 choose(ok, ["+", ["-", "physical", "window"], 1], 0)), uses=["SliceLimit"])
     # The same half-open index test rejects all zero-width windows.

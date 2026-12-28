@@ -53,7 +53,7 @@ proc tempUse implements TempUse {
 
 // A whole buffer (window zero) has one legal start only for an exact
 // match. A slice uses the same number of starts as cl_index in emitted C.
-intent ViewStarts(physical: 1..1048576, window: 0..1024, expected: 1..1024) -> 0..1048576 {
+intent ViewStarts(physical: 1..2097152, window: 0..1024, expected: 1..1024) -> 0..2097152 {
     uses [SliceLimit];
     ensures result == (window == 0 ? (physical == expected ? 1 : 0) :
         window == expected && window <= physical ? physical - window + 1 : 0);
@@ -172,7 +172,7 @@ proc publishGuards implements PublishGuards {
 
 // -1 rejects visible overlap, 0 needs no guard, 1 requires a runtime check.
 intent LoanGuard(firstOwner: 1..512, secondOwner: 1..512, writes: 0..16,
-        capacityLimit: 1..1048576, leftWidth: 0..1024, rightWidth: 0..1024,
+        capacityLimit: 1..2097152, leftWidth: 0..1024, rightWidth: 0..1024,
         left: -1..1048575, right: -1..1048575) -> -1..1 {
     uses [KnownAlias];
     ensures result == (firstOwner != secondOwner || writes == 0 ? 0 :
@@ -203,7 +203,7 @@ proc literalOffset implements LiteralOffset {
 // A zero width denotes a whole buffer. Products fit in 1024 squared.
 // Only -1 denotes an unknown offset. For two in-bounds slices,
 // compare the gap between starts with the width of the earlier slice.
-intent KnownAlias(capacityLimit: 1..1048576, leftWidth: 0..1024, rightWidth: 0..1024,
+intent KnownAlias(capacityLimit: 1..2097152, leftWidth: 0..1024, rightWidth: 0..1024,
     left: -1..1048575, right: -1..1048575) -> 0..1 {
     uses [];
     ensures result == (leftWidth * rightWidth == 0 ? 1 :
