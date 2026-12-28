@@ -638,3 +638,87 @@ unverified proc readCell(e,frame,first,last) uses [op,spanText,max,literalId,tex
     }
     [resolveRead,v,at] return resolveRead(v,at,1);
 }
+
+// Merge resource access states across both arms of a branch or loop.
+unverified proc bindBranches(f,i,n,depth,used,resume) uses [loopKind,loanCount,loopPlan,mergeAccess,arity,entryState,accessState,bindFlow,yes,saveAccess,accessRow,no,issue,stLine,local] {
+    [arity,f] var first = arity[f];
+    [first] var j = first;
+    [j,n] while (j<n) {
+        [saveAccess,entryState,accessRow,depth,accessState,j,first,n] j =
+            saveAccess(entryState[accessRow(depth,j),1],accessState[j,1],0,j,first,n);
+    }
+    [loanCount] var prior = loanCount[0];
+    [bindFlow,f,yes,i,n,depth,used,resume] var left = bindFlow(f,yes[i],n,depth+1,used,resume);
+    [loopPlan,loopKind,i,prior,loanCount,left] loopKind[i] = loopPlan(prior,loanCount[0],left);
+    [first] j = first;
+    [j,n] while (j<n) {
+        [saveAccess,entryState,accessRow,depth,accessState,j,first,n] j =
+            saveAccess(entryState[accessRow(depth,j),1],accessState[j,1],1,j,first,n);
+    }
+    [bindFlow,f,no,i,n,depth,used,resume] var right = bindFlow(f,no[i],n,depth+1,used,resume);
+    [first] j = first;
+    [j,n] while (j<n) {
+        [mergeAccess,entryState,accessRow,depth,accessState,left,right,j,first,n,f] j =
+            mergeAccess(entryState[accessRow(depth,j)],accessState[j,1],left,right,j,first,n,f);
+        [j] if (j<0) {
+            [issue,stLine,i,local,j] issue(stLine[i],"state-merge",local[-j]);
+        }
+    }
+    [left,right] return left && right;
+}
+
+// Emit source, graph, or proof-body representation of a statement block.
+unverified proc showBlock(i,json,d) uses [groupHead,val,executable,statementAfter,extent,num,showRange,statementHead,proofHead,invExpr,invDeps,rankExpr,rankDeps,put,part,indent,effectRecord,deps,action,variable,showExpr,lhs,rhs,showBlock,yes,no,after] {
+    // One space per column, including the deepest statement at level 49.
+    [json,part,indent,d] var lead = json ? "[" : part("                                                                         ",0,indent(d+1));
+    [put,json] put(json ? "[" : "{\n");
+    [json] if (json==2) { [executable,statementAfter,i] i = executable(i,statementAfter[i]); }
+    [i] while (i) {
+        [put,lead] put(lead);
+        [json] if (json!=2) { [effectRecord,deps,i,json] effectRecord(deps[i],json); }
+        [action,i] var k = action[i];
+        [k] var branch = k=="if" || k=="while";
+        // Only assignments have a left operand. Calls group the callee instead.
+        [groupHead,val,k,rhs,i,lhs] var grouped = groupHead(val[k=="do" ? rhs[i] : lhs[i]]);
+        [put,statementHead,k,variable,i,json,grouped] stream put(statementHead(k,variable[i],json,grouped));
+        [k] if (k=="var") {
+            [json] if (json==2) { [num,extent,i] num(extent[i]); [put] put(","); }
+            else {
+                [showRange,i,json] showRange(i,json);
+                [json] if (!json) { [put] put(" = "); }
+            }
+        }
+        [lhs,i] if (lhs[i]) {
+            [showExpr,lhs,i,json] showExpr(lhs[i],json==1);
+            [put,json,grouped] put(json ? "," : grouped ? ") = " : " = ");
+        }
+        [showExpr,rhs,i,json] showExpr(rhs[i],json==1);
+        [branch] if (branch) {
+            [put,json] put(json ? "," : ") ");
+            [json,invExpr,i] if (json!=2 && invExpr[i]) {
+                [] var j = 0;
+                [j] while (j<2) {
+                    [put,proofHead,json,j] stream put(proofHead(json,j));
+                    [effectRecord,j,rankDeps,i,invDeps,json] effectRecord(j ? rankDeps[i] : invDeps[i],json);
+                    [put,json] put(json ? "," : " ");
+                    [showExpr,j,rankExpr,i,invExpr,json] showExpr(j ? rankExpr[i] : invExpr[i],json);
+                    [j] j = j+1;
+                }
+                [put,json] put(json ? "]," : "; ");
+            }
+            [showBlock,yes,i,json,d] showBlock(yes[i],json,d+1);
+            [json,k,no,i] if (json ? k=="if" : no[i]) {
+                [put,json] put(json ? "," : " else ");
+                [showBlock,no,i,json,d] showBlock(no[i],json,d+1);
+            }
+        }
+        [put,json,branch,k,grouped] put(json ? "]" : branch ? "\n" : k=="do" && grouped ? ");\n" : ";\n");
+        [json,executable,statementAfter,after,i] i = json==2 ? executable(after[i],statementAfter[after[i]]) : after[i];
+        [json,i] if (json && i) { [put] put(","); }
+    }
+    // Outer source blocks are closed by their owner after any proof.
+    [json] if (json) { [put] return put("]"); }
+    [d] if (!d) { [] return 0; }
+    [put,part,lead,indent,d] put(part(lead,0,indent(d)));
+    [put] return put("}");
+}

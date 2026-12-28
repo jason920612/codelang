@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.423
+
+五個前端透過 `compiler/paths.cl` 共用 `bindBranches` 與 `showBlock`，全庫豁免定義由 268 份降至 266 份。統一 `showRange(i, json)` 並新增嚴格契約 `RealRangePair`，使 `showRange`、`showBlock`、`showContract` 上限全數嚴格下降。已完成 Windows／Linux AMD64、1.331 固定種子、C／Python 種子與 Mac ARM64 三代 `clself`／`clarm`／`clref` 簽章重建。[驗收紀錄](AUDIT.md#1423-共用分支綁定與區塊輸出)
+
 ## 1.422
 
 在 `compiler/machine/` 新增 8 處 `proof { split ... }`（`readyTag`、`viewFault`、`pop`、`mShaderLine`、`moveHistory`、`realNormalize`、`builtin`、`reportMember`），完整驗證由 915,941 降至 912,866 步（-3,075），1.331 種子由 973,722 降至 969,331 步（-4,391）。契約、效果、豁免上限與執行檔皆維持不變。[驗收紀錄](AUDIT.md#1422-縮減機器前端證明切分成本)

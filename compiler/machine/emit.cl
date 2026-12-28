@@ -185,7 +185,7 @@ unverified proc showContract(f,s,json,includeUses) uses [mRecordSymbol,mRecordMa
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
         [put,argumentLabel,local,f,j,s,json] stream put(argumentLabel(local[f*64+j],j,s!=0,json));
-        [s] if (s) { [showRange,parameterRow,s,j,json] showRange(parameterRow(s*8+j),0,json); }
+        [s] if (s) { [showRange,parameterRow,s,j,json] showRange(parameterRow(s*8+j),json); }
         [j] j = j+1;
     }
     [s] if (!s) {
@@ -193,7 +193,7 @@ unverified proc showContract(f,s,json,includeUses) uses [mRecordSymbol,mRecordMa
         [] return 0;
     }
     [put,json] put(json ? "],\"output\":[" : ") -> ");
-    [showRange,s,json] return showRange(0,s,json);
+    [showRange,s,json] return showRange(-s,json);
 }
 
 // 0 source, 1 graph, 2 public contract, 3 proof interface, 4 proof body,

@@ -293,6 +293,21 @@ proc heapHead implements HeapHead {
     [key,named,unit,showUnit] return "[" + key + " " + named + showUnit(unit,0) + "]: ";
 }
 
+// Full finite range spelling for an inferred binary32 or binary64 local.
+intent RealRangePair(single:0..1, json:0..1) -> string {
+    uses [];
+    ensures result==(json==1 ? (single==1 ? "\"-3.4028234663852886e38\",\"3.4028234663852886e38\"" :
+        "\"-1.7976931348623157e308\",\"1.7976931348623157e308\"") :
+        (single==1 ? "-3.4028234663852886e38..3.4028234663852886e38" :
+        "-1.7976931348623157e308..1.7976931348623157e308"));
+}
+fn realRangePair implements RealRangePair {
+    return [single,json] = json==1 ? (single==1 ? "\"-3.4028234663852886e38\",\"3.4028234663852886e38\"" :
+        "\"-1.7976931348623157e308\",\"1.7976931348623157e308\"") :
+        (single==1 ? "-3.4028234663852886e38..3.4028234663852886e38" :
+        "-1.7976931348623157e308..1.7976931348623157e308");
+}
+
 // Contracted procedures have only local mutable state. Each local array
 // belongs to its declaration, cannot escape and has no aliases.
 buffer varLo[24584];
@@ -395,16 +410,16 @@ unverified proc readRange(i) uses [mRecords,tokenText,viewLength,writeTarget,par
 }
 buffer invLine[16384];
 buffer rankLine[16384];
-// Row i describes a parameter or local. A nonzero signature s instead
-// selects its output. Keep numeric spelling identical across all three.
-unverified proc showRange(i,s,json) uses [mRecords,mVariantMember,mVariantOutput,num,byte,len,part,heapResult,parameter,op,rhs,viewTail,realVar,realLow,realHigh,realOutLow,realOutHigh,outLo,outHi,outUnit,quote,heapCells,heapHead,formalPosition,typed,varUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,varLo,varHi,showUnit] {
+// Positive i describes a parameter or local. Negative i selects the
+// output of signature -i. Keep numeric spelling identical across all three.
+unverified proc showRange(i,json) uses [realRangePair,mRecords,mVariantMember,mVariantOutput,num,byte,len,part,heapResult,parameter,op,rhs,viewTail,realVar,realLow,realHigh,realOutLow,realOutHigh,outLo,outHi,outUnit,quote,heapCells,heapHead,formalPosition,typed,varUnit,rangeHead,rangeTail,put,indexUnit,extent,lengthName,showNumber,varLo,varHi,showUnit] {
+    [i] var s = i<0 ? -i : 0;
     [s,formalPosition,i] var p = s ? 0 : formalPosition(i);
-    [s,p,typed,i] if (!s && !p && !typed[i]) { [] return 0; }
+    [i,p,typed] if (i>0 && !p && !typed[i]) { [] return 0; }
     [s,heapResult] if (s && heapResult[s]) {
         [put,json] put(json ? "\"heap\"," : "heap ");
         [parameter,heapResult,s] var outputName=parameter[heapResult[s]];
-        [json] if (!json) { [put,outputName] return put(outputName); }
-        [quote,outputName] return quote(outputName);
+        [json,quote,put,outputName] return json ? quote(outputName) : put(outputName);
     }
     [s,outUnit,varUnit,i] var u = s ? outUnit[s] : varUnit[i];
     [s,u,json,byte] if (s && json && u && byte(u,0)==64) {
@@ -416,12 +431,11 @@ unverified proc showRange(i,s,json) uses [mRecords,mVariantMember,mVariantOutput
         [put,mRecords,mVariantMember,schema] return put(mRecords[mVariantMember(schema,"@")]);
     }
     [u] if (u=="$string") {
-        [s] if (s) { [put,json] return put(json ? "\"string\"" : "string"); }
-        [put,json,p] return put(json ? (p ? "\"string\"]]" : "[0,\"string\"],") : ": string");
+        [put,s,json,p] return put(s ? (json ? "\"string\"" : "string") : json ? (p ? "\"string\"]]" : "[0,\"string\"],") : ": string");
     }
     [s] if (!s) {
         [p,heapCells,i] if (!p && heapCells[i]) {
-            [put,heapHead,lengthName,i,indexUnit,json,op,rhs] stream put(heapHead(lengthName[i],indexUnit[i],json!=0,op[rhs[i]]=="id"));
+            [put,heapHead,lengthName,i,indexUnit,json,op,rhs] stream put(heapHead(lengthName[i],indexUnit[i],json,op[rhs[i]]=="id"));
         } else {
             [put,rangeHead,extent,i,indexUnit,lengthName,json,p]
                 stream put(rangeHead("0123456789",extent[i],indexUnit[i],lengthName[i],json,p!=0));
@@ -429,17 +443,16 @@ unverified proc showRange(i,s,json) uses [mRecords,mVariantMember,mVariantOutput
     }
     [s,realOutLow,realVar,i] if (s ? realOutLow[s] : realVar[i]) {
         [s,realOutLow,realLow,i] var first = s ? realOutLow[s] : realLow[i];
-        [s,realOutHigh,realHigh,i] var last = s ? realOutHigh[s] : realHigh[i];
-        [s,first,realVar,i] if (s ? first<0 : realVar[i]==2) {
-            [put,json] put(json ? "\"f32\"," : "f32 ");
-            [first] if (first<0) { [first] first= -first; }
-            [first] if (!first) { [] first="-3.4028234663852886e38"; [] last="3.4028234663852886e38"; }
+        [s,first,realVar,i] var single = s ? first<0 : realVar[i]==2;
+        [single] if (single) { [put,json] put(json ? "\"f32\"," : "f32 "); }
+        [first] if (!first) {
+            [put,realRangePair,single,json] stream put(realRangePair(single,json));
+        } else {
+            [first] if (first<0) { [first] first = -first; }
+            [s,realOutHigh,realHigh,i] var last = s ? realOutHigh[s] : realHigh[i];
+            [json] if (json) { [quote,first] quote(first); [put] put(","); [quote,last] quote(last); }
+            else { [put,first] put(first); [put] put(".."); [put,last] put(last); }
         }
-        // An inferred local has no spelling and takes the full finite range.
-        [first] if (!first) { [] first = "-1.7976931348623157e308"; [] last = "1.7976931348623157e308"; }
-        [json] if (json) { [quote,first] quote(first); } else { [put,first] put(first); }
-        [put,json] put(json ? "," : "..");
-        [json] if (json) { [quote,last] quote(last); } else { [put,last] put(last); }
     } else {
         [put,showNumber,s,outLo,varLo,i,json] stream put(showNumber(s ? outLo[s] : varLo[i],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
         [put,json] put(json ? "," : "..");
@@ -942,29 +955,3 @@ unverified proc proveBlock(i) uses [regionCount,nextIndex,stores,hi,narrow,memOf
 buffer accessState[64];
 // A branch at depth d owns one row across both recursive calls.
 buffer entryState[3072];
-unverified proc bindBranches(f,i,n,depth,used,resume) uses [loopKind,loanCount,loopPlan,mergeAccess,arity,entryState,accessState,bindFlow,yes,saveAccess,accessRow,no,issue,stLine,local] {
-    [arity,f] var first = arity[f];
-    [first] var j = first;
-    [j,n] while (j<n) {
-        [saveAccess,entryState,accessRow,depth,accessState,j,first,n] j =
-            saveAccess(entryState[accessRow(depth,j),1],accessState[j,1],0,j,first,n);
-    }
-    [loanCount] var prior = loanCount[0];
-    [bindFlow,f,yes,i,n,depth,used,resume] var left = bindFlow(f,yes[i],n,depth+1,used,resume);
-    [loopPlan,loopKind,i,prior,loanCount,left] loopKind[i] = loopPlan(prior,loanCount[0],left);
-    [first] j = first;
-    [j,n] while (j<n) {
-        [saveAccess,entryState,accessRow,depth,accessState,j,first,n] j =
-            saveAccess(entryState[accessRow(depth,j),1],accessState[j,1],1,j,first,n);
-    }
-    [bindFlow,f,no,i,n,depth,used,resume] var right = bindFlow(f,no[i],n,depth+1,used,resume);
-    [first] j = first;
-    [j,n] while (j<n) {
-        [mergeAccess,entryState,accessRow,depth,accessState,left,right,j,first,n,f] j =
-            mergeAccess(entryState[accessRow(depth,j)],accessState[j,1],left,right,j,first,n,f);
-        [j] if (j<0) {
-            [issue,stLine,i,local,j] issue(stLine[i],"state-merge",local[-j]);
-        }
-    }
-    [left,right] return left && right;
-}
