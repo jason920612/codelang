@@ -498,3 +498,32 @@ proc actionError implements ActionError {
     [json,k] if (json == 0 || k == "var" || k == "set" || k == "return") { [] return ""; }
     [safe,k] return safe == 1 && (k == "assert" || k == "seal" || k == "release") ? "" : "action";
 }
+
+// Validate a global buffer capacity; returns cells if valid, else 0.
+intent BufferSize<i64>(cells: -9223372036854775808..9223372036854775807) -> 0..1048576 {
+    uses [];
+    ensures result == (cells >= 1 && cells <= 1048576 ? cells : 0);
+}
+fn bufferSize implements BufferSize {
+    return [cells] = cells >= 1 && cells <= 1048576 ? cells : 0;
+}
+
+// Header constraints for effectful verified procedures: body required,
+// i64 arithmetic required, and string parameters/results excluded.
+intent HasString4(inU[4]: 0..65535, strTag: 1..65535) -> 0..1 {
+    uses [];
+    ensures result == (inU[0] == strTag || inU[1] == strTag || inU[2] == strTag || inU[3] == strTag ? 1 : 0);
+}
+fn hasString4 implements HasString4 {
+    return [inU,strTag] = inU[0] == strTag || inU[1] == strTag || inU[2] == strTag || inU[3] == strTag ? 1 : 0;
+}
+
+intent EffectHeaderError(bodyId: 0..16383, isWide: 0..1, hasString: 0..1) -> string {
+    uses [];
+    ensures result == (bodyId == 0 ? "effect-context" :
+        isWide == 0 ? "effect-width" : hasString == 1 ? "effect-string" : "");
+}
+fn effectHeaderError implements EffectHeaderError {
+    return [bodyId,isWide,hasString] = bodyId == 0 ? "effect-context" :
+        isWide == 0 ? "effect-width" : hasString == 1 ? "effect-string" : "";
+}

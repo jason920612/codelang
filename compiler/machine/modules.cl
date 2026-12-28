@@ -929,14 +929,14 @@ intent GenericPath(first:0..1024, previous:0..65535, current:0..65535) -> 0..1 {
 fn mGenericPath implements GenericPath {
     return [first,previous,current] = first==0 || previous!=0 && current!=0 ? 1 : 0;
 }
-intent GenericField(schema:1..65535, kind:0..196608, indirect:0..1,
-        first:0..255, second:0..255, distinct:0..1) -> 0..1 {
+intent GenericField<i64>(schema:1..65535, kind:0..196608, indirect:0..1,
+        first:0..255, second:0..255, distinct:0..1, layout:0..17592186044415) -> 0..1 {
     uses [];
-    ensures result==(kind==schema*3+1 && indirect==0 && distinct==1 &&
+    ensures result==(layout>0 && kind==schema*3+1 && indirect==0 && distinct==1 &&
         first>=65 && first<=90 && second>=65 && second<=90 ? 1 : 0);
 }
 fn mGenericField implements GenericField {
-    return [schema,kind,indirect,first,second,distinct] = kind==schema*3+1 && indirect==0 && distinct==1 &&
+    return [layout,schema,kind,indirect,first,second,distinct] = layout>0 && kind==schema*3+1 && indirect==0 && distinct==1 &&
         first>=65 && first<=90 && second>=65 && second<=90 ? 1 : 0;
 }
 intent GenericName(instance:string, member:string) -> string {
@@ -947,29 +947,56 @@ intent GenericName(instance:string, member:string) -> string {
 fn mGenericName implements GenericName {
     return [instance,member] = #instance+#member<=63 ? instance+member : "";
 }
-intent GenericToken<i64>(word:524288..67658620665855, element:1..65535, scalar:1..65535,
-        leading:0..255, typeSite:0..1, groupSite:0..1, memberSite:0..1) -> -1..3 {
+intent GenericBefore(before:string, onCall:0..1) -> 0..3 {
     uses [];
-    ensures result==(word/65536%8!=1 || memberSite==1 ? 0 : word%65536==element ?
-        (typeSite==1 || groupSite==1 ? 1 : -1) :
-        word%65536==scalar ? (typeSite==1 ? 2 : -1) : leading==95 ? 3 : 0);
+    ensures result==(before=="." || before=="@" || before=="(" && onCall==1 ? 0 :
+        before==":" || before=="->" ? 1 : before=="on" ? 2 : 3);
+}
+proc mGenericBefore implements GenericBefore {
+    [before,onCall] if (before=="." || before=="@" || before=="(" && onCall==1) { [] return 0; }
+    [before] if (before==":" || before=="->") { [] return 1; }
+    [before] return before=="on" ? 2 : 3;
+}
+intent GenericAfter(nextWord:string, nextKind:0..7) -> 0..4 {
+    uses [];
+    ensures result==(nextWord=="{" ? (nextKind==4 ? 1 : 2) :
+        nextWord=="(" ? 3 :
+        nextKind==4 && (nextWord=="," || nextWord==")" || nextWord=="=") ? 4 : 0);
+}
+proc mGenericAfter implements GenericAfter {
+    [nextWord] if (nextWord=="{") { [nextKind] return nextKind==4 ? 1 : 2; }
+    [nextWord] if (nextWord=="(") { [] return 3; }
+    [nextKind,nextWord] return nextKind==4 && (nextWord=="," || nextWord==")" || nextWord=="=") ? 4 : 0;
+}
+intent GenericToken<i64>(word:524288..67658620665855, element:1..65535, scalar:1..65535,
+        leading:0..255, beforeCode:0..3, afterCode:0..4) -> -1..3 {
+    uses [];
+    ensures result==(word/65536%8!=1 || beforeCode==0 ? 0 :
+        word%65536==element ? (beforeCode==1 || afterCode==1 || afterCode==2 || beforeCode==2 && afterCode==3 ? 1 : -1) :
+        word%65536==scalar ? (beforeCode==1 && (afterCode==1 || afterCode==4) ? 2 : -1) :
+        leading==95 ? 3 : 0);
 }
 proc mGenericToken implements GenericToken {
-    [word,memberSite] if (word/65536%8!=1 || memberSite==1) { [] return 0; }
-    [word,element] if (word%65536==element) { [typeSite,groupSite] return typeSite==1 || groupSite==1 ? 1 : -1; }
-    [word,scalar] if (word%65536==scalar) { [typeSite] return typeSite==1 ? 2 : -1; }
+    [word,beforeCode] if (word/65536%8!=1 || beforeCode==0) { [] return 0; }
+    [word,element] if (word%65536==element) { [beforeCode,afterCode] return beforeCode==1 || afterCode==1 || afterCode==2 || beforeCode==2 && afterCode==3 ? 1 : -1; }
+    [word,scalar] if (word%65536==scalar) { [beforeCode,afterCode] return beforeCode==1 && (afterCode==1 || afterCode==4) ? 2 : -1; }
     [leading] return leading==95 ? 3 : 0;
 }
 
 // Contextual keywords also remain valid identifiers inside expressions.
-intent RecordReturnSite(form:0..1, previous:string, kind:0..7, name:string) -> 0..1 {
-    uses [];
-    ensures result==(kind==1 && name=="return" && (form==1 ? previous=="]" :
-        previous=="{" || previous==";") ? 1 : 0);
+intent RecordReturnSite<i64>(form:0..1, prevWord:524288..67658620665855,
+        word:524288..67658620665855, retWord:1..65535, closeWord:1..65535,
+        openWord:1..65535, semiWord:1..65535) -> 0..1 {
+    uses [TokenKind,TokenText];
+    ensures result==((word/65536)%8==1 && word%65536==retWord &&
+        (form==1 ? prevWord%65536==closeWord :
+            prevWord%65536==openWord || prevWord%65536==semiWord) ? 1 : 0);
 }
 fn mRecordReturnSite implements RecordReturnSite {
-    return [name,kind,form,previous] = name!="return" || kind!=1 ? 0 :
-        (form==0 ? previous=="{" || previous==";" : previous=="]") ? 1 : 0;
+    return [tokenKind,word,tokenText,retWord,form,prevWord,closeWord,openWord,semiWord] =
+        tokenKind(word)==1 && tokenText(word)==retWord &&
+        (form==1 ? tokenText(prevWord)==closeWord :
+            tokenText(prevWord)==openWord || tokenText(prevWord)==semiWord) ? 1 : 0;
 }
 
 // A record-valued return always preserves the declared source. Only
@@ -1033,13 +1060,17 @@ intent RecordMapKind(unit:0..65535, real:0..2, indirect:0..1) -> 0..196608 {
 fn mRecordMapKind implements RecordMapKind {
     return [unit,real,indirect] = indirect==1 ? 0 : 1+unit*3+real;
 }
-intent RecordMapSignature(fieldKind:0..196608, input:0..196608, output:0..196608,
-        sizeHint:0..8) -> 0..1 {
-    uses [];
-    ensures result==(fieldKind>0 && sizeHint>0 && fieldKind==input && fieldKind==output ? 1 : 0);
+intent RecordMapSignature<i64>(fieldKind:0..196608, inUnit:0..65535, inReal:0..2,
+        outUnitId:0..65535, outReal:-9223372036854775808..9223372036854775807, sizeHint:0..8) -> 0..1 {
+    uses [RecordMapKind];
+    ensures result==(fieldKind>0 && sizeHint>0 &&
+        fieldKind==1+inUnit*3+inReal &&
+        fieldKind==1+outUnitId*3+(outReal<0 ? 2 : outReal!=0 ? 1 : 0) ? 1 : 0);
 }
-fn mRecordMapSignature implements RecordMapSignature {
-    return [fieldKind,input,output,sizeHint] = sizeHint>0 && input==fieldKind && output==fieldKind && fieldKind>0 ? 1 : 0;
+proc mRecordMapSignature implements RecordMapSignature {
+    [mRecordMapKind,inUnit,inReal] var first = mRecordMapKind(inUnit,inReal,0);
+    [mRecordMapKind,outUnitId,outReal] var output = mRecordMapKind(outUnitId,outReal<0 ? 2 : outReal!=0 ? 1 : 0,0);
+    [sizeHint,first,fieldKind,output] return sizeHint>0 && first==fieldKind && output==fieldKind && fieldKind>0 ? 1 : 0;
 }
 
 intent RecordLayout<i64>(first:1..1048575, stop:1..1048575, fields:1..15) -> 1..17592186044415 {
@@ -1566,16 +1597,23 @@ fn mProjectField implements ProjectField {
 
 // The host delivers one fixed-size byte block and a signed
 // byte count. All terminal events have a fully zeroed payload.
-intent FileEventInputs<i64>(payload:0..1,countName:0..1,plain:0..2,cellsIn:0..1024,
-        lowByte:-9223372036854775808..9223372036854775807,highByte:-9223372036854775808..9223372036854775807,
-        minCount:-9223372036854775808..9223372036854775807,maxCount:-9223372036854775808..9223372036854775807) -> -1..1 {
+intent FileEventInputs<i64>(names[2]:0..65535, units[2]:0..65535, reals[2]:0..2,
+        mins[2]:-9223372036854775808..9223372036854775807,
+        maxs[2]:-9223372036854775808..9223372036854775807,
+        policy[14]:-9223372036854775808..9223372036854775807,
+        plain:0..2, lastWidth:0..1024) -> -1..1 {
     uses [];
-    ensures result==(payload==0 || plain==0 || cellsIn==0 || lowByte!=0 || highByte!=255 ? 0 :
-        countName==0 || minCount!= -4*plain || maxCount!=cellsIn ? -1 : 1);
+    ensures result==(plain==0 || names[0]!=policy[2] || units[0]!=0 || reals[0]!=0 ||
+        policy[11]<=0 || policy[11]>1024 || mins[0]!=0 || maxs[0]!=255 ? 0 :
+        names[1]==policy[4] && units[1]==0 && reals[1]==0 && lastWidth==0 &&
+        mins[1]== -4*plain && maxs[1]==policy[11] ? 1 : -1);
 }
 proc mFileEventInputs implements FileEventInputs {
-    [payload,plain,cellsIn,lowByte,highByte] if (payload==0 || plain==0 || cellsIn==0 || lowByte!=0 || highByte!=255) { [] return 0; }
-    [countName,minCount,maxCount,cellsIn,plain] return countName==1 && minCount== -4*plain && maxCount==cellsIn ? 1 : -1;
+    [plain,names,policy,units,reals,mins,maxs] if (plain==0 || names[0]!=policy[2] || units[0]!=0 || reals[0]!=0 ||
+        policy[11]<=0 || policy[11]>1024 || mins[0]!=0 || maxs[0]!=255) { [] return 0; }
+    [names,policy,units,reals,lastWidth,mins,plain,maxs] return
+        names[1]==policy[4] && units[1]==0 && reals[1]==0 && lastWidth==0 &&
+        mins[1]== -4*plain && maxs[1]==policy[11] ? 1 : -1;
 }
 
 // The fresh-file sink acknowledges progress on the preceding block.
@@ -1658,34 +1696,68 @@ proc mEventGuard implements EventGuard {
 // An event may grow one named view before dispatch. The payload must
 // be a plain integer in the same units as its immutable length. The
 // supplied capacity name is checked against the view declaration.
-intent EventReservation(view:0..11271, startup:0..7, length:0..7,
-        named:0..1, zeroFits:0..1, integerInput:0..1, sameInput:0..1,
-        sameUnit:0..1) -> 0..7 {
+intent EventReservation<i64>(view:0..11271, length:0..7,
+        policy[14]:-9223372036854775808..9223372036854775807,
+        lenName:0..65535, loVal:-9223372036854775808..9223372036854775807,
+        hiVal:-9223372036854775808..9223372036854775807,
+        reqReal:0..2, unitOk:0..1) -> 0..7 {
     uses [];
-    ensures result==(view>=8 && length<view%8 && view%8<startup && named==1 &&
-        zeroFits==1 && integerInput==1 && sameInput==1 && sameUnit==1 ? view%8 : 0)
-        && (result==0 || length<result && result<startup);
+    ensures result==(view>=8 && length<view%8 && view%8<policy[5] &&
+        lenName==policy[7] && loVal<=0 && hiVal>=0 && policy[4]==0 &&
+        reqReal==0 && policy[8]==policy[2] && unitOk==1 ? view%8 : 0);
 }
 proc mEventReservation implements EventReservation {
-    [view,length,startup] if (view<8 || length>=view%8 || view%8>=startup) { [] return 0; }
-    [named,zeroFits,integerInput,sameInput,sameUnit,view] return
-        named==1 && zeroFits==1 && integerInput==1 && sameInput==1 && sameUnit==1 ? view%8 : 0;
+    [view,length,policy] if (view<8 || length>=view%8 || view%8>=policy[5]) { [] return 0; }
+    [lenName,policy,loVal,hiVal,reqReal,unitOk,view] return
+        lenName==policy[7] && loVal<=0 && hiVal>=0 && policy[4]==0 &&
+        reqReal==0 && policy[8]==policy[2] && unitOk==1 ? view%8 : 0;
+}
+
+// Map a diagnostic code to its key: 0=match, 1=module definition, 2=module access.
+intent MatchError(code:-3..-1, kind:0..2) -> string {
+    uses [];
+    ensures result==(kind==0 ? (code== -1 ? "match-gap" : code== -2 ? "match-overlap" : "match-range") :
+        kind==1 ? (code== -2 ? "split-module-definition" : "wrong-export-owner") :
+        (code== -2 ? "private-function" : "missing-import"));
+}
+fn mMatchError implements MatchError {
+    return [kind,code] = kind==0 ? (code== -1 ? "match-gap" : code== -2 ? "match-overlap" : "match-range") :
+        kind==1 ? (code== -2 ? "split-module-definition" : "wrong-export-owner") :
+        (code== -2 ? "private-function" : "missing-import");
+}
+
+// Check whether match arm parsing ended early or with an unexpected token.
+intent MatchStop(ordinal:0..8192, arms:1..8192, word:string) -> 0..1 {
+    uses [];
+    ensures result==(ordinal!=arms || word!="}" && word!="proof" ? 1 : 0);
+}
+fn mMatchStop implements MatchStop {
+    return [ordinal,arms,word] = ordinal!=arms || word!="}" && word!="proof" ? 1 : 0;
+}
+
+// Check whether the next token begins the end of match arms (`}` or `proof {`).
+intent MatchAbsent(word:string, nextWord:0..65535, openBrace:1..65535) -> 0..1 {
+    uses [];
+    ensures result==(word=="}" || word=="proof" && nextWord==openBrace ? 1 : 0);
+}
+fn mMatchAbsent implements MatchAbsent {
+    return [word,nextWord,openBrace] = word=="}" || word=="proof" && nextWord==openBrace ? 1 : 0;
 }
 
 // A stronger capacity preserves a lower bound on the capacity.
 // Other occurrences are rejected, including any reference to a
 // replaced mapping. An unrelated predicate is unchanged by growth.
-intent EventGrowthReference(view:0..7, length:0..7, position:0..6,
-        comparison:string, directRight:0..1) -> 0..1 {
+intent EventGrowthReference(view:0..7, length:0..7, mark:1..7,
+        comparison:string, first:1..131071, rightChild:0..131071) -> 0..1 {
     uses [];
-    ensures result==(view==0 || position!=view && (position!=length ||
-        directRight==1 && (comparison=="<" || comparison=="<=")) ? 1 : 0);
+    ensures result==(view==0 || mark-1!=view && (mark-1!=length ||
+        first==rightChild && (comparison=="<" || comparison=="<=")) ? 1 : 0);
 }
 proc mEventGrowthReference implements EventGrowthReference {
     [view] if (view==0) { [] return 1; }
-    [view,position] if (view==position) { [] return 0; }
-    [position,length,directRight,comparison] return position!=length ||
-        directRight==1 && (comparison=="<" || comparison=="<=") ? 1 : 0;
+    [view,mark] if (mark-1==view) { [] return 0; }
+    [mark,length,first,rightChild,comparison] return mark-1!=length ||
+        first==rightChild && (comparison=="<" || comparison=="<=") ? 1 : 0;
 }
 
 // Two baseline paths, the package mode, then five cells per module.
@@ -1814,25 +1886,26 @@ buffer mMatchPath[3];
 // Bind exactly the interval (prior,last]. The first pass has registered
 // all names. Resume any bodies deferred by match or separate builds.
 // All three representations share the same checks and dependency order.
-unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses [mRecordReturnSite,mRecordSymbol,mRecordMapName,tokenPosition,tokenKind,mRecordReturnPrefix,outUnit,byte,part,len,mVariantConsumer,mVariantArgument,mVariantName,mVariantMember,mVariantLocal,mRecordKey,storeRow,variable,varLine,typed,storeBounds,varLo,varHi,varUnit,mEventReservation,mEventGrowthReference,writeTarget,lengthName,lengthSlot,mImportPeak,mCatalogPeak,schedule,mLive,mLinkId,mCatalogName,cellsUsed,peakCells,realVar,mRecords,mRecordArgument,eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,mSourcePages,mSourceOwner,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,mModuleRow,mModuleImports,checkUnits,ownedText,sortFn,verify] {
+unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses [hasString4,mMatchStop,mMatchAbsent,mMatchError,effectList,effectHeaderError,wide,bufIndex,builtin,builtinNames,intentName,mRecordReturnSite,mRecordSymbol,mRecordMapName,tokenPosition,mRecordReturnPrefix,outUnit,byte,part,len,mVariantConsumer,mVariantArgument,mVariantName,mVariantMember,mVariantLocal,mRecordKey,storeRow,variable,varLine,typed,storeBounds,varLo,varHi,varUnit,mEventReservation,mEventGrowthReference,writeTarget,lengthName,lengthSlot,mImportPeak,mCatalogPeak,schedule,mLive,mLinkId,mCatalogName,cellsUsed,peakCells,realVar,mRecords,mRecordArgument,eTop,mEnumConstant,mEnumEndpoint,target,tokenText,nextToken,mEnumIndex,mEnumOrdinal,capture,put,num,finish,edges,paramUnit,lower,upper,peek,mMatchInterval,mMatchSpace,mMatchBegin,mMatchPath,mMatchBranch,no,make,readOperands,mMatchStatement,stLine,deps,rhs,yes,mMatchNext,mEventId,mEventPolicy,mEventReference,parameter,op,count,child,val,slot,loc,stTop,mBodyStart,mModuleResume,mBodyEnd,mBodyForm,nodeCount,cursor,currentToken,tokens,body,graphBlock,error,readFn,readWord,need,splitLine,row,split,cut,integer,markStatement,statementAfter,after,action,currentFn,spec,arity,nodeName,fnIndex,issue,nodeIdLine,addLocal,local,nameSlots,indexLocal,parameterRow,declSlot,viewSlot,extent,splitSlot,localIndex,pre,bindName,intentLine,bindUpdate,post,mentions,height,bindFlow,fnLine,fnName,visit,wave,nodeLine,has,uses,mSourcePages,mSourceOwner,mFileModule,mModuleDefinition,mModuleLeft,mModulePublic,edge,impl,seen,mModuleAccess,mModuleUse,mModuleCell,mModuleRow,mModuleImports,checkUnits,ownedText,sortFn,verify] {
     [separate,stTop] var earlier = separate ? stTop[0] : 0;
     [prior] var f = prior+1;
     [f,last] while (f<=last) {
         [mLinkId,f,mLive] var object = mLinkId(f,mLive[f]);
+        [fnName,f] var fn = fnName[f];
+        [fnLine,f] var fl = fnLine[f];
+        [mBodyForm,object] var mbf = mBodyForm[object];
         [] var variant=0;
         [] var payload=0;
         [mRecords] if (mRecords["@variant"]) {
             [outUnit,spec,f] var output=outUnit[spec[f]];
             [output,byte] if (output && byte(output,0)==64) {
-                [mRecords,mVariantMember,fnName,f,part,output,len] mRecords[mVariantMember(fnName[f],"$")]=part(output,9,len(output)-9);
+                [mRecords,mVariantMember,fn,part,output,len] mRecords[mVariantMember(fn,"$")]=part(output,9,len(output)-9);
             }
             [spec,f] var pos=spec[f]*8;
             [pos,spec,f,arity] while (pos<spec[f]*8+arity[f]) {
                 [mRecords,pos] var shape=mRecords[65536+pos];
                 [shape,mRecords,mVariantName] if (shape%16==1 && mRecords[mVariantName(shape/16)]) {
-                    [variant,mBodyForm,object] if (variant || mBodyForm[object]<2) {
-                        [issue,fnLine,fnName,f] issue(fnLine[f],"variant-match",fnName[f]);
-                    }
+                    [variant,mbf,issue,fl,fn] if ((variant || mbf<2) && issue(fl,"variant-match",fn)) {}
                     [shape] variant=shape/16;
                     [pos] payload=pos+1;
                 }
@@ -1844,11 +1917,10 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
             [mBodyStart,object] var pos = mBodyStart[object];
             // Require the same whole-record source and field on every
             // return. Drop only the checked prefix, keeping source spans.
-            [mRecords,mRecordSymbol,fnName,f] var root=mRecords["@result"] ? mRecords[mRecordSymbol(fnName[f],"@whole",0)] : 0;
+            [mRecords,mRecordSymbol,fn] var root=mRecords["@result"] ? mRecords[mRecordSymbol(fn,"@whole",0)] : 0;
             [root] if (root) {
-                [mRecords,mRecordMapName,fnName,f] var leaf=mRecords[mRecordMapName(fnName[f])]%65536;
-                [mBodyForm,object] var form=mBodyForm[object];
-                [form] if (form>=2) { [issue,fnLine,f,fnName] issue(fnLine[f],"record-result-context",fnName[f]); }
+                [mRecords,mRecordMapName,fn] var leaf=mRecords[mRecordMapName(fn)]%65536;
+                [mbf,issue,fl,fn] if (mbf>=2 && issue(fl,"record-result-context",fn)) {}
                 [pos] var scan=pos;
                 [pos] var dest=pos;
                 [mBodyEnd,object] var limitId=mBodyEnd[object];
@@ -1857,9 +1929,9 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                     [tokens,dest,word] tokens[dest]=word;
                     [dest] dest=dest+1;
                     [scan] scan=scan+1;
-                    [scan,pos,mRecordReturnSite,form,tokenText,tokens,tokenKind,word] if (scan>pos+1 &&
-                            mRecordReturnSite(form,tokenText(tokens[scan-2]),tokenKind(word),tokenText(word))) {
-                        [form] if (!form) {
+                    [scan,pos,mRecordReturnSite,mbf,tokens,word] if (scan>pos+1 &&
+                            mRecordReturnSite(mbf,tokens[scan-2],word,"return","]","{",";")) {
+                        [mbf] if (!mbf) {
                             [scan,limitId,tokenText,tokens] while (scan<limitId && tokenText(tokens[scan])!="=") {
                                 [tokens,dest,scan] tokens[dest]=tokens[scan];
                                 [dest] dest=dest+1;
@@ -1870,18 +1942,17 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                             [dest] dest=dest+1;
                             [scan] scan=scan+1;
                         }
-                        [scan,limitId,mRecordReturnPrefix,tokens,root,leaf] if (scan+4>=limitId ||
-                                !mRecordReturnPrefix(tokens[scan,4],root,"with",leaf,"=")) {
-                            [issue,tokenPosition,word,leaf] issue(tokenPosition(word),"record-return",leaf);
-                        }
+                        [scan,limitId,mRecordReturnPrefix,tokens,root,leaf,issue,tokenPosition,word] if ((scan+4>=limitId ||
+                                !mRecordReturnPrefix(tokens[scan,4],root,"with",leaf,"=")) &&
+                                issue(tokenPosition(word),"record-return",leaf)) {}
                         [scan] scan=scan+4;
                     }
                 }
                 [dest,tokens,limitId] tokens[dest]=tokens[limitId];
                 [mBodyEnd,object,dest] mBodyEnd[object]=dest;
             }
-            [mModuleResume,pos,mBodyEnd,object,f,mBodyForm,nodeCount,cursor,currentToken,tokens] var block =
-                mModuleResume(pos,mBodyEnd[object],mBodyForm[object],nodeCount[f,1],cursor,currentToken,tokens[pos]);
+            [mModuleResume,pos,mBodyEnd,object,f,mbf,nodeCount,cursor,currentToken,tokens] var block =
+                mModuleResume(pos,mBodyEnd[object],mbf,nodeCount[f,1],cursor,currentToken,tokens[pos]);
             [block] if (block>=2) {
                 [need] need("{");
                 [edges] var selection = edges();
@@ -1890,10 +1961,10 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                 [spec,f] var argId = spec[f]*8;
                 [argId,arity,f] var limitId = argId+arity[f];
                 [argId,limitId,parameter,selector] while (argId<limitId && parameter[argId]!=selector) { [argId] argId = argId+1; }
-                [argId,limitId,paramUnit,extent,parameterRow,realVar] if (argId==limitId || paramUnit[argId]=="$string" ||
-                        extent[parameterRow(argId)] || realVar[parameterRow(argId)]) {
-                    [issue,row,currentToken,selector] issue(row(currentToken),"match-selector",selector);
-                }
+                [row,currentToken] var mat = row(currentToken);
+                [argId,limitId,paramUnit,extent,parameterRow,realVar,issue,mat,selector] if ((argId==limitId || paramUnit[argId]=="$string" ||
+                        extent[parameterRow(argId)] || realVar[parameterRow(argId)]) &&
+                        issue(mat,"match-selector",selector)) {}
                 [paramUnit,argId] var tag = paramUnit[argId];
                 [mEnumIndex,tag] var domain = mEnumIndex[tag];
                 [domain] var members = domain%65536;
@@ -1901,12 +1972,11 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                 [upper,argId] var ceiling = upper[argId];
                 [] var values=0;
                 [variant] if (variant) {
-                    [argId,payload] if (argId+1!=payload) { [issue,row,currentToken,selector] issue(row(currentToken),"variant-match",selector); }
+                    [argId,payload,issue,mat,selector] if (argId+1!=payload && issue(mat,"variant-match",selector)) {}
                     [need] need("payload");
                     [edges] values=edges();
-                    [edge,values,parameter,payload] if (edge[values]!=parameter[payload] || edge[values+1]) {
-                        [issue,row,currentToken,parameter,payload] issue(row(currentToken),"variant-payload",parameter[payload]);
-                    }
+                    [edge,values,parameter,payload,issue,mat] if ((edge[values]!=parameter[payload] || edge[values+1]) &&
+                        issue(mat,"variant-payload",parameter[payload])) {}
                 }
                 [mMatchSpace,stTop,body,f,block] var arms = mMatchSpace(stTop,body[f,1],block-2);
                 [arms] if (arms<0) { [error] error("limit"); }
@@ -1914,8 +1984,8 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                 [] var more = 1;
                 [more] while (more) {
                     [row,currentToken] var at = row(currentToken);
-                    [peek,currentToken,tokens,nextToken,tokenText,cursor] var absent = peek(currentToken,"$string")=="}" ||
-                        peek(currentToken,"$string")=="proof" && tokenText(tokens[nextToken(cursor,currentToken)])=="{";
+                    [mMatchAbsent,peek,currentToken,tokenText,tokens,nextToken,cursor] var absent =
+                        mMatchAbsent(peek(currentToken,"$string"),tokenText(tokens[nextToken(cursor,currentToken)]),"{");
                     [] var start = 0;
                     [] var stop = 0;
                     [absent] var labels = !absent;
@@ -1923,7 +1993,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                         [domain] if (domain) {
                             [readWord] var member = readWord(-2);
                             [readWord] if (readWord(".")) {
-                                [member,tag] if (member!=tag) { [issue,at,member] issue(at,"match-domain",member); }
+                                [member,tag,issue,at] if (member!=tag && issue(at,"match-domain",member)) {}
                                 [readWord] member = readWord(-2);
                             }
                             [mEnumOrdinal,members,domain,has,member,at] stop =
@@ -1934,7 +2004,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                         }
                         [labels] if (labels==1) { [stop] start = stop; }
                         [labels,readWord] labels = labels==1 && readWord("..") ? 2 : 0;
-                        [variant,labels] if (variant && labels) { [issue,at,selector] issue(at,"variant-range",selector); }
+                        [variant,labels,issue,at,selector] if (variant && labels && issue(at,"variant-range",selector)) {}
                     }
                     [absent,mMatchInterval,expected,start,stop,lower,argId,ceiling] more = absent ? -1 :
                         mMatchInterval(expected,start,stop,lower[argId],ceiling);
@@ -1943,7 +2013,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                         [put,selector] put(selector); [put] put(" expected ");
                         [domain] if (domain) { [put,edge,members,expected] put(edge[members+expected]); }
                         else { [num,expected] num(expected); }
-                        [issue,at,more,finish] issue(at,more== -1 ? "match-gap" : more== -2 ? "match-overlap" : "match-range",finish());
+                        [issue,at,mMatchError,more,finish] issue(at,mMatchError(more,0),finish());
                     }
                     [ordinal,arms] if (ordinal>=arms) { [error] error("match-extra"); }
                     // Descend by source ordinal. Exactly one interval ends
@@ -1958,9 +2028,9 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                             [make,selector,at] var keyExpr = make("id",selector,at,0,0);
                             [make,stop,at] var pivotExpr = make("num",stop,at,0,0);
                             [mEnumEndpoint,target,pivotExpr,tag,domain,stop] mEnumEndpoint(target[pivotExpr,1],tag,domain,stop);
-                            [readOperands,keyExpr,at,pivotExpr] var fork = readOperands("<=",-keyExpr,at,pivotExpr,0,0);
-                            [mMatchStatement,stLine,statement,deps,action,rhs,at,selection,fork] mMatchStatement(
-                                stLine[statement,1],deps[statement,1],action[statement,1],rhs[statement,1],at,selection,"if",fork);
+                            [mMatchStatement,stLine,statement,deps,action,rhs,at,selection,readOperands,keyExpr,pivotExpr] mMatchStatement(
+                                stLine[statement,1],deps[statement,1],action[statement,1],rhs[statement,1],at,selection,"if",
+                                readOperands("<=",-keyExpr,at,pivotExpr,0,0));
                         }
                         [mMatchPath] statement = mMatchPath[0];
                         [nesting] nesting = nesting+1;
@@ -1974,18 +2044,15 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                         [make,selector,at] ref = make("id",selector,at,0,0);
                         [make,stop,at] endpoint = make("num",stop,at,0,0);
                         [mEnumEndpoint,target,endpoint,tag,domain,stop] mEnumEndpoint(target[endpoint,1],tag,domain,stop);
-                        [readOperands,ref,at,endpoint] var boundTest = readOperands("<=",-ref,at,endpoint,0,0);
-                        [readOperands,predicate,at,boundTest] predicate = readOperands("&&",-predicate,at,boundTest,0,0);
+                        [readOperands,predicate,at,ref,endpoint] predicate = readOperands("&&",-predicate,at,readOperands("<=",-ref,at,endpoint,0,0),0,0);
                     }
                     [mMatchStatement,stLine,statement,deps,action,rhs,at,selection,predicate] mMatchStatement(
                         stLine[statement,1],deps[statement,1],action[statement,1],rhs[statement,1],at,selection,"assert",predicate);
                     [variant] if (variant) {
                         [edge,members,start] var label=edge[members+start];
                         [mRecordKey,mRecords,selector,label] var path=mRecordKey(mRecords[selector],label);
-                        [path] if (path) {
-                            [mRecordKey,path,mRecords,mVariantMember,variant,label] path=mRecordKey(path,mRecords[mVariantMember(variant,label)]);
-                        }
-                        [path] if (!path) { [issue,at,selector] issue(at,"record-field-limit",selector); }
+                        [path,mRecordKey,mRecords,mVariantMember,variant,label] path = path ? mRecordKey(path,mRecords[mVariantMember(variant,label)]) : 0;
+                        [path,issue,at,selector] if (!path && issue(at,"record-field-limit",selector)) {}
                         [storeRow,stTop] var binding=storeRow(stTop,16383);
                         [binding] if (!binding) { [error] error("limit"); }
                         [make,parameter,payload,at] var leaf=make("id",parameter[payload],at,0,0);
@@ -1999,13 +2066,13 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                         [binding] statement=binding;
                     }
                     [graphBlock,nesting] var arm = graphBlock(nesting,1);
-                    [arm] if (!arm) { [issue,at,selector] issue(at,"match-empty",selector); }
+                    [arm,issue,at,selector] if (!arm && issue(at,"match-empty",selector)) {}
                     [nesting] if (!nesting) { [need] need("}"); }
                     [after,statement,arm] after[statement] = arm;
                     [ordinal] ordinal = ordinal+1;
                     [more] if (more) { [mMatchNext,stop,ceiling] expected = mMatchNext(stop,ceiling); }
                 }
-                [ordinal,arms,peek,currentToken] if (ordinal!=arms || peek(currentToken,"$string")!="}" && peek(currentToken,"$string")!="proof") { [error] error("match-extra"); }
+                [mMatchStop,ordinal,arms,peek,currentToken] if (mMatchStop(ordinal,arms,peek(currentToken,"$string"))) { [error] error("match-extra"); }
             } else {
                 [block] if (block) {
                     [body,f,graphBlock] body[f] = graphBlock(0,1);
@@ -2015,12 +2082,12 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                 }
             }
             [readWord] if (readWord("proof")) {
-                [need] need("{"); [need] need("split");
+                [need] if (need("{") || need("split")) {}
                 [splitLine,f,row,currentToken] splitLine[f] = row(currentToken);
                 [split,f,readWord] split[f] = readWord(-2);
                 [need] need("at");
                 [cut,f,integer] cut[f] = integer(2);
-                [need] need(";"); [need] need("}");
+                [need] if (need(";") || need("}")) {}
             }
             [need] need("}");
             [cursor,mBodyEnd,object] if (cursor[0]!=mBodyEnd[object]) { [error] error("module-body"); }
@@ -2034,7 +2101,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
         [op,literal] if (op[literal]=="call") {
             [mEnumIndex,val,literal] var entry = mEnumIndex[val[literal]];
             [entry] if (entry<0) {
-                [count,literal] if (count[literal]) { [issue,loc,literal,val] issue(loc[literal],"enum-expression",val[literal]); }
+                [count,literal,issue,loc,val] if (count[literal] && issue(loc[literal],"enum-expression",val[literal])) {}
                 [mEnumConstant,op,literal,val,target,entry,remaining,importedEnd] var nextCount = mEnumConstant(
                     op[literal,1],val[literal,1],target[literal,1],-entry,"num",literal<=importedEnd ? 1 : remaining);
                 [literal,importedEnd] if (literal>importedEnd) { [nextCount] remaining = nextCount; }
@@ -2048,34 +2115,36 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
         [floorId] var callId = floorId+1;
         [callId,eTop] while (callId<=eTop[0]) {
             [op,callId] if (op[callId]=="call") {
-                [spec,fnIndex,val,callId] var callee = spec[fnIndex[val[callId]]];
+                [val,callId] var cn = val[callId];
+                [fnIndex,cn] var cf = fnIndex[cn];
+                [spec,cf] var callee = spec[cf];
                 [] var j = 0;
                 [j,count,callId] while (j<count[callId]) {
                     [child,callId,j] var input = child[callId*8+j];
-                    [op,input,target] if (op[input]=="/" && target[input]) {
-                        [mVariantConsumer,mRecords,callee,target,input,arity,fnIndex,val,callId] if (!mVariantConsumer(
-                                mRecords[65536+callee*8,2],target[input],arity[fnIndex[val[callId]]])) {
-                            [issue,loc,input,val,callId] issue(loc[input],"variant-handler",val[callId]);
-                        }
+                    [op,input] var ik = op[input];
+                    [loc,input] var li = loc[input];
+                    [ik,target,input] if (ik=="/" && target[input]) {
+                        [mVariantConsumer,mRecords,callee,target,input,arity,cf,issue,li,cn] if (!mVariantConsumer(
+                                mRecords[65536+callee*8,2],target[input],arity[cf]) &&
+                                issue(li,"variant-handler",cn)) {}
                         [] j=2;
                     } else {
-                        [op,input] if (op[input]=="case") {
+                        [ik] if (ik=="case") {
                             [callee,j] var pos=callee*8+j;
                             [paramUnit,pos] var unitId=paramUnit[pos];
                             [mEnumIndex,unitId] var domain=mEnumIndex[unitId];
-                            [domain,mEnumOrdinal,has,val,input,loc] var ordinal=domain>0 ?
-                                mEnumOrdinal(domain%65536,domain/65536,has(domain%65536,val[input],loc[input],-1,1)) : -1;
+                            [domain] var d0=domain%65536;
+                            [domain,mEnumOrdinal,d0,has,val,input,li] var ordinal=domain>0 ?
+                                mEnumOrdinal(d0,domain/65536,has(d0,val[input],li,-1,1)) : -1;
                             [mVariantArgument,op,input,val,target,mRecords,pos,unitId,ordinal] var accepted=mVariantArgument(
                                     op[input,1],val[input,1],target[input,1],mRecords[65536+pos,2],unitId,ordinal,"num");
-                            [accepted] if (!accepted) {
-                                [issue,loc,input,val,callId] issue(loc[input],"variant-argument",val[callId]);
-                            }
+                            [accepted] if (!accepted) { [issue,li,cn] issue(li,"variant-argument",cn); }
                             [j] j=j+2;
                         } else {
-                            [op,input] var named = op[input]=="id";
+                            [ik] var named = ik=="id";
                             [mRecordArgument,mRecords,callee,j,named,val,input] var key = mRecordArgument(
                                 mRecords[65536+callee*8+j],named ? mRecords[val[input]] : 0,named);
-                            [key] if (key<0) { [issue,loc,input,val,callId] issue(loc[input],"record-argument",val[callId]); }
+                            [key] if (key<0) { [issue,li,cn] issue(li,"record-argument",cn); }
                             [key] if (key) { [val,input,key] val[input] = key; }
                             [j] j = j+1;
                         }
@@ -2098,20 +2167,27 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
     [f,last] while (f<=last) {
         [currentFn,f] currentFn[0] = f;
         [spec,f] var s = spec[f];
+        [s] var s8 = s*8;
+        [arity,f] var ar = arity[f];
+        [fnLine,f] var fl = fnLine[f];
+        [intentLine,s] var il = intentLine[s];
+        [pre,s] var pr = pre[s];
+        [body,f] var bf = body[f];
+        [fnName,f] var fn = fnName[f];
         // Parameters and any prelinked lets need fresh index hints.
         // Deferred lets are added in declaration order before binding.
         [] var j = 0;
-        [j,arity,f,nodeCount] while (j<arity[f]+nodeCount[f]-1) {
-            [j,arity,f,separate,mBodyStart] if (j>=arity[f] && (separate || mBodyStart[f])) {
-                [f,j,arity] var rowId = f*32+j-arity[f];
+        [j,ar,nodeCount,f] while (j<ar+nodeCount[f]-1) {
+            [j,ar,separate,mBodyStart,f] if (j>=ar && (separate || mBodyStart[f])) {
+                [f,j,ar] var rowId = f*32+j-ar;
                 [nodeName,rowId] var name = nodeName[rowId];
-                [name,fnIndex,mCatalogName] if (name=="result" || fnIndex[name] || mCatalogName[name]) { [issue,nodeIdLine,rowId,name] issue(nodeIdLine[rowId],"reserved",name); }
+                [name,fnIndex,mCatalogName,issue,nodeIdLine,rowId] if ((name=="result" || fnIndex[name] || mCatalogName[name]) && issue(nodeIdLine[rowId],"reserved",name)) {}
                 [addLocal,local,f,j,name,nameSlots] j = addLocal(local[f*64,64],j,name,nameSlots[name/2,1]);
-                [j] if (!j) { [issue,nodeIdLine,rowId,name] issue(nodeIdLine[rowId],"duplicate",name); }
+                [j,issue,nodeIdLine,rowId,name] if (!j && issue(nodeIdLine[rowId],"duplicate",name)) {}
             } else {
                 [local,f,j] var key = local[f*64+j];
                 [indexLocal,nameSlots,key,j] indexLocal(nameSlots[key/2,1],key,j);
-                [j,arity,f] if (j<arity[f]) {
+                [j,ar] if (j<ar) {
                     [parameterRow,declSlot,j,viewSlot,s,extent] declSlot[j] = viewSlot(s,j,extent[parameterRow(s*8+j)]);
                 }
                 [j] j = j+1;
@@ -2120,82 +2196,80 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
         [separate,mBodyStart,f] if (separate || mBodyStart[f]) { [local,f,j] local[f*64+j] = "result"; }
         // The proof and its dependency report refer to the same parameter.
         [split,f] if (split[f]) {
-            [splitSlot,f,localIndex,local,arity,split,nameSlots] splitSlot[f] = localIndex(local[f*64,64],arity[f],split[f],nameSlots[split[f]/2]);
+            [splitSlot,f,localIndex,local,ar,split,nameSlots] splitSlot[f] = localIndex(local[f*64,64],ar,split[f],nameSlots[split[f]/2]);
         }
-        [pre,s,bindName,f] if (pre[s] && !bindName(pre[s],f,0,0)) { [issue,intentLine,s] issue(intentLine[s],"type","requires"); }
+        [pr,bindName,f,issue,il] if (pr && !bindName(pr,f,0,0) && issue(il,"type","requires")) {}
         [mEventId,f] if (mEventId[0]==f) {
             [] var sizeSlot=0;
             [mEventPolicy] if (mEventPolicy[6]) {
                 [writeTarget,parameter,s,mEventPolicy] var outputPos=writeTarget(parameter[s*8,8],s,mEventPolicy[6]);
                 [outputPos] var viewRow=16384+outputPos;
-                [s,mEventPolicy] var requestPos=s*8+mEventPolicy[5];
+                [s8,mEventPolicy] var requestPos=s8+mEventPolicy[5];
                 [lengthSlot,viewRow] sizeSlot=lengthSlot[viewRow];
-                [mEventPolicy,mEventReservation,outputPos,sizeSlot,lengthName,viewRow,lower,upper,realVar,requestPos,paramUnit,s] mEventPolicy[9]=
-                    mEventReservation(outputPos,mEventPolicy[5],sizeSlot,lengthName[viewRow]==mEventPolicy[7],
-                        lower[outputPos]<=0 && upper[outputPos]>=0,
-                        !mEventPolicy[4] && !realVar[16384+requestPos] && paramUnit[requestPos]!="$string",
-                        mEventPolicy[8]==mEventPolicy[2],paramUnit[requestPos]==paramUnit[s*8+sizeSlot]);
-                [mEventPolicy] if (!mEventPolicy[9]) { [issue,mEventPolicy] issue(mEventPolicy[0],"event-reserve",mEventPolicy[6]); }
+                [mEventPolicy,mEventReservation,outputPos,sizeSlot,lengthName,viewRow,lower,upper,realVar,requestPos,paramUnit,s8] mEventPolicy[9]=
+                    mEventReservation(outputPos,sizeSlot,mEventPolicy[0,14],lengthName[viewRow],
+                        lower[outputPos],upper[outputPos],realVar[16384+requestPos],paramUnit[requestPos]==paramUnit[s8+sizeSlot]);
+                [mEventPolicy,issue] if (!mEventPolicy[9] && issue(mEventPolicy[0],"event-reserve",mEventPolicy[6])) {}
                 // Never change the bound of a second mapping.
-                [s] var otherPos=s*8;
+                [s8] var otherPos=s8;
                 [otherPos,requestPos] while (otherPos<requestPos) {
-                    [otherPos,outputPos,lengthName,mEventPolicy] if (otherPos!=outputPos && lengthName[16384+otherPos]==mEventPolicy[7]) {
-                        [issue,mEventPolicy,parameter,otherPos] issue(mEventPolicy[0],"event-shared-length",parameter[otherPos]);
-                    }
+                    [otherPos,outputPos,lengthName,mEventPolicy,issue,parameter] if (otherPos!=outputPos && lengthName[16384+otherPos]==mEventPolicy[7] && issue(mEventPolicy[0],"event-shared-length",parameter[otherPos])) {}
                     [otherPos] otherPos=otherPos+1;
                 }
             }
             // Each source expression is a contiguous postorder tree.
             // Start at its leftmost leaf, including nested index and
             // slice operands. Check the list even on a proof cache hit.
-            [pre,s] var first = pre[s];
+            [pr] var first = pr;
             [first,count] while (first && count[first]) { [first,child] first = child[first*8]; }
-            [first,pre,s] while (first && first<=pre[s]) {
+            [first,pr] while (first && first<=pr) {
                 [mEventReference,op,first,slot,mEventPolicy] var mark = mEventReference(op[first],slot[first],mEventPolicy[5]);
-                [mark] if (mark<0) { [issue,loc,first,val] issue(loc[first],"event-input-invariant",val[first]); }
+                [mark,issue,loc,first,val] if (mark<0 && issue(loc[first],"event-input-invariant",val[first])) {}
                 [mark] if (mark) {
-                    [mEventGrowthReference,mEventPolicy,sizeSlot,mark,op,pre,s,first,child] if (!mEventGrowthReference(
-                        mEventPolicy[9],sizeSlot,mark-1,op[pre[s]],first==child[pre[s]*8+1])) {
-                        [issue,loc,first,val] issue(loc[first],"event-growth-invariant",val[first]);
-                    }
-                    [has,mEventPolicy,parameter,s,mark,loc,first] has(mEventPolicy[3],parameter[s*8+mark-1],loc[first],mark,0);
+                    [mEventGrowthReference,mEventPolicy,sizeSlot,mark,op,pr,first,child,issue,loc,val] if (!mEventGrowthReference(
+                        mEventPolicy[9],sizeSlot,mark,op[pr],first,child[pr*8+1]) && issue(loc[first],"event-growth-invariant",val[first])) {}
+                    [has,mEventPolicy,parameter,s8,mark,loc,first] has(mEventPolicy[3],parameter[s8+mark-1],loc[first],mark,0);
                 }
                 [first] first = first+1;
             }
             [has,mEventPolicy] has(mEventPolicy[3],0,mEventPolicy[0],0,0);
         }
         [bindUpdate,f,s] bindUpdate(f,s);
-        [bindName,post,s,f,mentions,height] if (!bindName(post[s],f,-1,0) || !mentions(height[post[s]])) { [issue,intentLine,s] issue(intentLine[s],"contract","ensures"); }
+        [bindName,post,s,f,mentions,height,issue,il] if ((!bindName(post[s],f,-1,0) || !mentions(height[post[s]])) && issue(il,"contract","ensures")) {}
         [f,mLive] if (f>mLive[0]) {
-            [body,f] if (body[f]) {
-                [bindFlow,f,body,arity] if (!bindFlow(f,body[f],arity[f],0,0,0)) { [issue,fnLine,f,fnName] issue(fnLine[f],"missing-return",fnName[f]); }
+            [bf] if (bf) {
+                [bindFlow,f,bf,ar,issue,fl,fn] if (!bindFlow(f,bf,ar,0,0,0) && issue(fl,"missing-return",fn)) {}
             } else {
                 [visit,f,nodeCount] visit(f,f*32+nodeCount[f]-1,0);
                 [] var i = 0;
                 [i,nodeCount,f] while (i<nodeCount[f]) {
                     [f,i] var n = f*32+i;
-                    [wave,n] if (!wave[n]) { [issue,nodeLine,n,nodeName] issue(nodeLine[n],"dead-node",nodeName[n]); }
+                    [wave,n,issue,nodeLine,nodeName] if (!wave[n] && issue(nodeLine[n],"dead-node",nodeName[n])) {}
                     [i] i = i+1;
                 }
             }
-            [has,uses,s,intentLine] has(uses[s],0,intentLine[s],0,1);
-            // Validate the current manifest before visiting a provider.
-            [mSourcePages,mSourceOwner,fnLine,f] var home = mSourceOwner(fnLine[f],mSourcePages[fnLine[f]/32768]);
-            [mFileModule,home] var owner = mFileModule[home];
-            [owner] if (owner) {
-                [mSourcePages,mSourceOwner,intentLine,s] var declaredIn = mSourceOwner(intentLine[s],mSourcePages[intentLine[s]/32768]);
-                [mModuleDefinition,mModuleLeft,owner,mFileModule,declaredIn,mModulePublic,fnName,f] var valid =
-                    mModuleDefinition(mModuleLeft[owner,1],owner,mFileModule[declaredIn],mModulePublic[fnName[f]]);
-                [valid] if (valid<0) {
-                    [issue,fnLine,f,valid,fnName] return issue(fnLine[f],
-                        valid== -2 ? "split-module-definition" : "wrong-export-owner",fnName[f]);
+            [has,uses,s,il] has(uses[s],0,il,0,1);
+            [effectList,s] var ed = effectList[s];
+            [ed] if (ed) {
+                [effectHeaderError,bf,wide,s,outUnit,hasString4,paramUnit] var eErr = effectHeaderError(bf,wide[s],outUnit[s]=="$string" || hasString4(paramUnit[s*8,4],"$string") || hasString4(paramUnit[s*8+4,4],"$string"));
+                [eErr,issue,il,intentName,s] if (eErr && issue(il,eErr,intentName[s])) {}
+                [edge,ed] while (edge[ed]) {
+                    [edge,ed] var ek = edge[ed];
+                    [ek,bufIndex,builtinNames,builtin,len,issue,il] if (!bufIndex[ek] && (!builtinNames[0] || builtin(ek,len(ek),builtinNames)<0) && issue(il,"unknown-effect",ek)) {}
+                    [ed] ed = ed+1;
                 }
+            }
+            // Validate the current manifest before visiting a provider.
+            [mFileModule,mSourceOwner,fl,mSourcePages] var owner = mFileModule[mSourceOwner(fl,mSourcePages[fl/32768])];
+            [owner] if (owner) {
+                [mModuleDefinition,mModuleLeft,owner,mFileModule,mSourceOwner,il,mSourcePages,mModulePublic,fn] var valid =
+                    mModuleDefinition(mModuleLeft[owner,1],owner,mFileModule[mSourceOwner(il,mSourcePages[il/32768])],mModulePublic[fn]);
+                [valid,issue,fl,mMatchError,fn] if (valid<0 && issue(fl,mMatchError(valid,1),fn)) {}
             }
             [uses,s] var d = uses[s];
             [owner,edge,d] while (owner && edge[d]) {
                 [impl,seen,d] var g = impl[seen[d]];
-                [mSourcePages,mSourceOwner,fnLine,g] var otherFile = mSourceOwner(fnLine[g],mSourcePages[fnLine[g]/32768]);
-                [mFileModule,otherFile] var provider = mFileModule[otherFile];
+                [mFileModule,mSourceOwner,fnLine,g,mSourcePages] var provider = mFileModule[mSourceOwner(fnLine[g],mSourcePages[fnLine[g]/32768])];
                 [] var ordinal = 0;
                 [] var mark = -1;
                 [mark] while (mark<0) {
@@ -2205,15 +2279,12 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                 }
                 [mModuleAccess,mModuleUse,mark,owner,provider,mModulePublic,fnName,g] var access =
                     mModuleAccess(mModuleUse[mark,1],owner,provider,mModulePublic[fnName[g]]);
-                [access] if (access<0) {
-                    [issue,fnLine,f,access,fnName,g] return issue(fnLine[f],
-                        access== -2 ? "private-function" : "missing-import",fnName[g]);
-                }
+                [access,issue,fl,mMatchError,fnName,g] if (access<0 && issue(fl,mMatchError(access,2),fnName[g])) {}
                 [d] d = d+1;
             }
         }
         [checkUnits,f,s] checkUnits(f,s);
-        [ownedText,f] if (ownedText[f]) { [ownedText] ownedText[0] = 1; }
+        [ownedText,f] ownedText[0] = ownedText[0] || ownedText[f];
         [f] f = f+1;
     }
     [currentFn] currentFn[0] = 0;
@@ -2234,7 +2305,7 @@ unverified proc resolve(prior,last,separate,floorId,remaining,importedEnd) uses 
                     [impl,seen,dep] var provider = impl[seen[dep]];
                     [mCatalogPeak,peakCells,member,cellsUsed,provider] var needCells =
                         mCatalogPeak(peakCells[member],cellsUsed[member],peakCells[provider]);
-                    [needCells] if (needCells<0) { [issue,fnLine,member,fnName] issue(fnLine[member],"module-cells",fnName[member]); }
+                    [needCells,issue,fnLine,member,fnName] if (needCells<0 && issue(fnLine[member],"module-cells",fnName[member])) {}
                     [peakCells,member,needCells] peakCells[member] = needCells;
                     [dep] dep = dep+1;
                 }

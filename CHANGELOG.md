@@ -2,6 +2,14 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.430
+
+Stage A2.1：在機器前端（`compiler/machine/`）加入型別化全域 `buffer name[N]: lo..hi;`（以 `BufferSize` 驗證容量 `1..1048576` 且要求 `0` 落在 `lo..hi` 內）以及 `<i64>` `proc` 意圖的可選 `effects [...]` 子句。新增嚴格契約 `BufferSize`、`HasString4`、`EffectHeaderError`、`SourceText`、`EffectToken`、`ClearRow16`、`PackageStart`、`EventError`、`MatchError`、`MatchStop`、`MatchAbsent`，並擴充 `ImplementationHead`、`RequiresHead`、`MachineSplitVisible`、`MachineProviderContract`、`GenericField`／`GenericBefore`／`GenericAfter`／`GenericToken`、`RecordReturnSite`、`RecordMapSignature`、`FileEventInputs`、`EventReservation`、`EventGrowthReference`。`loadProgram` 僅在第一階段解析型別化 `buffer`（保留無型別 `buffer` 註冊順序不變）；`resolve` 驗證 `effect-context`、`effect-width`、`effect-string`、`unknown-effect` 與重複子句，並修正多分支 `match` 的 `SaveDirect` 運算式順序；`showSource` 支援 `effects [...]` 與 JSON `"effects":[...]` 輸出。
+
+- **已形式證明**：容量與含零區間檢查、效果子句標頭／位寬／字串／符號檢查、來源／圖輸出格式、所有既有嚴格契約（`self` `999` 份，`v1.331` 種子 `995,322 / 1,000,000` 步），並通過 2 正例／6 反例規則檢查（`buffer-size`、`effect-context`、`effect-width`、`effect-string`、`unknown-effect`、`duplicate`）。
+- **豁免與仍未實作**：四份 `*.clproj.limits.json` 全數嚴格不增（`self` 緊縮 `graphProcs` `40/133/128`、`loadProgram` `775/4421/3193`、`resolve` `332/1728/1398`、`showSource` `44/205/222`；`macos` 與 `bootstrap/exemptions.json` 零變動）。豁免程序總數維持不變（`self` 181／`arm64` 126／`reference` 141／`macos` 124），全域 `buffer` 讀寫與內建／`do`／`stream`／`failAt` 驗證（Stage A2.2）及 AMD64 原生下降（Stage A2.3）將於後續版本實作。
+- **跨平台驗收**：Windows AMD64 四向固定點（`one == two == three == pinned2`）、Linux AMD64 交叉編譯、`tools/bootstrap_native.py`（`569` 嚴格／`141` 豁免）、以及 Apple Silicon Mac ARM64 `clself`／`clref`（`961,818` B）／`clarm`（`940,452` B）`codesign --verify --strict`。
+
 ## 1.429
 
 將五個前端的契約定義表容量上限由 `1,024` 提升至 `1,408`（對齊機器後端既有上限：`parameter` `11272`、`varLo/varHi/extent/lastStore` `27656`、`update*` `22544`、`node*` `45088`、`local` `90176`、`SymbolicView`／`ViewOwner`／`WriteBorrow`／`LoanOffsets` 上界 `905346815`，`mRecords` 本地欄位起點移至 `76808`、總長 `93192`）。`AccessPrefix` 移除對 `WidthText` 的依賴並改以基數 `2000` 格式化四位數 `0..1408`。為維持 `v1.331` 與 `v1.428` 的自舉相容，`entry.cl` 放寬 `mLinkSlot` 檢查為 `size < 1025` 並暫留 `buffer mLinkSlot[1025]`（`self.clproj` 目前有 `986` 份契約 ≤ `1,024`，下一階段擴充 `mLinkSlot` 至 `1409`）。完整驗證步數略降至 `915,167`（`self`，-6）／`971,720`（`1.331` 種子，-6）；四份 `*.limits.json` 位元組完全一致、豁免數量零回退。已完成 Windows／Linux AMD64 四向固定點、C／Python 種子稽核（`569` 嚴格／`141` 豁免，`seed.json` `1,007,910` B ≤ 1 MiB，位元組一致）及 Apple Silicon Mac ARM64 三代 `clself`／`clarm`／`clref` 簽章重建。

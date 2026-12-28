@@ -1,20 +1,20 @@
 // Source, graph and proof records share one scheduled implementation.
 // Raw procedures have no intent name. Their uses list is followed
 // directly by the body, with no implementation declaration.
-intent ImplementationHead(name: string, rule: string, skipped: 0..1, block: 0..1,
+intent ImplementationHead(name: string, rule: string, skipped: 0..1, block: 0..16383,
                           json: 0..1, signature: 0..1408) -> string {
     uses [];
     requires #name > 0 && #name <= 63 && #rule <= 63 &&
-        (signature == 0 ? #rule == 0 && block == 1 : #rule > 0);
-    ensures result == (signature == 0 ? (json == 1 ? ",\"body\":" : " ") : json == 1 ? (block == 1 ? ",\"body\":" : ",\"nodes\":[") :
-        (skipped == 1 ? ";\n}\nunverified " : ";\n}\n") + (block == 1 ? "proc " : "fn ") +
-        name + " implements " + rule + (block == 1 ? " " : " {\n"));
+        (signature == 0 ? #rule == 0 && block != 0 : #rule > 0);
+    ensures result == (signature == 0 ? (json == 1 ? ",\"body\":" : " ") : json == 1 ? (block != 0 ? ",\"body\":" : ",\"nodes\":[") :
+        (skipped == 1 ? ";\n}\nunverified " : ";\n}\n") + (block != 0 ? "proc " : "fn ") +
+        name + " implements " + rule + (block != 0 ? " " : " {\n"));
 }
 proc implementationHead implements ImplementationHead {
     [signature] if (signature == 0) { [json] return json == 1 ? ",\"body\":" : " "; }
-    [json] if (json == 1) { [block] return block == 1 ? ",\"body\":" : ",\"nodes\":["; }
+    [json] if (json == 1) { [block] return block != 0 ? ",\"body\":" : ",\"nodes\":["; }
     [skipped,block,name,rule] return (skipped == 1 ? ";\n}\nunverified " : ";\n}\n") +
-        (block == 1 ? "proc " : "fn ") + name + " implements " + rule + (block == 1 ? " " : " {\n");
+        (block != 0 ? "proc " : "fn ") + name + " implements " + rule + (block != 0 ? " " : " {\n");
 }
 
 // The scheduler places the result last. JSON preserves every node ID.
@@ -125,14 +125,40 @@ proc reportOpening implements ReportOpening {
 
 // Source closes each preceding clause as the next one opens. The graph
 // always has a requires field, including when the condition is absent.
-intent RequiresHead(json: 0..1, present: 0..1) -> string {
+intent RequiresHead(json: 0..1, present: 0..131071) -> string {
     uses [];
-    ensures result == (json == 1 ? (present == 1 ? "],\"requires\":" : "],\"requires\":null") :
-        present == 1 ? ";\n    requires " : "");
+    ensures result == (json == 1 ? (present != 0 ? "],\"requires\":" : "],\"requires\":null") :
+        present != 0 ? ";\n    requires " : "");
 }
 proc requiresHead implements RequiresHead {
     [json] if (json == 0) { [present] return present == 0 ? "" : ";\n    requires "; }
-    [present] return present == 1 ? "],\"requires\":" : "],\"requires\":null";
+    [present] return present != 0 ? "],\"requires\":" : "],\"requires\":null";
+}
+
+// Punctuation tokens shared between source and graph serialization/parsing.
+intent SourceText(json: 0..1, kind: 0..8) -> string {
+    uses [];
+    ensures result == (kind == 0 ? (json == 1 ? "," : "] = ") :
+        kind == 1 ? (json == 1 ? ",\"expr\":" : " = ") :
+        kind == 2 ? (json == 1 ? "}" : ";\n") :
+        kind == 3 ? (json == 1 ? "]" : "; }\n") :
+        kind == 4 ? (json == 1 ? ",\"effects\":" : ";\n    effects ") :
+        kind == 5 ? (json == 1 ? "}" : "}\n\n") :
+        kind == 6 ? (json == 1 ? "," : "[") :
+        kind == 7 ? (json == 1 ? "," : "=") :
+        json == 1 ? "]" : ";");
+}
+proc sourceText implements SourceText {
+    [kind] if (kind <= 2) {
+        [kind,json] return kind == 0 ? (json == 1 ? "," : "] = ") :
+            kind == 1 ? (json == 1 ? ",\"expr\":" : " = ") : (json == 1 ? "}" : ";\n");
+    }
+    [kind] if (kind <= 5) {
+        [kind,json] return kind == 3 ? (json == 1 ? "]" : "; }\n") :
+            kind == 4 ? (json == 1 ? ",\"effects\":" : ";\n    effects ") : (json == 1 ? "}" : "}\n\n");
+    }
+    [kind,json] return kind == 6 ? (json == 1 ? "," : "[") :
+        kind == 7 ? (json == 1 ? "," : "=") : (json == 1 ? "]" : ";");
 }
 
 // The first write opens the optional array; later ones close the

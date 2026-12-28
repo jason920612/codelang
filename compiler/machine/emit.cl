@@ -1,23 +1,26 @@
 // Source and graph must round-trip the split. A proof consumes the
 // entire split, including its value. Native code never reads either.
 // Modes 2 and 3 stop after the interface, before visiting the body.
-intent MachineSplitVisible(mode:0..5, name:0..65535) -> 0..1 {
+intent MachineSplitVisible(mode:0..5, name:0..65535) -> 0..65535 {
     uses [];
-    ensures result==(name!=0 && (mode==0 || mode==1 || mode==4) ? 1 : 0);
+    ensures result==(mode==0 || mode==1 || mode==4 ? name : 0);
 }
 fn mSplitVisible implements MachineSplitVisible {
-    return [mode,name] = name==0 || mode==5 || mode==2 || mode==3 ? 0 : 1;
+    return [mode,name] = mode==5 || mode==2 || mode==3 ? 0 : name;
 }
 
 // Both fields are identifiers checked by readWord(-2). Their alphabet
 // excludes JSON delimiters, escapes and control characters.
-intent MachineProviderContract(symbol:string, inputName:string) -> string {
+intent MachineProviderContract(symbol:string, inputName:string, mode:0..5,
+        eventId:0..1408, fnId:1..1408) -> string {
     uses [];
-    requires #symbol>0 && #symbol<=63 && #inputName>0 && #inputName<=63;
-    ensures result==",\"provider\":{\"symbol\":\""+symbol+"\",\"abi\":2,\"parameter\":\""+inputName+"\"}";
+    requires #symbol<=63 && #inputName<=63;
+    ensures result==(mode==2 && eventId==fnId && #symbol>0 && #inputName>0 ?
+        ",\"provider\":{\"symbol\":\""+symbol+"\",\"abi\":2,\"parameter\":\""+inputName+"\"}" : "");
 }
-fn mProviderContract implements MachineProviderContract {
-    return [symbol,inputName] = ",\"provider\":{\"symbol\":\""+symbol+"\",\"abi\":2,\"parameter\":\""+inputName+"\"}";
+proc mProviderContract implements MachineProviderContract {
+    [mode,eventId,fnId,symbol,inputName] if (mode!=2 || eventId!=fnId || #symbol==0 || #inputName==0) { [] return ""; }
+    [symbol,inputName] return ",\"provider\":{\"symbol\":\""+symbol+"\",\"abi\":2,\"parameter\":\""+inputName+"\"}";
 }
 
 // Print source (0), graph (1), a C expression (2) or an owned C string (3).
@@ -198,7 +201,7 @@ unverified proc showContract(f,s,json,includeUses) uses [mRecordSymbol,mRecordMa
 
 // 0 source, 1 graph, 2 public contract, 3 proof interface, 4 proof body,
 // 5 native body. Both body keys include explicit imports.
-unverified proc showSource(f,mode) uses [mEventId,mEventPolicy,mProviderContract,mSplitVisible,spec,showContract,put,effectRecord,uses,pre,showExpr,requiresHead,updateSize,updateHeader,parameter,updateParam,updateIndex,updateValue,outcomeHead,multiResult,post,implementationHead,fnName,intentName,exempt,body,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
+unverified proc showSource(f,mode) uses [sourceText,effectList,mEventId,mEventPolicy,mProviderContract,mSplitVisible,spec,showContract,put,effectRecord,uses,pre,showExpr,requiresHead,updateSize,updateHeader,parameter,updateParam,updateIndex,updateValue,outcomeHead,multiResult,post,implementationHead,fnName,intentName,exempt,body,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
     [mode] var json = mode!=0;
     [spec,f] var s = spec[f];
     // A proof lookup keys direct imports separately from the interface.
@@ -207,48 +210,45 @@ unverified proc showSource(f,mode) uses [mEventId,mEventPolicy,mProviderContract
         [showContract,f,s,json,mode] showContract(f,s,json,mode!=3);
         [s] if (s) {
             [json] if (!json) { [put] put(" {\n    uses "); [effectRecord,uses,s] effectRecord(uses[s],0); }
-            [put,requiresHead,json,pre,s] stream put(requiresHead(json,pre[s]!=0));
-            [pre,s] if (pre[s]) { [showExpr,pre,s,json] showExpr(pre[s],json); }
+            [pre,s] var pr = pre[s];
+            [put,requiresHead,json,pr] stream put(requiresHead(json,pr));
+            [pr] if (pr) { [showExpr,pr,json] showExpr(pr,json); }
+            [effectList,s,put,sourceText,json,effectRecord] if (effectList[s] && (put(sourceText(json,4)) || effectRecord(effectList[s],json))) {}
             [updateSize,s] var n = updateSize[s];
             [] var j = 0;
             [j,n] while (j<n) {
                 [s,j] var u = s*16+j;
                 [put,updateHeader,parameter,updateParam,u,j,n,json] stream put(updateHeader(parameter[updateParam[u]],j,n,json));
-                [showExpr,updateIndex,u,json] showExpr(updateIndex[u],json);
-                [put,json] put(json ? "," : "] = ");
-                [showExpr,updateValue,u,json] showExpr(updateValue[u],json);
+                [showExpr,updateIndex,u,json,put,sourceText,updateValue] if (showExpr(updateIndex[u],json) || put(sourceText(json,0)) || showExpr(updateValue[u],json)) {}
                 [j] j = j+1;
             }
             [put,outcomeHead,json,n,multiResult,s] stream put(outcomeHead(json,n,multiResult[s]));
             [showExpr,post,s,json] showExpr(post[s],json);
-            [mode,mEventPolicy,mEventId,f] if (mode==2 && mEventPolicy[13] && mEventId[0]==f) {
-                [put,mProviderContract,mEventPolicy] stream put(mProviderContract(mEventPolicy[13],mEventPolicy[2]));
-            }
+            [put,mProviderContract,mEventPolicy,mode,mEventId,f] stream put(mProviderContract(mEventPolicy[13],mEventPolicy[2],mode,mEventId[0],f));
             [mode] if (mode>=2) { [put] return put("}"); }
         }
     }
-    [put,implementationHead,fnName,f,intentName,s,exempt,body,json]
-        stream put(implementationHead(fnName[f],intentName[s],exempt[f],body[f]!=0,json,s));
-    [body,f] if (body[f]) {
-        [showBlock,body,f,json] showBlock(body[f],json,0);
+    [body,f] var b = body[f];
+    [put,implementationHead,fnName,f,intentName,s,exempt,b,json]
+        stream put(implementationHead(fnName[f],intentName[s],exempt[f],b,json,s));
+    [b] if (b) {
+        [showBlock,b,json] showBlock(b,json,0);
     } else {
         [] var j = 0;
         [j,nodeCount,f] while (j<nodeCount[f]) {
             [order,f,j] var n = order[f*32+j];
             [put,nodeHead,nodeName,n,declaredUnit,j,nodeCount,f,json]
                 stream put(nodeHead(nodeName[n],declaredUnit[n],j,nodeCount[f],json));
-            [effectRecord,nodeDeps,n,json] effectRecord(nodeDeps[n],json);
-            [put,json] put(json ? ",\"expr\":" : " = ");
-            [showExpr,nodeExpr,n,json] showExpr(nodeExpr[n],json);
-            [put,json] put(json ? "}" : ";\n");
+            [effectRecord,nodeDeps,n,json,put,sourceText,showExpr,nodeExpr] if (effectRecord(nodeDeps[n],json) || put(sourceText(json,1)) || showExpr(nodeExpr[n],json) || put(sourceText(json,2))) {}
             [j] j = j+1;
         }
         [json] if (json) { [put] put("]"); }
     }
-    [split,f,mode,mSplitVisible] if (mSplitVisible(mode,split[f])) {
-        [put,splitHead,split,f,json] stream put(splitHead(split[f],json));
+    [mSplitVisible,mode,split,f] var sp = mSplitVisible(mode,split[f]);
+    [sp] if (sp) {
+        [put,splitHead,sp,json] stream put(splitHead(sp,json));
         [put,showNumber,cut,f,json] stream put(showNumber(cut[f],json,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
-        [put,json] put(json ? "]" : "; }\n");
+        [put,sourceText,json] stream put(sourceText(json,3));
     }
-    [put,json,s] return put(json ? "}" : s ? "}\n\n" : "}\n");
+    [put,sourceText,json,s] return put(sourceText(json,s ? 5 : 2));
 }
