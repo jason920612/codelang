@@ -23,131 +23,272 @@ fn mProviderContract implements MachineProviderContract {
         ",\"provider\":{\"symbol\":\""+symbol+"\",\"abi\":2,\"parameter\":\""+inputName+"\"}" : "")+(mode>=2 ? "}" : "");
 }
 
+intent MachineShowExprText<i64>(v: 0..65535) -> 0..0 {
+    uses [LiteralCode, LiteralRun, LiteralEnd];
+    effects [put, byte, len];
+    ensures result == 0;
+}
+proc showExprText implements MachineShowExprText {
+    [put] put("\"");
+    [len, v] var rawLen: 0..2147483647 = len(v);
+    [rawLen] var n: 0..4096 = rawLen > 4096 ? 4096 : rawLen;
+    [] var start: 0..4097 = 0;
+    [] var i: 0..4097 = 0;
+    [i, n] while (i <= n)
+        invariant [i, n, start] i >= 0 && i <= n + 1 && start >= 0 && start <= 4097 && start <= i + 1;
+        decreases [n, i] n + 1 - i;
+    {
+        [literalCode, byte, v, i] var code: -1..255 = literalCode(byte(v, i));
+        [code] if (code >= 0) {
+            [start, i, rawLen] if (start < i && start <= 4095 && i <= 4096 && i <= rawLen) {
+                [put, literalRun, v, start, i] put(literalRun(v, start, i));
+            }
+            [put, literalEnd, code] put(literalEnd(code, "01234567"));
+            [i] start = i + 1;
+        }
+        [i] i = i + 1;
+    }
+    [] return 0;
+}
+
+intent MachineShowExprCall<i64>(e: 0..262143, mode: 0..3, k: 0..65535,
+        v: -9223372036854775808..9223372036854775807, tg: -1..65535, native: 0..1) -> 0..0 {
+    uses [GraphTag, CallHead, MachineShowExpr];
+    effects [count, child, outUnit, spec, put, quote, len, op, val, slot, target, extent, realText, mRecords, num, byte];
+    diverges;
+    ensures result == 0;
+}
+proc showExprCall implements MachineShowExprCall {
+    [mode] if (mode == 1) {
+        [put] put("[");
+        [quote, k] quote(k == "neg" ? "-" : k);
+        [graphTag, k, v] if (graphTag(k) >= 8 && v >= 0 && v <= 65535) {
+            [put] put(",");
+            [quote, v] quote(v);
+        }
+    } else {
+        [v, len] if (v >= 0 && v <= 65535 && len(v) > 0 && len(v) <= 63) {
+            [put, callHead, v, native] put(callHead(v, native));
+        }
+    }
+    [count, e] var n: 0..8 = count[e];
+    [] var j: 0..8 = 0;
+    [j, n] while (j < n)
+        invariant [j, n] j >= 0 && j <= n;
+        decreases [n, j] n - j;
+    {
+        [put, mode, j] put(mode == 1 ? "," : j != 0 ? ", " : "");
+        [showExpr, child, e, j, mode] showExpr(child[e * 8 + j], mode == 3 ? 2 : mode);
+        [j] j = j + 1;
+    }
+    [mode, tg] if (mode == 2 && tg >= 0 && tg <= 1408) {
+        [put, outUnit, spec, tg] put(outUnit[spec[tg]] == "$string" ? ").data" : ")");
+    } else {
+        [put, mode] put(mode == 1 ? "]" : ")");
+    }
+    [] return 0;
+}
+
+intent MachineShowExprNative<i64>(mode: 0..3, k: 0..65535, idx: -1..63, tg: -1..65535,
+        x: 0..262143, y: 0..262143) -> 0..1 {
+    uses [OperatorClass, OperatorText, MachineShowExpr];
+    effects [extent, put, num, byte, len, op, val, slot, count, child, target, spec, outUnit, realText, mRecords, quote];
+    diverges;
+    ensures result >= 0 && result <= 1;
+}
+proc showExprNative implements MachineShowExprNative {
+    [k] if (k == "at") {
+        [] var byteAt: 0..1 = 0;
+        [tg, extent] if (tg >= 0 && tg <= 28168 && extent[tg] == 0) { [] byteAt = 1; }
+        [put, byteAt] put(byteAt != 0 ? "((long long)(unsigned char)v" : "v");
+        [num, idx] num(idx);
+        [put] put("[");
+        [showExpr, x] showExpr(x, 2);
+        [put, byteAt] put(byteAt != 0 ? "])" : "]");
+        [] return 1;
+    }
+    [k] if (k == "slice") {
+        [put] put("(v");
+        [num, idx] num(idx);
+        [put] put("+(");
+        [showExpr, x] showExpr(x, 2);
+        [put] put("))");
+        [] return 1;
+    }
+    [k] if (k == "span") {
+        [put] put("cl_text_span(v");
+        [num, idx] num(idx);
+        [put] put(",");
+        [showExpr, x] showExpr(x, 2);
+        [put] put(",");
+        [showExpr, y] showExpr(y, 2);
+        [put, mode] put(mode == 3 ? ")" : ").data");
+        [] return 1;
+    }
+    [k, idx] if (k == "+" && idx == 3) {
+        [put] put("cl_text_join(");
+        [showExpr, x] showExpr(x, 2);
+        [put] put(",");
+        [showExpr, y] showExpr(y, 2);
+        [put, mode] put(mode == 3 ? ")" : ").data");
+        [] return 1;
+    }
+    [idx] if (idx == 0) { [] return 0; }
+    [operatorClass, byte, k] if (operatorClass(byte(k, 0), byte(k, 1)) != 3) { [] return 0; }
+    [put] put("(cl_text_different(");
+    [showExpr, x] showExpr(x, 2);
+    [put] put(",");
+    [showExpr, y] showExpr(y, 2);
+    [k, len] if (len(k) > 0 && len(k) <= 2) {
+        [put, operatorText, k] put(operatorText(k, 1));
+    }
+    [] return 1;
+}
+
+intent MachineShowExprNum<i64>(e: 0..262143, mode: 0..3, v: -9223372036854775808..9223372036854775807,
+        native: 0..1) -> 0..0 {
+    uses [ShowNumber];
+    effects [realText, put, quote];
+    ensures result == 0;
+}
+proc showExprNum implements MachineShowExprNum {
+    [realText, e] var rt: 0..65535 = realText[e];
+    [rt] if (rt != 0) {
+        [mode] if (mode != 0) { [quote, rt] quote(rt); } else { [put, rt] put(rt); }
+        [] return 0;
+    }
+    [native] if (native != 0) { [put] put("("); }
+    [put, showNumber, v, mode] put(showNumber(v, mode == 3 ? 2 : mode, "99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
+    [native] if (native != 0) { [put] put(")"); }
+    [] return 0;
+}
+
+intent MachineShowExprVariant<i64>(e: 0..262143, tg: 1..65535,
+        v: -9223372036854775808..9223372036854775807) -> 0..0 {
+    uses [VariantMember, VariantNote, MachineShowExpr];
+    effects [mRecords, child, put, num, len, op, val, slot, count, target, extent, spec, outUnit, realText, quote, byte];
+    diverges;
+    ensures result == 0;
+}
+proc showExprVariant implements MachineShowExprVariant {
+    [v, len, tg] if (v >= 0 && v <= 65535 && len(tg) > 0 && len(tg) <= 63 && len(v) > 0 && len(v) <= 63) {
+        [mRecords, mVariantMember, tg, v] var fld: -9223372036854775808..9223372036854775807 =
+            mRecords[mVariantMember(tg, v)];
+        [fld, len] if (fld >= 0 && fld <= 65535 && len(fld) > 0 && len(fld) <= 63) {
+            [put, mVariantNote, tg, v, fld] put(mVariantNote(tg, v, fld, 0));
+        }
+        [num, mRecords, mVariantMember, tg] num(mRecords[mVariantMember(tg, ":")]);
+    }
+    [put] put(",");
+    [showExpr, child, e] showExpr(child[e * 8], 1);
+    [put] put(",");
+    [showExpr, child, e] showExpr(child[e * 8 + 1], 1);
+    [put] put("]");
+    [] return 0;
+}
+
 // Print source (0), graph (1), a C expression (2) or an owned C string (3).
-unverified proc showExpr(e,mode) uses [realCast,mRecords,mVariantMember,mVariantNote,realSpelling,realText,callHead,operatorText,graphTag,operatorClass,byte,outUnit,spec,extent,target,len,literalCode,literalRun,literalEnd,op,val,put,num,quote,slot,count,showExpr,child,showNumber] {
-    [realSpelling,op,e] var k = realSpelling(op[e]);
-    [slot,e] var idx = slot[e];
-    [val,e] var v = val[e];
+intent MachineShowExpr<i64>(e: 0..262143, mode: 0..3) -> 0..0 {
+    uses [RealSpelling, RealCast, OperatorText, MachineShowExprNum, MachineShowExprVariant, MachineShowExprText, MachineShowExprCall, MachineShowExprNative, MachineShowExpr];
+    effects [op, val, slot, count, child, target, extent, spec, outUnit, realText, mRecords, put, num, quote, byte, len];
+    diverges;
+    ensures result == 0;
+}
+proc showExpr implements MachineShowExpr {
+    [realSpelling, op, e] var k: 0..65535 = realSpelling(op[e]);
+    [slot, e] var idx: -1..63 = slot[e];
+    [val, e] var v: -9223372036854775808..9223372036854775807 = val[e];
     // An owned return or local can consume a fresh value directly.
     // All other string expressions are borrowed for this expression only.
-    [mode] var native = mode>=2;
-    [mode] if (mode==3) {
-        [k,idx] if (k!="call" && k!="span" && !(k=="+" && idx==3)) {
-            [put] put("cl_text_join("); [showExpr,e] showExpr(e,2);
-            [put] return put(",\"\")");
+    [mode] var native: 0..1 = mode >= 2 ? 1 : 0;
+    [mode] if (mode == 3) {
+        [k, idx] if (k != "call" && k != "span" && !(k == "+" && idx == 3)) {
+            [put] put("cl_text_join(");
+            [showExpr, e] showExpr(e, 2);
+            [put] put(",\"\")");
+            [] return 0;
         }
     }
-    [k] if (k=="num") {
-        // A binary64 literal keeps its spelling. Its value is the ordered key.
-        [realText,e] if (realText[e]) { [mode,quote,realText,e,put] return mode ? quote(realText[e]) : put(realText[e]); }
-        [native] if (native) { [put] put("("); }
-        [put,showNumber,v,mode] stream put(showNumber(v,mode,"99989796959493929190898887868584838281807978777675747372717069686766656463626160595857565554535251504948474645444342414039383736353433323130292827262524232221201918171615141312111009080706050403020100010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899"));
-        [native,put] return native ? put(")") : 0;
+    [k] if (k == "num") {
+        [showExprNum, e, mode, v, native] return showExprNum(e, mode, v, native);
     }
-    [k] if (k=="id") {
-        [native] if (native) { [put] put("v"); [num,idx] return num(idx); }
-        [mode,quote,v,put] return mode ? quote(v) : put(v);
-    }
-    // A graph always prefixes each child with a comma. Other calls
-    // separate arguments and borrow the result only for a C string.
-    [mode,k,target,e] if (mode==1 && k=="+" && target[e]) {
-        [target,e] var schema=target[e];
-        [put,mVariantNote,schema,v,mRecords,mVariantMember] stream put(
-            mVariantNote(schema,v,mRecords[mVariantMember(schema,v)],0));
-        [num,mRecords,mVariantMember,schema] num(mRecords[mVariantMember(schema,":")]);
-        [put] put(",");
-        [showExpr,child,e,mode] showExpr(child[e*8],mode);
-        [put] put(",");
-        [showExpr,child,e,mode] showExpr(child[e*8+1],mode);
-        [put] return put("]");
-    }
-    [mode,k] if (mode==1 || k=="call") {
-        [mode] if (mode==1) {
-            [put] put("["); [quote,k] quote(k=="neg" ? "-" : k);
-            [graphTag,k] if (graphTag(k)>=8) { [put] put(","); [quote,v] quote(v); }
-        } else {
-            [put,callHead,v,native] stream put(callHead(v,native));
+    [k] if (k == "id") {
+        [native] if (native != 0) {
+            [put] put("v");
+            [num, idx] num(idx);
+            [] return 0;
         }
-        [] var j = 0;
-        [j,count,e] while (j<count[e]) {
-            [put,mode,j] put(mode==1 ? "," : j ? ", " : "");
-            [showExpr,child,e,j,mode] showExpr(child[e*8+j],mode==3 ? 2 : mode);
-            [j] j = j+1;
-        }
-        [put,mode,outUnit,spec,target,e] return put(mode==1 ? "]" :
-            mode==2 && outUnit[spec[target[e]]]=="$string" ? ").data" : ")");
-    }
-    [k] if (k=="text") {
-        [mode] if (!mode) { [quote,v] return quote(v); }
-        [put] put("\"");
-        [] var start = 0;
-        [] var i = 0;
-        [i,len,v] while (i<=len(v)) {
-            [literalCode,byte,v,i] var code = literalCode(byte(v,i));
-            [code] if (code>=0) {
-                [start,i] if (start<i) { [put,literalRun,v,start,i] stream put(literalRun(v,start,i)); }
-                [put,literalEnd,code] stream put(literalEnd(code,"01234567"));
-                [i] start = i+1;
-            }
-            [i] i = i+1;
+        [v] if (v >= 0 && v <= 65535) {
+            [mode] if (mode != 0) { [quote, v] quote(v); } else { [put, v] put(v); }
         }
         [] return 0;
     }
-    [child,e] var x = child[e*8];
-    [child,e] var y = child[e*8+1];
-    [realCast,k] if (realCast(k)) {
-        [put,k] put(k); [put] put("(");
-        [showExpr,x,mode] showExpr(x,mode);
-        [put] return put(")");
+    [target, e] var tg: -1..65535 = target[e];
+    // A graph always prefixes each child with a comma. Other calls
+    // separate arguments and borrow the result only for a C string.
+    [mode, k, tg] if (mode == 1 && k == "+" && tg > 0) {
+        [showExprVariant, e, tg, v] return showExprVariant(e, tg, v);
     }
-    [k] if (k=="#") {
-        [put,native] put(native ? "((long long)cl_text_length(" : "#(");
-        [showExpr,x,mode] showExpr(x,mode);
-        [put,native] return put(native ? "))" : ")");
+    [mode, k] if (mode == 1 || k == "call") {
+        [showExprCall, e, mode, k, v, tg, native] return showExprCall(e, mode, k, v, tg, native);
     }
-    // These three C helpers have the same pair of expression arguments.
-    // A span also needs its source. Only comparisons yield a scalar.
-    [native] if (native) {
-        [idx,operatorClass,byte,k] var comparing = idx && operatorClass(byte(k,0),byte(k,1))==3;
-        [comparing,k,idx] if (comparing || k=="span" || k=="+" && idx==3) {
-            [k] if (k=="span") {
-                [put] put("cl_text_span(v"); [num,idx] num(idx); [put] put(",");
-            } else {
-                [put,comparing] put(comparing ? "(cl_text_different(" : "cl_text_join(");
-            }
-            [showExpr,x] showExpr(x,2); [put] put(",");
-            [showExpr,y] showExpr(y,2);
-            [comparing] if (comparing) {
-                [put,operatorText,k] stream put(operatorText(k,1));
+    [k] if (k == "text") {
+        [v] if (v >= 0 && v <= 65535) {
+            [mode] if (mode == 0) {
+                [quote, v] quote(v);
                 [] return 0;
             }
-            [put,mode] return put(mode==3 ? ")" : ").data");
+            [showExprText, v] showExprText(v);
         }
-        [k] if (k=="at" || k=="slice") {
-            [k,extent,target,e] var byteAt = k=="at" && !extent[target[e]];
-            [put,byteAt,k] put(byteAt ? "((long long)(unsigned char)v" : k=="slice" ? "(v" : "v");
-            [num,idx] num(idx); [put,k] put(k=="slice" ? "+(" : "[");
-            [showExpr,x] showExpr(x,2);
-            [put,byteAt,k] return put(byteAt ? "])" : k=="slice" ? "))" : "]");
+        [] return 0;
+    }
+    [child, e] var x: 0..262143 = child[e * 8];
+    [child, e] var y: 0..262143 = child[e * 8 + 1];
+    [realCast, k] if (realCast(k) != 0) {
+        [put, k] put(k);
+        [put] put("(");
+        [showExpr, x, mode] showExpr(x, mode);
+        [put] put(")");
+        [] return 0;
+    }
+    [k] if (k == "#") {
+        [put, native] put(native != 0 ? "((long long)cl_text_length(" : "#(");
+        [showExpr, x, mode] showExpr(x, mode);
+        [put, native] put(native != 0 ? "))" : ")");
+        [] return 0;
+    }
+    [native] if (native != 0) {
+        [showExprNative, mode, k, idx, tg, x, y] if (showExprNative(mode, k, idx, tg, x, y) != 0) {
+            [] return 0;
         }
     }
     // Source notation keeps the span endpoint or array slice width.
-    [k] if (k=="at" || k=="slice" || k=="span") {
-        [put,v] put(v); [put] put("["); [showExpr,x] showExpr(x,0);
-        [k] if (k!="at") {
-            [put,k] put(k=="span" ? ":" : ", ");
-            [showExpr,y] showExpr(y,0);
+    [k] if (k == "at" || k == "slice" || k == "span") {
+        [v] if (v >= 0 && v <= 65535) { [put, v] put(v); }
+        [put] put("[");
+        [showExpr, x] showExpr(x, 0);
+        [k] if (k != "at") {
+            [put, k] put(k == "span" ? ":" : ", ");
+            [showExpr, y] showExpr(y, 0);
         }
-        [put] return put("]");
+        [put] put("]");
+        [] return 0;
     }
-    [put,count,e,k] put(count[e]==1 ? (k=="neg" ? "-(" : "!(") : "(");
-    [showExpr,x,mode] showExpr(x,mode);
-    [count,e] if (count[e]>=2) {
-        [put,operatorText,k] stream put(operatorText(k,0));
-        [showExpr,y,mode] showExpr(y,mode);
+    [count, e] var cnt: 0..8 = count[e];
+    [put, cnt, k] put(cnt == 1 ? (k == "neg" ? "-(" : "!(") : "(");
+    [showExpr, x, mode] showExpr(x, mode);
+    [cnt] if (cnt >= 2) {
+        [k, len] if (len(k) > 0 && len(k) <= 2) {
+            [put, operatorText, k] put(operatorText(k, 0));
+        }
+        [showExpr, y, mode] showExpr(y, mode);
     }
-    [count,e] if (count[e]==3) { [put] put(" : "); [showExpr,child,e,mode] showExpr(child[e*8+2],mode); }
-    [put] return put(")");
+    [cnt] if (cnt == 3) {
+        [put] put(" : ");
+        [showExpr, child, e, mode] showExpr(child[e * 8 + 2], mode);
+    }
+    [put] put(")");
+    [] return 0;
 }
 // Type declarations share one parameter loop. The view precedes its
 // type in source and follows the closed type range in the graph.

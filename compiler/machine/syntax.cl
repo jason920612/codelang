@@ -280,6 +280,37 @@ buffer body[1409]: 0..16383;
 buffer boundaryUse[1409]: 0..3;
 buffer pureCount[1]: 0..1408;
 
+intent MachineLaneWidth<i64>(e: 0..262143, inCall: 0..1) -> -1..1024 {
+    uses [MachineLaneCount, MachineLaneWidth];
+    effects [op, val, child, count];
+    diverges;
+    ensures result >= -1 && result <= 1024;
+}
+proc laneWidth implements MachineLaneWidth {
+    [op, e] var k: 0..65535 = op[e];
+    [k] if (k == "slice") {
+        [laneWidth, child, e] if (laneWidth(child[e * 8], 0) != 0) { [] return -1; }
+        [inCall] if (inCall == 1) { [] return 0; }
+        [child, e] var widthNode: 0..262143 = child[e * 8 + 1];
+        [op, widthNode] if (op[widthNode] != "num") { [] return -1; }
+        [val, widthNode] var v: -9223372036854775808..9223372036854775807 = val[widthNode];
+        [v] return v >= -1 && v <= 1024 ? v : -1;
+    }
+    [count, e] var n: 0..8 = count[e];
+    [] var w: -1..1024 = 0;
+    [] var j: 0..8 = 0;
+    [j, n] while (j < n)
+        invariant [j, n, w] j >= 0 && j <= n && w >= -1 && w <= 1024;
+        decreases [n, j] n - j;
+    {
+        [laneWidth, child, e, j, k] var inner: -1..1024 = laneWidth(child[e * 8 + j], k == "call" ? 1 : 0);
+        [mLaneCount, w, inner] w = mLaneCount(w, inner);
+        [w] if (w < 0) { [w] return w; }
+        [j] j = j + 1;
+    }
+    [w] return w;
+}
+
 buffer tokens[1048576];
 buffer cursor[1];
 buffer currentToken[1];
@@ -666,22 +697,6 @@ buffer varLine[16384];
 // A scalar target folds the lanes in order. The prover, the reports and the
 // backends see only the expanded statements.
 // Parsing is finished before expansion, so copies reuse pendingArgs.
-unverified proc laneWidth(e,inCall) uses [op,val,child,count,laneWidth,mLaneCount] {
-    [op,e] var k = op[e];
-    [k] if (k=="slice") {
-        [laneWidth,child,e] if (laneWidth(child[e*8],0)) { [] return -1; }
-        [inCall,op,val,child,e] return inCall ? 0 : op[child[e*8+1]]=="num" ? val[child[e*8+1]] : -1;
-    }
-    [] var w = 0;
-    [] var j = 0;
-    [j,count,e] while (j<count[e]) {
-        [laneWidth,child,e,j,k] var inner = laneWidth(child[e*8+j],k=="call");
-        [mLaneCount,w,inner] w = mLaneCount(w,inner);
-        [w] if (w<0) { [w] return w; }
-        [j] j = j+1;
-    }
-    [w] return w;
-}
 unverified proc laneCopy(e,lane,level,keep) uses [target,op,loc,val,count,child,realText,make,pendingArgs,pendingSlot,mIntegerLiteral,mLaneIndex,laneCopy,issue] {
     [op,e] var k = op[e];
     [loc,e] var at = loc[e];

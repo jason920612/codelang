@@ -1088,198 +1088,542 @@ buffer realOutLow[1409]: -65535..65535;
 buffer realUse[1409]: 0..1;
 
 // Scratch integer for decimal conversion, in 30-bit limbs.
-buffer realLimb[56];
+buffer realLimb[56]: 0..1073741823;
+buffer realEdge[2]: -9223372036854775808..9223372036854775807;
+
+intent RealNormWord<i64>(mant: 0..9223372036854775807) -> 0..4611686018427387903 {
+    uses [RealNormalize];
+    effects [];
+    ensures result >= 0;
+}
+proc realNormWord implements RealNormWord {
+    [realNormalize, mant] return realNormalize(mant);
+}
+
+intent RealPackWord<i64>(w: 0..4611686018427387903, e: -2304..2048,
+        sticky: 0..1) -> -1..9218868437227405311 {
+    uses [RealPack];
+    effects [];
+    ensures result >= -1;
+}
+proc realPackWord implements RealPackWord {
+    [realPack, w, e, sticky] return realPack(w, e, sticky);
+}
+
+intent RealAlignWord<i64>(a: 1..2046, b: 1..2046) -> 1..72057594037927936 {
+    uses [RealAlignment];
+    effects [];
+    ensures result >= 1;
+}
+proc realAlignWord implements RealAlignWord {
+    [realAlignment, a, b] return realAlignment(a, b);
+}
+
+intent RealSigWord<i64>(key: -9218868437227405311..9218868437227405311)
+        -> -9007199254740991..9007199254740991 {
+    uses [RealSignificand];
+    effects [];
+    ensures result >= -9007199254740991;
+}
+proc realSigWord implements RealSigWord {
+    [realSignificand, key] return realSignificand(key);
+}
+
+intent SinglePatternWord<i64>(key: -9223372036854775808..9223372036854775807)
+        -> 0..9223372036854775807 {
+    uses [SinglePattern];
+    effects [];
+    ensures result >= 0;
+}
+proc singlePatternWord implements SinglePatternWord {
+    [singlePattern, key] return singlePattern(key);
+}
+
+intent SingleImageWord<i64>(word: -9223372036854775808..9223372036854775807)
+        -> -5183643170566569984..9223372036854775807 {
+    uses [SingleImage];
+    effects [];
+    ensures result >= -5183643170566569984;
+}
+proc singleImageWord implements SingleImageWord {
+    [singleImage, word] return singleImage(word);
+}
+
+intent RealExpOf<i64>(key: -9218868437227405311..9218868437227405311) -> 1..2046 {
+    uses [Absolute, RealExponent];
+    effects [];
+    ensures result >= 1;
+}
+proc realExpOf implements RealExpOf {
+    [realExponent, abs, key] return realExponent(abs(key));
+}
+
+intent RealAddWord<i64>(major: -9007199254740991..9007199254740991,
+        minor: -9007199254740991..9007199254740991, divisor: 1..72057594037927936)
+        -> -144115188075855857..144115188075855857 {
+    uses [RealAdd];
+    effects [];
+    ensures result >= -144115188075855857;
+}
+proc realAddWord implements RealAddWord {
+    [realAdd, major, minor, divisor] return realAdd(major, minor, divisor);
+}
+
+intent RealSignedWord<i64>(mag: -1..9218868437227405311, minus: 0..1, nonzero: 0..1)
+        -> -9218868437227405311..9223372036854775807 {
+    uses [RealSigned];
+    effects [];
+    ensures result >= -9218868437227405311;
+}
+proc realSignedWord implements RealSignedWord {
+    [realSigned, mag, minus, nonzero] return realSigned(mag, minus, nonzero);
+}
+
+intent RealApplySqrt<i64>(mant: 4503599627370496..9007199254740991, power: -51..2046)
+        -> 0..9223372036854775807 {
+    uses [RealRootSource, RealRootPair, RealRootDigit, RealRootRound, RealNone];
+    effects [];
+    ensures result >= 0;
+}
+proc realApplySqrt implements RealApplySqrt {
+    [realRootSource, mant, power] var radicand: 4503599627370496..18014398509481982 = realRootSource(mant, power);
+    [] var weight: 0..4503599627370496 = 4503599627370496;
+    [] var remaining: 0..53 = 53;
+    [] var root: 0..9007199254740991 = 0;
+    [] var rem: 0..18014398509481982 = 0;
+    [remaining] while (remaining > 0)
+        invariant [remaining, weight, root, rem] remaining >= 0 && remaining <= 53 &&
+            weight >= 0 && weight <= 4503599627370496 &&
+            root >= 0 && root <= 9007199254740991 &&
+            rem >= 0 && rem <= 18014398509481982;
+        decreases [remaining] remaining;
+    {
+        [root, rem] if (root > 4503599627370495 || rem > 9007199254740990) { [realNone] return realNone(); }
+        [realRootPair, radicand, weight] var pair: 0..3 = realRootPair(radicand, weight);
+        [root, rem, pair] if (4 * root - (4 * rem + pair) < -4 * root - 3) { [realNone] return realNone(); }
+        [realRootDigit, root, rem, pair] var step: -18014398509481983..18014398509481980 =
+            realRootDigit(root, rem, pair);
+        [weight] weight = weight / 4;
+        [root, step] root = 2 * root + (step < 0 ? 1 : 0);
+        [step] rem = step < 0 ? -1 - step : step;
+        [remaining] remaining = remaining - 1;
+    }
+    [root, rem] if (root < 4503599627370496 || rem > 2 * root) { [realNone] return realNone(); }
+    [realRootRound, power, root, rem] return realRootRound(power, root, rem);
+}
+
+intent RealApplyPackKey<i64>(code: 3..4,
+        mant: 4503599627370496..9007199254740991, power: -51..2046,
+        mb: 4503599627370496..9007199254740991, eb: -51..2046, neg: 0..1)
+        -> -9218868437227405311..9223372036854775807 {
+    uses [RealMul, RealDiv, RealScale, RealNormWord, RealPackWord, RealSigned];
+    effects [];
+    ensures result >= -9218868437227405311;
+}
+proc realApplyPackKey implements RealApplyPackKey {
+    [code, realMul, realDiv, mant, mb] var packed: 36028797018963968..576460752303423487 =
+        code == 3 ? realMul(mant, mb) : realDiv(mant, mb);
+    [realScale, code, power, eb] var scale: -2202..2041 = realScale(code, power, eb);
+    [realPackWord, realNormWord, packed, scale] var key: -1..9218868437227405311 =
+        realPackWord(realNormWord(packed / 2), scale, packed % 2);
+    [realSigned, key, neg] return realSigned(key, neg, 0);
+}
+
+intent RealApplyMulDivB<i64>(code: 3..4,
+        mant: 4503599627370496..9007199254740991, power: -51..2046,
+        aNeg: 0..1, b: -9218868437227405311..9218868437227405311)
+        -> -9218868437227405311..9223372036854775807 {
+    uses [RealNone, Absolute, RealSignificand, RealNormWord, RealExponent, RealApplyPackKey];
+    effects [];
+    ensures result >= -9218868437227405311;
+}
+proc realApplyMulDivB implements RealApplyMulDivB {
+    [b] if (b == 0) { [realNone] return realNone(); }
+    [abs, b] var ab: 0..9218868437227405311 = abs(b);
+    [realSignificand, ab] var sb: -9007199254740991..9007199254740991 = realSignificand(ab);
+    [sb] if (sb <= 0) { [realNone] return realNone(); }
+    [realNormWord, sb] var right: 0..4611686018427387903 = realNormWord(sb);
+    [right] var mb: 0..9007199254740991 = right % 36028797018963968 / 4;
+    [realExponent, ab, right] var eb: -52..2056 = realExponent(ab) + right / 36028797018963968 % 64 - 53;
+    [mb, eb] if (mb < 4503599627370496 || eb < -51 || eb > 2046) { [realNone] return realNone(); }
+    [realApplyPackKey, code, mant, power, mb, eb, aNeg, b] return
+        realApplyPackKey(code, mant, power, mb, eb, aNeg != (b < 0 ? 1 : 0) ? 1 : 0);
+}
+
+intent RealApplyMulDiv<i64>(code: 3..18,
+        a: -9218868437227405311..9218868437227405311,
+        b: -9218868437227405311..9218868437227405311)
+        -> -9218868437227405311..9223372036854775807 {
+    uses [RealNone, Absolute, RealSignificand, RealNormWord, RealExponent, RealApplyMulDivB, RealApplySqrt];
+    effects [];
+    ensures result >= -9218868437227405311;
+}
+proc realApplyMulDiv implements RealApplyMulDiv {
+    [code] if (code != 3 && code != 4 && code != 17 && code != 18) { [realNone] return realNone(); }
+    [code, a, b] if (code >= 17 && a < 0 || code == 4 && b == 0) { [realNone] return realNone(); }
+    [a, code, b] if (a == 0 || code == 3 && b == 0) { [] return 0; }
+    [abs, a] var aa: 0..9218868437227405311 = abs(a);
+    [realSignificand, aa] var sa: -9007199254740991..9007199254740991 = realSignificand(aa);
+    [sa] if (sa <= 0) { [realNone] return realNone(); }
+    [realNormWord, sa] var left: 0..4611686018427387903 = realNormWord(sa);
+    [left] var mant: 0..9007199254740991 = left % 36028797018963968 / 4;
+    [realExponent, aa, left] var power: -52..2056 = realExponent(aa) + left / 36028797018963968 % 64 - 53;
+    [mant, power] if (mant < 4503599627370496 || power < -51 || power > 2046) { [realNone] return realNone(); }
+    [code] if (code <= 4) {
+        [realApplyMulDivB, code, mant, power, a, b] return realApplyMulDivB(code, mant, power, a < 0 ? 1 : 0, b);
+    }
+    [realApplySqrt, mant, power] return realApplySqrt(mant, power);
+}
+
+intent RealApplyAddSub<i64>(code: 1..2,
+        a: -9218868437227405311..9218868437227405311,
+        b: -9218868437227405311..9218868437227405311)
+        -> -9218868437227405311..9223372036854775807 {
+    uses [Absolute, RealExpOf, RealSigWord, RealAlignWord, RealAddWord, RealNormWord, RealPackWord, RealSignedWord];
+    effects [];
+    ensures result >= -9218868437227405311;
+}
+proc realApplyAddSub implements RealApplyAddSub {
+    [realExpOf, a] var leftPower: 1..2046 = realExpOf(a);
+    [realExpOf, b] var rightPower: 1..2046 = realExpOf(b);
+    [realSigWord, a] var leftMant: -9007199254740991..9007199254740991 = realSigWord(a);
+    [realSigWord, code, b] var rightMant: -9007199254740991..9007199254740991 = realSigWord(code == 1 ? b : -b);
+    [realAlignWord, leftPower, rightPower] var unit: 1..72057594037927936 = realAlignWord(leftPower, rightPower);
+    [leftPower, rightPower, realAddWord, leftMant, rightMant, unit] var sum: -144115188075855857..144115188075855857 =
+        leftPower >= rightPower ? realAddWord(leftMant, rightMant, unit) : realAddWord(rightMant, leftMant, unit);
+    [leftPower, rightPower] var topPower: 1..2046 = leftPower >= rightPower ? leftPower : rightPower;
+    [realSignedWord, realPackWord, realNormWord, abs, sum, topPower] return
+        realSignedWord(realPackWord(realNormWord(abs(sum)), topPower - 1078, 0), sum < 0 ? 1 : 0, 0);
+}
 
 // Code 5 negates its second operand. Conversions use only the first.
-
-unverified proc realApply(code,a,b) uses [abs,realExponent,realAlignment,singlePattern,realNone,realSigned,realPack,realNormalize,realScale,singleImage,realSignificand,realMul,realDiv,realRootSource,realRootPair,realRootDigit,realRootRound,singleAdjacent,singleBridge,realAdd,max,realIntegral] {
-    [code] if (code==19) { [singlePattern,a] return singlePattern(a); }
-    [code] if (code==20) { [singleImage,a] return singleImage(a); }
-    [code] if (code==16) {
-        [singlePattern,a] var raw=singlePattern(a);
-        [singleImage,singleAdjacent,a,raw] return singleImage(singleAdjacent(a,singleImage(raw),raw));
+intent RealApply<i64>(code: -9223372036854775808..9223372036854775807,
+        a: -9223372036854775808..9223372036854775807,
+        b: -9223372036854775808..9223372036854775807)
+        -> -9223372036854775808..9223372036854775807 {
+    uses [SinglePatternWord, SingleImageWord, SingleAdjacent, RealIntegral, RealNone, SingleBridge, Absolute, RealNormWord, RealPackWord, RealSigned, RealApplyAddSub, RealApplyMulDiv];
+    effects [];
+    ensures result >= -9223372036854775808;
+}
+proc realApply implements RealApply {
+    [code] if (code == 19) { [singlePatternWord, a] return singlePatternWord(a); }
+    [code] if (code == 20) { [singleImageWord, a] return singleImageWord(a); }
+    [code] if (code == 16) {
+        [singlePatternWord, a] var raw: 0..9223372036854775807 = singlePatternWord(a);
+        [singleImageWord, singleAdjacent, a, raw] return singleImageWord(singleAdjacent(a, singleImageWord(raw), raw));
     }
-    [code] if (code==7) { [realIntegral,a] return realIntegral(a); }
-    [code] if (code==10) { [a] return a; }
+    [code] if (code == 7) {
+        [a] if (a < -9218868437227405311 || a > 9218868437227405311) { [realNone] return realNone(); }
+        [realIntegral, a] return realIntegral(a);
+    }
+    [code] if (code == 10) { [a] return a; }
     // Narrow once per binary32 operation. For sqrt the binary32
     // radicand on [1,4) is at least 2^-48 from a squared midpoint,
     // so the 53-bit root cannot cross a binary32 rounding boundary.
-    [code] var single=code>=8 && code!=17;
-    [code] if (code>=11 && code<=15) { [code] code=code-10; }
-    [code] if (code==5) { [b] a= -b; }
-    [code] if (code==6 || code==9) {
-        // The negative endpoint is exact at both precisions.
-        [a] if (a== -9223372036854775808) { [] return -4890909195324358656; }
-        [code,singleBridge,abs,a] var magnitude=code==6 ? abs(a) : singleBridge(abs(a));
-        [realSigned,realPack,realNormalize,magnitude,a] a=realSigned(realPack(realNormalize(magnitude),0,0),a<0,0);
-    }
-    [code] if (code==1 || code==2) {
-        [realExponent,abs,a] var leftPower=realExponent(abs(a));
-        [realExponent,abs,b] var rightPower=realExponent(abs(b));
-        [realSignificand,a] var leftMant=realSignificand(a);
-        [realSignificand,code,b] var rightMant=realSignificand(code==1 ? b : -b);
-        [realAlignment,leftPower,rightPower] var unit=realAlignment(leftPower,rightPower);
-        [leftPower,rightPower,realAdd,leftMant,rightMant,unit] var sum=leftPower>=rightPower ?
-            realAdd(leftMant,rightMant,unit) : realAdd(rightMant,leftMant,unit);
-        [realSigned,realPack,realNormalize,abs,sum,max,leftPower,rightPower] a=
-            realSigned(realPack(realNormalize(abs(sum)),max(leftPower,rightPower)-1078,0),sum<0,0);
-    }
-    [code] if (code==3 || code==4 || code==17 || code==18) {
-        [code,a,b] if (code>=17 && a<0 || code==4 && !b) { [realNone] return realNone(); }
-        [a,code,b] if (!a || code==3 && !b) { [] return 0; }
-        // An n-bit significand shifts left by 53-n places, zero for a
-        // normal input. Subtract that shift from the effective exponent.
-        [realNormalize,realSignificand,abs,a] var left=realNormalize(realSignificand(abs(a)));
-        [left] var mant=left%36028797018963968/4;
-        [realExponent,abs,a,left] var power=realExponent(abs(a))+left/36028797018963968-53;
-        [code] if (code<=4) {
-            [realNormalize,realSignificand,abs,b] var right=realNormalize(realSignificand(abs(b)));
-            [right] var mb=right%36028797018963968/4;
-            [realExponent,abs,b,right] var eb=realExponent(abs(b))+right/36028797018963968-53;
-            [code,realMul,realDiv,mant,mb] var packed=code==3 ? realMul(mant,mb) : realDiv(mant,mb);
-            [realScale,code,power,eb] var scale=realScale(code,power,eb);
-            [realPack,realNormalize,packed,scale] var key=realPack(realNormalize(packed/2),scale,packed%2);
-            [realSigned,key,a,b] a=realSigned(key,(a<0)!=(b<0),0);
+    [code] var single: 0..1 = code >= 8 && code != 17 ? 1 : 0;
+    [code] var opCode: -9223372036854775808..9223372036854775807 = code >= 11 && code <= 15 ? code - 10 : code;
+    [a] var acc: -9223372036854775808..9223372036854775807 = a;
+    [opCode] if (opCode == 5) {
+        [b] if (b == -9223372036854775808) { [realNone] return realNone(); }
+        [b] acc = -b;
+    } else {
+        [opCode] if (opCode == 6 || opCode == 9) {
+            // The negative endpoint is exact at both precisions.
+            [a] if (a == -9223372036854775808) { [] return -4890909195324358656; }
+            [opCode, singleBridge, abs, a] var magnitude: 0..9223372036854775807 =
+                opCode == 6 ? abs(a) : singleBridge(abs(a));
+            [realSigned, realPackWord, realNormWord, magnitude, a]
+                acc = realSigned(realPackWord(realNormWord(magnitude), 0, 0), a < 0 ? 1 : 0, 0);
         } else {
-            // Normalize the radicand into [1,4), then extract 53 bits of
-            // sqrt(mant * 2^52) without materializing the 106-bit product.
-            [realRootSource,mant,power] var radicand=realRootSource(mant,power);
-            [] var weight=4503599627370496;
-            [] var remaining=53;
-            [] var root=0;
-            [] var rem=0;
-            [remaining] while (remaining) {
-                [realRootDigit,root,rem,realRootPair,radicand,weight] var step=
-                    realRootDigit(root,rem,realRootPair(radicand,weight));
-                [weight] weight=weight/4;
-                [root,step] root=2*root+(step<0);
-                [step] rem=step<0 ? -1-step : step;
-                [remaining] remaining=remaining-1;
+            [opCode] if (opCode == 1 || opCode == 2) {
+                [a, b] if (a < -9218868437227405311 || a > 9218868437227405311 ||
+                        b < -9218868437227405311 || b > 9218868437227405311) {
+                    [realNone] return realNone();
+                }
+                [realApplyAddSub, opCode, a, b] acc = realApplyAddSub(opCode, a, b);
+            } else {
+                [opCode] if (opCode == 3 || opCode == 4 || opCode == 17 || opCode == 18) {
+                    [a, b] if (a < -9218868437227405311 || a > 9218868437227405311 ||
+                            b < -9218868437227405311 || b > 9218868437227405311) {
+                        [realNone] return realNone();
+                    }
+                    [realApplyMulDiv, opCode, a, b] acc = realApplyMulDiv(opCode, a, b);
+                }
             }
-            [realRootRound,power,root,rem] a=realRootRound(power,root,rem);
         }
     }
-    [single,singleImage,singlePattern,a] return single ? singleImage(singlePattern(a)) : a;
+    [single, singleImageWord, singlePatternWord, acc] return single == 1 ? singleImageWord(singlePatternWord(acc)) : acc;
+}
+
+intent RealLimbMul10<i64>() -> 0..0 {
+    uses [RealLimbStep];
+    effects [realLimb];
+    ensures result == 0;
+}
+proc realLimbMul10 implements RealLimbMul10 {
+    [] var carry: 0..9 = 0;
+    [] var j: 0..56 = 0;
+    [j] while (j < 56)
+        invariant [j, carry] j >= 0 && j <= 56 && carry >= 0 && carry <= 9;
+        decreases [j] 56 - j;
+    {
+        [realLimbStep, realLimb, j, carry] carry = realLimbStep(realLimb[j, 1], carry, 0);
+        [j] j = j + 1;
+    }
+    [] return 0;
+}
+
+intent RealLimbDiv10<i64>() -> 0..9 {
+    uses [RealLimbStep];
+    effects [realLimb];
+    ensures result >= 0 && result <= 9;
+}
+proc realLimbDiv10 implements RealLimbDiv10 {
+    [] var rem: 0..9 = 0;
+    [] var j: 0..56 = 56;
+    [j] while (j > 0)
+        invariant [j, rem] j >= 0 && j <= 56 && rem >= 0 && rem <= 9;
+        decreases [j] j;
+    {
+        [j] j = j - 1;
+        [realLimbStep, realLimb, j, rem] rem = realLimbStep(realLimb[j, 1], rem, 1);
+    }
+    [rem] return rem;
+}
+
+intent RealParseScale<i64>(stepCount: 0..400, down: 0..1) -> 0..1 {
+    uses [RealLimbMul10, RealLimbDiv10];
+    effects [realLimb];
+    ensures result >= 0 && result <= 1;
+}
+proc realParseScale implements RealParseScale {
+    [stepCount] var rem: 0..400 = stepCount;
+    [] var sticky: 0..1 = 0;
+    [rem] while (rem > 0)
+        invariant [rem, sticky] rem >= 0 && rem <= 400 && sticky >= 0 && sticky <= 1;
+        decreases [rem] rem;
+    {
+        [down] if (down == 0) {
+            [realLimbMul10] realLimbMul10();
+        } else {
+            [realLimbDiv10] var r: 0..9 = realLimbDiv10();
+            [sticky, r] sticky = sticky != 0 || r != 0 ? 1 : 0;
+        }
+        [rem] rem = rem - 1;
+    }
+    [sticky] return sticky;
+}
+
+intent RealParsePack<i64>(shift: 0..1380, stickyIn: 0..1, minus: 0..1)
+        -> -9218868437227405311..9223372036854775807 {
+    uses [RealNormWord, RealPackWord, RealSigned];
+    effects [realLimb];
+    ensures result >= -9218868437227405311;
+}
+proc realParsePack implements RealParsePack {
+    [] var limbTop: 0..55 = 55;
+    [limbTop, realLimb] while (limbTop > 0 && realLimb[limbTop] == 0)
+        invariant [limbTop] limbTop >= 0 && limbTop <= 55;
+        decreases [limbTop] limbTop;
+    {
+        [limbTop] limbTop = limbTop - 1;
+    }
+    [realLimb, limbTop] var mant: 0..9223372036854775807 = realLimb[limbTop];
+    [shift] var e2: -1410..1620 = -shift;
+    [stickyIn] var sticky: 0..1 = stickyIn;
+    [] var j: 0..55 = 0;
+    [limbTop] if (limbTop >= 1) {
+        [mant, realLimb, limbTop] mant = mant * 1073741824 + realLimb[limbTop - 1];
+        [limbTop, shift] e2 = 30 * (limbTop - 1) - shift;
+        [limbTop] j = limbTop - 1;
+        [limbTop] if (limbTop >= 2) {
+            [realLimb, limbTop] var rest: 0..1073741823 = realLimb[limbTop - 2];
+            [] var p: 0..536870912 = 536870912;
+            [] var bits: 0..30 = 30;
+            [mant, p, bits] while (mant < 18014398509481984 && p > 0 && bits > 0)
+                invariant [mant, rest, p, bits, e2]
+                    mant >= 0 && mant <= 9223372036854775807 &&
+                    rest >= 0 && rest <= 1073741823 &&
+                    p >= 0 && p <= 536870912 &&
+                    bits >= 0 && bits <= 30 &&
+                    e2 >= -1410 + bits && e2 <= 1620;
+                decreases [bits] bits;
+            {
+                [mant, rest, p] mant = mant * 2 + rest / p;
+                [rest, p] rest = rest % p;
+                [p] p = p / 2;
+                [e2] e2 = e2 - 1;
+                [bits] bits = bits - 1;
+            }
+            [sticky, rest] sticky = sticky != 0 || rest != 0 ? 1 : 0;
+            [limbTop] j = limbTop - 2;
+        }
+        [j] while (j > 0)
+            invariant [j, sticky] j >= 0 && j <= 55 && sticky >= 0 && sticky <= 1;
+            decreases [j] j;
+        {
+            [j] j = j - 1;
+            [sticky, realLimb, j] sticky = sticky != 0 || realLimb[j] != 0 ? 1 : 0;
+        }
+    }
+    [realPackWord, realNormWord, mant, e2, sticky] var mag: -1..9218868437227405311 =
+        realPackWord(realNormWord(mant), e2, sticky);
+    [realSigned, mag, minus] return realSigned(mag, minus, 1);
+}
+
+intent RealParseExp<i64>(text: 0..65535, start: 0..2147483647, end: 0..2147483647)
+        -> -100000000..99999999 {
+    uses [RealExponentDigit];
+    effects [byte];
+    ensures result >= -100000000 && result <= 99999999;
+}
+proc realParseExp implements RealParseExp {
+    [start, end] if (start >= end) { [] return -100000000; }
+    [start] var i: 0..2147483647 = start + 1;
+    [byte, text, i, end] var c: 0..255 = i < end ? byte(text, i) : 0;
+    [c] var down: 0..1 = c == 45 ? 1 : 0;
+    [c] if (c == 45 || c == 43) {
+        [i, end] if (i >= end) { [] return -100000000; }
+        [i] i = i + 1;
+        [byte, text, i, end] c = i < end ? byte(text, i) : 0;
+    }
+    [] var scale: -1..99999999 = -1;
+    [i, end, c] while (i < end && c >= 48 && c <= 57)
+        invariant [i, end, c, scale]
+            i >= 0 && i <= end && c >= 0 && c <= 255 &&
+            scale >= -1 && scale <= 99999999;
+        decreases [end, i] end - i;
+    {
+        [scale, c, realExponentDigit] scale = realExponentDigit(scale, c);
+        [i] i = i + 1;
+        [byte, text, i, end] c = i < end ? byte(text, i) : 0;
+    }
+    [i, end, scale] if (i != end || scale < 0) { [] return -100000000; }
+    [down, scale] return down == 1 ? -scale : scale;
+}
+
+intent RealParseFinish<i64>(text: 0..65535, i: 0..2147483647, minus: 0..1,
+        d: 0..999999999999999999, e10: -2147483648..2147483647)
+        -> -9218868437227405311..9223372036854775807 {
+    uses [RealNone, RealParseScale, RealParsePack];
+    effects [realLimb, realEdge, capture, num, put, finish];
+    ensures result >= -9218868437227405311;
+}
+proc realParseFinish implements RealParseFinish {
+    [d, e10] if (d != 0 && (e10 > 400 || e10 < -400)) { [realNone] return realNone(); }
+    // Graph numbers are quoted. If the original exceeds the string
+    // limit, write its exact decimal coefficient and scale before rounding.
+    [i] if (i > 4096) {
+        [capture] capture();
+        [num, minus, d] num(minus == 1 ? -d : d);
+        [put] put(".0e");
+        [num, d, e10] num(d != 0 ? e10 : 0);
+        [realEdge, finish] realEdge[0] = finish();
+    } else {
+        [realEdge, text] realEdge[0] = text;
+    }
+    [d] if (d == 0) { [] return 0; }
+    [] var j: 0..56 = 0;
+    [j] while (j < 56)
+        invariant [j] j >= 0 && j <= 56;
+        decreases [j] 56 - j;
+    {
+        [realLimb, j] realLimb[j] = 0;
+        [j] j = j + 1;
+    }
+    [] var sticky: 0..1 = 0;
+    [] var shift: 0..1380 = 0;
+    [e10] if (e10 >= 0) {
+        [realLimb, d] realLimb[0] = d % 1073741824;
+        [realLimb, d] realLimb[1] = d / 1073741824;
+        [realParseScale, e10] sticky = realParseScale(e10, 0);
+    } else {
+        [realLimb, d] realLimb[46] = d % 1073741824;
+        [realLimb, d] realLimb[47] = d / 1073741824;
+        [] shift = 1380;
+        [realParseScale, e10] sticky = realParseScale(-e10, 1);
+    }
+    [realParsePack, shift, sticky, minus] return realParsePack(shift, sticky, minus);
+}
+
+intent RealParseFrac<i64>(text: 0..65535, start: 0..2147483647, end: 0..2147483647,
+        minus: 0..1, dIn: 0..999999999999999999, eIn: -2147483648..2147483647)
+        -> -9218868437227405311..9223372036854775807 {
+    uses [RealNone, RealParseExp, RealParseFinish];
+    effects [realLimb, realEdge, byte, capture, num, put, finish];
+    ensures result >= -9218868437227405311;
+}
+proc realParseFrac implements RealParseFrac {
+    [start] var i: 0..2147483647 = start;
+    [dIn] var d: 0..999999999999999999 = dIn;
+    [eIn] var e10: -2147483648..2147483647 = eIn;
+    [byte, text, i, end] var c: 0..255 = i < end ? byte(text, i) : 0;
+    [c] if (c < 48 || c > 57) { [realNone] return realNone(); }
+    [i, end, c] while (i < end && c >= 48 && c <= 57)
+        invariant [i, end, c, d, e10]
+            i >= 0 && i <= end && c >= 0 && c <= 255 &&
+            d >= 0 && d <= 999999999999999999 &&
+            e10 >= -2147483648 && e10 <= 2147483647;
+        decreases [end, i] end - i;
+    {
+        [d] if (d < 100000000000000000) {
+            [e10] if (e10 <= -2147483648) { [realNone] return realNone(); }
+            [d, c] d = d * 10 + c - 48;
+            [e10] e10 = e10 - 1;
+        } else {
+            [c] if (c != 48) { [realNone] return realNone(); }
+        }
+        [i] i = i + 1;
+        [byte, text, i, end] c = i < end ? byte(text, i) : 0;
+    }
+    [c] if (c == 101 || c == 69) {
+        [realParseExp, text, i, end] var expDelta: -100000000..99999999 = realParseExp(text, i, end);
+        [expDelta] if (expDelta < -99999999) { [realNone] return realNone(); }
+        [e10, expDelta] var nextE: -2247483647..2247483646 = e10 + expDelta;
+        [nextE] if (nextE < -2147483648 || nextE > 2147483647) { [realNone] return realNone(); }
+        [nextE] e10 = nextE;
+        [end] i = end;
+    }
+    [i, end] if (i != end) { [realNone] return realNone(); }
+    [realParseFinish, text, i, minus, d, e10] return realParseFinish(text, i, minus, d, e10);
 }
 
 // Decimal text: optional minus, digits, a point, digits and an optional
 // exponent. At most 18 significant digits. The marker rejects malformed
 // text, a magnitude outside the finite range, and a nonzero literal
 // that would round to zero.
-unverified proc realParse(text) uses [realExponentDigit,realDecimalDigit,realLimbStep,byte,len,realLimb,realPack,realNormalize,realSigned,realNone,realEdge,capture,num,put,finish] {
-    [byte,text] var minus = byte(text,0)==45;
-    [minus] var i = minus;
-    [] var d = 0;
-    // Scratch for the scale until the limb array is cleared below.
-    [realLimb] realLimb[0] = 0;
-    [] var fraction = 0;
-    [byte,text,i] var c = byte(text,i);
-    [fraction] while (fraction<2) {
-        [c] if (c<48 || c>57) { [realNone] return realNone(); }
-        [c] while (c>=48 && c<=57) {
-            [realDecimalDigit,d,c,realLimb,fraction] d = realDecimalDigit(d,c,realLimb[0,1],fraction);
-            [d] if (d<0) { [realNone] return realNone(); }
-            [i] i = i+1;
-            [byte,text,i] c = byte(text,i);
+intent RealParse<i64>(text: 0..65535) -> -9218868437227405311..9223372036854775807 {
+    uses [RealNone, RealParseFrac];
+    effects [realLimb, realEdge, byte, len, capture, num, put, finish];
+    ensures result >= -9218868437227405311;
+}
+proc realParse implements RealParse {
+    [len, text] var end: 0..2147483647 = len(text);
+    [byte, text] var minus: 0..1 = byte(text, 0) == 45 ? 1 : 0;
+    [minus, end] if (minus >= end) { [realNone] return realNone(); }
+    [minus] var i: 0..2147483647 = minus;
+    [] var d: 0..999999999999999999 = 0;
+    [] var e10: -2147483648..2147483647 = 0;
+    [byte, text, i] var c: 0..255 = byte(text, i);
+    [c] if (c < 48 || c > 57) { [realNone] return realNone(); }
+    [i, end, c] while (i < end && c >= 48 && c <= 57)
+        invariant [i, end, c, d, e10]
+            i >= 0 && i <= end && c >= 0 && c <= 255 &&
+            d >= 0 && d <= 999999999999999999 &&
+            e10 >= -2147483648 && e10 <= 2147483647;
+        decreases [end, i] end - i;
+    {
+        [d] if (d < 100000000000000000) {
+            [d, c] d = d * 10 + c - 48;
+        } else {
+            [c, e10] if (c != 48 || e10 >= 2147483647) { [realNone] return realNone(); }
+            [e10] e10 = e10 + 1;
         }
-        [fraction] if (!fraction) {
-            [c] if (c!=46) { [realNone] return realNone(); }
-            [i] i = i+1;
-            [byte,text,i] c = byte(text,i);
-        }
-        [fraction] fraction = fraction+1;
+        [i] i = i + 1;
+        [byte, text, i, end] c = i < end ? byte(text, i) : 0;
     }
-    [realLimb] var e10 = realLimb[0];
-    [c] if (c==101 || c==69) {
-        [i] i = i+1;
-        [byte,text,i] c = byte(text,i);
-        [c] var down = c==45;
-        [c] if (c==45 || c==43) {
-            [i] i = i+1;
-            [byte,text,i] c = byte(text,i);
-        }
-        [] var scale = -1;
-        [c] while (c>=48 && c<=57) {
-            [scale,c,realExponentDigit] scale = realExponentDigit(scale,c);
-            [i] i = i+1;
-            [byte,text,i] c = byte(text,i);
-        }
-        [scale] if (scale<0) { [realNone] return realNone(); }
-        [e10,down,scale] e10 = down ? e10-scale : e10+scale;
-    }
-    [i,len,text] if (i!=len(text)) { [realNone] return realNone(); }
-    [d,e10] if (d && (e10>400 || e10< -400)) { [realNone] return realNone(); }
-    // Graph numbers are quoted. If the original exceeds the string
-    // limit, write its exact decimal coefficient and scale before rounding.
-    [i] if (i>4096) {
-        [capture] capture();
-        [num,minus,d] num(minus ? -d : d);
-        [put] put(".0e");
-        [num,d,e10] num(d ? e10 : 0);
-        [realEdge,finish] realEdge[0] = finish();
-    } else { [realEdge,text] realEdge[0] = text; }
-    [d] if (d==0) { [] return 0; }
-    [] var j = 0;
-    [j] while (j<56) {
-        [realLimb,j] realLimb[j] = 0;
-        [j] j = j+1;
-    }
-    [] var sticky = 0;
-    [] var shift = 0;
-    [e10] if (e10>=0) {
-        [realLimb,d] realLimb[0] = d%1073741824;
-        [realLimb,d] realLimb[1] = d/1073741824;
-        [e10] while (e10>0) {
-            [] var carry = 0;
-            [] j = 0;
-            [j] while (j<56) {
-                [realLimbStep,realLimb,j,carry] carry = realLimbStep(realLimb[j,1],carry,0);
-                [j] j = j+1;
-            }
-            [e10] e10 = e10-1;
-        }
-    } else {
-        [realLimb,d] realLimb[46] = d%1073741824;
-        [realLimb,d] realLimb[47] = d/1073741824;
-        [] shift = 1380;
-        [e10] while (e10<0) {
-            [] var rem = 0;
-            [] j = 56;
-            [j] while (j>0) {
-                [j] j = j-1;
-                [realLimbStep,realLimb,j,rem] rem = realLimbStep(realLimb[j,1],rem,1);
-            }
-            [sticky,rem] sticky = sticky || rem!=0;
-            [e10] e10 = e10+1;
-        }
-    }
-    [] var limbTop = 55;
-    [limbTop,realLimb] while (limbTop>0 && realLimb[limbTop]==0) { [limbTop] limbTop = limbTop-1; }
-    [realLimb,limbTop] var mant = realLimb[limbTop];
-    [shift] var e2 = -shift;
-    [limbTop] if (limbTop>=1) {
-        [mant,realLimb,limbTop] mant = mant*1073741824+realLimb[limbTop-1];
-        [limbTop,shift] e2 = 30*(limbTop-1)-shift;
-        [limbTop] j = limbTop-1;
-        [limbTop] if (limbTop>=2) {
-            [realLimb,limbTop] var rest = realLimb[limbTop-2];
-            [] var p = 536870912;
-            [mant,p] while (mant<18014398509481984 && p>0) {
-                [mant,rest,p] mant = mant*2+rest/p;
-                [rest,p] rest = rest%p;
-                [p] p = p/2;
-                [e2] e2 = e2-1;
-            }
-            [sticky,rest] sticky = sticky || rest!=0;
-            [limbTop] j = limbTop-2;
-        }
-        [j] while (j>0) {
-            [j] j = j-1;
-            [sticky,realLimb,j] sticky = sticky || realLimb[j]!=0;
-        }
-    }
-    [realPack,realNormalize,mant,e2,sticky] var mag = realPack(realNormalize(mant),e2,sticky);
-    [realSigned,mag,minus] return realSigned(mag,minus,1);
+    [c, i, end] if (c != 46 || i >= end) { [realNone] return realNone(); }
+    [realParseFrac, text, i, end, minus, d, e10] return realParseFrac(text, i + 1, end, minus, d, e10);
 }
 
 // A binary64 literal is an integer node holding its key. The spelling
@@ -1291,7 +1635,6 @@ buffer realLow[28169];
 buffer realHigh[28169];
 buffer realOutHigh[1409];
 buffer realNode[45088];
-buffer realEdge[2];
 // A function using binary64 needs an i64 contract and typed expressions.
 // Keep its classification separate from the reusable expression rows.
 

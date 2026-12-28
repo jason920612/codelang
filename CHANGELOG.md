@@ -2,6 +2,30 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.455
+
+Stage B4 葉節點推進（Issues `#40`、`#32`、`#38`、`#41`：零未驗證呼叫者程序 `realApply`、`realParse`、`laneWidth`、`showLocation`、`showExpr` 全數形式證明）：在不動 `compiler.cl` 與 `macos.clproj` 的前提下，將 `compiler/machine/{real,syntax,graph,emit}.cl` 的 5 個共用 `SRA-` 葉節點轉換為嚴格契約／效果 `<i64>` 程序，`self`/`reference`/`arm64` 豁免各減少 `5` 個。
+
+- **變更摘要**：
+  - `compiler/machine/real.cl`（`#40`）：型別化 `buffer realLimb[56]: 0..1073741823;` 與 `buffer realEdge[2]: -9223372036854775808..9223372036854775807;`。以 1 行不透明值域包裝（`realNormWord`、`realPackWord`、`realAlignWord`、`realSigWord`、`singlePatternWord`、`singleImageWord`、`realExpOf`、`realAddWord`、`realSignedWord`）避免大型純決策樹 `ensures` 展開造成 `budget paths`，並將 `realApply` 拆為 `realApplySqrt`（線性守衛證 `RealRootDigit`／`RealRootRound`）、`realApplyPackKey`、`realApplyMulDivB`、`realApplyMulDiv`、`realApplyAddSub`、`realApply`（全值域接受 `i64`、無 `requires`、越界回傳 `realNone()`）；將 `realParse` 拆為 `realLimbMul10`、`realLimbDiv10`、`realParseScale`、`realParsePack`、`realParseExp`、`realParseFinish`、`realParseFrac`、`realParse`（內聯純量 `e10` 更新、單一迴圈尾呼叫、無區域陣列）。
+  - `compiler/machine/syntax.cl`（`#32`）：將 `laneWidth` 移至 `buffer tokens[1048576];` 之前的檢查前綴，轉為 `diverges;` 效果化 `<i64>` 程序（顯式 `v >= -1 && v <= 1024` 守衛與線性迴圈不變式）。
+  - `compiler/machine/graph.cl`（`#38`/`#41`）：將 `showLocation` 移至檔首並轉為嚴格效果 `<i64>` 程序（比照 `mShaderIssue` 顯式守衛 `mGenericReport` 長度前置條件，移除 `stream`）。
+  - `compiler/machine/emit.cl`（`#41`）：將 `showExpr` 拆為 `showExprText`、`showExprCall`、`showExprNative`、`showExprNum`、`showExprVariant`、`showExpr`（`diverges;`、直接呼叫 `put(...)` 移除 `stream`、顯式守衛 `spec`/`extent`/`len` 前置條件），控制全域證明步數低於 `10,000,000`。
+- **已形式證明 vs 執行期檢查與豁免**：
+  - **靜態已證明**：新增 31 份嚴格契約／效果程序（契約總數：`self` `1,153 / 1,408`，餘量 `255`；`reference` `924`；`arm64` `929`；`macos` `659`）。所有迴圈遞減量、緩衝區索引與前置條件皆靜態證明。
+  - **仍豁免項目**（`check_limits.py` 全部嚴格 `<= HEAD`、`0` 新增、`0` 調高、`0` `arm64` 一致性落差）：
+    - `compiler/self.clproj.limits.json`: `140` -> **`135`**（移除 `laneWidth`、`realApply`、`realParse`、`showExpr`、`showLocation`）
+    - `compiler/reference.clproj.limits.json`: `141` -> **`136`**（移除同 5 項）
+    - `compiler/arm64.clproj.limits.json`: `126` -> **`121`**（移除同 5 項）
+    - `compiler/macos.clproj.limits.json`: `124`（零變動）
+    - `bootstrap/exemptions.json`: `141`（零變動）
+  - **執行期檢查與已知限制**：`diverges;` 遞迴程序（`laneWidth`、`showExpr` 族群）保留呼叫深度守衛；`realApply` 越界輸入回傳 `realNone()`。
+- **驗收結果**：
+  - **Windows AMD64 四向固定點**：`build\out455\{one,two,three,cross}.exe` 位元完全一致（SHA-256 `5FABADF9924B91698DE16641C7EAF986989ED17556FE354C4B08AF1E870FD715`）。
+  - **四前端 `check` 與輸出驗證**：`self`（`135`）、`reference`（`136`）、`arm64`（`121`）、`macos`（`124`）皆 `RC=0`；`self.clproj` 的 `contracts`（`1,342,992` B）、`graph`（`4,016,358` B）、`source`（`3,319,640` B）皆 `RC=0`（驗證移除 `stream` 未耗盡字串池）。
+  - **交叉建置與自舉稽核**：`linux-amd64`、`reference.clproj`、`arm64.clproj` 皆 `RC=0`；`python tools/bootstrap_native.py` 通過（`569` 嚴格／`141` 豁免、`0` 變動）。
+  - **嚴格模式檢查**：`str_boundary.cl`、`rec_pos.cl`、`real_check.cl`（涵蓋 `sqrt`、次正規數 `4.9406564584124654e-324`、`toF32`、`f32Bits`、`fromBitsF32`、`toF64`、`truncI64`）皆 `--strict` 通過並執行 `RC=0`。
+
 ## 1.454
 
 Stage B3a（Issue `#48` 推進：macOS ARM64 後端 Stage A2.3／A3 + B1e 降階與 Apple Silicon 三向自舉固定點）：將 `compiler/macos/{lowering,entry,cli,runtime,parser}.cl` 升級以支援型別化全域緩衝區（`buffer : lo..hi`）、`effects [...]` 效果化檢查程序、`diverges;` 遞迴深度守衛／遞減與 `boundaryUse` 位元遮罩（`0..3`），並維持 `compiler/macos.clproj` 原有的 `64` 檔上限（不修改 `compiler/macos.clproj`、`compiler/project.cl` 或 `bootstrap/seed.*`）。

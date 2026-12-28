@@ -1,3 +1,34 @@
+// A one-hop view for an editor. Never expand the bodies of other functions.
+intent MachineShowLocation<i64>(at: 0..129048577) -> 0..0 {
+    uses [SourceOwner, SourceNumber, GenericKey, GenericReport];
+    effects [mRecords, mModuleName, mFileModule, files, mSourcePages, put, quote, num, len];
+    ensures result == 0;
+}
+proc showLocation implements MachineShowLocation {
+    [mSourcePages, at] var tag: 0..65568 = mSourcePages[at / 32768];
+    [mSourceOwner, at, tag] var owner: 0..1024 = mSourceOwner(at, tag);
+    [put] put("{\"file\":");
+    [quote, files, owner] quote(files[owner]);
+    [put] put(",\"line\":");
+    [num, mSourceNumber, at, tag] num(mSourceNumber(at, tag));
+    [mRecords] if (mRecords["@generic"] != 0) {
+        [mModuleName, mFileModule, owner] var instance: 0..65535 = mModuleName[mFileModule[owner]];
+        [instance, len] if (instance != 0 && len(instance) > 0 && len(instance) <= 63) {
+            [mGenericKey, instance] var gk: 0..65535 = mGenericKey(instance);
+            [mRecords, gk] var descriptor: -9223372036854775808..9223372036854775807 = mRecords[gk];
+            [descriptor] if (descriptor > 0) {
+                [descriptor] var elem: 0..65535 = descriptor % 65536;
+                [descriptor] var fld: 0..9223372036854775807 = descriptor / 65536;
+                [fld, elem, len] if (fld <= 65535 && len(elem) > 0 && len(elem) <= 63 && len(fld) <= 63) {
+                    [put, mGenericReport, instance, elem, fld] put(mGenericReport(instance, elem, fld, 1));
+                }
+            }
+        }
+    }
+    [put] put("}");
+    [] return 0;
+}
+
 // Source and graph blocks publish one linked sequence. At the outer
 // checked source block the caller owns the optional proof and closing brace.
 unverified proc graphBlock(depth,safe) uses [realUnchecked,laneExpand,error,wire,need,readWord,peek,currentToken,procBlock,after,action,invLine,row,invDeps,edges,invExpr,graphExpr,rankLine,rankDeps,rankExpr,yes,graphBlock,no] {
@@ -151,18 +182,4 @@ unverified proc reportProcs(mode) uses [mCatalog,mByName,mQueue,precedes,mSavedC
     }
     [put,rawSummary,mode,raw,nb] stream put(rawSummary("0123456789",raw,nb[0],mode));
     [] return 0;
-}
-
-// A one-hop view for an editor. Never expand the bodies of other functions.
-unverified proc showLocation(at) uses [mRecords,mGenericKey,mModuleName,mFileModule,mGenericReport,put,files,quote,num,mSourcePages,mSourceOwner,mSourceNumber] {
-    [put] put("{\"file\":"); [quote,files,mSourcePages,mSourceOwner,at] quote(files[mSourceOwner(at,mSourcePages[at/32768])]);
-    [put] put(",\"line\":"); [num,mSourcePages,mSourceNumber,at] num(mSourceNumber(at,mSourcePages[at/32768]));
-    [mRecords] if (mRecords["@generic"]) {
-        [mModuleName,mFileModule,mSourceOwner,at,mSourcePages] var instance=mModuleName[mFileModule[mSourceOwner(at,mSourcePages[at/32768])]];
-        [instance,mRecords,mGenericKey] var descriptor=instance ? mRecords[mGenericKey(instance)] : 0;
-        [descriptor] if (descriptor) {
-            [put,mGenericReport,instance,descriptor] stream put(mGenericReport(instance,descriptor%65536,descriptor/65536,1));
-        }
-    }
-    [put] return put("}");
 }
