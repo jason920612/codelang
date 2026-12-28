@@ -1281,8 +1281,8 @@ unverified proc realParse(text) uses [realExponentDigit,realDecimalDigit,realLim
 // A binary64 literal is an integer node holding its key. The spelling
 // marks the node and is short enough to quote. Declaration rows keep
 // both spelled endpoints for the same reason.
-buffer realText[131072];
-buffer realExpr[131072];
+buffer realText[262144];
+buffer realExpr[262144];
 // A local with a declared range. Other locals take the kind of their value.
 buffer realTyped[28169];
 buffer realLow[28169];

@@ -427,21 +427,21 @@ buffer edgeIndex[65536];
 buffer edgeWindow[4];
 // Shared expression graph. Nodes have up to eight ordered operand edges.
 buffer eTop[1];
-buffer op[131072];
-buffer val[131072];
-buffer loc[131072];
-buffer count[131072];
-buffer child[1048576];
+buffer op[262144];
+buffer val[262144];
+buffer loc[262144];
+buffer count[262144];
+buffer child[2097152];
 // Magnitude is height. Negative iff the subtree reads result.
-buffer height[131072];
-buffer slot[131072];
-buffer target[131072];
+buffer height[262144];
+buffer slot[262144];
+buffer target[262144];
 // Children are finished before the parent is allocated. The current
 // level's slots cannot be reused by any nested expression. Both input
 // formats agree on edge order, unary minus and literal slice widths.
 buffer pendingArgs[512];
 unverified proc make(k,v,at,n,level) uses [issue,nextIndex,eTop,newExpression,markResult,op,val,loc,height,takeOperand,pendingArgs,pendingSlot,childEdge,attachOperand,count,child] {
-    [nextIndex,eTop] var e = nextIndex(eTop[0],131072);
+    [nextIndex,eTop] var e = nextIndex(eTop[0],262144);
     [e] if (!e) { [issue,at] issue(at,"limit","expressions"); }
     [newExpression,eTop,op,e,val,loc,height,markResult,k,v,at] newExpression(
         eTop,op[e,1],val[e,1],loc[e,1],height[e,1],markResult(k,v,"id","at","span","result"),v,at);

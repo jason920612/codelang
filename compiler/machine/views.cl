@@ -424,7 +424,7 @@ unverified proc bindUpdate(f,s) uses [heapResult,writeCount,updateCount,nodeUnit
 // statement. Its arguments are pure and are all read before the writes.
 buffer writeRoot[1];
 buffer loanCount[1];
-buffer writeSite[131072];
+buffer writeSite[262144];
 
 // Check the argument regions before taking any facts from the callee.
 // Offsets are saved once. Every pair involving a writer must be disjoint,

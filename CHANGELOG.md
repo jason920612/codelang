@@ -2,6 +2,19 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.450
+
+正式啟用 **`262,144`** AST 運算式節點容量（解除 `cli.cl:684: limit expressions` 瓶頸，供後續驗證 `lowering.cl` 與其餘 149 個豁免程序使用）：將 `compiler/machine/syntax.cl` 的 `op`、`val`、`loc`、`count`、`height`、`slot`、`target` 擴至 `[262144]`、`child` 擴至 `[2097152]`、`make` 內 `nextIndex(eTop[0], 262144)`；同步將 `compiler/machine/real.cl`（`realText`、`realExpr`）、`compiler/machine/views.cl`（`writeSite`）與 `compiler/machine/reference_heap.cl`（`parentEdge`）擴至 `[262144]`。零修改 `compiler/*.cl`、`compiler/macos/*`、`bootstrap/*`、`tools/*`。
+
+- **已形式證明 vs 執行期檢查與豁免**：
+  - **靜態已證明**：`self`／`reference`／`arm64` 僅因緩衝區大小更新刷新 `*_effects.json`；`macos` 與所有合約基線零變動。
+  - **執行期強制檢查**：全部運算式節點配置與借用邊界皆受 `v1.447`–`v1.449` 擴寬後之契約保護；`child[2097152]` 通過 `ViewStarts`／`NamedView`／`ViewWindow`／`ViewFault`／`SliceLimit` 檢驗。
+  - **仍豁免項目**：五份豁免上限檔**零變動**（`self` `149`、`reference` `141`、`arm64` `126` 零差異、`macos` `124`、`bootstrap/exemptions.json` `141`）。
+- **驗收結果**：
+  - **Windows AMD64 四向固定點**：`build\out450\{two,three,cross2}.exe`（`out449\two.exe` 與 `out449\one.exe` 雙種子）完全一致（SHA-256 `FB82A096CB2F30F5C82C52F4703E20FC9F4E3A6A558F8DFCB69AC19ED1A246F5`）。
+  - **四前端 `check`**：`self`（`149`）、`reference`（`141`）、`arm64`（`126`）、`macos`（`124`）皆 `RC=0`。
+  - **Linux AMD64 交叉編譯與自舉稽核**：`build\out450\clself-linux`（`1,363,784` B、`D17A47473FFBB568B54BC1A2F81C3CADE10A9C24A125A8ABF054310C68798ECD`）；`python tools/bootstrap_native.py` 通過（`569` 嚴格／`141` 豁免、`0` 變動）；`str_boundary.cl` `--strict` 編譯與執行皆 `RC=0`。
+
 ## 1.449
 
 放寬 `compiler/addresses.cl` 中緩衝區借用與切片起點契約的容量上界至 `2,097,152`（為 `v1.450` 啟用 `child[2097152]` 消除最後一個 `runtime: argument-range` 障礙）：將 `ViewStarts`（`physical: 1..2097152 -> 0..2097152`）、`KnownAlias`（`capacityLimit: 1..2097152`）與 `LoanGuard`（`capacityLimit: 1..2097152`）以及 `tools/audit_native.py` 對應規則放寬至 `2,097,152`；維持 `LiteralOffset`、`LoanShift`、`RelativeGuard` 與 `loops.cl:WriteBound` 不變以避免無關漣漪。

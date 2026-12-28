@@ -139,7 +139,7 @@ proc refPlan implements RefPlan {
 buffer stepId[1409];
 buffer returnPoint[1409];
 buffer callParent[1409];
-buffer parentEdge[131072];
+buffer parentEdge[262144];
 buffer refFlow[32768];
 buffer refLive[1];
 buffer refSpan[16391];
