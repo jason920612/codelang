@@ -119,21 +119,19 @@ fn realRename implements RealRename {
 }
 
 // At depth d below the first normal bin the quantum grows by 2^d.
-// Half the quantum in retained significand units is 2 * 256^(d/8) * 2^(d%8).
-// Alignment also uses d=gap-1. Equal exponents need no scaling.
-// A gap of 56 or more shifts every extended significand bit out.
-intent RealHalf<i64>(d:-1..2044) -> 1..72057594037927936 {
-    uses [];
-    ensures result==(d<0 ? 1 : d>=55 ? 72057594037927936 :
-        2*(d<8 ? 1 : d<16 ? 256 : d<24 ? 65536 :
-        d<32 ? 16777216 : d<40 ? 4294967296 : d<48 ? 1099511627776 : 281474976710656)*
-        (1+d%2)*(1+3*(d/2%2))*(1+15*(d/4%2)));
+// The spacing between aligned significands doubles per exponent.
+// Equal exponents copy every bit. At a gap of 56 or larger, only
+// the presence of a nonzero discarded suffix can affect the sum.
+intent RealAlignment<i64>(a:1..2046, b:1..2046) -> 1..72057594037927936 {
+    uses [RealQuantum];
+    ensures result==(a==b ? 1 : (a>b ? a-b : b-a)>=56 ? 72057594037927936 :
+        2*(1+255*(((a>b ? a-b : b-a)-1)/16%2))*(1+65535*(((a>b ? a-b : b-a)-1)/32%2))*
+        (1+255*(((a>b ? a-b : b-a)+7)/16%2))*(1+65535*(((a>b ? a-b : b-a)+7)/32%2))*
+        (1+((a>b ? a-b : b-a)-1)%2)*(1+3*(((a>b ? a-b : b-a)-1)/2%2))*(1+15*(((a>b ? a-b : b-a)-1)/4%2)));
 }
-fn realHalf implements RealHalf {
-    return [d] = d<0 ? 1 : d>=55 ? 72057594037927936 :
-        2*(d<8 ? 1 : d<16 ? 256 : d<24 ? 65536 :
-        d<32 ? 16777216 : d<40 ? 4294967296 : d<48 ? 1099511627776 : 281474976710656)*
-        (1+d%2)*(1+3*(d/2%2))*(1+15*(d/4%2));
+proc realAlignment implements RealAlignment {
+    [a,b] if (a==b) { [] return 1; }
+    [a,b,realQuantum] return realQuantum(1-(a>b ? a-b : b-a));
 }
 
 // Error radius for a rounded sum or difference, as a nonnegative key.
@@ -142,17 +140,16 @@ fn realHalf implements RealHalf {
 // Otherwise half a spacing is 2^(biased-1076). This is a subnormal
 // with bit biased-2 set, or a normal with biased exponent biased-53.
 intent RealRadius<i64>(biased:1..2046) -> 0..8975674057349398528 {
-    uses [RealHalf];
+    uses [RealQuantum];
     ensures result==(biased==1 ? 0 : biased>=54 ? (biased-53)*4503599627370496 :
-        2*((biased-2)/8==0 ? 1 : (biased-2)/8==1 ? 256 : (biased-2)/8==2 ? 65536 :
-        (biased-2)/8==3 ? 16777216 : (biased-2)/8==4 ? 4294967296 :
-        (biased-2)/8==5 ? 1099511627776 : 281474976710656)*
+        2*(1+255*((biased-2)/16%2))*(1+65535*((biased-2)/32%2))*
+        (1+255*((biased+6)/16%2))*(1+65535*((biased+6)/32%2))*
         (1+(biased-2)%2)*(1+3*((biased-2)/2%2))*(1+15*((biased-2)/4%2))/2);
 }
 proc realRadius implements RealRadius {
     [biased] if (biased==1) { [] return 0; }
     [biased] if (biased>=54) { [biased] return (biased-53)*4503599627370496; }
-    [realHalf,biased] return realHalf(biased-2)/2;
+    [realQuantum,biased] return realQuantum(2-biased)/2;
 }
 
 // For a blend, keep the start as well as the rounded endpoint. For
@@ -340,7 +337,7 @@ fn realOffset implements RealOffset {
 // For 0 <= d <= 54 both terms fit two bits. The four byte factors
 // below can contribute at most 48 bits, the final three factors 7.
 // The largest possible product including the leading 2 is 2^56.
-intent RealQuantum<i64>(offset:-1283..3132) -> 2..72057594037927936 {
+intent RealQuantum<i64>(offset:-2044..3132) -> 2..72057594037927936 {
     uses [];
     ensures result==(offset>=0 ? 2 : offset<= -55 ? 72057594037927936 :
         2*(1+255*((-offset)/16%2))*(1+65535*((-offset)/32%2))*
@@ -719,42 +716,52 @@ fn realExact implements RealExact {
     return [lowerKey,upperKey,limit] = lowerKey>= -limit && lowerKey<=upperKey && upperKey<=limit ? 1 : 0;
 }
 
-// For |x|<2^63, truncate the magnitude m*2^(biased-1075) before
-// restoring the sign. No integer larger than 2^63-1024 can result.
-intent RealIntegral<i64>(mant:0..9007199254740991, biased:1..1085) -> 0..9223372036854774784 {
-    uses [RealHalf];
-    ensures result==(biased<1023 ? 0 : biased<1075 ?
-        mant*2/(2*((1075-biased)/8==0 ? 1 : (1075-biased)/8==1 ? 256 : (1075-biased)/8==2 ? 65536 :
-            (1075-biased)/8==3 ? 16777216 : (1075-biased)/8==4 ? 4294967296 :
-            (1075-biased)/8==5 ? 1099511627776 : 281474976710656)*
-            (1+(1075-biased)%2)*(1+3*((1075-biased)/2%2))*(1+15*((1075-biased)/4%2))) :
-        mant*(biased==1075 ? 1 : biased==1076 ? 2 : biased==1077 ? 4 :
-        biased==1078 ? 8 : biased==1079 ? 16 : biased==1080 ? 32 : biased==1081 ? 64 :
-        biased==1082 ? 128 : biased==1083 ? 256 : biased==1084 ? 512 : 1024));
+// At magnitude 2^63 only the negative endpoint fits. No valid value
+// can truncate to the positive failure marker. Smaller values retain
+// the sign of the fraction in the signed remainder.
+// With E = abs(key)/2^52, M = signed significand and E >= 1023,
+// the integer is trunc(M * 2^(E-1075)). For a right shift d=1075-E,
+// the factors below give 2*2^d (see RealQuantum). The two groups of
+// eight-bit shifts use floor(d/16) and floor((d+8)/16). A left shift
+// never exceeds ten. The final bound separates the marker from all
+// successful results, including the exact negative endpoint.
+intent RealIntegral<i64>(key:-9218868437227405311..9218868437227405311) -> -9223372036854775808..9223372036854775807 {
+    uses [RealNone,RealQuantum];
+    ensures result==(key== -4890909195324358656 ? -9223372036854775808 :
+        key< -4890909195324358656 || key>=4890909195324358656 ? 9223372036854775807 :
+        (key<0 ? -key : key)/4503599627370496<1023 ? 0 :
+        (key<0 ? -key : key)/4503599627370496<1075 ?
+        (key%4503599627370496+(key<0 ? -4503599627370496 : 4503599627370496))*2/(
+            2*(1+255*((1075-(key<0 ? -key : key)/4503599627370496)/16%2))*
+            (1+65535*((1075-(key<0 ? -key : key)/4503599627370496)/32%2))*
+            (1+255*((1083-(key<0 ? -key : key)/4503599627370496)/16%2))*
+            (1+65535*((1083-(key<0 ? -key : key)/4503599627370496)/32%2))*
+            (1+(1075-(key<0 ? -key : key)/4503599627370496)%2)*
+            (1+3*((1075-(key<0 ? -key : key)/4503599627370496)/2%2))*
+            (1+15*((1075-(key<0 ? -key : key)/4503599627370496)/4%2))) :
+        (key%4503599627370496+(key<0 ? -4503599627370496 : 4503599627370496))*(
+            ((key<0 ? -key : key)/4503599627370496-1075)>=8 ?
+            (((key<0 ? -key : key)/4503599627370496-1075)==10 ? 1024 :
+             (((key<0 ? -key : key)/4503599627370496-1075)-7)*256) :
+            (1+((key<0 ? -key : key)/4503599627370496-1075)%2)*
+            (1+3*(((key<0 ? -key : key)/4503599627370496-1075)/2%2))*
+            (1+15*(((key<0 ? -key : key)/4503599627370496-1075)/4%2)))) &&
+        (key< -4890909195324358656 || key>=4890909195324358656 ?
+            result==9223372036854775807 : result<=9223372036854774784);
 }
 proc realIntegral implements RealIntegral {
+    [key] if (key== -4890909195324358656) { [] return -9223372036854775808; }
+    [key] if (key< -4890909195324358656 || key>=4890909195324358656) { [realNone] return realNone(); }
+    [key] var biased=(key<0 ? -key : key)/4503599627370496;
     [biased] if (biased<1023) { [] return 0; }
+    [key] var mant=(key%4503599627370496+(key<0 ? -4503599627370496 : 4503599627370496));
     [biased] if (biased<1075) {
-        [mant,realHalf,biased] return mant*2/realHalf(1075-biased);
+        [mant,realQuantum,biased] return mant*2/realQuantum(biased-1075);
     }
-    [mant,biased] return mant*(biased==1075 ? 1 : biased==1076 ? 2 : biased==1077 ? 4 :
-        biased==1078 ? 8 : biased==1079 ? 16 : biased==1080 ? 32 : biased==1081 ? 64 :
-        biased==1082 ? 128 : biased==1083 ? 256 : biased==1084 ? 512 : 1024);
-    // Every finite magnitude below one truncates to zero.
-    proof { split biased at 1023; }
-}
-
-// A binary64 key of 1086*2^52 represents 2^63. Its negative is
-// the only accepted input at that magnitude. An invalid conversion
-// returns RealNone, strictly greater than the largest truncated value.
-intent RealLimit<i64>(key:-9218868437227405311..9218868437227405311) -> -1..1 {
-    uses [];
-    ensures result==(key< -4890909195324358656 || key>=4890909195324358656 ? -1 :
-        key== -4890909195324358656 ? 1 : 0);
-}
-fn realLimit implements RealLimit {
-    return [key] = key< -4890909195324358656 || key>=4890909195324358656 ? -1 :
-        key== -4890909195324358656 ? 1 : 0;
+    [biased] var shift=biased-1075;
+    [mant,shift] return mant*(shift>=8 ? (shift==10 ? 1024 : (shift-7)*256) :
+        (1+shift%2)*(1+3*(shift/2%2))*(1+15*(shift/4%2)));
+    proof { split key at 0; }
 }
 
 // A binary64 root >= 2^-511 dominates smaller magnitudes outright.
@@ -984,7 +991,7 @@ proc realDiv implements RealDiv {
 buffer realLimb[56];
 
 // Code 5 negates its second operand. Conversions use only the first.
-unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,singlePattern,realNone,realSigned,realPack,realNormalize,realScale,singleImage,realSignificand,realMul,realDiv,realRootSource,realRootPair,realRootDigit,realRootRound,singleAdjacent,singleBridge,realAdd,max,realLimit,realIntegral] {
+unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realAlignment,singlePattern,realNone,realSigned,realPack,realNormalize,realScale,singleImage,realSignificand,realMul,realDiv,realRootSource,realRootPair,realRootDigit,realRootRound,singleAdjacent,singleBridge,realAdd,max,realIntegral] {
     [code] if (code==19) { [singlePattern,a] return singlePattern(a); }
     [code] if (code==20) { [singleImage,a] return singleImage(a); }
     // sqrt on the binary32 grid has at most 24 input bits. Even the
@@ -1058,7 +1065,7 @@ unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,si
         [realExponent,abs,b] var rightPower=realExponent(abs(b));
         [realSignificand,a] var leftMant=realSignificand(a);
         [realSignificand,code,b] var rightMant=realSignificand(code==1 ? b : -b);
-        [realHalf,abs,leftPower,rightPower] var unit=realHalf(abs(leftPower-rightPower)-1);
+        [realAlignment,leftPower,rightPower] var unit=realAlignment(leftPower,rightPower);
         [leftPower,rightPower,realAdd,leftMant,rightMant,unit] var sum=leftPower>=rightPower ?
             realAdd(leftMant,rightMant,unit) : realAdd(rightMant,leftMant,unit);
         [realSigned,realPack,realNormalize,abs,sum,max,leftPower,rightPower] return
@@ -1068,15 +1075,7 @@ unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realHalf,si
         [a] if (a== -9223372036854775808) { [] return -4890909195324358656; }
         [realSigned,realPack,realNormalize,abs,a] return realSigned(realPack(realNormalize(abs(a)),0,0),a<0);
     }
-    [code] if (code==7) {
-        [realLimit,a] var limit=realLimit(a);
-        [limit] if (limit<0) { [realNone] return realNone(); }
-        [limit] if (limit) { [] return -9223372036854775808; }
-        [abs,a] var magnitude=abs(a);
-        [realIntegral,realSignificand,magnitude,realExponent] var whole=
-            realIntegral(realSignificand(magnitude),realExponent(magnitude));
-        [a,whole] return a<0 ? -whole : whole;
-    }
+    [code] if (code==7) { [realIntegral,a] return realIntegral(a); }
     [b] return -b;
 }
 

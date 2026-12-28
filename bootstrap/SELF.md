@@ -239,6 +239,8 @@ Linux 可用 `sh tests/amd64_simd.sh ./clself` 核對 Windows 和 Linux 產物�
 
 用 `./clself build examples/project_pixel.cl pixel --strict -o pixel` 建置整數和浮點數轉換範例。執行 `./pixel 1920 1080 0.5` 應輸出 `540`。Linux 可用 `sh tests/amd64_convert.sh ./clself` 核對正負邊界、捨入及超出範圍的處理。這項驗收也會從 `compiler/machine/real.cl` 取出嚴格驗證的整數運算，直接核對 63 種非零有效位數、次正規值的捨入中點和溢位。
 
+要直接核對帶符號的整數轉換與加減時的指數對齊，在 Linux 執行 `sh tests/real_integral.sh ./clself --all`，在 Apple Silicon 執行 `sh tests/real_integral.sh ./clarm --run`。`--all` 涵蓋每個有限指數欄位，`--run` 選取所有會改變位移的指數及兩端邊界。只檢查契約和反例可執行 `sh tests/real_integral.sh ./clref`。
+
 用 `./clself build examples/f32.cl address32 --strict -o address32` 建置單精度投影。執行 `./address32 1920 1080 0.5` 應輸出 `540`。Linux 可用 `sh tests/amd64_f32.sh ./clself` 核對單精度陣列、次正規數和跨精度轉換。
 
 用 `./clself build examples/root.cl normalX --strict -o normalX` 建置向量範例。執行 `./normalX 3 4` 應輸出 `0.6`。Linux 可用 `sh tests/amd64_sqrt.sh ./clself` 核對平方根的捨入、單位和負數分支。
