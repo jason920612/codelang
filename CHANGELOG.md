@@ -2,6 +2,14 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.436
+
+Stage B1a（Issue `#44` 首波豁免消除與 `1409` 容量擴充）：將 `self.clproj` 的建置種子切換至可重現建置的 `v1.435`（`build\out435\two.exe`），把 `compiler/machine/modules.cl` 中三組依函式編號索引的緩衝區 `mLinkSlot`、`mLive`、`mImportPeak` 由 `[1025]` 擴充至 `[1409]`（解除 `1,024` 份合約的執行期陣列上限），並將 `#44` 的前 2 個豁免程序轉換為已形式證明的效果化 `<i64>` 程序：`compiler/machine/images.cl` 的 `mError`（`MachineError<i64>`，`effects [failAt]`，置於 `buffer mWords[16];` 之前）與 `compiler/machine/amd64_symbols.cl` 的 `mMark`（`MachineMark<i64>`，`effects [mSymbols, mPos, mBias, failAt]`，補齊 `mSymbols[label] != 0` 重複標籤檢查）；同時於 `compiler/machine/assembler.cl` 將 `mPos[1]: 0..8388608`、`mBias[1]: 0..7168`、`mSymbols[262144]: 0..8589934591` 型別化並移至第一個未型別化緩衝區（`mImage`）之前。`mEmit`（需拆分迴圈輔助契約以避免 `mPacketSize` × `mWritePlane` 超過 1,024 條符號路徑預算）、`mRaw`、`mImm`、`mRecord` 保留至 `v1.437`（本版 `two.exe` 已具備 1,408 份合約容量）。
+
+- **已形式證明與原生驗收**：`self.clproj` 合約總數由 `1,021` 增至 `1,023 / 1,408`（仍位於 `v1.435` 種子 `1,024` 執行期上限內），新增 `MachineError` 與 `MachineMark` 兩份嚴格效果契約全數通過；`build\out436\two.exe check` 通過全部四個前端（`self`／`reference`／`arm64`／`macos`，皆 `RC=0`）。`compiler/self_contracts.json`、`self_effects.json`、`reference_effects.json`、`arm64_effects.json` 已重新產生為 LF 格式；`reference_contracts.json`、`arm64_contracts.json`、`macos_*.json`、`reference.clproj.limits.json`、`arm64.clproj.limits.json`、`macos.clproj.limits.json` 與 `bootstrap/exemptions.json` 零變動。
+- **豁免與仍未實作**：`compiler/self.clproj.limits.json` 豁免程序由 `181` 降至 **`179`**（移除 `mError`、`mMark`；零新增、零調高、其餘 179 項不變）；`reference` `141`／`arm64` `126`（與 `reference`/`macos` 逐列對齊，零差異）／`macos` `124`／`bootstrap/exemptions.json` `141`。`mEmit`、`mRaw`、`mImm`、`mRecord` 與 `#44` 其餘程序將於 `v1.437+` 接續消除。
+- **跨平台驗收**：Windows AMD64 四向固定點（`one == two == three == pinned2` = `1A090299426D2A4C58BB4BF727124A4D1E89ECAAC9DE02859BC9E478254891D1`）、Linux AMD64 交叉編譯（`ELF` `1,359,488` B、`B653AECF8AE9113AAE00BF03C2CC4DB6AB69F006FCDCCEC26570CA33072802DA`）、`tools/bootstrap_native.py`（`569` 嚴格／`141` 豁免、`4,971` 敘述／`24,679` 運算式／`21,118` 依賴欄位，`0` 變動），以及 Apple Silicon Mac ARM64 `clself`／`clself2`（`4b4a4276871725325581f7da1544b42ad86e8882b92723d42f2a802d80107d79`，固定點一致）／`clref`（`7d356fc8d4f7cb93c4e299b5f57e304d7b5203bccfb77f73fd1d82a54b36d75a`）／`clarm`（`6a6a924c04bb0003a7c0ea92b30006353d60e7d11b54c240f0f606ccd3f18b8c`）全數通過 `codesign --verify --strict`。
+
 ## 1.435
 
 Stage B0：修正未驗證程序經由 `mBoundary` 呼叫 `diverges;` 驗證程序時重複遞增呼叫深度（`depth` 洩漏）的缺陷。`compiler/machine/entry.cl` 將 `mPrologue(f)` 改為 `mPrologue(f, track)` 並移除 `mPrologue` 對 `divergesFn`/`mTracksDepth` 的依賴，讓 `mBoundary` 呼叫 `mPrologue(f, 0)`（深度僅由目標函式自身的序言追蹤一次），並反轉 `mBoundary` 第二個參數檢查迴圈；`compiler/machine/lowering.cl` 的 `mFunction` 改以 `mPrologue(f, mTracksDepth(s, divergesFn[s]))` 呼叫序言，並提出 `s`／`bf`／`ncf`／`f32` 與收合單組 `put` 輸出以嚴格壓低豁免指標。`mLinkSlot` 暫維持 `1025`（`v1.331` CI 種子在 `--self` 建置時要求 `size == 1025`），待 Stage B 正式升級自舉種子時一併擴至 `1409`。

@@ -354,8 +354,16 @@ proc mPatchBytes implements MachinePatchBytes {
     proof { split disp at 2147483648; }
 }
 
-unverified proc mMark(label) uses [mBindCode,mPos,mBias,mSymbols] {
-    [mBindCode,label,mPos,mBias,mSymbols] return mBindCode(mSymbols[label,1],mPos[0],mBias[0]);
+intent MachineMark<i64>(label: 0..262143) -> 0..0 {
+    uses [MachineBindCode, MachineError];
+    effects [mSymbols, mPos, mBias, failAt];
+    ensures result == 0;
+}
+proc mMark implements MachineMark {
+    [mSymbols, label] if (mSymbols[label] != 0) {
+        [mError] return mError("duplicate label");
+    }
+    [mBindCode, label, mPos, mBias, mSymbols] return mBindCode(mSymbols[label, 1], mPos[0], mBias[0]);
 }
 
 unverified proc mBss(request) uses [mReserve,mBssSlot,mNext,mSymbols,mError] {

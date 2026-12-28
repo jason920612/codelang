@@ -569,13 +569,14 @@ proc mHexStep implements MachineHexStep {
 }
 
 // The first bank also serves as the packed output buffer on publication.
+buffer mPos[1]: 0..8388608;
+buffer mBias[1]: 0..7168;
+buffer mSymbols[262144]: 0..8589934591;
+
 buffer mImage[1048576];
 buffer mImage2[1048576];
-buffer mPos[1];
-buffer mBias[1];
 // Anonymous label cursor and BSS byte cursor, committed together.
 buffer mNext[2];
-buffer mSymbols[262144];
 buffer mRefs[524288];
 buffer mRefCount[1];
 buffer mLiteral[65536];

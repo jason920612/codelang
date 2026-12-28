@@ -469,6 +469,15 @@ proc mMapEntry implements MachineMapEntry {
 
 // One output image per round. Padding, unused fields and BSS start at
 // zero. Each verified header writer receives a cleared array of DWORDs.
+intent MachineError<i64>(msg: 0..65535) -> 0..0 {
+    uses [];
+    effects [failAt];
+    ensures result == 0;
+}
+proc mError implements MachineError {
+    [failAt, msg] return failAt(0, "amd64", msg);
+}
+
 buffer mWords[16];
 buffer mSizes[7];
 buffer mImportSizes[5];
@@ -711,7 +720,3 @@ unverified proc mLink() uses [mHistory,mEmit,mWordPacket,mMapEntry,mWords,mRecor
 // Emit code in place at its final file offset. The PE text RVA is 7168
 // bytes above that offset. In ELF the two coordinates coincide.
 buffer mWindows[1];
-
-unverified proc mError(msg) uses [failAt] {
-    [failAt,msg] return failAt(0,"amd64",msg);
-}

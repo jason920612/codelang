@@ -1839,7 +1839,7 @@ buffer mModulePublic[65536];
 buffer mModuleLeft[1025];
 buffer mModuleSlots[1025];
 // Cell zero counts assignments, then selects the current proof cache row.
-buffer mLinkSlot[1025];
+buffer mLinkSlot[1409];
 // Persistent rows are indexed by project ordinal. The intent and
 // function name spaces are independent, including identical spellings.
 buffer mCatalog[4097];
@@ -1855,8 +1855,8 @@ buffer mNeeded[4097];
 buffer mQueue[4097];
 // Row zero gives the imported prefix length. Only local definitions
 // can publish new stamps. The other rows map back to the catalog.
-buffer mLive[1025];
-buffer mImportPeak[1025];
+buffer mLive[1409];
+buffer mImportPeak[1409];
 buffer mStaged[4097];
 buffer mStamp[4097];
 // Original descriptors of record fields in declaration order.
