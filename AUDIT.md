@@ -6,6 +6,12 @@
 
 應用作者可以用 `ensures` 寫出唯一的預期結果，讓編譯器針對所有合法輸入檢查。若同一輸入允許多個結果，`allows` 只保證回傳值符合所寫關係。`--strict` 同時拒絕多解宣告與豁免。若規格本身寫錯，唯一性也無法判定人的本意。專案可透過已核對的契約基準防止實作與規格一起漂移。
 
+### 1.422 縮減機器前端證明切分成本
+
+在 8 個機器前端契約補上窮盡切分：`readyTag`（`form at 0`）、`viewFault`（`required at 1`）、`pop`（`scan at -1`）、`mShaderLine`（`code at 168`）、`moveHistory`（`guardRow at 1`）、`realNormalize`（`mant at 2147483648`）、`builtin`（`width at 6`）、`reportMember`（`section at 2`）。
+
+完整驗證由 915,941 降至 912,866 步（-3,075），固定 1.331 種子由 973,722 降至 969,331 步（-4,391）。契約、效果、豁免上限與產出機器碼皆未改變：Windows（`86187569...`）與 Linux（`76a152a7...`）逐位元組吻合 `bootstrap/rebuilt.sha256`，`arm64.clproj` 與 `reference.clproj` 檢查均通過。`macos.clproj` 與舊版程式圖種子未受影響。
+
 ### 1.421 浮點符號收斂與十進位 limb 契約
 
 `RealSigned` 新增 `nonzero:0..1` 參數，統一處理算術結果歸零與非零十進位常值下溢（精確十進位零含 `-0.0` 在呼叫前處理）。新增嚴格契約 `RealLimbStep<i64>`，證明單一 30 位元 limb 乘十（進位 0..9）或除十（餘數 0..9）後的格值範圍 `0..1073741823`、回傳範圍與進位／餘數守恆。精簡 `realApply`（移除自我遞迴與重複分支）、`realParse`（改用 `realLimbStep` 與 `realSigned`）及 `realValue`（合併單／雙精度反轉消去與端點排序），未新增緩衝區或調高任何豁免上限。

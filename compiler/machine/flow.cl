@@ -179,6 +179,7 @@ proc moveHistory implements MoveHistory {
     [destOrigin,full,allocationOwner,fromId,priorOrigin] destOrigin[0]=full==1 ? destOrigin[0] : -allocationOwner(fromId,priorOrigin);
     [source,full] source[0]=full==1 ? source[0] : 0;
     [full] return 1-full;
+    proof { split guardRow at 1; }
 }
 
 // Before a growth boundary the old history covers only the original

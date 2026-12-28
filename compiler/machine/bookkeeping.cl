@@ -70,6 +70,7 @@ proc reportMember implements ReportMember {
         strictViolation(definition,contractsEnd,optedOut,multiple);
     [section] if (section == 5) { [fault] return fault == 2 ? 1 : 0; }
     [fault,section,active] return fault == 1 && (section == 4 || active == 1) ? 1 : 0;
+    proof { split section at 2; }
 }
 
 // No relations key is emitted when the list is empty.
@@ -476,6 +477,7 @@ proc pop implements Pop {
     [matched] if (matched == 0) { [] return 0; }
     [moved] if (moved == 0) { [] return -1; }
     [expected,prior] return expected <= 0 ? prior : 1;
+    proof { split scan at -1; }
 }
 
 // A typed declaration publishes all three cells together. A rejected

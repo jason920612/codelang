@@ -590,6 +590,7 @@ fn mShaderLine implements MachineShaderLine {
         code==168 ? "!v"+a :
         code==169 ? "v"+a+" ? v"+b+" : v"+c :
         "v"+a+symbol+b)+";\n");
+    proof { split code at 168; }
 }
 
 intent MachineShaderError(platform:2..4,reason:0..178) -> string {

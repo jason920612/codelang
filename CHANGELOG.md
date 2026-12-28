@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.422
+
+在 `compiler/machine/` 新增 8 處 `proof { split ... }`（`readyTag`、`viewFault`、`pop`、`mShaderLine`、`moveHistory`、`realNormalize`、`builtin`、`reportMember`），完整驗證由 915,941 降至 912,866 步（-3,075），1.331 種子由 973,722 降至 969,331 步（-4,391）。契約、效果、豁免上限與執行檔皆維持不變。[驗收紀錄](AUDIT.md#1422-縮減機器前端證明切分成本)
+
 ## 1.421
 
 `RealSigned` 新增 `nonzero` 參數統一處理算術歸零與非零常值下溢，`RealLimbStep` 嚴格證明十進位 30 位元 limb 的乘除十進位與餘數守恆。精簡 `realApply`（移除遞迴與重複分支）、`realParse` 及 `realValue`，共減少 26 條未證明敘述、84 個運算式與 66 個依賴欄位，嚴格實作各增 1 個，並完成 AMD64 三代、1.331 種子與 Mac ARM64 簽章重建。[驗收紀錄與限制](AUDIT.md#1421-浮點符號收斂與十進位-limb-契約)

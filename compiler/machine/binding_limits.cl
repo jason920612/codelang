@@ -316,6 +316,7 @@ proc builtin implements Builtin {
         [] return -1;
     }
     [] return -1;
+    proof { split width at 6; }
 }
 
 // Unary minus uses subtraction with zero as its left operand.
@@ -385,6 +386,7 @@ proc readyTag implements ReadyTag {
         [literal,extentValue,sliceName] return literal == 0 || extentValue < 1 || extentValue > 1024 ? -1 : sliceName;
     }
     [kind] return kind;
+    proof { split form at 0; }
 }
 
 // A squared difference is zero exactly for matching names. It fits
@@ -438,6 +440,7 @@ proc viewFault implements ViewFault {
     [status,descriptor] if (status == 3 && descriptor > 0 && descriptor < 16384) { [] return "released"; }
     [required] if (required == 0) { [physical,k] return physical == 0 || k == "at" ? "" : "type"; }
     [required,window,physical] return required == window && window <= physical ? "" : "array-length";
+    proof { split required at 1; }
 }
 
 // The index has already been bound. Validate the element interval

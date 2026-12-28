@@ -321,6 +321,7 @@ fn realNormalize implements RealNormalize {
             (61+(mant%64==0 ? 0 : 64))*36028797018963968+mant/64) :
         (mant<4611686018427387904 ? (62+(mant%128==0 ? 0 : 64))*36028797018963968+mant/128 :
         (63+(mant%256==0 ? 0 : 64))*36028797018963968+mant/256))))));
+    proof { split mant at 2147483648; }
 }
 
 // For n significant bits the leading exponent is exp2+n-1.
