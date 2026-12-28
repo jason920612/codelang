@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.421
+
+`RealSigned` 新增 `nonzero` 參數統一處理算術歸零與非零常值下溢，`RealLimbStep` 嚴格證明十進位 30 位元 limb 的乘除十進位與餘數守恆。精簡 `realApply`（移除遞迴與重複分支）、`realParse` 及 `realValue`，共減少 26 條未證明敘述、84 個運算式與 66 個依賴欄位，嚴格實作各增 1 個，並完成 AMD64 三代、1.331 種子與 Mac ARM64 簽章重建。[驗收紀錄與限制](AUDIT.md#1421-浮點符號收斂與十進位-limb-契約)
+
 ## 1.420
 
 `truncI64` 在編譯期使用的 `realIntegral` 現在從完整的有限浮點值直接驗證截斷、符號和溢位。加減對齊、誤差上限與整數轉換共用 `realQuantum`。`realApply` 的豁免敘述由 75 條減至 68 條。[驗收紀錄與限制](AUDIT.md#1420-浮點數轉整數的邊界與對齊)

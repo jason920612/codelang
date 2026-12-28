@@ -1,7 +1,7 @@
 {"procedures":{
-"realApply":{"statements":68,"expressions":311,"dependencySlots":233},
-"realParse":{"statements":107,"expressions":402,"dependencySlots":276},
-"realValue":{"statements":84,"expressions":518,"dependencySlots":357},
+"realApply":{"statements":58,"expressions":302,"dependencySlots":211},
+"realParse":{"statements":101,"expressions":381,"dependencySlots":265},
+"realValue":{"statements":74,"expressions":464,"dependencySlots":324},
 "symbolic":{"statements":211,"expressions":1437,"dependencySlots":1058},
 "issue":{"statements":16,"expressions":76,"dependencySlots":77},
 "lex":{"statements":70,"expressions":314,"dependencySlots":228},

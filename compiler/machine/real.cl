@@ -32,13 +32,15 @@ proc realSignificand implements RealSignificand {
 }
 
 // A carry outside the finite range signals failure regardless of sign.
-// Zero has one key, including after rounding a negative value to zero.
-intent RealSigned<i64>(mag:-1..9218868437227405311, minus:0..1) -> -9218868437227405311..9223372036854775807 {
+// Arithmetic can round to zero with either sign. A nonzero literal
+// must keep a nonzero magnitude. Exact decimal zero is handled before
+// this step, including the spelling -0.0.
+intent RealSigned<i64>(mag:-1..9218868437227405311, minus:0..1, nonzero:0..1) -> -9218868437227405311..9223372036854775807 {
     uses [RealNone];
-    ensures result==(mag<0 ? 9223372036854775807 : minus==1 ? -mag : mag);
+    ensures result==(mag<nonzero ? 9223372036854775807 : minus==1 ? -mag : mag);
 }
 proc realSigned implements RealSigned {
-    [mag] if (mag<0) { [realNone] return realNone(); }
+    [mag,nonzero] if (mag<nonzero) { [realNone] return realNone(); }
     [minus,mag] return minus==1 ? -mag : mag;
 }
 
@@ -987,79 +989,51 @@ proc realDiv implements RealDiv {
     [q,t,b] return 2*q+(t%b==0 ? 0 : 1);
 }
 
+// Scale one 30-bit limb by 10 (down==0) or divide by 10 (down==1).
+// Preserves 0..2^30-1 limb range, 0..9 carry/remainder, and exact base-2^30 value.
+intent RealLimbStep<i64>(limb[1]:0..1073741823, carry:0..9, down:0..1) -> 0..9 {
+    uses [];
+    updates limb[0] = (down==0 ? (limb[0]*10+carry)%1073741824 : (carry*1073741824+limb[0])/10);
+    ensures result == (down==0 ? (limb[0]*10+carry)/1073741824 : (carry*1073741824+limb[0])%10) &&
+        (down==0 ? result*1073741824+(limb[0]*10+carry)%1073741824==limb[0]*10+carry :
+                   (carry*1073741824+limb[0])/10*10+result==carry*1073741824+limb[0]);
+}
+proc realLimbStep implements RealLimbStep {
+    [down] if (down==0) {
+        [limb,carry] var t = limb[0]*10+carry;
+        [limb,t] limb[0] = t%1073741824;
+        [t] return t/1073741824;
+    }
+    [carry,limb] var t = carry*1073741824+limb[0];
+    [limb,t] limb[0] = t/10;
+    [t] return t%10;
+}
+
 // Scratch integer for decimal conversion, in 30-bit limbs.
 buffer realLimb[56];
 
 // Code 5 negates its second operand. Conversions use only the first.
-unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realAlignment,singlePattern,realNone,realSigned,realPack,realNormalize,realScale,singleImage,realSignificand,realMul,realDiv,realRootSource,realRootPair,realRootDigit,realRootRound,singleAdjacent,singleBridge,realAdd,max,realIntegral] {
+unverified proc realApply(code,a,b) uses [abs,realExponent,realAlignment,singlePattern,realNone,realSigned,realPack,realNormalize,realScale,singleImage,realSignificand,realMul,realDiv,realRootSource,realRootPair,realRootDigit,realRootRound,singleAdjacent,singleBridge,realAdd,max,realIntegral] {
     [code] if (code==19) { [singlePattern,a] return singlePattern(a); }
     [code] if (code==20) { [singleImage,a] return singleImage(a); }
-    // sqrt on the binary32 grid has at most 24 input bits. Even the
-    // closest nonzero distance to a squared midpoint is >= 2^-48 on
-    // [1,4), so rounding the root first to 53 bits cannot cross a tie.
-    [code] if (code==18) { [realApply,a] return realApply(8,realApply(17,a,0),0); }
-    // Normal operands already have bit 52 set. For a subnormal with
-    // n bits the effective exponent is 1-(53-n). Remove the two
-    // guard bits, which are both zero after an exact left shift.
-    [code] if (code==17 || code==3 || code==4) {
-        [code,a,b] if (code==17 && a<0 || code==4 && !b) { [realNone] return realNone(); }
-        [a,code,b] if (!a || code==3 && !b) { [] return 0; }
-        [realSignificand,abs,a] var mant=realSignificand(abs(a));
-        [realExponent,abs,a] var power=realExponent(abs(a));
-        [mant] if (mant<4503599627370496) {
-            [realNormalize,mant] var left=realNormalize(mant);
-            [left] mant=left%36028797018963968/4;
-            [left] power=left/36028797018963968-52;
-        }
-        [code] if (code!=17) {
-            [realSignificand,abs,b] var mb=realSignificand(abs(b));
-            [realExponent,abs,b] var eb=realExponent(abs(b));
-            [mb] if (mb<4503599627370496) {
-                [realNormalize,mb] var right=realNormalize(mb);
-                [right] mb=right%36028797018963968/4;
-                [right] eb=right/36028797018963968-52;
-            }
-            // Each normalized value is mant * 2^(power-1075).
-            // The product discards 50 bits, the ratio appends 56.
-            [code,realMul,realDiv,mant,mb] var packed=code==3 ? realMul(mant,mb) : realDiv(mant,mb);
-            [realScale,code,power,eb] var scale=realScale(code,power,eb);
-            [realPack,realNormalize,packed,scale] var key=realPack(realNormalize(packed/2),scale,packed%2);
-            [realSigned,key,a,b] return realSigned(key,(a<0)!=(b<0));
-        }
-        // Normalize the radicand into [1,4), then extract 53 bits of
-        // sqrt(mant * 2^52) without materializing the 106-bit product.
-        [realRootSource,mant,power] var radicand=realRootSource(mant,power);
-        [] var weight=4503599627370496;
-        [] var remaining=53;
-        [] var root=0;
-        [] var rem=0;
-        [remaining] while (remaining) {
-            [realRootDigit,root,rem,realRootPair,radicand,weight] var step=
-                realRootDigit(root,rem,realRootPair(radicand,weight));
-            [weight] weight=weight/4;
-            [root,step] root=2*root+(step<0);
-            [step] rem=step<0 ? -1-step : step;
-            [remaining] remaining=remaining-1;
-        }
-        [realRootRound,power,root,rem] return realRootRound(power,root,rem);
-    }
     [code] if (code==16) {
         [singlePattern,a] var raw=singlePattern(a);
         [singleImage,singleAdjacent,a,raw] return singleImage(singleAdjacent(a,singleImage(raw),raw));
     }
-    // Evaluate binary32 on exactly widened operands. The final narrowing
-    // is part of every arithmetic operation, including intermediate ones.
-    [code] if (code>=11) {
-        [realApply,code,a,b] a=realApply(code-10,a,b);
-        [] code=8;
-    }
+    [code] if (code==7) { [realIntegral,a] return realIntegral(a); }
     [code] if (code==10) { [a] return a; }
-    [code] if (code==9) {
-        [a,realSigned,realPack,realNormalize,singleBridge,abs] a=a== -9223372036854775808 ? -4890909195324358656 :
-            realSigned(realPack(realNormalize(singleBridge(abs(a))),0,0),a<0);
-        [] code=8;
+    // Narrow once per binary32 operation. For sqrt the binary32
+    // radicand on [1,4) is at least 2^-48 from a squared midpoint,
+    // so the 53-bit root cannot cross a binary32 rounding boundary.
+    [code] var single=code>=8 && code!=17;
+    [code] if (code>=11 && code<=15) { [code] code=code-10; }
+    [code] if (code==5) { [b] a= -b; }
+    [code] if (code==6 || code==9) {
+        // The negative endpoint is exact at both precisions.
+        [a] if (a== -9223372036854775808) { [] return -4890909195324358656; }
+        [code,singleBridge,abs,a] var magnitude=code==6 ? abs(a) : singleBridge(abs(a));
+        [realSigned,realPack,realNormalize,magnitude,a] a=realSigned(realPack(realNormalize(magnitude),0,0),a<0,0);
     }
-    [code] if (code==8) { [singleImage,singlePattern,a] return singleImage(singlePattern(a)); }
     [code] if (code==1 || code==2) {
         [realExponent,abs,a] var leftPower=realExponent(abs(a));
         [realExponent,abs,b] var rightPower=realExponent(abs(b));
@@ -1068,22 +1042,52 @@ unverified proc realApply(code,a,b) uses [realApply,abs,realExponent,realAlignme
         [realAlignment,leftPower,rightPower] var unit=realAlignment(leftPower,rightPower);
         [leftPower,rightPower,realAdd,leftMant,rightMant,unit] var sum=leftPower>=rightPower ?
             realAdd(leftMant,rightMant,unit) : realAdd(rightMant,leftMant,unit);
-        [realSigned,realPack,realNormalize,abs,sum,max,leftPower,rightPower] return
-            realSigned(realPack(realNormalize(abs(sum)),max(leftPower,rightPower)-1078,0),sum<0);
+        [realSigned,realPack,realNormalize,abs,sum,max,leftPower,rightPower] a=
+            realSigned(realPack(realNormalize(abs(sum)),max(leftPower,rightPower)-1078,0),sum<0,0);
     }
-    [code] if (code==6) {
-        [a] if (a== -9223372036854775808) { [] return -4890909195324358656; }
-        [realSigned,realPack,realNormalize,abs,a] return realSigned(realPack(realNormalize(abs(a)),0,0),a<0);
+    [code] if (code==3 || code==4 || code==17 || code==18) {
+        [code,a,b] if (code>=17 && a<0 || code==4 && !b) { [realNone] return realNone(); }
+        [a,code,b] if (!a || code==3 && !b) { [] return 0; }
+        // An n-bit significand shifts left by 53-n places, zero for a
+        // normal input. Subtract that shift from the effective exponent.
+        [realNormalize,realSignificand,abs,a] var left=realNormalize(realSignificand(abs(a)));
+        [left] var mant=left%36028797018963968/4;
+        [realExponent,abs,a,left] var power=realExponent(abs(a))+left/36028797018963968-53;
+        [code] if (code<=4) {
+            [realNormalize,realSignificand,abs,b] var right=realNormalize(realSignificand(abs(b)));
+            [right] var mb=right%36028797018963968/4;
+            [realExponent,abs,b,right] var eb=realExponent(abs(b))+right/36028797018963968-53;
+            [code,realMul,realDiv,mant,mb] var packed=code==3 ? realMul(mant,mb) : realDiv(mant,mb);
+            [realScale,code,power,eb] var scale=realScale(code,power,eb);
+            [realPack,realNormalize,packed,scale] var key=realPack(realNormalize(packed/2),scale,packed%2);
+            [realSigned,key,a,b] a=realSigned(key,(a<0)!=(b<0),0);
+        } else {
+            // Normalize the radicand into [1,4), then extract 53 bits of
+            // sqrt(mant * 2^52) without materializing the 106-bit product.
+            [realRootSource,mant,power] var radicand=realRootSource(mant,power);
+            [] var weight=4503599627370496;
+            [] var remaining=53;
+            [] var root=0;
+            [] var rem=0;
+            [remaining] while (remaining) {
+                [realRootDigit,root,rem,realRootPair,radicand,weight] var step=
+                    realRootDigit(root,rem,realRootPair(radicand,weight));
+                [weight] weight=weight/4;
+                [root,step] root=2*root+(step<0);
+                [step] rem=step<0 ? -1-step : step;
+                [remaining] remaining=remaining-1;
+            }
+            [realRootRound,power,root,rem] a=realRootRound(power,root,rem);
+        }
     }
-    [code] if (code==7) { [realIntegral,a] return realIntegral(a); }
-    [b] return -b;
+    [single,singleImage,singlePattern,a] return single ? singleImage(singlePattern(a)) : a;
 }
 
 // Decimal text: optional minus, digits, a point, digits and an optional
 // exponent. At most 18 significant digits. The marker rejects malformed
 // text, a magnitude outside the finite range, and a nonzero literal
 // that would round to zero.
-unverified proc realParse(text) uses [realExponentDigit,realDecimalDigit,byte,len,realLimb,realPack,realNormalize,realNone,realEdge,capture,num,put,finish] {
+unverified proc realParse(text) uses [realExponentDigit,realDecimalDigit,realLimbStep,byte,len,realLimb,realPack,realNormalize,realSigned,realNone,realEdge,capture,num,put,finish] {
     [byte,text] var minus = byte(text,0)==45;
     [minus] var i = minus;
     [] var d = 0;
@@ -1150,9 +1154,7 @@ unverified proc realParse(text) uses [realExponentDigit,realDecimalDigit,byte,le
             [] var carry = 0;
             [] j = 0;
             [j] while (j<56) {
-                [realLimb,j,carry] var t = realLimb[j]*10+carry;
-                [realLimb,j,t] realLimb[j] = t%1073741824;
-                [t] carry = t/1073741824;
+                [realLimbStep,realLimb,j,carry] carry = realLimbStep(realLimb[j,1],carry,0);
                 [j] j = j+1;
             }
             [e10] e10 = e10-1;
@@ -1166,9 +1168,7 @@ unverified proc realParse(text) uses [realExponentDigit,realDecimalDigit,byte,le
             [] j = 56;
             [j] while (j>0) {
                 [j] j = j-1;
-                [rem,realLimb,j] var t = rem*1073741824+realLimb[j];
-                [realLimb,j,t] realLimb[j] = t/10;
-                [t] rem = t%10;
+                [realLimbStep,realLimb,j,rem] rem = realLimbStep(realLimb[j,1],rem,1);
             }
             [sticky,rem] sticky = sticky || rem!=0;
             [e10] e10 = e10+1;
@@ -1200,8 +1200,7 @@ unverified proc realParse(text) uses [realExponentDigit,realDecimalDigit,byte,le
         }
     }
     [realPack,realNormalize,mant,e2,sticky] var mag = realPack(realNormalize(mant),e2,sticky);
-    [mag] if (mag<=0) { [realNone] return realNone(); }
-    [minus,mag] return minus ? -mag : mag;
+    [realSigned,mag,minus] return realSigned(mag,minus,1);
 }
 
 // A binary64 literal is an integer node holding its key. The spelling
@@ -1230,63 +1229,47 @@ unverified proc realValue(e,frame,code,at) uses [singleFinite,realNormStep,realE
     [symbolic,child,e,frame] var x = symbolic(child[e*8],frame,0);
     [code] var operation=code;
     [code] if (code>=11 && code<=15) { [code] code=code-10; }
-    [code] if (code>=19) {
-        [formRow,x] var origin32=formRow[x];
-        [formA,origin32] var arg32=formA[origin32];
-        [formKind,origin32] var kind32=formKind[origin32];
-        // Read-after-write is exact on the f32 grid. Write-after-read
-        // is exact only if the negative-zero bit pattern was excluded.
-        [arg32,code,kind32,hi,lo] if (arg32 && (code==20 && kind32=="f32Bits" ||
-                code==19 && kind32=="fromBitsF32" && (hi[arg32]<2147483648 || lo[arg32]>2147483648))) {
-            [copyVal,arg32] return copyVal(arg32,0);
+    [code] if (code==7 || code==8 || code>=19) {
+        [formRow,x] var source=formRow[x];
+        [formA,source] var original=formA[source];
+        [formKind,source] var kind=formKind[source];
+        // Cancel inverse casts only on their exact domains. In particular
+        // a word round trip must exclude the negative-zero bit pattern.
+        [original,code,kind,hi,lo,realExact] if (original>0 && (
+            code==20 && kind=="f32Bits" ||
+            code==19 && kind=="fromBitsF32" && (hi[original]<2147483648 || lo[original]>2147483648) ||
+            code==8 && kind=="s:f64" ||
+            code==7 && (kind=="toF64" || kind=="i:f32") && realExact(kind=="i:f32",lo[original],hi[original]))) {
+            [copyVal,original] return copyVal(original,0);
         }
         [code,singleFinite,lo,hi,x] if (code==20 && !singleFinite(lo[x],hi[x])) {
             [issue,at] issue(at,"f32-encoding","invalid word or exponent 255");
         }
     }
     [code,lo,x] if ((code==17 || code==18) && lo[x]<0) { [issue,at] issue(at,"sqrt-domain","negative input"); }
-    [code] if (code==7 || code==8) {
-        [formRow,x] var rowId=formRow[x];
-        [formA,rowId] var original=formA[rowId];
-        [formKind,rowId] var source=formKind[rowId];
-        [code,source,original,realExact,lo,hi] if (original>0 && (code==8 && source=="s:f64" ||
-            code==7 && (source=="toF64" || source=="i:f32") &&
-            realExact(source=="i:f32",lo[original],hi[original]))) {
-            [copyVal,original] return copyVal(original,0);
-        }
-    }
     [code,x,symbolic,child,e,frame] var y = code>=5 ? x : symbolic(child[e*8+1],frame,0);
     [code,realSpansZero,lo,y,hi] if (code==4 && realSpansZero(lo[y],hi[y])) {
         [issue,at,operation] issue(at,"division-by-zero",operation==14 ? "f32 divisor may be zero" : "f64 divisor may be zero");
     }
     // The same finite value subtracted from itself cannot overflow.
     [code,sameTermOperand,x,y] if (code==2 && sameTermOperand(x,y,-1)) { [interval] return interval(0,0,2); }
-    [code,lo,x] var a = code==5 ? 0 : lo[x];
-    [code,hi,x] var b = code==5 ? 0 : hi[x];
-    // Negative words run opposite to numeric order. A numeric range
-    // spanning zero has a zero lower word and its largest word at a.
-    [code,a,b] if (code==19 && b<0 || code==20 && a>=2147483648) {
-        [a] var oldLow=a;
-        [b] a=b;
-        [oldLow] b=oldLow;
-    }
-    // Subtraction and negation reverse the second operand.
-    [realApply,operation,code,a,lo,hi,y] var least = realApply(operation,a,code==2 || code==5 ? hi[y] : lo[y]);
-    [realApply,operation,code,b,lo,hi,y] var most = realApply(operation,b,code==2 || code==5 ? lo[y] : hi[y]);
-    [code,a,b] if (code==19 && a<0 && b>=0) {
-        [max,least,most] most=max(least,most);
-        [] least=0;
-    }
+    [lo,x] var a=lo[x];
+    [hi,x] var b=hi[x];
+    // Subtraction pairs opposite endpoints. Sorting the images also
+    // handles negation and the reversed order of negative f32 words.
+    [realApply,operation,a,code,hi,y,lo] var first=realApply(operation,a,code==2 ? hi[y] : lo[y]);
+    [realApply,operation,b,code,lo,y,hi] var last=realApply(operation,b,code==2 ? lo[y] : hi[y]);
+    [min,first,last] var least=min(first,last);
+    [max,first,last] var most=max(first,last);
+    [code,a,b] if (code==19 && a<0 && b>=0) { [] least=0; }
     [code] if (code==3 || code==4) {
-        // The two diagonal corners were evaluated above.
-        [realApply,operation,a,hi,y] var p = realApply(operation,a,hi[y]);
-        [realApply,operation,b,lo,y] var q = realApply(operation,b,lo[y]);
-        // A failed corner exceeds every finite key and survives in max.
-        [min,least,most,p,q] var floor = min(min(least,most),min(p,q));
-        [max,least,most,p,q] most = max(max(least,most),max(p,q));
-        [floor] least = floor;
+        [realApply,operation,a,hi,y] var p=realApply(operation,a,hi[y]);
+        [realApply,operation,b,lo,y] var q=realApply(operation,b,lo[y]);
+        [least,min,p,q] least=min(least,min(p,q));
+        [most,max,p,q] most=max(most,max(p,q));
     }
-    [least,most,realNone] if (least==realNone() || most==realNone()) { [issue,at,code,operation] issue(at,"overflow",operation>=8 ? "cannot prove finite f32 result" : code==7 ? "truncI64" : "cannot prove finite f64 result"); }
+    // The failure marker is greater than every successful result.
+    [most,realNone] if (most==realNone()) { [issue,at,code,operation] issue(at,"overflow",operation>=8 ? "cannot prove finite f32 result" : code==7 ? "truncI64" : "cannot prove finite f64 result"); }
     // The original operations, including all four product corners, have
     // passed overflow checks. Only matching values can form a square.
     [code] if (code==3) {
