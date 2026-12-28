@@ -16,11 +16,11 @@ intent MachineProviderContract(symbol:string, inputName:string, mode:0..5,
     uses [];
     requires #symbol<=63 && #inputName<=63;
     ensures result==(mode==2 && eventId==fnId && #symbol>0 && #inputName>0 ?
-        ",\"provider\":{\"symbol\":\""+symbol+"\",\"abi\":2,\"parameter\":\""+inputName+"\"}" : "");
+        ",\"provider\":{\"symbol\":\""+symbol+"\",\"abi\":2,\"parameter\":\""+inputName+"\"}" : "")+(mode>=2 ? "}" : "");
 }
-proc mProviderContract implements MachineProviderContract {
-    [mode,eventId,fnId,symbol,inputName] if (mode!=2 || eventId!=fnId || #symbol==0 || #inputName==0) { [] return ""; }
-    [symbol,inputName] return ",\"provider\":{\"symbol\":\""+symbol+"\",\"abi\":2,\"parameter\":\""+inputName+"\"}";
+fn mProviderContract implements MachineProviderContract {
+    return [mode,eventId,fnId,symbol,inputName] = (mode==2 && eventId==fnId && #symbol>0 && #inputName>0 ?
+        ",\"provider\":{\"symbol\":\""+symbol+"\",\"abi\":2,\"parameter\":\""+inputName+"\"}" : "")+(mode>=2 ? "}" : "");
 }
 
 // Print source (0), graph (1), a C expression (2) or an owned C string (3).
@@ -152,14 +152,15 @@ unverified proc showExpr(e,mode) uses [realCast,mRecords,mVariantMember,mVariant
 // Type declarations share one parameter loop. The view precedes its
 // type in source and follows the closed type range in the graph.
 unverified proc showContract(f,s,json,includeUses) uses [mRecordSymbol,mRecordMapName,mRecordResultName,mGenericKey,mModuleName,mFileModule,mSourceOwner,mSourcePages,fnLine,mGenericReport,mRecords,mVariantHeader,mVariantMember,put,contractHead,fnName,intentName,wide,exempt,effectRecord,uses,arity,argumentLabel,local,rawHead,showRange,parameterRow] {
+    [fnName,f] var fName = fnName[f];
     [s] if (s) {
-        [put,contractHead,fnName,f,intentName,s,wide,exempt,json]
-            stream put(contractHead(fnName[f],intentName[s],wide[s],exempt[f],json));
+        [put,contractHead,fName,intentName,s,wide,exempt,f,json]
+            stream put(contractHead(fName,intentName[s],wide[s],exempt[f],json));
         [json] if (json) {
-            [includeUses] if (includeUses) { [put] put(",\"uses\":"); [effectRecord,uses,s] effectRecord(uses[s],1); }
-            [mRecords,mRecordSymbol,fnName,f] var base=mRecords["@result"] ? mRecords[mRecordSymbol(fnName[f],"@whole",0)] : 0;
+            [includeUses] if (includeUses!=3) { [put] put(",\"uses\":"); [effectRecord,uses,s] effectRecord(uses[s],1); }
+            [mRecords,mRecordSymbol,fName] var base=mRecords["@result"] ? mRecords[mRecordSymbol(fName,"@whole",0)] : 0;
             [base] if (base) {
-                [mRecords,mRecordMapName,fnName,f] var info=mRecords[mRecordMapName(fnName[f])];
+                [mRecords,mRecordMapName,fName] var info=mRecords[mRecordMapName(fName)];
                 [put,mRecordResultName,info,base] stream put(mRecordResultName(info/65536,base,info%65536));
             }
             [mRecords] if (mRecords["@generic"]) {
@@ -184,7 +185,7 @@ unverified proc showContract(f,s,json,includeUses) uses [mRecordSymbol,mRecordMa
             }
             [put] put(",\"inputs\":[");
         }
-    } else { [put,rawHead,fnName,f,json] stream put(rawHead(fnName[f],json)); }
+    } else { [put,rawHead,fName,json] stream put(rawHead(fName,json)); }
     [] var j = 0;
     [j,arity,f] while (j<arity[f]) {
         [put,argumentLabel,local,f,j,s,json] stream put(argumentLabel(local[f*64+j],j,s!=0,json));
@@ -192,8 +193,8 @@ unverified proc showContract(f,s,json,includeUses) uses [mRecordSymbol,mRecordMa
         [j] j = j+1;
     }
     [s] if (!s) {
-        [put,json] put(json ? "],\"uses\":" : ") uses "); [effectRecord,uses,f,json] effectRecord(uses[f],json);
-        [] return 0;
+        [put,json] put(json ? "],\"uses\":" : ") uses ");
+        [effectRecord,uses,f,json] return effectRecord(uses[f],json);
     }
     [put,json] put(json ? "],\"output\":[" : ") -> ");
     [showRange,s,json] return showRange(-s,json);
@@ -201,18 +202,18 @@ unverified proc showContract(f,s,json,includeUses) uses [mRecordSymbol,mRecordMa
 
 // 0 source, 1 graph, 2 public contract, 3 proof interface, 4 proof body,
 // 5 native body. Both body keys include explicit imports.
-unverified proc showSource(f,mode) uses [sourceText,effectList,mEventId,mEventPolicy,mProviderContract,mSplitVisible,spec,showContract,put,effectRecord,uses,pre,showExpr,requiresHead,updateSize,updateHeader,parameter,updateParam,updateIndex,updateValue,outcomeHead,multiResult,post,implementationHead,fnName,intentName,exempt,body,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
+unverified proc showSource(f,mode) uses [sourceText,effectList,divergesFn,mEventId,mEventPolicy,mProviderContract,mSplitVisible,spec,showContract,put,effectRecord,uses,pre,showExpr,requiresHead,updateSize,updateHeader,parameter,updateParam,updateIndex,updateValue,outcomeHead,multiResult,post,implementationHead,fnName,intentName,exempt,body,showBlock,nodeCount,order,nodeHead,nodeName,declaredUnit,nodeDeps,nodeExpr,split,splitHead,showNumber,cut] {
     [mode] var json = mode!=0;
     [spec,f] var s = spec[f];
     // A proof lookup keys direct imports separately from the interface.
     [s,mode] if (s && mode>=4) { [effectRecord,uses,s] effectRecord(uses[s],1); }
     else {
-        [showContract,f,s,json,mode] showContract(f,s,json,mode!=3);
+        [showContract,f,s,json,mode] showContract(f,s,json,mode);
         [s] if (s) {
             [json] if (!json) { [put] put(" {\n    uses "); [effectRecord,uses,s] effectRecord(uses[s],0); }
             [pre,s] var pr = pre[s];
             [put,requiresHead,json,pr] stream put(requiresHead(json,pr));
-            [pr] if (pr) { [showExpr,pr,json] showExpr(pr,json); }
+            [pr,showExpr,json] if (pr && showExpr(pr,json)) {}
             [effectList,s,put,sourceText,json,effectRecord] if (effectList[s] && (put(sourceText(json,4)) || effectRecord(effectList[s],json))) {}
             [updateSize,s] var n = updateSize[s];
             [] var j = 0;
@@ -222,10 +223,10 @@ unverified proc showSource(f,mode) uses [sourceText,effectList,mEventId,mEventPo
                 [showExpr,updateIndex,u,json,put,sourceText,updateValue] if (showExpr(updateIndex[u],json) || put(sourceText(json,0)) || showExpr(updateValue[u],json)) {}
                 [j] j = j+1;
             }
-            [put,outcomeHead,json,n,multiResult,s] stream put(outcomeHead(json,n,multiResult[s]));
+            [put,outcomeHead,json,n,multiResult,s,divergesFn] stream put(outcomeHead(json,n,multiResult[s],divergesFn[s]));
             [showExpr,post,s,json] showExpr(post[s],json);
             [put,mProviderContract,mEventPolicy,mode,mEventId,f] stream put(mProviderContract(mEventPolicy[13],mEventPolicy[2],mode,mEventId[0],f));
-            [mode] if (mode>=2) { [put] return put("}"); }
+            [mode] if (mode>=2) { [] return 0; }
         }
     }
     [body,f] var b = body[f];
@@ -234,11 +235,12 @@ unverified proc showSource(f,mode) uses [sourceText,effectList,mEventId,mEventPo
     [b] if (b) {
         [showBlock,b,json] showBlock(b,json,0);
     } else {
+        [nodeCount,f] var ncf = nodeCount[f];
         [] var j = 0;
-        [j,nodeCount,f] while (j<nodeCount[f]) {
+        [j,ncf] while (j<ncf) {
             [order,f,j] var n = order[f*32+j];
-            [put,nodeHead,nodeName,n,declaredUnit,j,nodeCount,f,json]
-                stream put(nodeHead(nodeName[n],declaredUnit[n],j,nodeCount[f],json));
+            [put,nodeHead,nodeName,n,declaredUnit,j,ncf,json]
+                stream put(nodeHead(nodeName[n],declaredUnit[n],j,ncf,json));
             [effectRecord,nodeDeps,n,json,put,sourceText,showExpr,nodeExpr] if (effectRecord(nodeDeps[n],json) || put(sourceText(json,1)) || showExpr(nodeExpr[n],json) || put(sourceText(json,2))) {}
             [j] j = j+1;
         }

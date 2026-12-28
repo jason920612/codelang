@@ -49,17 +49,15 @@ fn mProofRange implements ProofRange {
 
 // Binding and scheduling must agree with the declaration used to plan
 // code reachability. Do not accept a later or still unprocessed provider.
-intent ProofDependency(providerRank:0..1408, callerRank:1..1408,
+intent ProofDependency(providerRank:0..1408, done:0..1408,
                        needCaller:0..1, needProvider:0..1,
-                       declared:0..1408, bound:0..1408) -> 0..1 {
+                       declared:0..1408, bound:0..1408, allowCycle:0..1) -> 0..1 {
     uses [];
-    ensures result==(providerRank>0 && providerRank<callerRank && needProvider>=needCaller &&
+    ensures result==((allowCycle==1 || providerRank>0 && providerRank<=done) && needProvider>=needCaller &&
         declared==bound && bound>0 ? 1 : 0);
 }
-proc mProofDependency implements ProofDependency {
-    [declared,bound] if (bound==0 || declared!=bound) { [] return 0; }
-    [needCaller,needProvider] if (needCaller>needProvider) { [] return 0; }
-    [providerRank,callerRank] return providerRank==0 || providerRank>=callerRank ? 0 : 1;
+fn mProofDependency implements ProofDependency {
+    return [allowCycle,providerRank,done,needProvider,needCaller,declared,bound] = (allowCycle==1 || providerRank>0 && providerRank<=done) && needProvider>=needCaller && declared==bound && bound>0 ? 1 : 0;
 }
 
 // Reject leading zeroes and non-decimal input. The guard keeps every
@@ -140,7 +138,7 @@ buffer mProofProgress[1];
 // Active source location, uncharged cost of a denied hit and failure code.
 buffer mProofSite[3];
 
-unverified proc verify(prior,last) uses [mLive,mLinkId,mLinkSlot,mBudgetStart,mFlags,steps,mProofSite,proofStart,proofHits,fnLine,reportProcs,mProofRange,nf,scheduled,mProofProgress,error,schedule,mProofCandidate,mProofRank,state,currentFn,spec,uses,edge,impl,seen,mProofDependency,reached,intentIndex,exempt,warn,fnName,extremeCount,resetExtreme,resultSides,pendingArms,solution,reducedFormula,post,retSlot,arity,nodeCount,projectSides,commonExtreme,incremental,reuseProof,verifyOne,mAdmitProof] {
+unverified proc verify(prior,last) uses [divergesFn,mLive,mLinkId,mLinkSlot,mBudgetStart,mFlags,steps,mProofSite,proofStart,proofHits,fnLine,reportProcs,mProofRange,nf,scheduled,mProofProgress,error,schedule,mProofCandidate,mProofRank,state,currentFn,spec,uses,edge,impl,seen,mProofDependency,reached,intentIndex,exempt,warn,fnName,extremeCount,resetExtreme,resultSides,pendingArms,solution,reducedFormula,post,retSlot,arity,nodeCount,projectSides,commonExtreme,incremental,reuseProof,verifyOne,mAdmitProof] {
     [mProofRange,prior,last,nf,scheduled,mProofProgress] if (!mProofRange(prior,last,nf[0],scheduled[0],mProofProgress[0])) {
         [error] error("module-order");
     }
@@ -152,22 +150,25 @@ unverified proc verify(prior,last) uses [mLive,mLinkId,mLinkSlot,mBudgetStart,mF
     [] var imported = 1;
     [mProofProgress,last,imported,mLive] while (imported<=mLive[0] || mProofProgress[0]<last) {
         [imported,mLive] var restore = imported<=mLive[0];
-        [schedule,mProofProgress,restore,imported] var id = restore ? imported : schedule[mProofProgress[0]];
-        [restore,mProofCandidate,mProofRank,id,mProofProgress,prior,last,state] var f = restore ? id :
-            mProofCandidate(mProofRank[id],mProofProgress[0],id,prior,last,state[id]);
+        [imported] var f = imported;
+        [restore] if (!restore) {
+            [schedule,mProofProgress] var id = schedule[mProofProgress[0]];
+            [mProofCandidate,mProofRank,id,mProofProgress,prior,last,state] f =
+                mProofCandidate(mProofRank[id],mProofProgress[0],id,prior,last,state[id]);
+        }
         [f] if (!f) { [error] error("module-order"); }
         [currentFn,f] currentFn[0] = f;
         [spec,f] var s = spec[f];
         [restore,uses,s] var d = restore ? 0 : uses[s];
         [edge,d] while (edge[d]) {
             [impl,seen,d] var g = impl[seen[d]];
-            [mProofDependency,mProofRank,g,mProofProgress,reached,f,intentIndex,edge,d,seen] if (!mProofDependency(
-                mProofRank[g],mProofProgress[0]+1,reached[f],reached[g],intentIndex[edge[d]],seen[d])) {
+            [mProofDependency,mProofRank,g,mProofProgress,reached,f,intentIndex,edge,d,seen,divergesFn,s] if (!mProofDependency(
+                mProofRank[g],mProofProgress[0],reached[f],reached[g],intentIndex[edge[d]],seen[d],divergesFn[s])) {
                 [error] error("module-order");
             }
             [d] d = d+1;
         }
-        [exempt,f] if (exempt[f]) { [warn] warn("warning: unverified "); [warn,fnName,f] warn(fnName[f]); [warn] warn("\n"); }
+        [exempt,f] if (exempt[f]) { [warn,fnName,f] if (warn("warning: unverified ") || warn(fnName[f]) || warn("\n")) {} }
         else {
             [extremeCount] extremeCount[0] = 0;
             [resetExtreme,resultSides,pendingArms] resetExtreme(resultSides,pendingArms);

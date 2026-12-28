@@ -119,10 +119,10 @@ intent MachineQueryMode(names:0..2, allLocals:0..1, links:0..1) -> -1..2 {
         names==0 ? (links==1 || allLocals==1 ? 2 : -1) :
         names==1 && links==0 && allLocals==0 ? 0 : 1);
 }
-proc mQueryMode implements MachineQueryMode {
-    [allLocals,links,names] if (allLocals==1 && (links==1 || names==2)) { [] return -1; }
-    [names] if (names==0) { [links,allLocals] return links==1 || allLocals==1 ? 2 : -1; }
-    [names,links,allLocals] return names==1 && links==0 && allLocals==0 ? 0 : 1;
+fn mQueryMode implements MachineQueryMode {
+    return [allLocals,links,names] = allLocals==1 && (links==1 || names==2) ? -1 :
+        names==0 ? (links==1 || allLocals==1 ? 2 : -1) :
+        names==1 && links==0 && allLocals==0 ? 0 : 1;
 }
 
 // A direct link from the project graph to the same binding ID emitted
@@ -177,12 +177,9 @@ intent MachineQueryNext(mode:1..2, ownerId:0..1408, total:0..1408, prior:0..1408
         && (result<=0 || (result>prior && result<=total))
         && (mode==1 || result>=0);
 }
-proc mQueryNext implements MachineQueryNext {
-    [mode] if (mode==1) {
-        [ownerId,total] if (ownerId==0 || ownerId>total) { [] return -1; }
-        [prior,ownerId] return prior==0 ? ownerId : 0;
-    }
-    [prior,total] return prior<total ? prior+1 : 0;
+fn mQueryNext implements MachineQueryNext {
+    return [mode,ownerId,total,prior] = mode==1 ? (ownerId==0 || ownerId>total ? -1 : prior==0 ? ownerId : 0) :
+        prior==total ? 0 : prior+1;
 }
 
 intent MachineUsage() -> string {

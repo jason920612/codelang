@@ -551,7 +551,7 @@ unverified proc primary(depth,level) uses [mVariantMember,mEnumIndex,mEnumOrdina
         [mRecords,mVariantMember,name] var tag=mRecords[mVariantMember(name,"#")];
         [mEnumIndex,tag] var domain=mEnumIndex[tag];
         [mEnumOrdinal,domain,has,label,at] var ordinal=mEnumOrdinal(
-            domain%65536,domain/65536,has(domain%65536,label,at,-1,1));
+            domain,has(domain%65536,label,at,-1,1));
         [ordinal] if (ordinal<0) { [issue,at,label] issue(at,"variant-case",label); }
         [need] need(":");
         [make,mVariantOffset,ordinal,stride,at] var offset=make("num",mVariantOffset(ordinal,stride),at,0,0);

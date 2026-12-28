@@ -878,9 +878,10 @@ unverified proc mVector(f,a,b) uses [mPairMemory,mEmit,op,child,val,mExpr,mRaw,m
 
 // Both arms start at the same lexical slot. Declarations in a nested
 // block cannot advance the parent's cursor. Proof statements emit no code.
-unverified proc mBlock(f,i,n) uses [mFlags,mHistory,mPos,mBias,mSourcePoint,stLine,heapResult,memOffset,spec,updateSize,updateIndex,mPairMemory,mPairCounter,mLane,mVector,heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapBind,mHeapLeave,mSlotLoad,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mTracksDepth,mNext] {
+unverified proc mBlock(f,i,n) uses [divergesFn,mFlags,mHistory,mPos,mBias,mSourcePoint,stLine,heapResult,memOffset,spec,updateSize,updateIndex,mPairMemory,mPairCounter,mLane,mVector,heapCells,lengthSlot,mHeapLive,mHeapUse,mHeapBind,mHeapLeave,mSlotLoad,arity,mEmit,mResource,action,rhs,lhs,op,child,slot,target,extent,varUnit,yes,no,after,mMark,mFresh,mRip,mRR,mExpr,mBlock,mAddress,mPush,mPop,mRaw,mImm,mLocal,mBss,mReturn,mTracksDepth,mNext] {
     // Heap arrays declared from this slot on belong to this block.
     [n] var first = n;
+    [spec,f] var sf = spec[f];
     [] var returning=0;
     [i,returning] while (i && !returning) {
         [mFlags] if (mFlags[20]) {
@@ -896,8 +897,7 @@ unverified proc mBlock(f,i,n) uses [mFlags,mHistory,mPos,mBias,mSourcePoint,stLi
                 // Only checkUnits-certified whole-slice loops have an
                 // index identifier bound to a view. The sole body store
                 // precedes the unit step. Its two lanes are independent.
-                [spec,f] var s = spec[f];
-                [updateSize,s,updateIndex] var idx = updateSize[s]==1 ? updateIndex[s*16] : 0;
+                [updateSize,sf,updateIndex] var idx = updateSize[sf]==1 ? updateIndex[sf*16] : 0;
                 [idx,op,target] if (idx && op[idx]=="id" && target[idx]) {
                     [lhs,yes,i] var dest = lhs[yes[i]];
                     [rhs,yes,i] var formula = rhs[yes[i]];
@@ -962,7 +962,7 @@ unverified proc mBlock(f,i,n) uses [mFlags,mHistory,mPos,mBias,mSourcePoint,stLi
                 [mEmit,mLocal,n] mEmit(mLocal(n,1));
             } else { [mExpr,f,e] mExpr(f,e); }
             [mRip,k,done,branch] mRip("test rax je",k=="while" ? done : branch);
-            [mBlock,f,yes,i,n] mBlock(f,yes[i],n);
+            [mBlock,f,destDecl,n] mBlock(f,destDecl,n);
             [k] if (k=="while") { [mRip,branch] mRip("jmp",branch); }
             else {
                 [no,i] if (no[i]) { [mRip,done] mRip("jmp",done); }
@@ -1086,7 +1086,7 @@ unverified proc mBlock(f,i,n) uses [mFlags,mHistory,mPos,mBias,mSourcePoint,stLi
     }
     [returning] if (returning) {
         [save] if (save) { [mEmit,mPop] mEmit(mPop(0)); }
-        [mTracksDepth,spec,f] if (mTracksDepth(spec[f])) { [mRip] mRip("dec","depth"); }
+        [mTracksDepth,sf,divergesFn] if (mTracksDepth(sf,divergesFn[sf])) { [mRip] mRip("dec","depth"); }
         [mEmit,mReturn] return mEmit(mReturn());
     }
     [] return 0;

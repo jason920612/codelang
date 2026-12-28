@@ -22,6 +22,7 @@ buffer pre[1409];
 buffer post[1409];
 buffer multiResult[1409];
 buffer effectList[1409];
+buffer divergesFn[1409];
 buffer nodeCount[1409];
 buffer nodeName[45088];
 buffer nodeLine[45088];

@@ -963,12 +963,12 @@ fn mBuiltin implements MachineBuiltin {
 
 // Signature zero denotes a raw procedure. Entry and exit must make
 // the same decision even when a checked caller crosses a raw boundary.
-intent MachineTracksDepth(signature:0..1408) -> 0..1 {
+intent MachineTracksDepth(signature:0..1408, diverges:0..1) -> 0..1 {
     uses [];
-    ensures result==(signature==0 ? 1 : 0);
+    ensures result==(signature==0 || diverges!=0 ? 1 : 0);
 }
 fn mTracksDepth implements MachineTracksDepth {
-    return [signature] = signature>0 ? 0 : 1;
+    return [signature,diverges] = signature>0 && diverges==0 ? 0 : 1;
 }
 
 // MOV RAX,[RBP+disp8]. Arguments are pushed left to right. The first
@@ -1092,33 +1092,32 @@ buffer mFlags[22];
 buffer mNextOutput[1];
 buffer mInteractive[1];
 
-unverified proc mPrologue(f) uses [heapResult,lengthSlot,mHeapUse,mFresh,mNext,mRR,mMark,mEmit,spec,mRip,mRaw,arity,mIncoming,mLocal,mTracksDepth] {
-    [mTracksDepth,spec,f] if (mTracksDepth(spec[f])) {
+unverified proc mPrologue(f) uses [divergesFn,heapResult,lengthSlot,mHeapUse,mFresh,mNext,mMark,mEmit,spec,mRip,mRaw,arity,mIncoming,mLocal,mTracksDepth] {
+    [spec,f] var s = spec[f];
+    [mTracksDepth,s,divergesFn] if (mTracksDepth(s,divergesFn[s])) {
         [mRip] mRip("load rax","depth");
         [mRaw] mRaw("483d80010000");
-        [mRip] mRip("jae","fault:call depth");
-        [mRip] mRip("inc","depth");
-        // Raw text handles already carry their length.
+        [mRip] if (mRip("jae","fault:call depth") || mRip("inc","depth")) {}
         [mRaw] mRaw("55 4889e5 4881ec00020000");
     } else {
         // 64 locals, then the last text pointer and length, initially zero.
         [mRaw] mRaw("55 4889e5 4881ec00020000 6a00 6a00");
     }
-    [] var j = 0;
-    [j,arity,f] while (j<arity[f]) {
+    [arity,f] var j = arity[f];
+    [j] while (j) {
+        [j] j = j-1;
         [mEmit,mIncoming,arity,f,j] mEmit(mIncoming(arity[f],j));
         [mEmit,mLocal,j] mEmit(mLocal(j,1));
-        [j] j = j+1;
     }
     // A reservation supplies an existing, fresh zero-filled mapping.
     // A null output slot requests an allocation by this function.
-    [heapResult,spec,f] var owned=heapResult[spec[f]];
+    [heapResult,s] var owned=heapResult[s];
     [owned] if (owned) {
         [mFresh,mNext] var ready=mFresh(mNext);
         [mEmit,mLocal,owned] mEmit(mLocal(owned%8,0));
         [mRip,ready] mRip("test rax jne",ready);
         [mEmit,mLocal,lengthSlot,owned] mEmit(mLocal(lengthSlot[16384+owned],0));
-        [mEmit,mRR] mEmit(mRR(137,1,0));
+        [mRaw] mRaw("48 89 c1");
         [mRip] mRip("call","alloc");
         [mEmit,mLocal,owned] mEmit(mLocal(owned%8,1));
         [mMark,ready] mMark(ready);

@@ -548,21 +548,23 @@ fn bufferSize implements BufferSize {
 
 // Header constraints for effectful verified procedures: body required,
 // i64 arithmetic required, and string parameters/results excluded.
-intent HasString4(inU[4]: 0..65535, strTag: 1..65535) -> 0..1 {
+intent HasString4(inU[8]: 0..65535, strTag: 1..65535) -> 0..1 {
     uses [];
-    ensures result == (inU[0] == strTag || inU[1] == strTag || inU[2] == strTag || inU[3] == strTag ? 1 : 0);
+    ensures result == (inU[0] == strTag || inU[1] == strTag || inU[2] == strTag || inU[3] == strTag ||
+        inU[4] == strTag || inU[5] == strTag || inU[6] == strTag || inU[7] == strTag ? 1 : 0);
 }
 fn hasString4 implements HasString4 {
-    return [inU,strTag] = inU[0] == strTag || inU[1] == strTag || inU[2] == strTag || inU[3] == strTag ? 1 : 0;
+    return [inU,strTag] = inU[0] == strTag || inU[1] == strTag || inU[2] == strTag || inU[3] == strTag ||
+        inU[4] == strTag || inU[5] == strTag || inU[6] == strTag || inU[7] == strTag ? 1 : 0;
 }
 
 // Reject invalid match selectors (missing, string, array, or real).
-intent MatchBadSelector(atEnd:0..1, isStr:0..1, ext:0..1048576, isReal:0..2) -> 0..1 {
+intent MatchBadSelector(argId:0..11272, limitId:0..11272, unit:0..65535, strTag:1..65535, ext:0..1048576, isReal:0..2) -> 0..1 {
     uses [];
-    ensures result == (atEnd==1 || isStr==1 || ext>0 || isReal>0 ? 1 : 0);
+    ensures result == (argId==limitId || unit==strTag || ext>0 || isReal>0 ? 1 : 0);
 }
 fn matchBadSelector implements MatchBadSelector {
-    return [atEnd,isStr,ext,isReal] = atEnd==1 || isStr==1 || ext>0 || isReal>0 ? 1 : 0;
+    return [argId,limitId,unit,strTag,ext,isReal] = argId==limitId || unit==strTag || ext>0 || isReal>0 ? 1 : 0;
 }
 
 // Reject invalid record index bindings.
@@ -575,30 +577,21 @@ fn recordIndexBad implements RecordIndexBad {
 }
 
 // Check whether a candidate effect header is missing a body, narrow, or returns a string.
-intent EffectHeaderCheck(bodyId:0..16383, isWide:0..1, outU:0..65535, strTag:1..65535, hasParamStr:0..1) -> string {
+intent EffectHeaderCheck(bodyId:0..16383, isWide:0..1, outU:0..65535, strTag:1..65535, hasParamStr:0..1, hasEf:0..65535) -> string {
     uses [];
-    ensures result == (bodyId==0 ? "effect-context" : isWide==0 ? "effect-width" : outU==strTag || hasParamStr==1 ? "effect-string" : "");
+    ensures result == (bodyId==0 || hasEf==0 ? "effect-context" : isWide==0 ? "effect-width" : outU==strTag || hasParamStr==1 ? "effect-string" : "");
 }
 fn effectHeaderCheck implements EffectHeaderCheck {
-    return [bodyId,isWide,outU,strTag,hasParamStr] = bodyId==0 ? "effect-context" : isWide==0 ? "effect-width" : outU==strTag || hasParamStr==1 ? "effect-string" : "";
-}
-
-// Check whether an effect entry is neither a known buffer nor a builtin.
-intent BadEffect(hasBuf:0..512, hasBuiltins:0..65535, bi:-1..31) -> 0..1 {
-    uses [];
-    ensures result == (hasBuf==0 && (hasBuiltins==0 || bi<0) ? 1 : 0);
-}
-fn badEffect implements BadEffect {
-    return [hasBuf,hasBuiltins,bi] = hasBuf==0 && (hasBuiltins==0 || bi<0) ? 1 : 0;
+    return [bodyId,hasEf,isWide,outU,strTag,hasParamStr] = bodyId==0 || hasEf==0 ? "effect-context" : isWide==0 ? "effect-width" : outU==strTag || hasParamStr==1 ? "effect-string" : "";
 }
 
 // Check whether a local name collides with result, a function, or a catalog symbol.
-intent ReservedLocal(isRes:0..1, fnId:0..1408, catId:0..4096) -> 0..1 {
+intent ReservedLocal(name:0..65535, resTag:1..65535, fnId:0..1408, catId:0..4096) -> 0..1 {
     uses [];
-    ensures result == (isRes==1 || fnId>0 || catId>0 ? 1 : 0);
+    ensures result == (name==resTag || fnId>0 || catId>0 ? 1 : 0);
 }
 fn reservedLocal implements ReservedLocal {
-    return [isRes,fnId,catId] = isRes==1 || fnId>0 || catId>0 ? 1 : 0;
+    return [name,resTag,fnId,catId] = name==resTag || fnId>0 || catId>0 ? 1 : 0;
 }
 
 // Check whether another event parameter shares the reserved length symbol.

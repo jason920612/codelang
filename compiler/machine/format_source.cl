@@ -175,18 +175,20 @@ proc updateHeader implements UpdateHead {
         total > 1 ? ",\"updates\":[[\"" : ",\"updates\":[\"") + name + "\",";
 }
 
-intent OutcomeHead(json: 0..1, total: 0..16, alternatives: 0..1) -> string {
+intent OutcomeHead(json: 0..1, total: 0..16, alternatives: 0..1, diverges: 0..1) -> string {
     uses [];
     ensures result == (json == 1 ? (total > 1 ? "]]" : total == 1 ? "]" : "") +
+        (diverges == 1 ? ",\"diverges\":true" : "") +
         (alternatives == 1 ? ",\"allows\":" : ",\"ensures\":") :
-        alternatives == 1 ? ";\n    allows " : ";\n    ensures ");
+        (diverges == 1 ? ";\n    diverges" : "") +
+        (alternatives == 1 ? ";\n    allows " : ";\n    ensures "));
 }
-proc outcomeHead implements OutcomeHead {
-    [json] if (json == 0) {
-        [alternatives] return alternatives == 0 ? ";\n    ensures " : ";\n    allows ";
-    }
-    [total,alternatives] return (total == 0 ? "" : total == 1 ? "]" : "]]") +
-        (alternatives == 0 ? ",\"ensures\":" : ",\"allows\":");
+fn outcomeHead implements OutcomeHead {
+    return [json,total,diverges,alternatives] = json == 1 ? (total > 1 ? "]]" : total == 1 ? "]" : "") +
+        (diverges == 1 ? ",\"diverges\":true" : "") +
+        (alternatives == 1 ? ",\"allows\":" : ",\"ensures\":") :
+        (diverges == 1 ? ";\n    diverges" : "") +
+        (alternatives == 1 ? ";\n    allows " : ";\n    ensures ");
 }
 
 intent RangeHead<i64>(digits: string, width: 0..1024, unit: string, named: string, json: 0..1, formal: 0..1) -> string {
