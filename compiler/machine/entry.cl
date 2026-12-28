@@ -1086,9 +1086,10 @@ fn mPublishOpen implements MachinePublishOpen {
 
 // Arguments are pushed in source order. Negative displacements keep the
 // 64 writable local cells separate from the caller's evaluation stack.
+buffer mFlags[22]: -1..2147483647;
+
 buffer mHost[1];
 buffer mOutput[1];
-buffer mFlags[22];
 buffer mNextOutput[1];
 buffer mInteractive[1];
 

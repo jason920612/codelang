@@ -2,6 +2,19 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.443
+
+Stage B1f（Issue `#44` 續批：`compiler/machine/assembler.cl` 清零並驗證 `mCString`／`mPE`／`mELF`）：以解除 `1,045` 上限且具備 Stage B1e `$string` 邊界呼叫的 `v1.442`（`build\out442\two.exe`）作為自舉種子，將 4 個豁免程序轉換為已形式證明的效果化 `<i64>` 程序：`compiler/machine/assembler.cl` 的 `mRip`（拆分為 `MachineRipEmit`／`mRipEmit` 與 `MachineRip`／`mRip` 以收斂 `mRipRoom × mRipPacket` 符號路徑數至 1,024 內）及 `compiler/machine/images.cl` 的 `mCString`（`MachineCString<i64>`）、`mPE`（`MachinePE<i64>`）、`mELF`（`MachineELF<i64>`）；同步將 `compiler/machine/entry.cl` 的 `mFlags[22]: -1..2147483647` 與 `compiler/machine/images.cl` 的 `mSizes[7]: 0..8589934591`、`mImportSizes[5]: 0..1024`、`mWindows[1]: 0..1` 型別化並移至未型別化緩衝區前。**`compiler/machine/assembler.cl` 正式達成零豁免程序、零未型別化緩衝區。**
+
+- **已形式證明 vs 執行期檢查與豁免**：
+  - **靜態已證明**：新增 `MachineRipEmit`、`MachineRip`、`MachineCString`、`MachinePE`、`MachineELF` 五份嚴格效果契約，`self.clproj` 合約總數跨越 **`1,050 / 1,408`**。所有位置／表索引／PE／ELF 區塊範圍守衛皆已靜態證明。
+  - **執行期強制檢查**：`mRipEmit` 透過 Stage B1e 邊界呼叫純 `$string` 輔助函式 `mControl`／`mMemoryOp`／`mProbeOp`；`mCString` 透過邊界呼叫 `mTextPacket`，其前置條件由 `mBoundary` 在執行期檢查。
+  - **仍豁免項目**：`compiler/self.clproj.limits.json` 由 `172` 降至 **`168`**（移除 `mRip`、`mCString`、`mPE`、`mELF`；零新增、零調高；`reference` `141`／`arm64` `126` 零差異／`macos` `124`／`bootstrap/exemptions.json` `141` 皆零變動）。`#44` 累計已消除 **`13 / 16`** 個程序，僅剩 `mApi`、`mImports`、`mLink`。
+- **驗收結果**：
+  - **Windows AMD64 固定點**：`build\out443\{one,two,three}.exe` 三檔完全一致（SHA-256 `E368E6AF0BFF3499386F3825CD5C7ECCCABC3245629BC1AE8C0CEE39DC8FE376`）。
+  - **四前端 `check`**：`self`（`168`）、`reference`（`141`）、`arm64`（`126`）、`macos`（`124`）皆 `RC=0`。
+  - **Linux AMD64 交叉編譯與自舉稽核**：`build\out443\two-linux-amd64`（`1,363,720` B、`E9A58640B7C45235802624ACDA0BE5A0EF43C0FF4C403995FC36FF5649533E81`）；`python tools/bootstrap_native.py` 通過（`569` 嚴格／`141` 豁免、`0` 變動）；`str_boundary.cl` `--strict` 編譯與執行皆 `RC=0`。
+
 ## 1.442
 
 解除 `1,045 -> 1,046` 合約上限的兩處遺漏邊界：於 `compiler/checked.cl` 將 `MergeAccess` 的 `owner` 上限由 `1..1024`（回傳 `-65599..64`）擴充至 `1..1408`（回傳 `-90175..64`），並將 `DeclareWidth` 的 `ownerId` 上限由 `0..1024` 擴充至 `0..1408`（補齊 `v1.429`／`v1.436`／`v1.437` 擴充函式表至 `1,408` 時遺漏的兩條核心契約；實際觸發點為 `compiler/machine/entry.cl` 內 `declareWidth` 在 `ns` 跨過 `1,024` 後收到 `ownerId > 1024` 拋出的 `runtime: argument-range`）。同步更新五份 `*_contracts.json`、`bootstrap/seed.c`（僅兩行 `1024LL -> 1408LL`）、`bootstrap/seed.json`（`SHA-256`: `94737a1ac551e09ef6d1a8f8a57e8bc61922c8466c2f6ee246fc9f31258fce3a`）、`tools/audit_native.py` 與 `tools/bootstrap_native.py`。

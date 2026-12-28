@@ -666,8 +666,32 @@ buffer mPage[1]: 0..4294975488;
 
 // The caller supplies the same name to all three independent tables.
 // The checked boundary rejects a missing or ambiguous match.
-unverified proc mRip(name,label) uses [mControl,mMemoryOp,mProbeOp,mRipRoom,mRipPacket,mEmit,mRel,mPos,mRefCount,mRefs] {
-    [mEmit,mRipPacket,mRipRoom,mControl,mMemoryOp,mProbeOp,name,mPos,mRefCount,label] mEmit(
-        mRipPacket(mControl(name),mMemoryOp(name),mProbeOp(name),mRipRoom(mPos[0],mRefCount[0],label)));
-    [mRel,label,mPos,mRefCount,mRefs] return mRel(mPos,mRefCount,mRefs[mRefCount[0],1],label);
+intent MachineRipEmit<i64>(name: 0..65535, label: 0..34359738367) -> 0..0 {
+    uses [MachineControl, MachineMemoryOp, MachineProbeOp, MachineRipRoom, MachineRipPacket, MachineEmit];
+    effects [mPos, mImage, mImage2, mRefCount, failAt];
+    ensures result == 0;
+}
+proc mRipEmit implements MachineRipEmit {
+    [mControl, name] var c: 0..125385 = mControl(name);
+    [mMemoryOp, name] var m: 0..33554431 = mMemoryOp(name);
+    [mProbeOp, name] var p: 0..2199023255551 = mProbeOp(name);
+    [mRipRoom, mPos, mRefCount, label] var rm: 0..5 = mRipRoom(mPos[0], mRefCount[0], label);
+    [mEmit, mRipPacket, c, m, p, rm] return mEmit(mRipPacket(c, m, p, rm));
+}
+
+intent MachineRip<i64>(name: 0..65535, label: 0..34359738367) -> 0..0 {
+    uses [MachineRipEmit, MachineRelative, MachineError];
+    effects [mPos, mImage, mImage2, mRefCount, mRefs, failAt];
+    ensures result == 0;
+}
+proc mRip implements MachineRip {
+    [mRipEmit, name, label] mRipEmit(name, label);
+    [mPos, mRefCount] if (mPos[0] > 8388604 || mRefCount[0] >= 524288) {
+        [mError] return mError("relocation limit");
+    }
+    [mRefCount] var rc: 0..524287 = mRefCount[0];
+    [mRefs, rc, label] if (mRefs[rc] != 0 || label >= 262144 && label % 262144 < 80000) {
+        [mError] return mError("relocation limit");
+    }
+    [mRel, mPos, mRefCount, mRefs, rc, label] return mRel(mPos, mRefCount, mRefs[rc, 1], label);
 }

@@ -498,18 +498,181 @@ proc mRecord implements MachineRecord {
     [] return 0;
 }
 
-buffer mSizes[7];
-buffer mImportSizes[5];
+buffer mSizes[7]: 0..8589934591;
+buffer mImportSizes[5]: 0..1024;
+buffer mWindows[1]: 0..1;
 
 // In the final iteration the packet may include a terminator or be
 // empty. Both cases are decided by the same checked format rule.
-unverified proc mCString(s) uses [mEmit,mTextPacket,mPos,mFlags,len] {
-    [] var i = 0;
-    [i,len,s] while (i<=len(s)) {
-        [mEmit,mTextPacket,s,i,mFlags,mPos] if (mEmit(mTextPacket(s,i,mFlags[4],mPos))) { [] return 1; }
-        [i] i = i+4;
+intent MachineCString<i64>(s: 0..65535) -> 0..0 {
+    uses [MachineEmit, MachineTextPacket, MachineError];
+    effects [mPos, mImage, mImage2, mFlags, len, failAt];
+    ensures result == 0;
+}
+proc mCString implements MachineCString {
+    [mFlags] var plat: -1..2147483647 = mFlags[4];
+    [plat] if (plat < 0 || plat > 4 || plat == 2) {
+        [mError] return mError("invalid platform");
+    }
+    [len, s] var n: 0..2147483647 = len(s);
+    [n] if (n > 4096) {
+        [mError] return mError("string too long");
+    }
+    [] var i: 0..4100 = 0;
+    [i, n] while (i <= n)
+        invariant [i, n] i >= 0 && i <= n + 4 && i <= 4100 && n <= 4096;
+        decreases [n, i] n + 4 - i;
+    {
+        [mEmit, mTextPacket, s, i, plat, mPos] mEmit(mTextPacket(s, i, plat, mPos));
+        [i] i = i + 4;
     }
     [] return 0;
+}
+
+intent MachinePE<i64>(codeSize: 1..8388608) -> 0..16778240 {
+    uses [MachinePeExport, MachineCString, MachineRecord, MachineError, PeLayout, PeDos, PeCoff, PeOptional, PeWindows, PeDirectories, PeAddresses, PeSection];
+    effects [mFlags, mImportSizes, mPos, mWords, mSizes, mNext, mDataBytes, mPage, mImage, mImage2, len, failAt];
+    ensures result >= 0;
+}
+proc mPE implements MachinePE {
+    [mFlags] var library: -1..2147483647 = mFlags[21];
+    [library] if (library != 0) {
+        [library] if (library < 0 || library > 65535) { [mError] return mError("invalid PE layout"); }
+        [mPos] mPos[0] = 512;
+        [mPeExport, mWords, mImportSizes] mPeExport(mWords, mImportSizes);
+        [mRecord] mRecord(13);
+        [mCString] mCString("codelang.dll");
+        [mPos] mPos[0] = 580;
+        [mCString, library] mCString(library);
+        [mPos, mImportSizes] mPos[0] = mImportSizes[3];
+        [mWords] mWords[0] = 8192;
+        [mWords] mWords[1] = 12;
+        [mRecord] mRecord(3);
+    }
+    [mImportSizes] var imp4: 0..1024 = mImportSizes[4];
+    [mPage] var pg: 0..4294975488 = mPage[0];
+    [imp4, pg] if (imp4 < 1 || pg < 8192 || pg > 2147491840) { [mError] return mError("invalid PE layout"); }
+    [peLayout, mSizes, imp4, codeSize, mDataBytes, mNext, pg] peLayout(mSizes, imp4, codeSize, mDataBytes[0], mNext[1], pg);
+    [mSizes] if (mSizes[5] < 1 || mSizes[5] > 2147483647 || mSizes[0] != 512 || mSizes[6] != 512 ||
+            mSizes[1] < 1 || mSizes[1] > 8388608 || mSizes[2] > 8388608 ||
+            mSizes[3] < 1 || mSizes[3] > 2147483647 || mSizes[4] > 2147483647) {
+        [mError] return mError("invalid PE layout");
+    }
+    [mSizes] var s1: 1..8388608 = mSizes[1];
+    [mSizes] var s2: 0..8388608 = mSizes[2];
+    [mSizes] var s3: 1..2147483647 = mSizes[3];
+    [mSizes] var s4: 0..2147483647 = mSizes[4];
+    [mSizes] var s5: 1..2147483647 = mSizes[5];
+    [mSizes] var s6: 1..2147483647 = mSizes[6];
+    [mPos] mPos[0] = 0;
+    [peDos, mWords] peDos(mWords);
+    [mRecord] mRecord(16);
+    [peCoff, mWords, s4] peCoff(mWords[0, 6], s4);
+    [library] if (library != 0) {
+        [mWords] if (mWords[5] > 3758096383) { [mError] return mError("invalid PE layout"); }
+        [mWords] mWords[5] = mWords[5] + 536870912;
+    }
+    [mRecord] mRecord(6);
+    [peOptional, mWords, s1, s3, mNext, s5, s6] peOptional(mWords, s1, s3, mNext[1], s5, s6);
+    [library] if (library != 0) { [mWords] mWords[4] = 0; }
+    [mRecord] mRecord(16);
+    [peWindows, mWords] peWindows(mWords[0, 12]);
+    [mRecord] mRecord(12);
+    [library] if (library != 0) {
+        [mWords] mWords[0] = 4096;
+        [mWords] mWords[1] = 144;
+        [mWords] mWords[10] = 4240;
+        [mWords] mWords[11] = 12;
+        [mRecord] mRecord(16);
+    } else {
+        [mImportSizes] var imp0: 0..1024 = mImportSizes[0];
+        [mImportSizes] var imp1: 0..1024 = mImportSizes[1];
+        [mImportSizes] var imp2: 0..1024 = mImportSizes[2];
+        [mImportSizes] var imp3: 0..1024 = mImportSizes[3];
+        [imp0, imp2, imp1] if (imp0 < 1 || imp2 <= imp1) { [mError] return mError("invalid PE layout"); }
+        [peDirectories, mWords, imp1, imp2, imp3] peDirectories(mWords, 3584 + imp1, imp2 - imp1, 3584 + imp3, 12);
+        [mRecord] mRecord(16);
+        [peAddresses, mWords, imp0] peAddresses(mWords, 4096, imp0);
+    }
+    [mRecord] mRecord(16);
+    [peSection, mWords, imp4] peSection(mWords[0, 10], 0, imp4, 4096, 512, 512);
+    [mRecord] mRecord(10);
+    [peSection, mWords, codeSize, s1] peSection(mWords[0, 10], 1, codeSize, 8192, s1, 1024);
+    [mRecord] mRecord(10);
+    [s4] if (s4 != 0) {
+        [pg] if (pg > 2147483647) { [mError] return mError("invalid PE layout"); }
+        [peSection, mWords, s4, pg, s2, s1] peSection(mWords[0, 10], 2, s4, pg, s2, 1024 + s1);
+        [mRecord] mRecord(10);
+    }
+    [s1] var posEnd: 1025..8389632 = 1024 + s1;
+    [posEnd] if (posEnd > 8388608) { [mError] return mError("image too large"); }
+    [mPos, posEnd] mPos[0] = posEnd;
+    [posEnd, s2] return posEnd + s2;
+}
+
+intent MachineELF<i64>(codeSize: 1..8388608) -> 0..16777216 {
+    uses [MachineElfExport, MachineCString, MachineRecord, MachineError, ElfHeader, ElfHeaderLoad, ElfCode, ElfData, ElfStack];
+    effects [mFlags, mPos, mWords, mNext, mDataBytes, mPage, mImage, mImage2, len, failAt];
+    ensures result >= 0;
+}
+proc mELF implements MachineELF {
+    [mDataBytes] var db: 0..8388608 = mDataBytes[0];
+    [db, mNext] var memory: 0..2155872255 = db + mNext[1];
+    [mFlags] var library: -1..2147483647 = mFlags[21];
+    [mPage] var pg: 0..4294975488 = mPage[0];
+    [library, memory] var n: 3..5 = library != 0 ? 5 : memory != 0 ? 4 : 3;
+    [mPos] mPos[0] = 0;
+    [elfHeader, mWords, n] elfHeader(mWords, n);
+    [mRecord] mRecord(16);
+    [elfHeaderLoad, mWords, n] elfHeaderLoad(mWords[0, 14], n);
+    [mRecord] mRecord(14);
+    [elfCode, mWords, codeSize] elfCode(mWords[0, 14], codeSize);
+    [mRecord] mRecord(14);
+    [memory] if (memory != 0) {
+        [pg] if (pg > 4294967295) { [mError] return mError("image too large"); }
+        [elfData, mWords, pg, db, memory] elfData(mWords[0, 14], pg, 0, db, memory, 0);
+        [mRecord] mRecord(14);
+    }
+    [library] if (library != 0) {
+        [pg] if (pg < 4096 || pg > 8388352) { [mError] return mError("library too large"); }
+        [elfData, mWords, pg] elfData(mWords[0, 14], pg, 0, 256, 256, 0);
+        [mRecord] mRecord(14);
+        [elfData, mWords, pg] elfData(mWords[0, 14], pg, 0, 96, 96, 0);
+        [mWords] mWords[0] = 2;
+        [mWords] mWords[12] = 8;
+        [mRecord] mRecord(14);
+    }
+    [elfStack, mWords] elfStack(mWords[0, 14]);
+    [mRecord] mRecord(14);
+    [library] if (library != 0) {
+        [pg, library] if (pg < 4096 || pg > 8388352 || library < 0 || library > 65535) {
+            [mError] return mError("library too large");
+        }
+        [len, library] var libLen: 0..2147483647 = len(library);
+        [libLen] if (libLen < 1 || libLen > 63) { [mError] return mError("library name too long"); }
+        [mPos, pg] mPos[0] = pg;
+        [mElfExport, mWords, pg, libLen] mElfExport(mWords, pg, libLen);
+        [mRecord] mRecord(16);
+        [mWords] mWords[0] = 11;
+        [mWords] mWords[2] = 24;
+        [mRecord] mRecord(8);
+        [mWords] mWords[0] = 1;
+        [mWords] mWords[1] = 2;
+        [mWords] mWords[2] = 1;
+        [mRecord] mRecord(12);
+        [mWords] mWords[0] = 1;
+        [mWords] mWords[1] = 65554;
+        [mWords] mWords[2] = 4096;
+        [mRecord] mRecord(6);
+        [mPos] if (mPos[0] >= 8388608) { [mError] return mError("image too large"); }
+        [mPos] mPos[0] = mPos[0] + 1;
+        [mCString, library] mCString(library);
+        [pg] return pg + 256;
+    }
+    [memory, pg, codeSize] var endPos: 0..4294975488 = memory != 0 ? pg : 4096 + codeSize;
+    [endPos] if (endPos > 8388608) { [mError] return mError("image too large"); }
+    [mPos, endPos] mPos[0] = endPos;
+    [endPos, db] return endPos + db;
 }
 
 // Install the optional allocator and the final import layout only
@@ -570,99 +733,6 @@ unverified proc mApi(name) uses [mFlags,bufIndex,mEventPolicy,mApiSlot,mWindows,
     [mEmit,mApiCall,i,mPos] return mEmit(mApiCall(i,mPos[0]));
 }
 
-unverified proc mPE(codeSize) uses [mPeExport,mFlags,mCString,mImportSizes,mPos,mWords,mSizes,mNext,mDataBytes,mPage,mRecord,mError,peLayout,peDos,peCoff,peOptional,peWindows,peDirectories,peAddresses,peSection] {
-    [mFlags] var library=mFlags[21];
-    [library] if (library) {
-        [mPos] mPos[0]=512;
-        [mPeExport,mWords,mImportSizes] mPeExport(mWords,mImportSizes);
-        [mRecord] mRecord(13);
-        [mCString] mCString("codelang.dll");
-        [mPos] mPos[0]=580;
-        [mCString,library] mCString(library);
-        [mPos,mImportSizes] mPos[0]=mImportSizes[3];
-        [mWords] mWords[0]=8192; [mWords] mWords[1]=12;
-        [mRecord] mRecord(3);
-    }
-    [peLayout,mSizes,codeSize,mDataBytes,mNext,mPage,mImportSizes] peLayout(mSizes,mImportSizes[4],codeSize,mDataBytes[0],mNext[1],mPage[0]);
-    [mSizes] if (mSizes[5]>2147483647 || mSizes[0]!=512 || mSizes[6]!=512) { [mError] return mError("invalid PE layout"); }
-    [mPos] mPos[0] = 0;
-    [peDos,mWords] peDos(mWords);
-    [mRecord] mRecord(16);
-    [peCoff,mWords,mSizes] peCoff(mWords[0,6],mSizes[4]);
-    [library] if (library) { [mWords] mWords[5]=mWords[5]+536870912; }
-    [mRecord] mRecord(6);
-    [peOptional,mWords,mSizes,mNext] peOptional(mWords,mSizes[1],mSizes[3],mNext[1],mSizes[5],mSizes[6]);
-    [library] if (library) { [mWords] mWords[4]=0; }
-    [mRecord] mRecord(16);
-    [peWindows,mWords] peWindows(mWords[0,12]);
-    [mRecord] mRecord(12);
-    [library] if (library) {
-        [mWords] mWords[0]=4096; [mWords] mWords[1]=144;
-        [mWords] mWords[10]=4240; [mWords] mWords[11]=12;
-        [mRecord] mRecord(16);
-    } else {
-        [peDirectories,mWords,mImportSizes] peDirectories(mWords,3584+mImportSizes[1],mImportSizes[2]-mImportSizes[1],3584+mImportSizes[3],12);
-        [mRecord] mRecord(16);
-        [peAddresses,mWords,mImportSizes] peAddresses(mWords,4096,mImportSizes[0]);
-    }
-    [mRecord] mRecord(16);
-    [peSection,mWords,mImportSizes] peSection(mWords[0,10],0,mImportSizes[4],4096,512,512);
-    [mRecord] mRecord(10);
-    [peSection,mWords,codeSize,mSizes] peSection(mWords[0,10],1,codeSize,8192,mSizes[1],1024);
-    [mRecord] mRecord(10);
-    [mSizes] if (mSizes[4]) {
-        [peSection,mWords,mSizes,mPage] peSection(mWords[0,10],2,mSizes[4],mPage[0],mSizes[2],1024+mSizes[1]);
-        [mRecord] mRecord(10);
-    }
-    [mPos,mSizes] mPos[0] = 1024+mSizes[1];
-    [mPos,mSizes] return mPos[0]+mSizes[2];
-}
-
-unverified proc mELF(codeSize) uses [mFlags,mElfExport,mCString,len,mError,mPos,mWords,mNext,mDataBytes,mPage,mRecord,elfHeader,elfHeaderLoad,elfCode,elfData,elfStack] {
-    [mDataBytes,mNext] var memory = mDataBytes[0]+mNext[1];
-    [mFlags] var library=mFlags[21];
-    [memory,library] var n = library ? 5 : memory ? 4 : 3;
-    [mPos] mPos[0] = 0;
-    [elfHeader,mWords,n] elfHeader(mWords,n);
-    [mRecord] mRecord(16);
-    [elfHeaderLoad,mWords,n] elfHeaderLoad(mWords[0,14],n);
-    [mRecord] mRecord(14);
-    [elfCode,mWords,codeSize] elfCode(mWords[0,14],codeSize);
-    [mRecord] mRecord(14);
-    [memory] if (memory) {
-        [elfData,mWords,mPage,mDataBytes,memory] elfData(mWords[0,14],mPage[0],0,mDataBytes[0],memory,0);
-        [mRecord] mRecord(14);
-    }
-    [library] if (library) {
-        [mPage] if (mPage[0]>8388352) { [mError] return mError("library too large"); }
-        [elfData,mWords,mPage] elfData(mWords[0,14],mPage[0],0,256,256,0);
-        [mRecord] mRecord(14);
-        [elfData,mWords,mPage] elfData(mWords[0,14],mPage[0],0,96,96,0);
-        [mWords] mWords[0]=2; [mWords] mWords[12]=8;
-        [mRecord] mRecord(14);
-    }
-    [elfStack,mWords] elfStack(mWords[0,14]);
-    [mRecord] mRecord(14);
-    [library] if (library) {
-        [mPos,mPage] mPos[0]=mPage[0];
-        [mElfExport,mWords,mPage,len,library] mElfExport(mWords,mPage[0],len(library));
-        [mRecord] mRecord(16);
-        [mWords] mWords[0]=11; [mWords] mWords[2]=24;
-        [mRecord] mRecord(8);
-        [mWords] mWords[0]=1; [mWords] mWords[1]=2; [mWords] mWords[2]=1;
-        [mRecord] mRecord(12);
-        [mWords] mWords[0]=1; [mWords] mWords[1]=65554;
-        // In separate mode this address is a jump to the wrapper.
-        // Leave st_size unknown instead of claiming all private bodies.
-        [mWords] mWords[2]=4096;
-        [mRecord] mRecord(6);
-        [mPos] mPos[0]=mPos[0]+1;
-        [mCString,library] mCString(library);
-        [mPage] return mPage[0]+256;
-    }
-    [mPos,memory,mPage,codeSize] mPos[0] = memory ? mPage[0] : 4096+codeSize;
-    [mPos,mDataBytes] return mPos[0]+mDataBytes[0];
-}
 
 unverified proc mLink() uses [mHistory,mEmit,mWordPacket,mMapEntry,mWords,mRecord,mSourcePages,files,mModuleName,mFileModule,mRaw,mHeapUse,mImports,incremental,warn,warnNum,emitted,codeHits,mFlags,mInteractive,mSymbols,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,mSeal,mStrings,mBias,mRip] {
     // The shared assembly pass reserves a final scratch word to mark
@@ -726,6 +796,4 @@ unverified proc mLink() uses [mHistory,mEmit,mWordPacket,mMapEntry,mWords,mRecor
     [total] return total;
 }
 
-// Emit code in place at its final file offset. The PE text RVA is 7168
-// bytes above that offset. In ELF the two coordinates coincide.
-buffer mWindows[1];
+
