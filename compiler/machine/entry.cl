@@ -1657,7 +1657,7 @@ unverified proc mPublish() uses [mPublishOpen,fnIndex,mEmit,mFresh,mRaw,mRip,mIn
     [mMark,done] return mMark(done);
 }
 
-unverified proc mProgram(f,self) uses [mSymbols,mBase,fnName,size,bufIndex,mError,mInteractive,mSessionMode,mNamed,mBss,mWindows,mRip,mProofStore,mSession,nb,listedMode,mImm,mPublish,mMark,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
+unverified proc mProgram(f,self) uses [extent,mSymbols,mBase,fnName,size,bufIndex,mError,mInteractive,mSessionMode,mNamed,mBss,mWindows,mRip,mProofStore,mSession,nb,listedMode,mImm,mPublish,mMark,mRuntime,pureCount,reached,boundaryUse,mBoundary] {
     [self] if (self) {
         [mBase,fnName,f,size,bufIndex] if (!mBase(fnName[f]=="machine",size[bufIndex["mImage"]],size[bufIndex["mImage2"]],size[bufIndex["mHost"]],size[bufIndex["mOutput"]])) {
             [mError] return mError("invalid self interface");
@@ -1669,21 +1669,21 @@ unverified proc mProgram(f,self) uses [mSymbols,mBase,fnName,size,bufIndex,mErro
     }
     [mNamed,mBss] mBss(mNamed("argc",8));
     [mNamed,mBss] mBss(mNamed("argv",8));
-    [mInteractive,mWindows] if (mInteractive[0] && mWindows[0]) {
-        [mNamed,mBss] mBss(mNamed("argvText",98304));
-    }
     [mRip] mRip("call","sys_init");
     [mInteractive] if (mInteractive[0]) {
+        [mWindows] if (mWindows[0]) {
+            [mNamed,mBss] mBss(mNamed("argvText",98304));
+        }
         [mProofStore] mProofStore();
         [mSession] mSession();
     }
     [mNamed,mBss] mBss(mNamed("depth",8));
-    [] var b = 1;
-    [b,nb] while (b<=nb[0]) {
-        [listedMode,b,mSymbols] if (listedMode[b] && !mSymbols[71000+b]) {
+    [nb] var b = nb[0];
+    [b] while (b) {
+        [listedMode,extent,b,mSymbols] if ((listedMode[b] || extent[27656+b]) && !mSymbols[71000+b]) {
             [mNamed,b,mBss,size] mBss(mNamed(71000+b,size[b]*8));
         }
-        [b] b = b+1;
+        [b] b = b-1;
     }
     [self] if (self) {
         [mImm,mWindows] mImm(0,mWindows[0]);
@@ -1700,12 +1700,10 @@ unverified proc mProgram(f,self) uses [mSymbols,mBase,fnName,size,bufIndex,mErro
         [mMark] mMark("proof_exit");
     }
     [mRuntime] mRuntime();
-    [] var i = 1;
-    [i,pureCount] while (i<=pureCount[0]) {
-        [reached,i,boundaryUse] if (reached[i] && boundaryUse[i]) {
-            [mBoundary,i] mBoundary(i);
-        }
-        [i] i = i+1;
+    [pureCount] var i = pureCount[0];
+    [i] while (i) {
+        [reached,i,boundaryUse,mBoundary] if (reached[i] && boundaryUse[i] && mBoundary(i)) {}
+        [i] i = i-1;
     }
     [] return 0;
 }
@@ -2136,21 +2134,24 @@ unverified proc mSession() uses [mSessionOpen,mSessionCode,mSessionReadArgs,mTra
 // summarize marks only dependencies of this entry. Emit each reachable
 // function once in dependency order. For SPIR-V a negative rank first
 // visits the same rows to put constants before all function bodies.
-unverified proc mCompile(f,platform,self) uses [summarize,scheduled,edge,uses,spec,mRaw,mSpvSection,mShaderHex,mShaderBound,eTop,nf,mSpvStart,schedule,reached,mApplication,nodeCount,nodeExpr,order,count,child,mSpvPhase,op,val,issue,loc,mShaderError,mExpr,mSpvLeft,slot,arity,mShaderBase,flowMemory,mSpvRange,mCString,mShaderLine,mShaderOp,mPos,mSpvWords,mWords,mRecord,mSpvTail,mShaderText,mProgram,mFunction,mNamed,mBss,mLink] {
+unverified proc mCompile(f,platform,self) uses [effectList,summarize,scheduled,edge,uses,spec,mRaw,mSpvSection,mShaderHex,mShaderBound,eTop,nf,mSpvStart,schedule,reached,mApplication,nodeCount,nodeExpr,order,count,child,mSpvPhase,op,val,issue,loc,mShaderError,mExpr,mSpvLeft,slot,arity,mShaderBase,flowMemory,mSpvRange,mCString,mShaderLine,mShaderOp,mPos,mSpvWords,mWords,mRecord,mSpvTail,mShaderText,mProgram,mFunction,mNamed,mBss,mLink] {
     [summarize,f] summarize(f);
     [] var i=0;
     [platform] if (platform>=2) {
         [] var digits="0123456789abcdef";
-        [platform,scheduled] var rank=platform==2 ? -scheduled[0] : 0;
+        [scheduled] var sc=scheduled[0];
+        [platform,sc] var rank=platform==2 ? -sc : 0;
         [rank] if (rank<0) {
             [edge,uses,spec,f] var helpers=edge[uses[spec[f]]]!=0;
             [mRaw,mSpvSection,mShaderHex,digits,mShaderBound,eTop,nf,helpers,mSpvStart] mRaw(mSpvStart(
                 mShaderHex(mShaderBound(eTop[0],nf[0],helpers),digits),mSpvSection(1),helpers));
         }
-        [rank,scheduled] while (rank<scheduled[0]) {
-            [schedule,rank,scheduled] var g=schedule[rank<0 ? scheduled[0]+rank : rank];
+        [rank,sc] while (rank<sc) {
+            [schedule,rank,sc] var g=schedule[rank<0 ? sc+rank : rank];
+            [rank] var emit=rank>=0;
+            [g,f] var isEntry=g==f;
             [g,reached] if (reached[g]) {
-                [rank] if (rank>=0) { [mApplication,g] mApplication(g); }
+                [emit,mApplication,g] if (emit && mApplication(g)) {}
                 [] var root=0;
                 [] var j=0;
                 [j,nodeCount,g] while (j<nodeCount[g]) {
@@ -2158,12 +2159,12 @@ unverified proc mCompile(f,platform,self) uses [summarize,scheduled,edge,uses,sp
                     [root] i=root;
                     [i,count] while (count[i]) { [child,i] i=child[i*8]; }
                     [i,root] while (i<=root) {
-                        [mSpvPhase,op,i,count,platform,rank,val] var code=mSpvPhase(op[i],count[i],platform,rank>=0,val[i]);
+                        [mSpvPhase,op,i,count,platform,emit,val] var code=mSpvPhase(op[i],count[i],platform,emit,val[i]);
                         [code] if (!code) { [issue,loc,i,op,mShaderError,platform] return issue(loc[i],mShaderError(platform,1),op[i]); }
                         [code] if (code==57) { [mExpr,g,i] mExpr(g,i); }
                         else {
                             [code] if (code!=1) {
-                                [mSpvLeft,code,val,i,slot,nodeExpr,g,child,arity,f,eTop,mShaderBase] var a=mSpvLeft(code,val[i],slot[i],nodeExpr[g*32,32],child[i*8],arity[g],mShaderBase(eTop[0],g,g==f));
+                                [mSpvLeft,code,val,i,slot,nodeExpr,g,child,arity,isEntry,eTop,mShaderBase] var a=mSpvLeft(code,val[i],slot[i],nodeExpr[g*32,32],child[i*8],arity[g],mShaderBase(eTop[0],g,isEntry));
                                 [count,child,i] var b=count[i]>=2 ? child[i*8+1] : 0;
                                 [code,child,i] var c=code==169 ? child[i*8+2] : 0;
                                 [flowMemory,mSpvRange,i,code,a,b,c] var resultType=mSpvRange(flowMemory[i*2,2],code,a,
@@ -2184,11 +2185,11 @@ unverified proc mCompile(f,platform,self) uses [summarize,scheduled,edge,uses,sp
                     }
                     [j] j=j+1;
                 }
-                [rank] if (rank>=0) {
+                [emit] if (emit) {
                     [platform] if (platform==2) {
-                        [mRaw,mSpvTail,mShaderHex,g,f,root,digits] mRaw(mSpvTail(g==f,mShaderHex(root+32,digits)));
+                        [mRaw,mSpvTail,mShaderHex,isEntry,root,digits] mRaw(mSpvTail(isEntry,mShaderHex(root+32,digits)));
                     } else {
-                        [mCString,mShaderText,g,f,mShaderHex,root,digits] mCString(mShaderText(g==f ? 8 : 4,"00000000",mShaderHex(root,digits),0,0));
+                        [mCString,mShaderText,isEntry,mShaderHex,root,digits] mCString(mShaderText(isEntry ? 8 : 4,"00000000",mShaderHex(root,digits),0,0));
                     }
                 }
             }
@@ -2196,20 +2197,12 @@ unverified proc mCompile(f,platform,self) uses [summarize,scheduled,edge,uses,sp
         }
         [mPos] return mPos[0];
     }
-    [spec,f] if (spec[f]) {
-        [mApplication,f] mApplication(f);
-    } else {
-        [mProgram,f,self] mProgram(f,self);
+    [spec,f,effectList,mApplication,mProgram,self] if (spec[f] && !effectList[spec[f]] ? mApplication(f) : mProgram(f,self)) {}
+    [nf] i = nf[0];
+    [i] while (i) {
+        [reached,i,mFunction] if (reached[i] && mFunction(i)) {}
+        [i] i = i-1;
     }
-    [] i = 1;
-    [i,nf] while (i<=nf[0]) {
-        [reached,i] if (reached[i]) {
-            [mFunction,i] mFunction(i);
-        }
-        [i] i = i+1;
-    }
-    [self] if (self) {
-        [mNamed,mBss] mBss(mNamed("wipe_end",8));
-    }
+    [self,mBss,mNamed] if (self && mBss(mNamed("wipe_end",8))) {}
     [mLink] return mLink();
 }

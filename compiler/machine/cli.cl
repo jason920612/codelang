@@ -193,7 +193,7 @@ fn mUsage implements MachineUsage {
     return [] = "clself build FILE ENTRY -o NEW_FILE [--library] [--symbols] [--target windows-amd64|linux-amd64|spirv-compute|metal-compute|hlsl-compute] [--strict [--events]|--allow-procedures [--self]]\n--events implies --strict and supplies the last scalar argument from each stdin line\nclself context FILE SYMBOL | FUNCTION VARIABLE\nclself context FILE [FUNCTION] --locals\nclself context FILE [FUNCTION [VARIABLE]] --links\nclself check|diagnose|source|graph|contracts|effects|modules|events|enums|records|exemptions FILE [--strict]\n--proof-costs reports function costs on stderr for check, build or diagnose\n--proof-steps N sets 1..10000000 steps per request, per module with --separate\n--incremental for check or build: one further request per input line\n--module NAME selects one module and its declared dependencies in a modular project\n--require-modules FILE checks the public module graph\n--require-enums FILE checks names and wire order of project enums\n--require-records FILE checks record names, fields and parameter order\n--require-events FILE checks the declared event resources and handler contract\n--separate processes a modular project one module at a time for build, check, diagnose and baseline reports\n";
 }
 
-unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read,mPackageRow,mGenericKey,mGenericReport,mVariantOutput,mVariantHeader,mVariantMember,mRecordMapEntry,part,mRecordMapName,mRecordTrail,tokenText,tokens,mRecordMapReport,mSavedField,mCatalog,mCatalogName,mSavedEffect,mSavedContract,mBudgetDigit,mRecordSymbol,mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,mInit,mNext,mWindows,mPos,mBias,mCacheStart,mHistory,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,mSourcePages,mSourceOwner,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
+unverified proc machine() uses [effectList,mVerificationMode,mOutputTarget,mShaderMode,read,mPackageRow,mGenericKey,mGenericReport,mVariantOutput,mVariantHeader,mVariantMember,mRecordMapEntry,part,mRecordMapName,mRecordTrail,tokenText,tokens,mRecordMapReport,mSavedField,mCatalog,mCatalogName,mSavedEffect,mSavedContract,mBudgetDigit,mRecordSymbol,mRecords,spec,parameter,mRecordReport,eTop,op,target,val,edge,mEnumMember,mEnumName,num,baselinePath,mEnums,mEnumIndex,byte,mQueryMode,mQueryNext,context,nf,localGraph,mEventId,mEventPolicy,effectRecord,showSource,installNames,builtinNames,nargs,warn,mUsage,arg,mOption,len,mOptionUse,mFlags,cacheOpen,mError,incremental,mNextOutput,mOutput,diagnostics,mHost,mInit,mNext,mWindows,mPos,mBias,mCacheStart,mHistory,loadProgram,enforce,mFileModule,issue,fileCount,mModuleLeft,mModuleLine,mModuleName,mModuleRow,mModuleImports,mModuleUse,mProjectLocks,capture,put,quote,mModuleFile,pureCount,mModulePublic,fnName,finish,matchFile,projectPolicy,mExemptions,showEffects,contracts,commandMode,reportProcs,fnIndex,mModuleEntry,mSourcePages,mSourceOwner,fnLine,mModuleIndex,arity,exempt,mMark,mApplication,mLink,mCompile] {
     [installNames,builtinNames] installNames(builtinNames[0,7],"arg","len","put","num","read","warn","byte");
     [installNames,builtinNames] installNames(builtinNames[7,7],"part","nargs","quote","finish","number","decode","failAt");
     [installNames,builtinNames] installNames(builtinNames[14,7],"capture","warnNum","cacheGet","cachePut","cacheOpen","matchFile","cacheCommit");
@@ -239,6 +239,7 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
         [mFlags,used] mFlags[19] = used;
     }
     [inspecting,mQueryMode,names,mFlags] var query = inspecting ? mQueryMode(names,mFlags[14],mFlags[15]) : 0;
+    [query] var q2 = query==2;
     [mFlags] var separate = mFlags[12];
     [mFlags] var raw = mFlags[2];
     [mFlags] var self = mFlags[3];
@@ -313,9 +314,8 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
             }
             [mModuleRow,member] var d = mModuleRow(member,0);
             [mModuleImports,d] while (mModuleImports[d]) {
-                [mModuleImports,d] var provider = mModuleImports[d];
                 [mModuleUse,d] if (mModuleUse[d]!=2) {
-                    [issue,mModuleLine,member,mModuleName,provider] return issue(mModuleLine[member],"unused-import",mModuleName[provider]);
+                    [issue,mModuleLine,member,mModuleName,mModuleImports,d] return issue(mModuleLine[member],"unused-import",mModuleName[mModuleImports[d]]);
                 }
                 [d] d = d+1;
             }
@@ -332,7 +332,7 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
         [put] put("{\"enums\":[");
         [] var rowId = 1;
         [rowId,mEnums] while (rowId<=mEnums[0]) {
-            [rowId] if (rowId>1) { [put] put(","); }
+            [rowId,put] if (rowId>1 && put(",")) {}
             [put] put("{\"name\":"); [quote,mEnums,rowId] quote(mEnums[rowId]);
             [put] put(",\"members\":"); [effectRecord,mEnumIndex,mEnums,rowId] effectRecord(mEnumIndex[mEnums[rowId]]%65536,1);
             [put] put("}");
@@ -343,7 +343,7 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
     }
     // Capture exactly the same binding rows for a lock or a project graph.
     [] var records = 0;
-    [cmd,mFlags,mRecords,query,mProjectLocks] if (mProjectLocks[2] || cmd=="records" || mFlags[17] || query==2 && mFlags[15] && mRecords[0]) {
+    [cmd,mFlags,mRecords,q2,mProjectLocks] if (mProjectLocks[2] || cmd=="records" || mFlags[17] || q2 && mFlags[15] && mRecords[0]) {
         [capture] capture();
         [put] put("[");
         [] var owner = 1;
@@ -353,7 +353,7 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
             [mRecords] if (mRecords["@variant"]) {
                 [mRecords,mVariantMember,name] var schema=mRecords[mVariantMember(name,"$")];
                 [schema] if (schema) {
-                    [emittedField] if (emittedField) { [put] put(","); }
+                    [emittedField,put] if (emittedField && put(",")) {}
                     [put] put("{\"function\":"); [quote,name] quote(name);
                     [put] put(",\"output\":[");
                     [put,mVariantOutput,schema,mRecords,mVariantMember] stream put(
@@ -368,7 +368,7 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
             [mRecords] if (mRecords["@map"]) {
                 [mRecords,mRecordMapName,name] var mapping=mRecords[mRecordMapName(name)];
                 [mapping] if (mapping) {
-                    [emittedField] if (emittedField) { [put] put(","); }
+                    [emittedField,put] if (emittedField && put(",")) {}
                     [mRecords,mapping] var layout=mRecords[mapping/65536];
                     [layout] var pos=layout/16/1048576;
                     [layout] var stop=layout/16%1048576;
@@ -404,7 +404,7 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
                 [rolling,spec,owner,n] var p = rolling ? 0 : spec[owner]*8+n;
                 [rolling,saved,mRecords,p] var shape = rolling ? saved/65536 : mRecords[65536+p];
                 [shape] if (shape) {
-                    [emittedField] if (emittedField) { [put] put(","); }
+                    [emittedField,put] if (emittedField && put(",")) {}
                     [rolling,saved,parameter,p] var qualified = rolling ? saved%65536 : parameter[p];
                     [put,mRecordReport,name,mRecords,qualified,shape,n,mRecordSymbol] stream put(
                         mRecordReport(name,mRecords[qualified],shape/16,n+1,shape%16,qualified,"0123456789",
@@ -436,7 +436,7 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
         } else { [put] put("{\"modules\":["); }
         [] var fileNo = 1;
         [fileNo,fileCount] while (fileNo<=fileCount[0]) {
-            [fileNo] if (fileNo!=1) { [put] put(","); }
+            [fileNo,put] if (fileNo!=1 && put(",")) {}
             [mProjectLocks] if (mProjectLocks[2]) { [put] put("\n"); }
             [mFileModule,fileNo] var unit = mFileModule[fileNo];
             [put] put("{\"name\":"); [quote,mModuleName,unit] quote(mModuleName[unit]);
@@ -459,7 +459,7 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
             [mModuleRow,unit] var first = mModuleRow(unit,0);
             [first] var scan = first;
             [mModuleImports,scan] while (mModuleImports[scan]) {
-                [scan,first] if (scan!=first) { [put] put(","); }
+                [scan,first,put] if (scan!=first && put(",")) {}
                 [quote,mModuleName,mModuleImports,scan] quote(mModuleName[mModuleImports[scan]]);
                 [scan] scan = scan+1;
             }
@@ -469,7 +469,7 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
             [j,pureCount] while (j<=pureCount[0]) {
                 [rolling,mCatalog,fnName,j] var key = rolling ? mCatalog[j] : fnName[j];
                 [mModulePublic,key,unit] if (mModulePublic[key]==unit) {
-                    [comma] if (comma) { [put] put(","); }
+                    [comma,put] if (comma && put(",")) {}
                     [mProjectLocks] if (mProjectLocks[2]) {
                         [put] put("{\"contract\":");
                         [rolling] if (rolling) { [put,mSavedContract,j] put(mSavedContract[j]); }
@@ -501,10 +501,11 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
         [baselinePath,step,preview,mProjectLocks,mFlags] var wanted =
             baselinePath(step,preview,mProjectLocks[0,2],mFlags[11],mFlags[16]);
         [wanted] if (wanted) {
+            [step] var odd = step%2;
             [capture] capture();
-            [put,step,domains,listing] put(step%2 ? domains : listing);
+            [put,odd,domains,listing] put(odd ? domains : listing);
             [matchFile,wanted] if (!matchFile(wanted)) {
-                [mProjectLocks,step] if (mProjectLocks[2] && !(step%2)) {
+                [mProjectLocks,odd] if (mProjectLocks[2] && !odd) {
                     // A lock may be larger than the source reader. Keep
                     // the full streaming comparison authoritative.
                     [len,listing] if (len(listing)>=2097152) {
@@ -524,7 +525,7 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
                     }
                     [issue,wanted] return issue(1,"package-manifest-mismatch",wanted);
                 }
-                [issue,step,wanted] return issue(1,step%2 ? "enum-mismatch" : "module-mismatch",wanted);
+                [issue,odd,wanted] return issue(1,odd ? "enum-mismatch" : "module-mismatch",wanted);
             }
         }
         [step] step = step+1;
@@ -626,10 +627,10 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
         // All checks, including module, enum and event locks, precede output.
         [inspecting] if (inspecting) {
             [query] if (!query) { [context,arg] return context(arg(3)); }
-            [query,fnIndex,arg] var ownerId = query==2 ? 0 : fnIndex[arg(3)];
+            [q2,fnIndex,arg] var ownerId = q2 ? 0 : fnIndex[arg(3)];
             [mQueryNext,query,ownerId,nf] i = mQueryNext(query,ownerId,nf[0],0);
             [i] if (i<0) { [issue,arg] return issue(1,"unknown-symbol",arg(3)); }
-            [query] if (query==2) {
+            [q2] if (q2) {
                 [put,mFlags] put(mFlags[15] ? "{\"version\":2" : "{\"version\":1");
                 [mFlags,mRecords] if (mFlags[15] && mRecords[0]) {
                     [put] put(",\"recordFields\":");
@@ -671,11 +672,11 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
                 [put] put(",\"functions\":[");
             }
             [i] while (i>0) {
-                [query,i] if (query==2 && i>1) { [put] put(","); }
+                [q2,i] if (q2 && i>1) { [put] put(","); }
                 [localGraph,i,names,arg,mFlags] localGraph(i,names==2 ? arg(4) : "--locals",mFlags[15]);
                 [mQueryNext,query,ownerId,nf,i] i = mQueryNext(query,ownerId,nf[0],i);
             }
-            [put,query] return put(query==2 ? "]}\n" : "\n");
+            [put,q2] return put(q2 ? "]}\n" : "\n");
         }
         [cmd] if (cmd=="exemptions") {
             [mExemptions] mExemptions();
@@ -709,7 +710,7 @@ unverified proc machine() uses [mVerificationMode,mOutputTarget,mShaderMode,read
         !mModuleEntry(mFileModule[mSourceOwner(fnLine[f],mSourcePages[fnLine[f]/32768])],mModulePublic[fnName[f]],mModuleIndex[mFlags[10]])) {
         [issue,fnLine,f,fnName] return issue(fnLine[f],"module-entry",fnName[f]);
     }
-    [raw,seq,f,pureCount,arity] if (raw!=seq || raw!=(f>pureCount[0]) || raw && arity[f]) {
+    [raw,seq,f,pureCount,arity,effectList,spec] if (raw!=seq || raw!=(f>pureCount[0]) || (raw || effectList[spec[f]]) && arity[f]) {
         [mError] return mError("expected a checked program or --allow-procedures with a zero-argument procedure");
     }
     [] i = 1;

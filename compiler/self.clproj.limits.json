@@ -161,8 +161,8 @@
 "mArgument":{"statements":11,"expressions":38,"dependencySlots":36},
 "mAppend":{"statements":17,"expressions":46,"dependencySlots":53},
 "mFinish":{"statements":66,"expressions":182,"dependencySlots":174},
-"mAddress":{"statements":24,"expressions":102,"dependencySlots":102},
-"mExpr":{"statements":134,"expressions":625,"dependencySlots":505},
+"mAddress":{"statements":23,"expressions":102,"dependencySlots":99},
+"mExpr":{"statements":132,"expressions":625,"dependencySlots":504},
 "mLane":{"statements":27,"expressions":189,"dependencySlots":120},
 "mVector":{"statements":20,"expressions":100,"dependencySlots":75},
 "mBlock":{"statements":163,"expressions":658,"dependencySlots":618},
@@ -174,10 +174,10 @@
 "mApplication":{"statements":226,"expressions":864,"dependencySlots":784},
 "mBoundary":{"statements":63,"expressions":191,"dependencySlots":202},
 "mPublish":{"statements":82,"expressions":250,"dependencySlots":233},
-"mProgram":{"statements":38,"expressions":151,"dependencySlots":124},
+"mProgram":{"statements":37,"expressions":150,"dependencySlots":123},
 "mProofStore":{"statements":75,"expressions":229,"dependencySlots":196},
 "mSession":{"statements":273,"expressions":764,"dependencySlots":665},
-"mCompile":{"statements":56,"expressions":302,"dependencySlots":258},
+"mCompile":{"statements":54,"expressions":302,"dependencySlots":257},
 "mExemptions":{"statements":21,"expressions":95,"dependencySlots":80},
-"machine":{"statements":465,"expressions":1715,"dependencySlots":1391}
+"machine":{"statements":459,"expressions":1715,"dependencySlots":1389}
 }}

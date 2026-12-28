@@ -620,49 +620,48 @@ proc mVectorOp implements MachineVectorOp {
 unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,size,mRip,lengthName,lengthSlot,mSlotLoad,mRR,extent,slot,mRaw,mIndexGuard] {
     [target,e] var d = target[e];
     [op,e,child] var width = op[e]=="slice" ? child[e*8+1] : 0;
-    [width,op] var named = width && op[width]=="id";
-    [width,named,val] var w = width && !named ? val[width] : 1;
+    [width,op] var named = op[width]=="id";
+    [width,val] var w = width ? val[width] : 1;
     [mExpr,f,child,e] mExpr(f,child[e*8]);
-    [spec,f] if (!spec[f]) {
-        [mEmit,mIndexGuard,size,d,w] mEmit(mIndexGuard(size[d],w));
-        [mRip] mRip("ja","fault:buffer bounds");
-        [mRip,d] mRip("lea rcx",71000+d);
-        [mRaw] return mRaw("48 8d 04 c1");
-    }
-    [lengthName,d,named] if (lengthName[d] || named) {
+    [spec,f] var s = spec[f];
+    [lengthName,d] var ld = lengthName[d];
+    [s,ld,named] if (s && (ld || named)) {
         // RAX keeps the start. Reject width > length before testing
         // the unsigned index, including when an empty slice ends at length.
         [named] if (named) {
             [mEmit,mSlotLoad,slot,width] mEmit(mSlotLoad(slot[width],2));
         } else { [mImm,w] mImm(2,w); }
-        [lengthName,d] if (lengthName[d]) {
+        [ld] if (ld) {
             [mEmit,mSlotLoad,lengthSlot,d] mEmit(mSlotLoad(lengthSlot[d],1));
         } else { [mImm,extent,d] mImm(1,extent[d]); }
         [mEmit,mRR] mEmit(mRR(41,1,2));
         [mRip] mRip("jb","bad");
         [mRip] mRip("cmp rax rcx ja","bad");
     } else {
-        [mEmit,mIndexGuard,extent,d,w] mEmit(mIndexGuard(extent[d],w));
-        [mRip] mRip("ja","bad");
+        [mEmit,mIndexGuard,s,extent,size,d,w] mEmit(mIndexGuard(s ? extent[d] : size[d],w));
+        [mRip,s] mRip("ja",s ? "bad" : "fault:buffer bounds");
     }
-    [mEmit,mSlotLoad,slot,e] mEmit(mSlotLoad(slot[e],1));
+    [s,d] if (s && d<27656) { [mEmit,mSlotLoad,slot,e] mEmit(mSlotLoad(slot[e],1)); }
+    else { [mRip,d] mRip("lea rcx",71000+d%27656); }
     [mRaw] return mRaw("48 8d 04 c1");
 }
 
 // Expression results live in RAX. Preserve intermediate operands on the
 // stack: a later argument may call the same function as the outer call.
-unverified proc mExpr(f,e) uses [mUnaryChecks,mUnaryLimit,mUnaryBranch,mScalarResult,mRealBinary,mIntOp,mUnaryTest,arity,mLinkId,mLinkSlot,mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mCallFrame,mLocal,mExpr,mAddress,mBinaryCode,mNext,mFlags,eTop,mShaderBase,mShaderParameter,flowMemory,outLo,outHi,mShaderPart,mShaderArgument,issue,loc,mShaderError,mSpvRoutine,mWords,mShaderBound,nf,mRecord,mCString,mShaderText,mShaderHex,mPos] {
+unverified proc mExpr(f,e) uses [effectList,mUnaryChecks,mUnaryLimit,mUnaryBranch,mScalarResult,mRealBinary,mIntOp,mUnaryTest,arity,mLinkId,mLinkSlot,mEmit,mResource,spec,op,val,target,slot,child,count,wide,outUnit,extent,mBuiltin,mRaw,mRR,mRip,mBool,mMark,mPush,mPop,mImm,mFresh,mLit,mBss,mCallFrame,mLocal,mExpr,mAddress,mBinaryCode,mNext,mFlags,eTop,mShaderBase,mShaderParameter,flowMemory,outLo,outHi,mShaderPart,mShaderArgument,issue,loc,mShaderError,mSpvRoutine,mWords,mShaderBound,nf,mRecord,mCString,mShaderText,mShaderHex,mPos] {
     [op,e] var k = op[e];
     [spec,f] var s = spec[f];
+    [s,effectList] var pure = s && !effectList[s];
     [val,e] var v = val[e];
     [target,e] var g = target[e];
     [slot,e] var idx = slot[e];
-    [k,s,v] if (k=="num" || k=="text" && !s && !v) { [mImm,v] return mImm(0,v); }
+    [e] var e8 = e*8;
+    [k,pure,v] if (k=="num" || k=="text" && !pure && !v) { [mImm,v] return mImm(0,v); }
     [k] if (k=="id") {
-        [s,g,mRip,mEmit,mLocal,idx] return !s && g ? mRip("lea rax",71000+g) : mEmit(mLocal(idx,0));
+        [s,g,mRip,mEmit,mLocal,idx] return !s && g || g>=27656 ? mRip("lea rax",71000+g%27656) : mEmit(mLocal(idx,0));
     }
     [k] if (k=="text") {
-        [s] if (s) { [mRip,mResource,mLit,v,e] return mRip("lea rax",mResource(mLit(v),e)); }
+        [pure] if (pure) { [mRip,mResource,mLit,v,e] return mRip("lea rax",mResource(mLit(v),e)); }
         // Raw literals are intern handles. Intern lazily on the first visit.
         [mBss] var cell = mBss(8);
         [mFresh,mNext] var ready = mFresh(mNext);
@@ -677,14 +676,15 @@ unverified proc mExpr(f,e) uses [mUnaryChecks,mUnaryLimit,mUnaryBranch,mScalarRe
     // call uses the same ordering for its actual arguments.
     [e,k] if (!e || k=="call") {
         [count,e,arity,f] var n = e ? count[e] : arity[f];
+        [spec,g] var sg = spec[g];
         [mFlags] var api=mFlags[4];
         [api] if (api>=2) {
             [e,g,f,eTop,mShaderBase] var id=mShaderBase(eTop[0],e ? g : f,0);
-            [e] if (e) { [mShaderParameter,flowMemory,e,outLo,outHi,spec,g] mShaderParameter(flowMemory[e*2,2],outLo[spec[g]],outHi[spec[g]],0,0,0); }
+            [e] if (e) { [mShaderParameter,flowMemory,e,outLo,outHi,sg] mShaderParameter(flowMemory[e*2,2],outLo[sg],outHi[sg],0,0,0); }
             [] var pos= -1;
             [pos,n] while (pos<=n) {
                 [mShaderPart,e,pos,n] var piece=mShaderPart(e,pos,n);
-                [piece,child,e,pos,id] var operand=piece==6 ? child[e*8+pos] : e ? e : id+1+pos;
+                [piece,child,e8,pos,e,id] var operand=piece==6 ? child[e8+pos] : e ? e : id+1+pos;
                 [piece,flowMemory,mShaderArgument,operand,id,pos] if (piece==6 && !mShaderArgument(flowMemory[operand*2,2],flowMemory[(id+1+pos)*2,2])) {
                     [issue,loc,e,api,mShaderError,k] return issue(loc[e],mShaderError(api,3),k);
                 }
@@ -702,13 +702,13 @@ unverified proc mExpr(f,e) uses [mUnaryChecks,mUnaryLimit,mUnaryBranch,mScalarRe
 
         [] var j = 0;
         [j,n] while (j<n) {
-            [mExpr,f,child,e,j] mExpr(f,child[e*8+j]);
+            [mExpr,f,child,e8,j] mExpr(f,child[e8+j]);
             [mEmit,mPush] mEmit(mPush(0));
             [j] j = j+1;
         }
         // The builder writes directly into the final owner's mapping.
-        [s,g,n,arity] if (s && g && n<arity[g]) {
-            [mEmit,mLocal,slot,child,e,n] mEmit(mLocal(slot[child[e*8+n]],0));
+        [s,arity,g,n] if (s && n<arity[g]) {
+            [mEmit,mLocal,slot,child,e8,n] mEmit(mLocal(slot[child[e8+n]],0));
             [mEmit,mPush] mEmit(mPush(0));
             [n] n=n+1;
         }
@@ -718,32 +718,29 @@ unverified proc mExpr(f,e) uses [mUnaryChecks,mUnaryLimit,mUnaryBranch,mScalarRe
         }
         // Only raw-to-checked boundaries translate text handles. A direct
         // stream producer bypasses interning and writes its text once.
-        [mRip,s,spec,g,idx,mLinkId,mLinkSlot] mRip("call",s || !spec[g] ?
-            65536+mLinkId(g,spec[g] ? mLinkSlot[g] : 0) : (idx ? 69000 : 67000)+g);
+        [mRip,s,sg,g,idx,mLinkId,mLinkSlot] mRip("call",s || !sg ?
+            65536+mLinkId(g,sg ? mLinkSlot[g] : 0) : (idx ? 69000 : 67000)+g);
         [mEmit,mCallFrame,n] mEmit(mCallFrame(n,0));
-        [s,outUnit,spec,g] if (s && outUnit[spec[g]]=="$string") {
-            [mRip,mResource,mBss] mRip("lea rdi",mResource(mBss(4097),4097));
-            [mRip] mRip("call","copy");
+        [pure,outUnit,sg] if (pure && outUnit[sg]=="$string") {
+            [mRip,mResource,mBss] if (mRip("lea rdi",mResource(mBss(4097),4097)) || mRip("call","copy")) {}
         }
         [] return 0;
     }
-    [child,e] var x = child[e*8];
     [k,s,extent,g] if (k=="slice" || k=="at" && (!s || extent[g])) {
         [mAddress,f,e] mAddress(f,e);
         [k,mRaw] return k=="slice" ? 0 : mRaw("48 8b 00");
     }
-    [mExpr,f,x] mExpr(f,x);
+    [mExpr,f,child,e8] mExpr(f,child[e8]);
     [k] if (k=="at") {
         // The remaining indexed operand is a checked string.
-        [mEmit,mRR] mEmit(mRR(137,2,0));
-        [mEmit,mLocal,idx] mEmit(mLocal(idx,0));
+        [mEmit,mRR,mLocal,idx] if (mEmit(mRR(137,2,0)) || mEmit(mLocal(idx,0))) {}
         [mEmit,mRR] mEmit(mRR(137,6,0));
         [mRip] mRip("call","length");
         [mRip] mRip("cmp rdx rax jae","bad");
         [mRaw] return mRaw("0f b6 04 16");
     }
     [k] if (k=="#") { [mRip] return mRip("call","length"); }
-    [child,e] var y = child[e*8+1];
+    [child,e8] var y = child[e8+1];
     [k] if (k=="&&" || k=="||" || k=="?:") {
         [mFresh,mNext] var other = mFresh(mNext);
         [mRip,k,other] mRip(k=="||" ? "test rax jne" : "test rax je",other);
@@ -752,7 +749,7 @@ unverified proc mExpr(f,e) uses [mUnaryChecks,mUnaryLimit,mUnaryBranch,mScalarRe
             [mFresh,mNext] var done = mFresh(mNext);
             [mRip,done] mRip("jmp",done);
             [mMark,other] mMark(other);
-            [mExpr,f,child,e] mExpr(f,child[e*8+2]);
+            [mExpr,f,child,e8] mExpr(f,child[e8+2]);
             [mMark,done] return mMark(done);
         }
         [mMark,other] mMark(other);
@@ -764,7 +761,7 @@ unverified proc mExpr(f,e) uses [mUnaryChecks,mUnaryLimit,mUnaryBranch,mScalarRe
         [] var pass = 0;
         [pass,checks] while (pass<checks) {
             [mRaw,mUnaryTest,k,pass] mRaw(mUnaryTest(k,pass));
-            [checks] if (checks==2) { [mImm,mUnaryLimit,k,pass] mImm(1,mUnaryLimit(k,pass)); }
+            [checks,mImm,mUnaryLimit,k,pass] if (checks==2 && mImm(1,mUnaryLimit(k,pass))) {}
             [mRip,mUnaryBranch,k,pass] mRip(mUnaryBranch(k,pass),"bad");
             [pass] pass = pass+1;
         }
@@ -775,8 +772,7 @@ unverified proc mExpr(f,e) uses [mUnaryChecks,mUnaryLimit,mUnaryBranch,mScalarRe
         [mExpr,f,y] mExpr(f,y);
         [mEmit,mRR] mEmit(mRR(137,1,0));
         [k] if (k=="span") {
-            [mEmit,mLocal,idx] mEmit(mLocal(idx,0));
-            [mEmit,mRR] mEmit(mRR(137,6,0));
+            [mEmit,mLocal,idx,mRR] if (mEmit(mLocal(idx,0)) || mEmit(mRR(137,6,0))) {}
         }
         [mEmit,mPop] mEmit(mPop(0));
         [k,idx] if (k=="span" || k=="+" && idx==3) {
