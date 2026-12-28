@@ -251,12 +251,13 @@ proc mCoordinate implements SourceCoordinate {
     [mPageCoordinate,page,offset,within] return mPageCoordinate(page,offset,within);
 }
 
-buffer mSourcePages[4096];
+buffer mSourcePages[4096]: 0..65568;
+buffer files[1025]: 0..65535;
+buffer bufIndex[65536]: 0..512;
 
 buffer tokens[1048576];
 buffer cursor[1];
 buffer currentToken[1];
-buffer files[1025];
 buffer tails[1025];
 buffer fileCount[1];
 
@@ -656,7 +657,6 @@ buffer variable[16384];
 buffer varLine[16384];
 
 // Both input formats register through the same two-way map.
-buffer bufIndex[65536];
 // A vector statement names lanes with slices: target[start, W] = value,
 // where every slice outside a call argument has the same literal width W.
 // It stands for W ordinary statements in ascending lane order. In lane j a

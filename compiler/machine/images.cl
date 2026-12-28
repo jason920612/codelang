@@ -221,7 +221,7 @@ fn mRelocation implements MachineRelocation {
 // lines needs one more kernel32 import and a 16-byte hint/name record.
 // The three import descriptors occupy 60 bytes. The last 12 bytes
 // of the section contain the base-relocation block.
-intent MachineImports(fields[5]: 0..1024, directory[10]:0..8192, extra: 0..1) -> 0..0 {
+intent MachineImports<i64>(fields[5]: 0..1024, directory[10]:0..4294967295, extra: 0..1) -> 0..0 {
     uses [MachineImportOffset];
     updates fields[0] = 8 * (12 + extra);
     updates fields[1] = 512 + 16 * (12 + extra);
@@ -258,7 +258,7 @@ proc mImportLayout implements MachineImports {
 // descriptor binds through its address table. The second kernel32 group
 // follows shell32, so every slot of the default layout keeps its place.
 // Four descriptors occupy 80 bytes. The names grow by 32 bytes.
-intent MachineHeapImports(fields[5]: 0..1024, directory[15]:0..8192, extra: 0..1) -> 0..0 {
+intent MachineHeapImports<i64>(fields[5]: 0..1024, directory[15]:0..4294967295, extra: 0..1) -> 0..0 {
     uses [MachineImportOffset];
     updates fields[0] = 8 * (15 + extra);
     updates fields[1] = 512 + 8 * (15 + extra);
@@ -394,7 +394,7 @@ fn mTextPacket implements MachineTextPacket {
 
 // An image owns a fresh label space. Refuse another start without
 // changing any field. PE maps file offset 1024 at RVA 8192.
-intent MachineInit(nextLabel[1]:-1..262144, targetOS[1]:0..1, position[1]:0..8388608,
+intent MachineInit(nextLabel[1]:0..2147483647, targetOS[1]:0..1, position[1]:0..8388608,
         bias[1]:0..7168, platform:-1..4) -> 0..1 {
     uses [];
     updates nextLabel[0]=nextLabel[0]==0 && platform>=0 && platform<=1 ? 80000 : nextLabel[0];
@@ -421,10 +421,10 @@ proc mInit implements MachineInit {
 
 // Finish the text section only once. Invalid input preserves the label
 // cursor, the byte count and the page. The linker diagnoses a zero size.
-intent MachineSeal<i64>(labels[1]:-1..262144, data[1]:0..8388608, page[1]:0..4294975488,
+intent MachineSeal<i64>(labels[1]:0..2147483647, data[1]:0..8388608, page[1]:0..4294975488,
         pos[1]:0..8388608, windows[1]:0..1) -> 0..8388608 {
     uses [DataPage];
-    updates labels[0]=labels[0]<80000 || pos[0]<=(4096-3072*windows[0]) ? labels[0] : -1;
+    updates labels[0]=labels[0]<80000 || pos[0]<=(4096-3072*windows[0]) ? labels[0] : 1;
     updates data[0]=labels[0]<80000 || pos[0]<=(4096-3072*windows[0]) ? data[0] : (data[0]+7)/8*8;
     updates page[0]=labels[0]<80000 || pos[0]<=(4096-3072*windows[0]) ? page[0] :
         (pos[0]-(4096-3072*windows[0])+4095)/4096*4096+(1+windows[0])*4096;
@@ -443,7 +443,7 @@ proc mSeal implements MachineSeal {
     [dataPage,page,bytes,windows] var ok=dataPage(page,bytes,windows[0]);
     [ok,page] assert ok==0 && page[0]<=8396800;
     [data] data[0]=(data[0]+7)/8*8;
-    [labels] labels[0]= -1;
+    [labels] labels[0]=1;
     [bytes] return bytes;
 }
 
@@ -675,125 +675,199 @@ proc mELF implements MachineELF {
     [endPos, db] return endPos + db;
 }
 
+intent MachineEmitHeap<i64>(extra: 0..1) -> 0..0 {
+    uses [MachineHeap, MachineRaw, MachineHeapCall, MachineEmit, MachineRip, MachineError];
+    effects [mPos, mSymbols, mWindows, mImage, mImage2, mRefCount, mRefs, byte, len, failAt];
+    ensures result == 0;
+}
+proc mEmitHeap implements MachineEmitHeap {
+    [mPos] var start: 0..8388608 = mPos[0];
+    [start] if (start < 1024 || start > 8388412) { [mError] return mError("image too large"); }
+    [mWindows] if (mWindows[0] != 0) {
+        [mHeap, mSymbols, mPos] var code: 0..65535 = mHeap(mSymbols["alloc", 1], mSymbols["try_heap", 1], mSymbols["free", 1], mPos, 1);
+        [mRaw, code] mRaw(code);
+        [] var step: 0..4 = 0;
+        [step] while (step < 4)
+            invariant [step] step >= 0 && step <= 4;
+            decreases [step] 4 - step;
+        {
+            [mPos, start, step] if (mPos[0] != start + (step == 0 ? 191 : step == 1 ? 57 : step == 2 ? 132 : 155)) {
+                [mError] return mError("invalid heap layout");
+            }
+            [mHeapCall, mPos, start, extra, step] var packet: 281474976710656..562949953421311 = mHeapCall(mPos, start, extra, step);
+            [mEmit, packet] mEmit(packet);
+            [step] step = step + 1;
+        }
+    } else {
+        [mHeap, mSymbols, mPos] var code: 0..65535 = mHeap(mSymbols["alloc", 1], mSymbols["try_heap", 1], mSymbols["free", 1], mPos, 0);
+        [mRaw, code] mRaw(code);
+    }
+    [mRip] return mRip("jmp", "bad");
+}
+
 // Install the optional allocator and the final import layout only
 // after all bodies, including reused bodies, have declared their needs.
 // Both targets reach this point. Libraries use their own export table.
-unverified proc mImports(heap) uses [mWindows,mFlags,bufIndex,mHeap,mSymbols,mPos,mRaw,mHeapCall,mEmit,mRip,mHeapImportLayout,mImportSizes,mWords,mImportLayout,mRecord,mCString,mImportOffset,mHeapEntry,mImage,mImportEntry,mImportName,mEventPolicy,mRelocation] {
-    [mFlags,bufIndex] var extra=mFlags[9] || mFlags[3] && bufIndex["mNextOutput"];
-    [heap] if (heap) {
-        [mPos] var start=mPos[0];
-        [mHeap,mSymbols,mPos,mWindows] var code=mHeap(mSymbols["alloc",1],mSymbols["try_heap",1],mSymbols["free",1],mPos,mWindows[0]);
-        [mRaw,code] mRaw(code);
-        [mWindows] if (mWindows[0]) {
-            [] var step=0;
-            [step] while (step<4) {
-                [mHeapCall,mPos,start,extra,step] var packet=mHeapCall(mPos,start,extra,step);
-                [mEmit,packet] mEmit(packet);
-                [step] step=step+1;
-            }
-        }
-        [mRip] mRip("jmp","bad");
+intent MachineImportTable<i64>(heap: 0..1) -> 0..0 {
+    uses [MachineEmitHeap, MachineRaw, MachineHeapImports, MachineImports, MachineRecord, MachineCString, MachineImportOffset, MachineHeapEntry, MachineImportEntry, MachineImportName, MachineRelocation, MachineError];
+    effects [mWindows, mFlags, bufIndex, mSymbols, mPos, mImage, mImage2, mRefCount, mRefs, mImportSizes, mWords, mEventPolicy, byte, len, failAt];
+    ensures result == 0;
+}
+proc mImports implements MachineImportTable {
+    [mFlags, bufIndex] var extra: 0..1 = mFlags[9] != 0 || mFlags[3] != 0 && bufIndex["mNextOutput"] != 0 ? 1 : 0;
+    [mEventPolicy] var fileSrc: 0..1 = mEventPolicy[10] != 0 ? 1 : 0;
+    [heap] if (heap != 0) {
+        [mEmitHeap, extra] mEmitHeap(extra);
     }
-    [mWindows] if (!mWindows[0]) { [] return 0; }
-    [mPos] var saved=mPos[0];
-    [heap] if (heap) {
-        [mHeapImportLayout,mImportSizes,mWords,extra] mHeapImportLayout(mImportSizes,mWords[0,15],extra);
+    [mWindows] if (mWindows[0] == 0) { [] return 0; }
+    [mPos] var saved: 0..8388608 = mPos[0];
+    [heap] if (heap != 0) {
+        [mHeapImportLayout, mImportSizes, mWords, extra] mHeapImportLayout(mImportSizes, mWords[0, 15], extra);
     } else {
-        [mImportLayout,mImportSizes,mWords,extra] mImportLayout(mImportSizes,mWords[0,10],extra);
+        [mImportLayout, mImportSizes, mWords, extra] mImportLayout(mImportSizes, mWords[0, 10], extra);
     }
-    [mPos,mImportSizes] mPos[0]=mImportSizes[1];
-    [mRecord,heap] mRecord(heap ? 15 : 10);
-    [mPos,mImportSizes] mPos[0]=mImportSizes[2];
+    [mImportSizes] if (mImportSizes[1] > 8388608 || mImportSizes[2] > 8388608 || mImportSizes[3] > 8388608) {
+        [mError] return mError("invalid import layout");
+    }
+    [mPos, mImportSizes] mPos[0] = mImportSizes[1];
+    [mRecord, heap] mRecord(heap != 0 ? 15 : 10);
+    [mPos, mImportSizes] mPos[0] = mImportSizes[2];
     [mCString] mCString("kernel32.dll");
-    [] var i=0;
-    [i,extra,heap] while (i<11+extra+2*heap) {
-        [mImportOffset,i,extra] var offset=mImportOffset(i,extra);
-        [heap] if (heap) {
-            [mHeapEntry,mImage,i,extra,offset] var heapText=mHeapEntry(mImage[512,128],i,extra,offset);
-            [mPos,heapText] mPos[0]=heapText;
+    [] var i: 0..14 = 0;
+    [extra, heap] var limit: 11..14 = 11 + extra + 2 * heap;
+    [i, limit] while (i < limit)
+        invariant [i, limit] i >= 0 && i <= limit && limit >= 11 && limit <= 14;
+        decreases [i] 14 - i;
+    {
+        [mImportOffset, i, extra] var offset: 14..224 = mImportOffset(i, extra);
+        [heap] if (heap != 0) {
+            [mHeapEntry, mImage, i, extra, offset] var heapText: 726..960 = mHeapEntry(mImage[512, 128], i, extra, offset);
+            [mPos, heapText] mPos[0] = heapText;
         } else {
-            [mImportEntry,mImage,i,extra,offset] var textOffset=mImportEntry(mImage[512,208],i,extra,offset);
-            [mPos,textOffset] mPos[0]=textOffset;
+            [i, extra, offset] if (i >= 11 + extra || offset > 186) { [mError] return mError("invalid import layout"); }
+            [mImportEntry, mImage, i, extra, offset] var textOffset: 778..968 = mImportEntry(mImage[512, 208], i, extra, offset);
+            [mPos, textOffset] mPos[0] = textOffset;
         }
-        [mCString,mImportName,i,extra,mEventPolicy] mCString(mImportName(i,extra,mEventPolicy[10]));
-        [i] i=i+1;
+        [mCString, mImportName, i, extra, fileSrc] mCString(mImportName(i, extra, fileSrc));
+        [i] i = i + 1;
     }
-    [mPos,mImportSizes] mPos[0]=mImportSizes[3];
-    [mRaw,mRelocation] mRaw(mRelocation());
-    [mPos,saved] mPos[0]=saved;
+    [mPos, mImportSizes] mPos[0] = mImportSizes[3];
+    [mRaw, mRelocation] mRaw(mRelocation());
+    [mPos, saved] mPos[0] = saved;
     [] return 0;
 }
 
 // Ordinary import slots are independent of the later heap decision.
-unverified proc mApi(name) uses [mFlags,bufIndex,mEventPolicy,mApiSlot,mWindows,mPos,mEmit,mApiCall,mError] {
-    [mApiSlot,name,mFlags,bufIndex,mEventPolicy] var i=mApiSlot(name,
-        mFlags[9] || mFlags[3] && bufIndex["mNextOutput"],mEventPolicy[10]);
-    [mWindows,i] if (!mWindows[0] || i<0) { [mError] return mError("invalid API"); }
-    [mPos] if (mPos[0]>8388602) { [mError] return mError("image too large"); }
-    [mEmit,mApiCall,i,mPos] return mEmit(mApiCall(i,mPos[0]));
+intent MachineApi<i64>(name: 0..65535) -> 0..0 {
+    uses [MachineApiSlot, MachineEmit, MachineApiCall, MachineError];
+    effects [mFlags, bufIndex, mEventPolicy, mWindows, mPos, mImage, mImage2, failAt];
+    ensures result == 0;
+}
+proc mApi implements MachineApi {
+    [mFlags, bufIndex] var extra: 0..1 = mFlags[9] != 0 || mFlags[3] != 0 && bufIndex["mNextOutput"] != 0 ? 1 : 0;
+    [mEventPolicy] var fileSrc: 0..1 = mEventPolicy[10] != 0 ? 1 : 0;
+    [mApiSlot, name, extra, fileSrc] var i: -1..11 = mApiSlot(name, extra, fileSrc);
+    [mWindows, i] if (mWindows[0] == 0 || i < 0) { [mError] return mError("invalid API"); }
+    [mPos] if (mPos[0] < 1024 || mPos[0] > 8388602) { [mError] return mError("image too large"); }
+    [mEmit, mApiCall, i, mPos] return mEmit(mApiCall(i, mPos[0]));
 }
 
+intent MachineEmitMap<i64>(total: 0..8388608, mapTop: 1..1048574) -> 0..8388608 {
+    uses [MachineMapEntry, MachineRecord, MachineCString, MachineEmit, MachineWordPacket, MachineRaw, MachineError];
+    effects [mPos, mHistory, mWords, mSourcePages, mImage, mImage2, files, mFileModule, mModuleName, mFlags, byte, len, failAt];
+    ensures result >= 0 && result <= 8388608;
+}
+proc mEmitMap implements MachineEmitMap {
+    [mPos, total] mPos[0] = total;
+    [mapTop] var mapEnd: 0..1048573 = mapTop - 1;
+    [] var mi: 0..1048574 = 0;
+    [mi, mapEnd] while (mi < mapEnd)
+        invariant [mi, mapEnd] mi >= 0 && mi <= 1048574 && mapEnd <= 1048573;
+        decreases [mi] 1048574 - mi;
+    {
+        [mHistory, mi] var point: -9223372036854775808..9223372036854775807 = mHistory[mi];
+        [mHistory, mi] var tag: -9223372036854775808..9223372036854775807 = mHistory[mi + 1];
+        [point, tag] if (point < 0 || point > 1126862108565505 || point % 134217728 > 129048577 || tag < 0 || tag > 65536) {
+            [mError] return mError("symbol table too large");
+        }
+        [mMapEntry, mWords, point, tag, mSourcePages] var owner: -1..1024 = mMapEntry(
+            mWords[0, 2], point, tag, mSourcePages[point % 134217728 / 32768]);
+        [mRecord] mRecord(2);
+        [owner] if (owner >= 0) {
+            [tag] if (tag > 65535) { [mError] return mError("symbol table too large"); }
+            [mCString, tag] mCString(tag);
+            [mCString, files, owner] mCString(files[owner]);
+            [mFileModule, owner] var modId: 0..1024 = mFileModule[owner];
+            [mCString, mModuleName, modId] mCString(modId != 0 ? mModuleName[modId] : "");
+        }
+        [mi] mi = mi + 2;
+    }
+    [mEmit, mWordPacket, total] mEmit(mWordPacket(total));
+    [mRaw] mRaw("434c4d4150303031");
+    [mPos] return mPos[0];
+}
 
-unverified proc mLink() uses [mHistory,mEmit,mWordPacket,mMapEntry,mWords,mRecord,mSourcePages,files,mModuleName,mFileModule,mRaw,mHeapUse,mImports,incremental,warn,warnNum,emitted,codeHits,mFlags,mInteractive,mSymbols,mNext,mWindows,mPos,mDataBytes,mPage,mValues,mValueCount,mCString,mPatch,mPE,mELF,mError,mSeal,mStrings,mBias,mRip] {
-    // The shared assembly pass reserves a final scratch word to mark
-    // the reset boundary. The original self ABI has no reset loop.
-    [mFlags,mInteractive] if (mFlags[3] && !mInteractive[0]) {
-        [mNext,mSymbols] mNext[1] = mSymbols["wipe_end"]/4;
+intent MachineLinkTail<i64>(total: 0..8388608) -> 0..8388608 {
+    uses [MachineCString, MachineEmitMap, MachineError];
+    effects [mValueCount, mValues, incremental, warn, warnNum, emitted, codeHits, mFlags, mPos, mHistory, mWords, mSourcePages, mImage, mImage2, files, mFileModule, mModuleName, byte, len, failAt];
+    ensures result >= 0 && result <= 8388608;
+}
+proc mLinkTail implements MachineLinkTail {
+    [] var i: 0..65536 = 0;
+    [i, mValueCount] while (i < mValueCount[0])
+        invariant [i, mValueCount] i >= 0 && i <= mValueCount[0];
+        decreases [mValueCount, i] mValueCount[0] - i;
+    {
+        [mCString, mValues, i] mCString(mValues[i]);
+        [i] i = i + 1;
     }
-    [mFlags,mHeapUse,mNext,mDataBytes] if (mFlags[21] && (mHeapUse[0] || mNext[1] || mDataBytes[0])) {
-        [mError] return mError("library requires stack-only numeric code");
-    }
-    // Applications and the self compiler share the same text runtime.
-    // Numeric libraries have neither these entries nor an exit handler.
-    [mFlags] if (!mFlags[21]) {
-        [mStrings,mSymbols,mPos,mBias] var text=mStrings(mSymbols["compare",1],mSymbols["copy",1],
-            mSymbols["join",1],mSymbols["span",1],mSymbols["length",1],mPos,mBias);
-        [mRaw,text] mRaw(text);
-        [mRip] mRip("jmp","bad");
-        [mImports,mHeapUse] mImports(mHeapUse[0]);
-    }
-    [mSeal,mNext,mDataBytes,mPage,mPos,mWindows] var codeSize=mSeal(mNext[0,1],mDataBytes,mPage,mPos,mWindows);
-    [codeSize] if (!codeSize) { [mError] return mError("empty or already linked image"); }
-    [mPatch] mPatch();
-    [mWindows,mPE,mELF,codeSize] var total = mWindows[0] ? mPE(codeSize) : mELF(codeSize);
-    [total] if (total>8388608) { [mError] return mError("image too large"); }
-    [] var i = 0;
-    [i,mValueCount] while (i<mValueCount[0]) {
-        [mCString,mValues,i] mCString(mValues[i]);
-        [i] i = i+1;
-    }
-    [incremental] if (incremental[0]) {
+    [incremental] if (incremental[0] != 0) {
         [warn] warn("native compiled=");
-        [warnNum,emitted] warnNum(emitted[0]);
+        [warnNum, emitted] warnNum(emitted[0]);
         [warn] warn(" code_hits=");
-        [warnNum,codeHits] warnNum(codeHits[0]);
+        [warnNum, codeHits] warnNum(codeHits[0]);
         [warn] warn("\n");
     }
     // Append a non-loaded map only after completing the original image.
     // Keep the exact executable prefix. No source map can be detached
     // from the image that determined these RVAs by an incremental hit.
-    [mFlags] if (mFlags[20]) {
-        [mFlags] if (mFlags[20]>=1048575) { [mError] return mError("symbol table too large"); }
-        [mPos,total] mPos[0]=total;
-        [] i=0;
-        [i,mFlags] while (i<mFlags[20]-1) {
-            [mHistory,i] var point=mHistory[i];
-            [mHistory,i] var tag=mHistory[i+1];
-            [mMapEntry,mWords,point,tag,mSourcePages] var owner=mMapEntry(
-                mWords[0,2],point,tag,mSourcePages[point%134217728/32768]);
-            [mRecord] mRecord(2);
-            [owner] if (owner>=0) {
-                [mCString,tag] mCString(tag);
-                [mCString,files,owner] mCString(files[owner]);
-                [mCString,mFileModule,mModuleName,owner] mCString(mFileModule[owner] ? mModuleName[mFileModule[owner]] : "");
-            }
-            [i] i=i+2;
-        }
-        [mEmit,mWordPacket,total] mEmit(mWordPacket(total));
-        [mRaw] mRaw("434c4d4150303031");
-        [mPos] return mPos[0];
+    [mFlags] var mapTop: -1..2147483647 = mFlags[20];
+    [mapTop] if (mapTop != 0) {
+        [mapTop] if (mapTop < 1 || mapTop >= 1048575) { [mError] return mError("symbol table too large"); }
+        [mEmitMap, total, mapTop] return mEmitMap(total, mapTop);
     }
     [total] return total;
+}
+
+intent MachineLink<i64>() -> 0..8388608 {
+    uses [MachineStrings, MachineRaw, MachineRip, MachineImportTable, MachineSeal, MachinePatch, MachinePE, MachineELF, MachineLinkTail, MachineError];
+    effects [mFlags, mInteractive, mNext, mSymbols, mHeapUse, mDataBytes, mPos, mBias, mImage, mImage2, mRefCount, mRefs, mWindows, bufIndex, mImportSizes, mWords, mEventPolicy, mPage, mSizes, mValueCount, mValues, incremental, warn, warnNum, emitted, codeHits, mHistory, mSourcePages, files, mFileModule, mModuleName, byte, len, failAt];
+    ensures result >= 0 && result <= 8388608;
+}
+proc mLink implements MachineLink {
+    // The shared assembly pass reserves a final scratch word to mark
+    // the reset boundary. The original self ABI has no reset loop.
+    [mFlags, mInteractive] if (mFlags[3] != 0 && mInteractive[0] == 0) {
+        [mNext, mSymbols] mNext[1] = mSymbols["wipe_end"] / 4;
+    }
+    [mFlags, mHeapUse, mNext, mDataBytes] if (mFlags[21] != 0 && (mHeapUse[0] != 0 || mNext[1] != 0 || mDataBytes[0] != 0)) {
+        [mError] return mError("library requires stack-only numeric code");
+    }
+    // Applications and the self compiler share the same text runtime.
+    // Numeric libraries have neither these entries nor an exit handler.
+    [mFlags] if (mFlags[21] == 0) {
+        [mStrings, mSymbols, mPos, mBias] var text: 0..65535 = mStrings(mSymbols["compare", 1], mSymbols["copy", 1],
+            mSymbols["join", 1], mSymbols["span", 1], mSymbols["length", 1], mPos, mBias);
+        [mRaw, text] mRaw(text);
+        [mRip] mRip("jmp", "bad");
+        [mImports, mHeapUse] mImports(mHeapUse[0]);
+    }
+    [mSeal, mNext, mDataBytes, mPage, mPos, mWindows] var codeSize: 0..8388608 = mSeal(mNext[0, 1], mDataBytes, mPage, mPos, mWindows);
+    [codeSize] if (codeSize == 0) { [mError] return mError("empty or already linked image"); }
+    [mPatch] mPatch();
+    [mWindows, mPE, mELF, codeSize] var total: 0..16778240 = mWindows[0] != 0 ? mPE(codeSize) : mELF(codeSize);
+    [total] if (total > 8388608) { [mError] return mError("image too large"); }
+    [mLinkTail, total] return mLinkTail(total);
 }
 
 

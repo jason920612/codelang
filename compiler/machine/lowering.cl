@@ -635,6 +635,9 @@ proc mVectorOp implements MachineVectorOp {
 // An indexed store must finish checking its destination before evaluating
 // its RHS. Check the entire slice as an unsigned offset <= length - width.
 // Checked arrays hold a pointer in a frame slot. Raw buffers have a label.
+buffer mHeapUse[1]: 0..1;
+buffer mHistory[1048576]: -9223372036854775808..9223372036854775807;
+
 unverified proc mAddress(f,e) uses [mEmit,target,child,op,val,mExpr,spec,mImm,size,mRip,lengthName,lengthSlot,mSlotLoad,mRR,extent,slot,mRaw,mIndexGuard] {
     [target,e] var d = target[e];
     [op,e,child] var width = op[e]=="slice" ? child[e*8+1] : 0;
@@ -833,7 +836,6 @@ unverified proc mExpr(f,e) uses [mArithFault,effectList,mUnaryChecks,mUnaryLimit
 // One capacity packet per live local. A released or moved pointer is
 // zero at runtime, so other control paths keep the same cleanup plan.
 buffer mHeapLive[64];
-buffer mHeapUse[1];
 
 // The store writes cell `cell` of declaration `written`. The second lane
 // must not read what the first lane wrote: a read of that array is a
@@ -1113,7 +1115,6 @@ unverified proc mBlock(f,i,n) uses [divergesFn,mFlags,mHistory,mPos,mBias,mSourc
 // names, -65537..-69632 for checked calls, -100001..-108192 for private
 // storage, -368930..-631070 for literals and delta-2000000 for jumps.
 // Source maps use this same bank only when native reuse is disabled.
-buffer mHistory[1048576];
 
 unverified proc mFunction(f) uses [divergesFn,mTracksDepth,mFlags,mSourcePoint,fnName,fnLine,nodeLine,mLive,mCacheSlot,mCacheRoom,mCachePublish,mCacheByte,mCacheStep,mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheBase,mCacheCapacity,mCacheAdmit,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     // Raw procedures are local to a single unit. They have no module

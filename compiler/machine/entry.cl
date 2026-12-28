@@ -1087,11 +1087,11 @@ fn mPublishOpen implements MachinePublishOpen {
 // Arguments are pushed in source order. Negative displacements keep the
 // 64 writable local cells separate from the caller's evaluation stack.
 buffer mFlags[22]: -1..2147483647;
+buffer mInteractive[1]: 0..1;
 
 buffer mHost[1];
 buffer mOutput[1];
 buffer mNextOutput[1];
-buffer mInteractive[1];
 
 unverified proc mPrologue(f,track) uses [heapResult,lengthSlot,mHeapUse,mFresh,mNext,mMark,mEmit,spec,mRip,mRaw,arity,mIncoming,mLocal] {
     [spec,f] var s = spec[f];

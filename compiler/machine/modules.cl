@@ -1813,6 +1813,10 @@ fn mPackageConflict implements PackageConflict {
     return [requests,versionId] = requests[1]!=0 || requests[0]!=0 && requests[0]%65536!=versionId ? 1 : 0;
 }
 
+buffer mEventPolicy[14]: -1..2147483647;
+buffer mModuleName[1025]: 0..65535;
+buffer mFileModule[1025]: 0..1024;
+
 buffer mSourceWindow[2];
 // Manifest line, handler name, input name and dependency list.
 // Source row, handler, line parameter, invariant list, optional status
@@ -1820,14 +1824,12 @@ buffer mSourceWindow[2];
 // Optional reservation: view, capacity, request and resolved view slot.
 // File input flag, block size and optional output progress parameter.
 // A named, host-provided read callback is mutually exclusive with file/stdin.
-buffer mEventPolicy[14];
 buffer mEventId[1];
 
 // These tables describe only the manifest. The ordinary tokenizer,
 // verifier and emitter see dense file numbers for selected members.
 buffer mModuleIndex[65536];
 buffer mModulePathOwner[65536];
-buffer mModuleName[1025];
 buffer mModulePath[1025];
 buffer mModuleFile[1025];
 // Baseline paths, package flag, version/digest/bytes and two requests.
@@ -1867,7 +1869,6 @@ buffer mReportSplit[4097];
 buffer mSavedContract[4097];
 buffer mSavedEffect[4097];
 buffer mByName[4097];
-buffer mFileModule[1025];
 buffer mModuleUse[65536];
 // Count and up to 1024 tags in manifest order.
 buffer mEnums[1025];

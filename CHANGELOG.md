@@ -2,6 +2,19 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.444
+
+Stage B1g（Issue `#44` 完成並關閉：`compiler/machine/images.cl` 清零）：將 `images.cl` 最後 3 個豁免程序 `mApi`、`mImports`、`mLink` 轉換為已形式證明的效果化 `<i64>` 程序。為控制符號路徑數並將 `MachineHeap` 的 `windows` 分支固定為常數 `0`／`1`（消除 `mImports` 呼叫 `mHeap` 時的 `runtime.cl:571` `inconsistent comparison`），抽出 `MachineEmitHeap`／`mEmitHeap`（`88` 路徑）、`MachineEmitMap`／`mEmitMap`（`45` 路徑）與 `MachineLinkTail`／`mLinkTail`；將 `MachineImports<i64>`、`MachineHeapImports<i64>` 的 `directory` 上界擴至 `4294967295`，`MachineInit`／`MachineSeal<i64>` 標籤上界擴至 `0..2147483647` 並將 `mSeal` 哨兵 `-1` 改為 `1`；同步將 12 個共用緩衝區型別化並置於未型別化緩衝區前：`entry.cl`（`mInteractive`）、`lowering.cl`（`mHeapUse`、`mHistory`）、`syntax.cl`（`mSourcePages`、`files`、`bufIndex`）、`modules.cl`（`mEventPolicy`、`mModuleName`、`mFileModule`）、`proof_pass.cl`（`incremental`、`codeHits`、`emitted`）。**`#44` 涵蓋的三個模組（`amd64_symbols.cl`、`assembler.cl`、`images.cl`，共 16 個豁免程序）全部清零。**
+
+- **已形式證明 vs 執行期檢查與豁免**：
+  - **靜態已證明**：新增 `MachineEmitHeap`、`MachineImportTable`、`MachineApi`、`MachineEmitMap`、`MachineLinkTail`、`MachineLink` 六份嚴格效果契約，`self.clproj` 合約總數升至 **`1,056 / 1,408`**。所有影像位置、匯入表／relocation 欄位、來源對照表索引與迴圈遞減量（`mImports`、`mEmitMap`、`mLinkTail`）皆已靜態證明。
+  - **執行期強制檢查**：`mApi`、`mImports`、`mEmitHeap`、`mLink`、`mEmitMap` 透過 Stage B1e 邊界呼叫純 `$string`／更新型 `$string` 契約（`mApiSlot`、`mHeap`、`mImportName`、`mRelocation`、`mStrings`），前置條件與邊界仍由 `mBoundary` 執行期把關。
+  - **仍豁免項目**：`compiler/self.clproj.limits.json` 由 `168` 降至 **`165`**（移除 `mApi`、`mImports`、`mLink`；零新增、零調高；`reference` `141`／`arm64` `126` 零差異／`macos` `124`／`bootstrap/exemptions.json` `141` 皆零變動）。僅 `reference_effects.json` 與 `arm64_effects.json` 因共用緩衝區宣告位置調整而刷新效果順序。
+- **驗收結果**：
+  - **Windows AMD64 四向固定點**：`build\out444\{two,three,pinned2}.exe`（`out443` 與 `out442` 雙種子）完全一致（SHA-256 `BF2FAFF0F8C64B5C864C24FF7B8109382F85409EDE98E270D03E57F1CE98CA3D`）。
+  - **四前端 `check`**：`self`（`165`）、`reference`（`141`）、`arm64`（`126`）、`macos`（`124`）皆 `RC=0`。
+  - **Linux AMD64 交叉編譯與自舉稽核**：`build\out444\two-linux-amd64`（`1,363,760` B、`3777B40D2B7BB62D9F4CDD712CAEB83308404665C3F7E02ED26100194C9AAA93`）；`python tools/bootstrap_native.py` 通過（`569` 嚴格／`141` 豁免、`0` 變動）；`str_boundary.cl` `--strict` 編譯與執行皆 `RC=0`。
+
 ## 1.443
 
 Stage B1f（Issue `#44` 續批：`compiler/machine/assembler.cl` 清零並驗證 `mCString`／`mPE`／`mELF`）：以解除 `1,045` 上限且具備 Stage B1e `$string` 邊界呼叫的 `v1.442`（`build\out442\two.exe`）作為自舉種子，將 4 個豁免程序轉換為已形式證明的效果化 `<i64>` 程序：`compiler/machine/assembler.cl` 的 `mRip`（拆分為 `MachineRipEmit`／`mRipEmit` 與 `MachineRip`／`mRip` 以收斂 `mRipRoom × mRipPacket` 符號路徑數至 1,024 內）及 `compiler/machine/images.cl` 的 `mCString`（`MachineCString<i64>`）、`mPE`（`MachinePE<i64>`）、`mELF`（`MachineELF<i64>`）；同步將 `compiler/machine/entry.cl` 的 `mFlags[22]: -1..2147483647` 與 `compiler/machine/images.cl` 的 `mSizes[7]: 0..8589934591`、`mImportSizes[5]: 0..1024`、`mWindows[1]: 0..1` 型別化並移至未型別化緩衝區前。**`compiler/machine/assembler.cl` 正式達成零豁免程序、零未型別化緩衝區。**

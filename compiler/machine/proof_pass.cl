@@ -187,6 +187,10 @@ proc mProofBegin implements ProofBegin {
     [hits] return hits;
 }
 
+buffer incremental[1]: 0..1;
+buffer codeHits[1]: 0..2147483647;
+buffer emitted[1]: 0..2147483647;
+
 buffer mProofRank[1409];
 buffer mProofProgress[1];
 // Active source location, uncharged cost of a denied hit and failure code.
@@ -248,13 +252,10 @@ unverified proc verify(prior,last) uses [mSolveExtreme,effectList,mProofBegin,di
 
 // Incremental state is optional. All names, types and edges are checked
 // before lookup. Only successful requests publish a complete snapshot.
-buffer incremental[1];
 // Zero means changed or not yet checked. Only a confirmed match can
 // enable reuse in a direct caller.
 buffer interfaceMatch[1409];
 buffer proofHits[1];
-buffer codeHits[1];
-buffer emitted[1];
 
 // Contract and proof records always move together. A caller depends only
 // on the contracts it actually imports, never on their internal proofs.
