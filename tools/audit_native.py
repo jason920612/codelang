@@ -395,7 +395,6 @@ def check_definition_storage(buffers):
                "cut splitLine preLine postLine state visitParent schedule orderedUse paths solution cellsUsed "
                "viewCells updateSize writeCount outUnit peakCells reached pending stepId returnPoint "
                "callParent interfaceMatch byName"),
-        frames // 2: "mergedNames",
         globals_: "bufName bufLine size traceGlobal listedMode",
         rows * 8: "argLine parameter lower upper updateCount paramUnit",
         STATEMENT_ROWS: ("action stLine deps lhs rhs yes no after variable varLine guardPairs typed "
@@ -408,7 +407,7 @@ def check_definition_storage(buffers):
         rows * 64: "local",
         frames * 64: "env edge edgeMode edgeIndex seen",
         frames * 1024: "flowMemory",
-        1024: "entryMemory readOwner readHead readIndex readValue",
+        1024: "entryMemory readOwner readHead readIndex readValue mergedNames",
         1: "scheduled stTop traceSite flowScope writeRoot",
         3: "readCount",
         4: "cliFlags",

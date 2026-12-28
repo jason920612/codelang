@@ -1,7 +1,7 @@
 // A reviewed contract snapshot lives outside the disposable cache. Compare
 // the public pure function interfaces even when every proof is reusable.
 buffer byName[1409];
-buffer mergedNames[512];
+buffer mergedNames[1024];
 // Declarations don't change between baseline checks and the final command.
 // Sort only the first time, copying the left run into reusable scratch.
 // The unread right suffix is already in place when the left run ends.

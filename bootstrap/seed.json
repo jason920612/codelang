@@ -825,7 +825,7 @@
 ["codeHits",1],
 ["emitted",1],
 ["byName",1409],
-["mergedNames",512],
+["mergedNames",1024],
 ["builtinNames",21],
 ["diagnostics",1],
 ["currentFn",1],

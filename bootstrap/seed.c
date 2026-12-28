@@ -284,7 +284,7 @@ static V b_proofHits[1];
 static V b_codeHits[1];
 static V b_emitted[1];
 static V b_byName[1409];
-static V b_mergedNames[512];
+static V b_mergedNames[1024];
 static V b_builtinNames[21];
 static V b_diagnostics[1];
 static V b_currentFn[1];

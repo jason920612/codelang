@@ -2,6 +2,14 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.437
+
+修正合約名稱合併排序暫存區 `mergedNames` 的容量缺陷：將 `compiler/cli.cl` 的 `buffer mergedNames[512];` 擴充至 `buffer mergedNames[1024];`（補齊 `v1.429` 擴充 `byName[1409]` 至 `1,408` 份合約時遺漏的半幅暫存區，避免 `pureCount > 1024` 在最終合併層 `width = 1024` 觸發 `runtime: buffer bounds`）。同步更新 `bootstrap/seed.c`、`bootstrap/seed.json`（`SHA-256`: `f4cb662898318a7d3231cb8ec4d0aebb0cad5559e0f791c6e6215f08e4bdd768`）、`tools/bootstrap_native.py`、`tools/audit_native.py` 及五份 `effects` 基準檔（`compiler/{,self_,reference_,arm64_,macos_}effects.json`，皆僅更新 `mergedNames` `512 -> 1024`）。
+
+- **已形式證明與原生驗收**：`tools/bootstrap_native.py` 通過（新種子與 `compiler/compiler.cl` 位元組完全一致；`569` 嚴格／`141` 豁免）；`build\out437\two.exe check` 通過全部四個前端（`self`／`reference`／`arm64`／`macos`，皆 `RC=0`）。
+- **豁免與仍未實作**：全部五份豁免限制檔（`self` `179`／`reference` `141`／`arm64` `126`／`macos` `124`／`bootstrap/exemptions.json` `141`）與所有 `*_contracts.json` 零變動。本版完成最後一項 `<= 1,024` 函式容量上限修復，`v1.438` 隨即以 `build\out437\two.exe` 推進 `#44`（`mEmit`、`mRaw`、`mImm`、`mRecord`）。
+- **跨平台驗收**：Windows AMD64 四向固定點（`one == two == three == pinned2` = `9D07328477FC2A39AE87D6CF5605AF12738D3B3DD84259EB0E24BDC9542CA840`）、Linux AMD64 交叉編譯（`ELF` `1,359,488` B、`61021936A22170D9E1D9F15E3D629BD0548F16A006A5F3889C66D0A899E3F744`），以及 Apple Silicon Mac ARM64 `clself`／`clself2`（`562cf5662b301299f2ce0c9c1c2351086815fa646192597fde6dee5f91d18543`，固定點一致）／`clref`（`b936b34dac6685a08ab3b3c68892705aeab5752224e22ab959b7ff0b7d3aae7c`）／`clarm`（`f16a15a602b55fe547a5ec2f2fc6698b2b98995a769eb22536b0385d694531f4`）全數通過 `codesign --verify --strict`。
+
 ## 1.436
 
 Stage B1a（Issue `#44` 首波豁免消除與 `1409` 容量擴充）：將 `self.clproj` 的建置種子切換至可重現建置的 `v1.435`（`build\out435\two.exe`），把 `compiler/machine/modules.cl` 中三組依函式編號索引的緩衝區 `mLinkSlot`、`mLive`、`mImportPeak` 由 `[1025]` 擴充至 `[1409]`（解除 `1,024` 份合約的執行期陣列上限），並將 `#44` 的前 2 個豁免程序轉換為已形式證明的效果化 `<i64>` 程序：`compiler/machine/images.cl` 的 `mError`（`MachineError<i64>`，`effects [failAt]`，置於 `buffer mWords[16];` 之前）與 `compiler/machine/amd64_symbols.cl` 的 `mMark`（`MachineMark<i64>`，`effects [mSymbols, mPos, mBias, failAt]`，補齊 `mSymbols[label] != 0` 重複標籤檢查）；同時於 `compiler/machine/assembler.cl` 將 `mPos[1]: 0..8388608`、`mBias[1]: 0..7168`、`mSymbols[262144]: 0..8589934591` 型別化並移至第一個未型別化緩衝區（`mImage`）之前。`mEmit`（需拆分迴圈輔助契約以避免 `mPacketSize` × `mWritePlane` 超過 1,024 條符號路徑預算）、`mRaw`、`mImm`、`mRecord` 保留至 `v1.437`（本版 `two.exe` 已具備 1,408 份合約容量）。
