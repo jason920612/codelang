@@ -1092,9 +1092,9 @@ buffer mFlags[22];
 buffer mNextOutput[1];
 buffer mInteractive[1];
 
-unverified proc mPrologue(f) uses [divergesFn,heapResult,lengthSlot,mHeapUse,mFresh,mNext,mMark,mEmit,spec,mRip,mRaw,arity,mIncoming,mLocal,mTracksDepth] {
+unverified proc mPrologue(f,track) uses [heapResult,lengthSlot,mHeapUse,mFresh,mNext,mMark,mEmit,spec,mRip,mRaw,arity,mIncoming,mLocal] {
     [spec,f] var s = spec[f];
-    [mTracksDepth,s,divergesFn] if (mTracksDepth(s,divergesFn[s])) {
+    [track] if (track) {
         [mRip] mRip("load rax","depth");
         [mRaw] mRaw("483d80010000");
         [mRip] if (mRip("jae","fault:call depth") || mRip("inc","depth")) {}
@@ -1492,7 +1492,7 @@ unverified proc mBoundary(f) uses [mSlotLoad,mViewEnd,heapResult,mEmit,spec,outU
         [mImm] mImm(10,0);
         [mMark,common] mMark(common);
     }
-    [mPrologue,f] mPrologue(f);
+    [mPrologue,f] mPrologue(f,0);
     [isText] if (isText) {
         [mEmit,mPush] mEmit(mPush(10));
     }
@@ -1518,8 +1518,9 @@ unverified proc mBoundary(f) uses [mSlotLoad,mViewEnd,heapResult,mEmit,spec,outU
         }
         [j] j = j+1;
     }
-    [] j = 0;
-    [j,arity,f] while (j<arity[f]) {
+    [arity,f] j = arity[f];
+    [j] while (j) {
+        [j] j = j-1;
         [s,j] var key = s*8+j;
         [extent,parameterRow,key] var width = extent[parameterRow(key)];
         [mEmit,mSlotLoad,j,width] mEmit(mSlotLoad(j,width ? 6 : 0));
@@ -1542,7 +1543,6 @@ unverified proc mBoundary(f) uses [mSlotLoad,mViewEnd,heapResult,mEmit,spec,outU
                 [mGuard,key] mGuard(key,"fault:argument-range");
             }
         }
-        [j] j = j+1;
     }
     [mCheckedCall,f,mode] mCheckedCall(f,"fault:precondition",mode);
     [mode] if (mode) { [] return 0; }

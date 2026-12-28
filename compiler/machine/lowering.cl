@@ -1100,18 +1100,21 @@ unverified proc mBlock(f,i,n) uses [divergesFn,mFlags,mHistory,mPos,mBias,mSourc
 // Source maps use this same bank only when native reuse is disabled.
 buffer mHistory[1048576];
 
-unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mLive,mCacheSlot,mCacheRoom,mCachePublish,mCacheByte,mCacheStep,mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheBase,mCacheCapacity,mCacheAdmit,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
+unverified proc mFunction(f) uses [divergesFn,mTracksDepth,mFlags,mSourcePoint,fnName,fnLine,nodeLine,mLive,mCacheSlot,mCacheRoom,mCachePublish,mCacheByte,mCacheStep,mLinkId,mLinkSlot,mHeapUse,nf,stTop,action,mBodyForm,mEmit,mResourceAt,mRuntimeName,op,mError,mBss,mLit,val,rhs,mCountCode,mRuntimeCode,mImage2,mReadPlane,mRefPlace,mMark,mPos,mRefCount,mNext,mCacheBase,mCacheCapacity,mCacheAdmit,mReuseLabels,mMarker,spec,incremental,cacheOpen,capture,showSource,interfaceMatch,nodeCount,put,num,order,uses,edge,impl,seen,cacheGet,mHistory,mWordPacket,mRel,codeHits,cachePut,emitted,mPrologue,body,mBlock,arity,mRip,mExpr,nodeExpr,mLocal,dataSlot,mReturn,mImage,mRefs,mSymbols,mBias] {
     // Raw procedures are local to a single unit. They have no module
     // slot and must never index the checked link table, even on a miss.
-    [mLinkId,f,spec,mLinkSlot] var objectId = mLinkId(f,spec[f] ? mLinkSlot[f] : 0);
+    [spec,f] var s = spec[f];
+    [body,f] var bf = body[f];
+    [nodeCount,f] var ncf = nodeCount[f];
+    [f] var f32 = f*32;
+    [mLinkId,f,s,mLinkSlot] var objectId = mLinkId(f,s ? mLinkSlot[f] : 0);
     [mMark,objectId] mMark(65536+objectId);
     [mPos] var start = mPos[0];
     [mRefCount] var refs = mRefCount[0];
     [mNext] var labels = mNext[0];
-    [spec,f] var s = spec[f];
     // Relative expression positions are fixed by the complete body key
     // and the original dataflow order. Bind before retiring this batch.
-    [body,f,rhs,nodeExpr] var anchor = body[f] ? rhs[body[f]] : nodeExpr[f*32];
+    [bf,rhs,nodeExpr,f32] var anchor = bf ? rhs[bf] : nodeExpr[f32];
     [incremental,s,cacheOpen,mFlags] var saving = !mFlags[20] && incremental[0] && s && cacheOpen(0)==2;
     [saving,mHistory] var bank=saving ? mHistory[0] : 0;
     [saving,mCacheSlot,bank,objectId] var place=saving ? mCacheSlot(bank,objectId,0) : 0;
@@ -1126,11 +1129,7 @@ unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mL
         // nodes are allocated in different orders, so relative literal
         // offsets are interchangeable only within the same layout.
         [mLinkId,f,mLive] var globalId = mLinkId(f,mLive[f]);
-        [mBodyForm,globalId] if (mBodyForm[globalId]>=2) {
-            [put] put("match:");
-            [num,mBodyForm,globalId] num(mBodyForm[globalId]);
-            [put] put(":");
-        }
+        [mBodyForm,globalId,put,num] if (mBodyForm[globalId]>=2 && (put("match:") || num(mBodyForm[globalId]) || put(":"))) {}
         // Verification already checked the split in mode 4. It creates
         // no expressions, frame slots, labels or runtime instructions.
         [showSource,f] showSource(f,5);
@@ -1138,11 +1137,11 @@ unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mL
         // statements. The original slice nodes still precede its copies,
         // shifting later string references. Keep the displacement of
         // each assignment and initializer in the native key relative to this body.
-        [body,f] if (body[f]) {
+        [bf] if (bf) {
             [f] var next = f+1;
             [next,nf,body] while (next<=nf[0] && !body[next]) { [next] next = next+1; }
             [next,nf,body,stTop] var stop = next<=nf[0] ? body[next] : stTop[0]+1;
-            [body,f] var rowId = body[f];
+            [bf] var rowId = bf;
             [rowId,stop] while (rowId<stop) {
                 [action,rowId] if (action[rowId]=="set" || action[rowId]=="var") {
                     [put] put("@");
@@ -1154,16 +1153,14 @@ unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mL
         // Compare the same interface rows already checked for proof reuse.
         [interfaceMatch,s] var same = interfaceMatch[s];
         // Canonical graph order alone does not identify frame slots.
-        [i,nodeCount,f] while (i<nodeCount[f]) {
-            [put] put(":");
-            [num,order,f,i] num(order[f*32+i]%32);
+        [i,ncf] while (i<ncf) {
+            [put,num,order,f32,i] if (put(":") || num(order[f32+i]%32)) {}
             [i] i = i+1;
         }
         [uses,s] var d = uses[s];
         [edge,d] while (edge[d]) {
             [impl,seen,d] var g = impl[seen[d]];
-            [put] put(":");
-            [num,mLinkId,g,mLinkSlot] num(mLinkId(g,mLinkSlot[g]));
+            [put,num,mLinkId,g,mLinkSlot] if (put(":") || num(mLinkId(g,mLinkSlot[g]))) {}
             [same,interfaceMatch,seen,d] same = same && interfaceMatch[seen[d]];
             [d] d = d+1;
         }
@@ -1213,22 +1210,22 @@ unverified proc mFunction(f) uses [mFlags,mSourcePoint,fnName,fnLine,nodeLine,mL
             [mSourcePoint,mFlags,mHistory,mPos,mBias,fnLine,f,fnName] mSourcePoint(
                 mFlags[20,1],mHistory[mFlags[20]-1,2],mPos[0],mBias[0],fnLine[f],fnName[f]);
         }
-        [mPrologue,f] mPrologue(f);
-        [body,f] if (body[f]) {
-            [mBlock,f,body,arity] mBlock(f,body[f],arity[f]);
+        [mPrologue,f,mTracksDepth,s,divergesFn] mPrologue(f,mTracksDepth(s,divergesFn[s]));
+        [bf] if (bf) {
+            [mBlock,f,bf,arity] mBlock(f,bf,arity[f]);
             [mRip] mRip("jmp","bad");
         } else {
             [] var j = 0;
-            [j,nodeCount,f] while (j<nodeCount[f]) {
-                [order,f,j] var rowId = order[f*32+j];
+            [j,ncf] while (j<ncf) {
+                [order,f32,j] var rowId = order[f32+j];
                 [mFlags] if (mFlags[20]) {
                     [mSourcePoint,mFlags,mHistory,mPos,mBias,nodeLine,rowId] mSourcePoint(
                         mFlags[20,1],mHistory[mFlags[20]-1,2],mPos[0],mBias[0],nodeLine[rowId],0);
                 }
                 [mExpr,f,nodeExpr,rowId] mExpr(f,nodeExpr[rowId]);
                 [j] j = j+1;
-                [j,nodeCount,f] if (j<nodeCount[f]) {
-                    [mEmit,mLocal,dataSlot,arity,f,rowId,nodeCount] mEmit(mLocal(dataSlot(0,arity[f],f,rowId,nodeCount[f]),1));
+                [j,ncf] if (j<ncf) {
+                    [mEmit,mLocal,dataSlot,arity,f,rowId,ncf] mEmit(mLocal(dataSlot(0,arity[f],f,rowId,ncf),1));
                 }
             }
             // Only checked expression bodies reach this exit.
