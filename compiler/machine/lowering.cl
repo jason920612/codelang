@@ -596,6 +596,24 @@ fn mSourceMarker implements SourceMarker {
     return [line,tag] = line*4+(tag==0 ? 0 : tag==65536 ? 2 : 1);
 }
 
+// Packed binary64 arithmetic on two keys in XMM0 and XMM1. Restore XMM0
+// from the stack, decode both lanes to IEEE 754, apply the SSE2 op,
+// prepare the encoded key, load the max-finite bound into RCX, and move
+// the low lane into RAX for the caller's range check.
+intent MachineVectorOp(kind:string) -> string {
+    uses [RealOperator];
+    ensures result=="660f6fc8f30f6f04244883c410660f70d0f5660f72e21f660fefc2660ffbc2660f73f23f660febc2660f70d9f5660f72e31f660fefcb660ffbcb660f73f33f660febcb"+
+        (kind=="f+" ? "660f58c1" : kind=="f-" ? "660f5cc1" : kind=="f*" ? "660f59c1" : "660f5ec1")+
+        "660f70d0f5660f72e21f660f73f001660f73d00148b9ffffffffffffef7f66480f7ec0";
+}
+proc mVectorOp implements MachineVectorOp {
+    [realOperator,kind] var opCode = realOperator(kind,0);
+    [opCode] var alu: string = opCode==1 ? "660f58c1" : opCode==2 ? "660f5cc1" :
+        opCode==3 ? "660f59c1" : "660f5ec1";
+    [alu] return "660f6fc8f30f6f04244883c410660f70d0f5660f72e21f660fefc2660ffbc2660f73f23f660febc2660f70d9f5660f72e31f660fefcb660ffbcb660f73f33f660febcb"+
+        alu+"660f70d0f5660f72e21f660f73f001660f73d00148b9ffffffffffffef7f66480f7ec0";
+}
+
 // An indexed store must finish checking its destination before evaluating
 // its RHS. Check the entire slice as an unsigned offset <= length - width.
 // Checked arrays hold a pointer in a frame slot. Raw buffers have a label.
@@ -839,7 +857,7 @@ unverified proc mLane(a,b,written,cell) uses [mPairTerm,op,val,slot,target,exten
 }
 // XMM0 receives both lanes as keys. Each operation converts its operands
 // to bit patterns and its result back, with the scalar finite check.
-unverified proc mVector(f,a,b) uses [mPairMemory,mEmit,op,child,val,mExpr,mRaw,mAddress,realOperator,mVector,mImm,mRip] {
+unverified proc mVector(f,a,b) uses [mPairMemory,mEmit,op,child,val,mExpr,mRaw,mAddress,mVectorOp,mVector,mRip] {
     [op,a] var k = op[a];
     [b,k] if (!b && k=="at") { [mEmit,mPairMemory] return mEmit(mPairMemory(0)); }
     [k,val,child,a,b] if (k=="num" || k=="id" || k=="at" && val[child[a*8]]==val[child[b*8]]) {
@@ -855,15 +873,7 @@ unverified proc mVector(f,a,b) uses [mPairMemory,mEmit,op,child,val,mExpr,mRaw,m
     [k] if (k=="fneg") { [mRaw] return mRaw("66 0f ef d2 66 0f fb d0 66 0f 6f c2"); }
     [mRaw] mRaw("48 83 ec 10 f3 0f 7f 04 24");
     [mVector,f,child,a,b] mVector(f,child[a*8+1],b ? child[b*8+1] : 0);
-    [mRaw] mRaw("66 0f 6f c8 f3 0f 6f 04 24 48 83 c4 10");
-    [mRaw] mRaw("66 0f 70 d0 f5 66 0f 72 e2 1f 66 0f ef c2 66 0f fb c2 66 0f 73 f2 3f 66 0f eb c2");
-    [mRaw] mRaw("66 0f 70 d9 f5 66 0f 72 e3 1f 66 0f ef cb 66 0f fb cb 66 0f 73 f3 3f 66 0f eb cb");
-    [realOperator,k] var realCode = realOperator(k,0);
-    [mRaw,realCode] mRaw(realCode==1 ? "66 0f 58 c1" : realCode==2 ? "66 0f 5c c1" :
-        realCode==3 ? "66 0f 59 c1" : "66 0f 5e c1");
-    [mRaw] mRaw("66 0f 70 d0 f5 66 0f 72 e2 1f 66 0f 73 f0 01 66 0f 73 d0 01");
-    [mImm] mImm(1,9218868437227405311);
-    [mRaw] mRaw("66 48 0f 7e c0");
+    [mRaw,mVectorOp,k] mRaw(mVectorOp(k));
     [mRip] mRip("cmp rax rcx ja","bad");
     [mRaw] mRaw("66 0f 70 d8 ee 66 48 0f 7e d8");
     [mRip] mRip("cmp rax rcx ja","bad");

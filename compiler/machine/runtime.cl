@@ -685,28 +685,117 @@ proc mConsoleStart implements MachineConsoleStart {
     proof { split step at 5; }
 }
 
+// Map transfer mode to the target error label.
+intent MachineTransferFault(mode:0..2) -> string {
+    uses [];
+    ensures result==(mode==1 ? "sys_file_error" : mode==2 ? "file_write_failed" : "bad");
+}
+fn mTransferFault implements MachineTransferFault {
+    return [mode] = mode==1 ? "sys_file_error" : mode==2 ? "file_write_failed" : "bad";
+}
+
+// Synchronous read/write preamble. Linux encodes the EINTR retry loop
+// inline with a short JE displacement.
+intent MachineTransferCode(windows:0..1, mode:0..2) -> string {
+    uses [MachineRel8];
+    ensures result==(windows==1 ? "4889d94889f24989f84c8d4c242848c744242000000000" :
+        mode==1 ? "4889fa4889dfb8000000000f054883f8fc74f34889d74885c0" :
+        "4889fa4889dfb8010000000f054883f8fc74f34889d74885c0");
+}
+proc mTransferCode implements MachineTransferCode {
+    [windows] if (windows==1) {
+        [] return "4889d94889f24989f84c8d4c242848c744242000000000";
+    }
+    [] var setup: string="4889fa4889df";
+    [setup] var retry=#setup/2;
+    [mode] var transferBody: string=(mode==1 ? "b800000000" : "b801000000")+"0f054883f8fc74";
+    [retry,transferBody] var afterRetry=retry+#transferBody/2+1;
+    [setup,transferBody,mRel8,retry,afterRetry] return setup+transferBody+mRel8(retry-afterRetry,"0123456789abcdef")+"4889d74885c0";
+}
+
+// Linux open(path, O_RDONLY) with EINTR retry loop.
+intent MachineLinuxOpen() -> string {
+    uses [MachineRel8];
+    ensures result=="4c89e731f6b8020000000f054883f8fc74f3";
+}
+proc mLinuxOpen implements MachineLinuxOpen {
+    [] var setup: string="4c89e731f6";
+    [setup] var openAt=#setup/2;
+    [] var loop: string="b8020000000f054883f8fc74";
+    [openAt,loop] var afterOpen=openAt+#loop/2+1;
+    [setup,loop,mRel8,openAt,afterOpen] return setup+loop+mRel8(openAt-afterOpen,"0123456789abcdef");
+}
+
+// Scan NUL-terminated path in R12 into length RDX, then select stderr (2).
+intent MachineFileErrorCode() -> string {
+    uses [MachineRel8];
+    ensures result=="4c89e131d2803c1100740548ffc2ebf5b802000000";
+}
+proc mFileErrorCode implements MachineFileErrorCode {
+    [] var setup: string="4c89e131d2";
+    [setup] var countAt=#setup/2;
+    [] var check: string="803c110074";
+    [countAt,check] var afterCheck=countAt+#check/2+1;
+    [] var step: string="48ffc2eb";
+    [afterCheck,step] var reportAt=afterCheck+#step/2+1;
+    [setup,check,mRel8,reportAt,afterCheck,step,countAt] return setup+check+mRel8(reportAt-afterCheck,"0123456789abcdef")+step+mRel8(countAt-reportAt,"0123456789abcdef")+"b802000000";
+}
+
+// Format signed 64-bit decimal backwards into the 24-byte buffer at RDI.
+intent MachineStreamDecimal() -> string {
+    uses [MachineRel8];
+    ensures result=="4883c7184889f941b80a0000004885c0790348f7d831d249f7f080c23048ffcf88174885c075ee4885f6790648ffcfc6072d4829f94889f8c3";
+}
+proc mStreamDecimal implements MachineStreamDecimal {
+    [] var digits: string="0123456789abcdef";
+    [] var prep: string="4883c7184889f941b80a0000004885c079";
+    [prep] var afterSign=#prep/2+1;
+    [] var negate: string="48f7d8";
+    [afterSign,negate] var digitAt=afterSign+#negate/2;
+    [] var digitBody: string="31d249f7f080c23048ffcf88174885c075";
+    [digitAt,digitBody] var afterDigit=digitAt+#digitBody/2+1;
+    [] var checkNeg: string="4885f679";
+    [afterDigit,checkNeg] var afterNeg=afterDigit+#checkNeg/2+1;
+    [] var minus: string="48ffcfc6072d";
+    [afterNeg,minus] var digitsAt=afterNeg+#minus/2;
+    [prep,mRel8,digitAt,afterSign,digits,negate,digitBody,afterDigit,checkNeg,digitsAt,afterNeg,minus] return prep+mRel8(digitAt-afterSign,digits)+negate+digitBody+mRel8(digitAt-afterDigit,digits)+checkNeg+mRel8(digitsAt-afterNeg,digits)+minus+"4829f94889f8c3";
+}
+
+// Advance RSI across ordinary bytes until a control byte, quote, or backslash.
+intent MachineStreamScan() -> string {
+    uses [MachineRel8];
+    ensures result=="4889f28a063c20720d3c2274093c5c740548ffc6ebed4839d6";
+}
+proc mStreamScan implements MachineStreamScan {
+    [] var digits: string="0123456789abcdef";
+    [] var start: string="4889f2";
+    [start] var scanAt=#start/2;
+    [] var lowTest: string="8a063c2072";
+    [scanAt,lowTest] var afterLow=scanAt+#lowTest/2+1;
+    [] var quoteTest: string="3c2274";
+    [afterLow,quoteTest] var afterQuote=afterLow+#quoteTest/2+1;
+    [] var slash: string="3c5c74";
+    [afterQuote,slash] var afterSlash=afterQuote+#slash/2+1;
+    [] var step: string="48ffc6eb";
+    [afterSlash,step] var escapeAt=afterSlash+#step/2+1;
+    [start,lowTest,mRel8,escapeAt,afterLow,digits,quoteTest,afterQuote,slash,afterSlash,step,scanAt] return start+lowTest+mRel8(escapeAt-afterLow,digits)+quoteTest+mRel8(escapeAt-afterQuote,digits)+slash+mRel8(escapeAt-afterSlash,digits)+step+mRel8(scanAt-escapeAt,digits)+"4839d6";
+}
+
 // One synchronous transfer. RBX = file, RSI = address, RDI = remaining.
 // Linux may interrupt a syscall before transferring a single byte.
-unverified proc mTransfer(mode) uses [mWindows,mRaw,mApi,mRip,mFresh,mMark,mImm,mNext] {
-    [mode] var reading=mode==1;
-    [mode,reading] var failure = reading ? "sys_file_error" : mode==2 ? "file_write_failed" : "bad";
+unverified proc mTransfer(mode) uses [mWindows,mRaw,mApi,mRip,mTransferCode,mTransferFault] {
+    [mRaw,mTransferCode,mWindows,mode] mRaw(mTransferCode(mWindows[0],mode));
     [mWindows] if (mWindows[0]) {
-        [mRaw] mRaw("4889d9 4889f2 4989f8 4c8d4c2428 48c744242000000000");
-        [mApi,reading] mApi(reading ? "ReadFile" : "WriteFile");
-        [mRip,failure] mRip("test eax je",failure);
+        [mApi,mode] mApi(mode==1 ? "ReadFile" : "WriteFile");
+        [mRip,mTransferFault,mode] mRip("test eax je",mTransferFault(mode));
         [mRaw] return mRaw("8b442428");
     }
-    [mFresh,mNext] var retry = mFresh(mNext);
-    [mRaw] mRaw("4889fa 4889df");
-    [mMark,retry] mMark(retry);
-    [mImm,reading] mImm(0,reading ? 0 : 1);
-    [mRaw] mRaw("0f05 4883f8fc"); [mRip,retry] mRip("je",retry);
-    [mRaw] mRaw("4889d7 4885c0"); [mRip,failure] return mRip("js",failure);
+    [mRip,mTransferFault,mode] return mRip("js",mTransferFault(mode));
 }
 
 // sys_init is the first call on the process stack. Linux already provides
 // byte strings. Convert the Windows UTF-16 vector once, rejecting bad UTF-16.
-unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mApi,mRip,mBss,mImm,mTransfer,mBool,mLit,mOsExit,mIoReturn] {
+unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mApi,mRip,mBss,mImm,mTransfer,mBool,mLit,mOsExit,mIoReturn,mLinuxOpen,mFileErrorCode] {
     [mMark] mMark("sys_init"); [mRaw] mRaw("fc");
     [mWindows] if (mWindows[0]) {
         [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
@@ -757,9 +846,7 @@ unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mA
         [mRaw] mRaw("c744242003000000 c744242880000000 48c744243000000000");
         [mApi] mApi("CreateFileW"); [mRaw] mRaw("4883f8ff"); [mRip] mRip("je","sys_file_error");
     } else {
-        [mRaw] mRaw("4c89e7"); [mImm] mImm(6,0);
-        [mMark] mMark("sys_open"); [mImm] mImm(0,2);
-        [mRaw] mRaw("0f05 4883f8fc"); [mRip] mRip("je","sys_open");
+        [mRaw,mLinuxOpen] mRaw(mLinuxOpen());
         [mRip] mRip("test rax js","sys_file_error");
     }
     [mRaw] mRaw("4889c3 4d85ff"); [mRip] mRip("jne","sys_compare");
@@ -791,10 +878,8 @@ unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mA
     [mRaw,mIoReturn,mWindows] mRaw(mIoReturn(mWindows[0],1));
 
     // R12 retains the original UTF-8 path, even after conversion.
-    [mMark] mMark("sys_file_error"); [mRaw] mRaw("4c89e1"); [mImm] mImm(2,0);
-    [mMark] mMark("sys_count"); [mRaw] mRaw("803c1100"); [mRip] mRip("je","sys_report");
-    [mRaw] mRaw("48ffc2"); [mRip] mRip("jmp","sys_count");
-    [mMark] mMark("sys_report"); [mImm] mImm(0,2); [mRip] mRip("call","sys_write");
+    [mMark] mMark("sys_file_error"); [mRaw,mFileErrorCode] mRaw(mFileErrorCode());
+    [mRip] mRip("call","sys_write");
     [mRip,mLit] mRip("lea rcx",mLit(": cannot read file\n"));
     [mImm] mImm(2,19); [mImm] mImm(0,2); [mRip] mRip("call","sys_write");
     [mRip] mRip("call","flush"); [mImm] mImm(0,2); [mRip] mRip("jmp","sys_exit");
@@ -890,7 +975,7 @@ unverified proc mMessage(message) uses [mRip,mLit] {
     [mRip,mLit,message] mRip("lea rax",mLit(message)); [mRip] return mRip("call","stream_message");
 }
 
-unverified proc mStream(borrowed) uses [mReadLimit,mFlags,size,bufIndex,mError,mBss,mMark,mRip,mRaw,mImm,mLit,mFresh,mNext,mEmit,mEscapeProbe,mRel,mPos,mRefCount,mRefs,mEscapeText,mMessage,mFault] {
+unverified proc mStream(borrowed) uses [mReadLimit,mFlags,size,bufIndex,mError,mBss,mMark,mRip,mRaw,mImm,mLit,mFresh,mNext,mEmit,mEscapeProbe,mRel,mPos,mRefCount,mRefs,mEscapeText,mMessage,mFault,mStreamDecimal,mStreamScan] {
     // A null cursor selects stdout. Captured bytes reserve one extra
     // byte for the terminating NUL. Only finish allocates a text handle.
     [mBss] var captured = mBss(4194305);
@@ -947,22 +1032,14 @@ unverified proc mStream(borrowed) uses [mReadLimit,mFlags,size,bufIndex,mError,m
 
     // At most 19 digits and a sign, generated backwards by unsigned div.
     [mMark] mMark("stream_decimal"); [mRaw] mRaw("4889c6"); [mRip,mBss] mRip("lea rdi",mBss(24));
-    [mRaw] mRaw("4883c718 4889f9"); [mImm] mImm(8,10);
-    [mRip] mRip("test rax jns","stream_digit"); [mRaw] mRaw("48f7d8");
-    [mMark] mMark("stream_digit"); [mRaw] mRaw("31d2 49f7f0 80c230 48ffcf 8817 4885c0");
-    [mRip] mRip("jne","stream_digit");
-    [mRaw] mRaw("4885f6"); [mRip] mRip("jns","stream_digits"); [mRaw] mRaw("48ffcf c6072d");
-    [mMark] mMark("stream_digits"); [mRaw] mRaw("4829f9 4889f8 c3");
+    [mRaw,mStreamDecimal] mRaw(mStreamDecimal());
 
     // Quote runs of ordinary bytes in one write. RSI resumes at the next
     // byte of the immutable input even if the current span caused a flush.
     [mMark] mMark("rt_quote"); [mRip] mRip("call","ptr"); [mRaw] mRaw("50");
     [mRip,mLit] mRip("lea rax",mLit("\"")); [mRip] mRip("call","stream"); [mRaw] mRaw("5e");
-    [mMark] mMark("stream_run"); [mRaw] mRaw("4889f2");
-    [mMark] mMark("stream_scan"); [mRaw] mRaw("8a06 3c20"); [mRip] mRip("jb","stream_escape");
-    [mRaw] mRaw("3c22"); [mRip] mRip("je","stream_escape"); [mRaw] mRaw("3c5c"); [mRip] mRip("je","stream_escape");
-    [mRaw] mRaw("48ffc6"); [mRip] mRip("jmp","stream_scan");
-    [mMark] mMark("stream_escape"); [mRaw] mRaw("4839d6"); [mRip] mRip("je","stream_special");
+    [mMark] mMark("stream_run"); [mRaw,mStreamScan] mRaw(mStreamScan());
+    [mRip] mRip("je","stream_special");
     [mRaw] mRaw("56 4889d0 4889f1 4829d1"); [mRip] mRip("call","stream_write"); [mRaw] mRaw("5e");
     [mMark] mMark("stream_special"); [mRaw] mRaw("0fb606 4885c0"); [mRip] mRip("je","stream_close");
     [mRaw] mRaw("48ffc6");

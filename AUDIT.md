@@ -2,9 +2,17 @@
 
 ## 證明涵蓋到哪裡
 
-[Mac ARM64 自舉編譯器](compiler/macos.clproj)有 637 個嚴格實作和 124 個明列的豁免程序，詳見[區域陣列移交](#1386-mac-區域陣列移交)、[切片與長度的驗證成本](#1385-切片與長度的驗證成本)、[迴圈寫入範圍](#1384-迴圈寫入範圍)與[Mac 後端稽核](#1383-mac-區域整數堆積陣列)。[Windows 和 Linux AMD64 版本](compiler/self.clproj)有 973 個嚴格實作和 181 個豁免程序。[參考前端](#1387-參考前端的可達程序)有 848 個嚴格實作和 141 個豁免程序。[Mac 單檔應用程式編譯器](#1390-mac-浮點與向量)沿用其中的原始檔，有 832 個嚴格實作和 126 個豁免程序。標記 `unverified` 的程序仍須通過依賴、存取及結構檢查。這些程序中包含證明器及程式碼產生器的重要邏輯。**整個編譯器仍未完成形式化驗證。**
+[Mac ARM64 自舉編譯器](compiler/macos.clproj)有 637 個嚴格實作和 124 個明列的豁免程序，詳見[區域陣列移交](#1386-mac-區域陣列移交)、[切片與長度的驗證成本](#1385-切片與長度的驗證成本)、[迴圈寫入範圍](#1384-迴圈寫入範圍)與[Mac 後端稽核](#1383-mac-區域整數堆積陣列)。[Windows 和 Linux AMD64 版本](compiler/self.clproj)有 980 個嚴格實作和 181 個豁免程序。[參考前端](#1387-參考前端的可達程序)有 848 個嚴格實作和 141 個豁免程序。[Mac 單檔應用程式編譯器](#1390-mac-浮點與向量)沿用其中的原始檔，有 832 個嚴格實作和 126 個豁免程序。標記 `unverified` 的程序仍須通過依賴、存取及結構檢查。這些程序中包含證明器及程式碼產生器的重要邏輯。**整個編譯器仍未完成形式化驗證。**
 
 應用作者可以用 `ensures` 寫出唯一的預期結果，讓編譯器針對所有合法輸入檢查。若同一輸入允許多個結果，`allows` 只保證回傳值符合所寫關係。`--strict` 同時拒絕多解宣告與豁免。若規格本身寫錯，唯一性也無法判定人的本意。專案可透過已核對的契約基準防止實作與規格一起漂移。
+
+### 1.424 AMD64 執行期短跳轉與向量運算契約
+
+在 [compiler/machine/runtime.cl](compiler/machine/runtime.cl) 與 [compiler/machine/lowering.cl](compiler/machine/lowering.cl) 新增 7 個嚴格契約（僅影響 `compiler/self.clproj`）：`MachineTransferFault`（self/1.331 皆 23 步，3 路徑）、`MachineTransferCode`（302/302 步，4 路徑）、`MachineLinuxOpen`（77/77 步，1 路徑）、`MachineFileErrorCode`（139/139 步，1 路徑）、`MachineStreamDecimal`（209/209 步，1 路徑）、`MachineStreamScan`（260/260 步，1 路徑）、`MachineVectorOp`（436/476 步，8 路徑）。已試探的 `mFrameSetup` 使 `mPrologue` 依賴欄位增加 3 格，已還原。
+
+仍豁免且上限嚴格收斂（敘述／運算式／依賴欄位）：`mStream`（227/597/530 → 205/545/490）、`mSystem`（152/402/341 → 139/369/319）、`mTransfer`（15/48/47 → 6/24/27）、`mVector`（27/130/90 → 20/100/75）。AMD64 嚴格實作增至 980，豁免程序維持 181（合計 9,911/46,843/38,558 → 9,860/46,704/38,461，-51/-139/-97）。實際 OS 系統呼叫、外層迴圈、串流狀態與向量記憶定址仍豁免。
+
+驗證：改寫 `mStreamDecimal`（-13 B）、`mStreamScan`（-15 B）、`mFileErrorCode`（-14 B）為短跳轉與緊湊立即值，`one.exe`（由 1.423 建置）`.text` 為 `0x13e51a`，第二代起固定點為 `0x13e4f0`（-42 B）：`two.exe == three.exe == pinned2.exe` = `9520533efa04f9f2e0a4a54407ab6f61da00a83e288919c34ee3a2920a24b32d`（1,337,344 位元組）；Linux 交叉編譯 `clself-linux` = `a8c041802a7631123c04ab0b90b0deaa67addf48b89118167bb7e17412a71532`（1,342,648 位元組）。證明總步數：self `914,352`（+1,446）、1.331 種子 `970,857`（+1,486），皆低於 `1,000,000` 上限；`arm64.clproj` 與 `reference.clproj` 檢查均通過。`macos.clproj`、`arm64.clproj`、`reference.clproj` 與 C／Python 種子未受影響。
 
 ### 1.423 共用分支綁定與區塊輸出
 
