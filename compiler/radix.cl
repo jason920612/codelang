@@ -290,11 +290,11 @@ proc readStart implements ReadStart {
 // Only a charged slot strictly below the published end may be read.
 // Its successor is positive, at most 1024, and consumes exactly one
 // position. Zero refuses the lookup without spending any steps.
-intent ProbeRead(meter[1]: 0..1000000, position: 0..1024, reads[3]: 0..131056) -> 0..1024 {
+intent ProbeRead(meter[1]: 0..10000000, position: 0..1024, reads[3]: 0..131056) -> 0..1024 {
     uses [ChargeSteps];
     requires reads[0] <= 1024;
-    updates meter[0] = position < reads[0] && meter[0] < 1000000 ? meter[0]+1 : meter[0];
-    ensures result == (position < reads[0] && meter[0] < 1000000 ? position+1 : 0) &&
+    updates meter[0] = position < reads[0] && meter[0] < 10000000 ? meter[0]+1 : meter[0];
+    ensures result == (position < reads[0] && meter[0] < 10000000 ? position+1 : 0) &&
         (result == 0 || position < 1024 && result <= reads[0] && reads[0]-result < reads[0]-position);
 }
 proc probeRead implements ProbeRead {

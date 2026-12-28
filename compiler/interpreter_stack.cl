@@ -1,12 +1,12 @@
 // A pending expression cannot be entered a second time. Completing a
 // child releases its edge. A root never needs an edge to return through.
 // Rejecting a fresh node consumes no steps and leaves no pending edge.
-intent EnterNode(edgeSlot[1]: 0..1048575, nodeId: 1..131071, linkId: 0..1048575, meter[1]: 0..1000000) -> 0..131071 {
+intent EnterNode(edgeSlot[1]: 0..1048575, nodeId: 1..131071, linkId: 0..1048575, meter[1]: 0..10000000) -> 0..131071 {
     uses [ChargeSteps];
     requires edgeSlot[0] == 0 && (linkId == 0 || linkId >= 8 && linkId / 8 != nodeId);
-    updates edgeSlot[0] = meter[0] < 1000000 ? linkId : 0;
-    updates meter[0] = meter[0] < 1000000 ? meter[0]+1 : meter[0];
-    ensures result == (meter[0] == 1000000 ? 0 : nodeId);
+    updates edgeSlot[0] = meter[0] < 10000000 ? linkId : 0;
+    updates meter[0] = meter[0] < 10000000 ? meter[0]+1 : meter[0];
+    ensures result == (meter[0] == 10000000 ? 0 : nodeId);
 }
 
 // Zero is reserved for the root frame. A child has 64 scalar slots.

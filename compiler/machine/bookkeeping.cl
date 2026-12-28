@@ -227,10 +227,10 @@ proc baselinePath implements BaselinePath {
 
 // A rejected charge leaves the counter at its last valid value. Fresh
 // proof work, interpreter steps and restored proofs use the same bound.
-intent ChargeSteps(meter[1]: 0..1000000, cost: 0..1000000) -> 0..1 {
+intent ChargeSteps(meter[1]: 0..10000000, cost: 0..10000000) -> 0..1 {
     uses [RemainingSteps];
-    updates meter[0] = meter[0] + cost <= 1000000 ? meter[0] + cost : meter[0];
-    ensures result == (meter[0] + cost <= 1000000 ? 1 : 0);
+    updates meter[0] = meter[0] + cost <= 10000000 ? meter[0] + cost : meter[0];
+    ensures result == (meter[0] + cost <= 10000000 ? 1 : 0);
 }
 proc chargeSteps implements ChargeSteps {
     [withinBudget,meter,cost] var accepted = withinBudget(meter[0],cost);
@@ -240,14 +240,14 @@ proc chargeSteps implements ChargeSteps {
 
 // The radix exceeds the full step budget by one. A proof records only
 // its own cost, independent of the order of unrelated functions.
-intent PackProof(totalPaths: 1..1024, start: 0..1000000, end: 0..1000000) -> 1000001..1025001024 {
+intent PackProof<i64>(totalPaths: 1..1024, start: 0..10000000, end: 0..10000000) -> 10000001..10250001024 {
     uses [];
     requires end >= start;
-    ensures result == totalPaths * 1000001 + (end - start) &&
-            result / 1000001 == totalPaths && result % 1000001 == end - start;
+    ensures result == totalPaths * 10000001 + (end - start) &&
+            result / 10000001 == totalPaths && result % 10000001 == end - start;
 }
 fn packProof implements PackProof {
-    return [totalPaths,start,end] = totalPaths * 1000001 + (end - start);
+    return [totalPaths,start,end] = totalPaths * 10000001 + (end - start);
 }
 
 // Only the terminal edge completes an import scan. A missed interface
@@ -268,33 +268,33 @@ proc nextImport implements NextImport {
 // Returning 0 requests a fresh proof. Only a valid hit consumes its
 // recorded cost. A hit over budget returns -1 without charging it.
 // Callers see this function's interface even if its body needs a proof.
-intent RestoreProof(savedPaths[1]: 0..1024, budget[1]: 0..1000000, hits[1]: 0..1024,
-                    published[1]: 0..1, own: 0..1, imports: -1..0, packed: 0..1025001024) -> -1..1 {
+intent RestoreProof<i64>(savedPaths[1]: 0..1024, budget[1]: 0..10000000, hits[1]: 0..1024,
+                    published[1]: 0..1, own: 0..1, imports: -1..0, packed: 0..10250001024) -> -1..1 {
     uses [Reuse,RemainingSteps];
     requires savedPaths[0] == 0 && hits[0] < 1024 && published[0] == 0 &&
-        (packed == 0 || packed >= 1000001);
-    updates savedPaths[0] = packed != 0 && own == 1 && imports == 0 && budget[0] + packed % 1000001 <= 1000000 ?
-        packed / 1000001 : 0;
-    updates budget[0] = packed != 0 && own == 1 && imports == 0 && budget[0] + packed % 1000001 <= 1000000 ?
-        budget[0] + packed % 1000001 : budget[0];
-    updates hits[0] = packed != 0 && own == 1 && imports == 0 && budget[0] + packed % 1000001 <= 1000000 ?
+        (packed == 0 || packed >= 10000001);
+    updates savedPaths[0] = packed != 0 && own == 1 && imports == 0 && budget[0] + packed % 10000001 <= 10000000 ?
+        packed / 10000001 : 0;
+    updates budget[0] = packed != 0 && own == 1 && imports == 0 && budget[0] + packed % 10000001 <= 10000000 ?
+        budget[0] + packed % 10000001 : budget[0];
+    updates hits[0] = packed != 0 && own == 1 && imports == 0 && budget[0] + packed % 10000001 <= 10000000 ?
         hits[0] + 1 : hits[0];
     updates published[0] = own == 1 && (packed == 0 || imports != 0 ||
-        budget[0] + packed % 1000001 <= 1000000) ? 1 : 0;
+        budget[0] + packed % 10000001 <= 10000000) ? 1 : 0;
     ensures result == (packed == 0 || own == 0 || imports != 0 ? 0 :
-        budget[0] + packed % 1000001 <= 1000000 ? 1 : -1);
+        budget[0] + packed % 10000001 <= 10000000 ? 1 : -1);
 }
 proc restoreProof implements RestoreProof {
     [canReuse,packed,own,imports] var eligible = canReuse(packed != 0 ? 1 : 0,own,imports == 0 ? 1 : 0);
-    [packed] var cost: 0..1000000 = packed % 1000001;
+    [packed] var cost: 0..10000000 = packed % 10000001;
     [eligible,withinBudget,budget,cost] var accepted = eligible == 1 ? withinBudget(budget[0],cost) : 0;
-    [accepted,savedPaths,packed] savedPaths[0] = accepted == 1 ? packed / 1000001 : 0;
+    [accepted,savedPaths,packed] savedPaths[0] = accepted == 1 ? packed / 10000001 : 0;
     [accepted,budget,cost] budget[0] = accepted == 1 ? budget[0] + cost : budget[0];
     [accepted,hits] hits[0] = accepted == 1 ? hits[0] + 1 : hits[0];
     [published,eligible,accepted,own] published[0] = eligible == 1 && accepted == 0 ? 0 : own;
-    [savedPaths,cost,packed,accepted] assert accepted == 0 || savedPaths[0] * 1000001 + cost == packed;
+    [savedPaths,cost,packed,accepted] assert accepted == 0 || savedPaths[0] * 10000001 + cost == packed;
     [eligible,accepted] return eligible == 0 ? 0 : accepted == 1 ? 1 : -1;
-    proof { split packed at 1000001; }
+    proof { split packed at 10000001; }
 }
 
 intent SourceFile(position: 0..129048577) -> 0..64 {
@@ -532,8 +532,8 @@ proc memberStep implements MemberStep {
 
 // Select only an input slot of this implementation. A missing request
 // returns -1, an unresolved or out-of-scope parameter returns -2.
-intent BeginProof(initial[1]: 0..1000000, active[1]: 0..1, found[1]: -1..1,
-                  used: 0..1000000, width: 0..1, requested: 0..65535,
+intent BeginProof(initial[1]: 0..10000000, active[1]: 0..1, found[1]: -1..1,
+                  used: 0..10000000, width: 0..1, requested: 0..65535,
                   position: -1..63, params: 0..8) -> -2..7 {
     uses [];
     updates initial[0] = used;

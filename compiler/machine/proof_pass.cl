@@ -64,41 +64,41 @@ proc mProofDependency implements ProofDependency {
 
 // Reject leading zeroes and non-decimal input. The guard keeps every
 // intermediate inside the same bound as the original proof counter.
-intent ProofBudgetDigit(prior:0..1000000, ch:0..255) -> -1..1000000 {
+intent ProofBudgetDigit(prior:0..10000000, ch:0..255) -> -1..10000000 {
     uses [];
-    ensures result==(ch<48 || ch>57 || prior==0 && ch==48 || prior*10+ch-48>1000000 ?
+    ensures result==(ch<48 || ch>57 || prior==0 && ch==48 || prior*10+ch-48>10000000 ?
         -1 : prior*10+ch-48);
 }
 proc mBudgetDigit implements ProofBudgetDigit {
     [ch,prior] if (ch<48 || ch>57 || prior==0 && ch==48) { [] return -1; }
     [prior,ch] var value = prior*10+ch-48;
-    [value] return value>1000000 ? -1 : value;
+    [value] return value>10000000 ? -1 : value;
 }
 
 // Reserve the unused prefix of the normal meter. No change to the
 // charging rule or the packed cache format. A zero request preserves
 // the single shared meter across all batches.
-intent ProofBudgetStart(meter[1]:0..1000000, requested:0..1000000) -> 0..1000000 {
+intent ProofBudgetStart(meter[1]:0..10000000, requested:0..10000000) -> 0..10000000 {
     uses [];
-    updates meter[0] = requested==0 ? meter[0] : 1000000-requested;
-    ensures result==(requested==0 ? meter[0] : 1000000-requested);
+    updates meter[0] = requested==0 ? meter[0] : 10000000-requested;
+    ensures result==(requested==0 ? meter[0] : 10000000-requested);
 }
 proc mBudgetStart implements ProofBudgetStart {
-    [requested,meter] meter[0] = requested==0 ? meter[0] : 1000000-requested;
+    [requested,meter] meter[0] = requested==0 ? meter[0] : 10000000-requested;
     [meter] return meter[0];
 }
 
 // A cache hit has the same charge as a new proof. A rejected charge
 // is not counted. Return the cost of this function or its entire scope.
-intent ProofCost(meter:0..1000000, initial:0..1000000, requested:0..1000000, scope:0..1) -> 0..1000000 {
+intent ProofCost(meter:0..10000000, initial:0..10000000, requested:0..10000000, scope:0..1) -> 0..10000000 {
     uses [];
-    requires meter>=initial && (requested==0 || initial+requested>=1000000);
-    ensures result==(scope==0 ? meter-initial : requested==0 ? meter : meter+requested-1000000);
+    requires meter>=initial && (requested==0 || initial+requested>=10000000);
+    ensures result==(scope==0 ? meter-initial : requested==0 ? meter : meter+requested-10000000);
 }
 proc mProofCost implements ProofCost {
     [scope] if (scope==0) { [meter,initial] return meter-initial; }
     [requested] if (requested==0) { [meter] return meter; }
-    [meter,requested] return meter+requested-1000000;
+    [meter,requested] return meter+requested-10000000;
 }
 
 intent ProofCostLabel(owner:string, name:string, status:0..3) -> string {
@@ -238,7 +238,7 @@ unverified proc reuseProof(f,s) uses [mProofSite,mEventId,mEventPolicy,put,fnNam
     [proof,number] var packed = proof ? number(proof) : 0;
     [restoreProof,paths,f,steps,proofHits,interfaceMatch,s,own,d,packed]
         var decision = restoreProof(paths[f,1],steps,proofHits,interfaceMatch[s,1],own,d,packed);
-    [decision] if (decision<0) { [mProofSite,packed] mProofSite[1] = packed%1000001; [error] error("proof-budget"); }
+    [decision] if (decision<0) { [mProofSite,packed] mProofSite[1] = packed%10000001; [error] error("proof-budget"); }
     [decision] if (!decision) {
         [warn] warn("verify "); [warn,name] warn(name); [warn] warn("\n");
         [verifyOne,f,s] verifyOne(f,s);

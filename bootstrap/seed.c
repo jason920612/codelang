@@ -404,7 +404,7 @@ static long long f_canReuse(long long v0, long long v1, long long v2) {
     return v3;
 }
 static long long f_withinBudget(long long v0, long long v1) {
-    long long v2 = ((v1 <= ((1000000LL) - v0)) ? (1LL) : (0LL));
+    long long v2 = ((v1 <= ((10000000LL) - v0)) ? (1LL) : (0LL));
     return v2;
 }
 static long long f_nextIndex(long long v0, long long v1) {
@@ -3646,8 +3646,8 @@ v0[(0LL)]=((v2 == (1LL)) ? (v0[(0LL)] + v1) : v0[(0LL)]);
 return v2;
 }
 static V z_chargeSteps(V v0[1],V v1){
-for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1000000LL) cl_stop("argument-range");
-if(v1<0LL||v1>1000000LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>10000000LL) cl_stop("argument-range");
+if(v1<0LL||v1>10000000LL) cl_stop("argument-range");
 return f_chargeSteps(v0,v1);}
 static long long f_takeHistory(long long v0[1], long long v1, long long v2, long long v3) {
 long long v4=f_chargeSteps(v0, (1LL));
@@ -3672,7 +3672,7 @@ return f_takeHistory(v0, v2[(0LL)], v2[(1LL)], v3);
 return f_takeHistory(v0, (v1 / (32768LL)), (v1 % (32768LL)), v3);
 }
 static V z_walkStep(V v0[1],V v1,const V v2[3],V v3){
-for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1000000LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>10000000LL) cl_stop("argument-range");
 if(v1<-1LL||v1>268435455LL) cl_stop("argument-range");
 for(int j=0;j<3;++j) if(v2[j]<0LL||v2[j]>32767LL) cl_stop("argument-range");
 if(v3<-16383LL||v3>131056LL) cl_stop("argument-range");
@@ -4069,13 +4069,13 @@ if(v3<0LL||v3>65535LL) cl_stop("argument-range");
 if(v4<0LL||v4>65535LL) cl_stop("argument-range");
 return f_baselinePath(v0,v1,v2,v3,v4);}
 static long long f_packProof(long long v0, long long v1, long long v2) {
-    long long v3 = ((v0 * (1000001LL)) + (v2 - v1));
+    long long v3 = ((v0 * (10000001LL)) + (v2 - v1));
     return v3;
 }
 static V z_packProof(V v0,V v1,V v2){
 if(v0<1LL||v0>1024LL) cl_stop("argument-range");
-if(v1<0LL||v1>1000000LL) cl_stop("argument-range");
-if(v2<0LL||v2>1000000LL) cl_stop("argument-range");
+if(v1<0LL||v1>10000000LL) cl_stop("argument-range");
+if(v2<0LL||v2>10000000LL) cl_stop("argument-range");
 if(!((v2 >= v1))) cl_stop("precondition");
 return f_packProof(v0,v1,v2);}
 static long long f_nextImport(long long v0, long long v1, long long v2, long long v3, long long v4) {
@@ -4096,9 +4096,9 @@ if(v4<0LL||v4>1LL) cl_stop("argument-range");
 return f_nextImport(v0,v1,v2,v3,v4);}
 static long long f_restoreProof(long long v0[1], long long v1[1], long long v2[1], long long v3[1], long long v4, long long v5, long long v6) {
 long long v7=f_canReuse(((v6 != (0LL)) ? (1LL) : (0LL)), v4, ((v5 == (0LL)) ? (1LL) : (0LL)));
-long long v8=(v6 % (1000001LL));
+long long v8=(v6 % (10000001LL));
 long long v9=((v7 == (1LL)) ? f_withinBudget(v1[(0LL)], v8) : (0LL));
-v0[(0LL)]=((v9 == (1LL)) ? (v6 / (1000001LL)) : (0LL));
+v0[(0LL)]=((v9 == (1LL)) ? (v6 / (10000001LL)) : (0LL));
 v1[(0LL)]=((v9 == (1LL)) ? (v1[(0LL)] + v8) : v1[(0LL)]);
 v2[(0LL)]=((v9 == (1LL)) ? (v2[(0LL)] + (1LL)) : v2[(0LL)]);
 v3[(0LL)]=(((v7 == (1LL)) && (v9 == (0LL))) ? (0LL) : v4);
@@ -4106,13 +4106,13 @@ return ((v7 == (0LL)) ? (0LL) : ((v9 == (1LL)) ? (1LL) : (-1LL)));
 }
 static V z_restoreProof(V v0[1],V v1[1],V v2[1],V v3[1],V v4,V v5,V v6){
 for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1024LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>1000000LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>10000000LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v2[j]<0LL||v2[j]>1024LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v3[j]<0LL||v3[j]>1LL) cl_stop("argument-range");
 if(v4<0LL||v4>1LL) cl_stop("argument-range");
 if(v5<-1LL||v5>0LL) cl_stop("argument-range");
-if(v6<0LL||v6>1025001024LL) cl_stop("argument-range");
-if(!(((((v0[(0LL)] == (0LL)) && (v2[(0LL)] < (1024LL))) && (v3[(0LL)] == (0LL))) && ((v6 == (0LL)) || (v6 >= (1000001LL)))))) cl_stop("precondition");
+if(v6<0LL||v6>10250001024LL) cl_stop("argument-range");
+if(!(((((v0[(0LL)] == (0LL)) && (v2[(0LL)] < (1024LL))) && (v3[(0LL)] == (0LL))) && ((v6 == (0LL)) || (v6 >= (10000001LL)))))) cl_stop("precondition");
 return f_restoreProof(v0,v1,v2,v3,v4,v5,v6);}
 static long long f_sourceFile(long long v0) {
     long long v1 = (v0 / (2000000LL));
@@ -4307,10 +4307,10 @@ return (-2LL);
 return ((v6 < (0LL)) ? (-2LL) : v6);
 }
 static V z_beginProof(V v0[1],V v1[1],V v2[1],V v3,V v4,V v5,V v6,V v7){
-for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1000000LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>10000000LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>1LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v2[j]<-1LL||v2[j]>1LL) cl_stop("argument-range");
-if(v3<0LL||v3>1000000LL) cl_stop("argument-range");
+if(v3<0LL||v3>10000000LL) cl_stop("argument-range");
 if(v4<0LL||v4>1LL) cl_stop("argument-range");
 if(v5<0LL||v5>65535LL) cl_stop("argument-range");
 if(v6<-1LL||v6>63LL) cl_stop("argument-range");
@@ -4689,7 +4689,7 @@ static V z_enterNode(V v0[1],V v1,V v2,V v3[1]){
 for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1048575LL) cl_stop("argument-range");
 if(v1<1LL||v1>131071LL) cl_stop("argument-range");
 if(v2<0LL||v2>1048575LL) cl_stop("argument-range");
-for(int j=0;j<1;++j) if(v3[j]<0LL||v3[j]>1000000LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v3[j]<0LL||v3[j]>10000000LL) cl_stop("argument-range");
 if(!(((v0[(0LL)] == (0LL)) && ((v2 == (0LL)) || ((v2 >= (8LL)) && ((v2 / (8LL)) != v1)))))) cl_stop("precondition");
 return f_enterNode(v0,v1,v2,v3);}
 static long long f_resumePosition(long long v0) {
@@ -4979,7 +4979,7 @@ long long v3=f_chargeSteps(v0, (1LL));
 return ((v3 == (1LL)) ? (v1 + (1LL)) : (0LL));
 }
 static V z_probeRead(V v0[1],V v1,const V v2[3]){
-for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1000000LL) cl_stop("argument-range");
+for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>10000000LL) cl_stop("argument-range");
 if(v1<0LL||v1>1024LL) cl_stop("argument-range");
 for(int j=0;j<3;++j) if(v2[j]<0LL||v2[j]>131056LL) cl_stop("argument-range");
 if(!((v2[(0LL)] <= (1024LL)))) cl_stop("precondition");

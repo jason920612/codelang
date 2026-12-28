@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.428
+
+將形式驗證步數上限由 `1,000,000` 提升 10 倍至 `10,000,000`，以提供後續消除核心豁免程序的證明餘裕。`PackProof` 與 `RestoreProof`（`compiler/bookkeeping.cl`、`compiler/machine/bookkeeping.cl`）升級為 `<i64>` 並改用基數 `10000001`（上限 `10250001024`，11 位數仍可放入 15 位元組快取欄位）；同步更新 `RemainingSteps`、`ChargeSteps`、`BeginProof`、`TakeHistory`、`WalkStep`、`EnterNode`、`ProbeRead`、`ProofBudgetDigit`、`ProofBudgetStart`、`ProofCost`、`reuseProof`、`machine/cli.cl`、`machine/graph.cl`、`tools/audit_native.py` 與 `README.md`，保留 `-1000000..131056` 快照版本邊界不變。完整驗證步數維持 `915,173`（`self`）／`971,726`（`1.331` 種子）零回退；`--proof-steps 10000000` 通過、`10000001` 被拒（退出碼 2）。已完成 Windows／Linux AMD64 四向固定點、1.331 種子、C／Python 種子稽核（`569` 嚴格／`141` 豁免，位元組一致）及 Apple Silicon Mac ARM64 三代 `clself`／`clarm`／`clref` 簽章重建。
+
 ## 1.427
 
 在 `compiler/loops.cl` 新增嚴格契約 `BeginLoopEpoch` 原子推進迴圈標記與時代計數，並將 `proveLoop` 移入 `compiler/paths.cl` 供五個前端共用，全庫豁免定義由 266 份降至 265 份。`proveLoop` 上限在 `self`／`arm64`／`reference` 降至 36/127/126、在 `macos` 降至 36/127/126。已完成 Windows／Linux AMD64 四向固定點、1.331 種子、C／Python 種子稽核及 Apple Silicon Mac ARM64 三代 `clself`／`clarm`／`clref` 簽章重建。[驗收紀錄](AUDIT.md#1427-共用-proveloop-與原子迴圈計數)

@@ -1226,7 +1226,7 @@ AMD64 的 `check`、`diagnose` 與 `build` 可加上 `--proof-costs`，將每個
 
 第一個指令讓每個模組各用 112 步。`Pricing` 的 `sub` 和 `netPrice` 合計剛好用完。第二個指令少給一步，診斷指向 `pricing.cl` 的 `NetPrice` 契約。超出預算會中止驗證，不會產生新的執行檔。只有已確認的反例才會出現 `counterexample`。
 
-- `--proof-steps N` 接受 1 到 1,000,000 的十進位整數，不加正負號或前導零。一般模式限制整輪。和 `--separate` 一起使用時，每個選取的模組有各自的額度。省略 `--proof-steps` 時，所有模組仍共用一百萬步。
+- `--proof-steps N` 接受 1 到 10,000,000 的十進位整數，不加正負號或前導零。一般模式限制整輪。和 `--separate` 一起使用時，每個選取的模組有各自的額度。省略 `--proof-steps` 時，所有模組仍共用一千萬步。
 - `module` 與 `function` 指出負責的模組和函數，非模組專案的 `module` 為 `-`。`at` 在成功時列出函數定義，失敗時列出錯誤位置。推導耗盡時會指向當前或最近一次處理的運算式。快取整筆拒絕時指向函數定義。
 - `kind=fresh` 是新推導，`cache` 是命中，`failed` 表示證明中止，`cache-denied` 表示額度不足以接收快取。`steps` 和 `paths` 是這一函數已計入的步數與路徑，`used` 和 `limit` 屬於 `scope` 指定的專案或模組。命中仍計入原成本。快取被拒時會列出 `required`，不扣款也不發布產物。
 

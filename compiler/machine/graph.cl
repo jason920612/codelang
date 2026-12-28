@@ -115,7 +115,7 @@ unverified proc reportProcs(mode) uses [mCatalog,mByName,mQueue,precedes,mSavedC
         [warnNum,mProofCost,steps,proofStart,mFlags] warnNum(mProofCost(steps[0],proofStart[0],mFlags[19],0));
         [warn] warn(" paths="); [warnNum,paths,ownerId] warnNum(paths[ownerId]);
         [warn] warn(" used="); [warnNum,mProofCost,steps,proofStart,mFlags] warnNum(mProofCost(steps[0],proofStart[0],mFlags[19],1));
-        [warn] warn(" limit="); [warnNum,mFlags] warnNum(mFlags[19] ? mFlags[19] : 1000000);
+        [warn] warn(" limit="); [warnNum,mFlags] warnNum(mFlags[19] ? mFlags[19] : 10000000);
         [warn,mFlags] warn(mFlags[12] && mFlags[19] ? " scope=module" : " scope=project");
         [mode] if (mode>=6) { [warn] warn(" error="); [warn,mProofSite] warn(mProofSite[2]); }
         [mode] if (mode==7) { [warn] warn(" required="); [warnNum,mProofSite] warnNum(mProofSite[1]); }

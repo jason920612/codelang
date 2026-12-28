@@ -1676,11 +1676,11 @@ def check_lookup_rules(functions):
     rule("readStart", [["position", [1, 1023]], *pair, ["wanted", index], *limits], index,
          ["?:", exact, "position", 0], uses=["SameSnapshot"], width="i64")
 
-    available = ["&&", ["<", "position", count], ["<", at("meter"), 1000000]]
+    available = ["&&", ["<", "position", count], ["<", at("meter"), 10000000]]
     successor = ["==", "result", ["?:", available, ["+", "position", 1], 0]]
     inside = ["&&", ["<", "position", 1024], ["<=", "result", count]]
     decreases = ["<", ["-", count, "result"], ["-", count, "position"]]
-    rule("probeRead", [["meter", [0, 1000000], [1]], ["position", size], ["reads", state, [3]]], size,
+    rule("probeRead", [["meter", [0, 10000000], [1]], ["position", size], ["reads", state, [3]]], size,
          ["&&", successor, ["||", ["==", "result", 0], ["&&", inside, decreases]]], ["<=", count, 1024],
          writes=["meter", 0, ["?:", available, ["+", at("meter"), 1], at("meter")]],
          uses=["ChargeSteps"], full_post=True)
@@ -5896,9 +5896,9 @@ def check_write_rules(functions):
     packed = ["+", ["*", "regions", radix], "writes"]
     rule("historyWindow", limits, [0, largest],
          ["&&", ["&&", ["==", "result", packed], ["==", r, "regions"]], ["==", w, "writes"]], full_post=True)
-    meter = ["meter", [0, 1000000], [1]]
-    tick = ["meter", 0, ["?:", ["<", at("meter"), 1000000], ["+", at("meter"), 1], at("meter")]]
-    full = ["==", at("meter"), 1000000]
+    meter = ["meter", [0, 10000000], [1]]
+    tick = ["meter", 0, ["?:", ["<", at("meter"), 10000000], ["+", at("meter"), 1], at("meter")]]
+    full = ["==", at("meter"), 10000000]
     positive = [">", "head", 0]
     region_index = ["-", -1, "head"]
     store_index = ["-", "head", 1]
@@ -10675,7 +10675,7 @@ def check_partition_rules(functions):
                 and spec.get("updates") == writes and spec.get("ensures") == ["==", "result", value],
                 name + ": incorrect proof domain contract")
 
-    steps = [0, 1000000]
+    steps = [0, 10000000]
     invalid = ["||", ["<", "position", 0], [">=", "position", "params"]]
     rule("beginProof", [["initial", steps, [1]], ["active", [0, 1], [1]], ["found", [-1, 1], [1]],
                         ["used", steps], ["width", [0, 1]], ["requested", [0, 65535]],

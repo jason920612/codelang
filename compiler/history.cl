@@ -94,10 +94,10 @@ fn historyWindow implements HistoryWindow {
 // in that table. The other limit stays fixed. The sum strictly decreases
 // even when the next parent belongs to the other table. A rejected lookup
 // admits no array access. Charge exactly one step as for an ordinary read.
-intent TakeHistory(meter[1]: 0..1000000, regions: 0..8191, writes: 0..32767, head: -16383..131056) -> -1..268435455 {
+intent TakeHistory(meter[1]: 0..10000000, regions: 0..8191, writes: 0..32767, head: -16383..131056) -> -1..268435455 {
     uses [HistoryWindow,ChargeSteps];
-    updates meter[0] = meter[0] < 1000000 ? meter[0]+1 : meter[0];
-    ensures result == (meter[0] == 1000000 ? -1 : head > 0 && head <= writes ? regions*32768 + head-1 :
+    updates meter[0] = meter[0] < 10000000 ? meter[0]+1 : meter[0];
+    ensures result == (meter[0] == 10000000 ? -1 : head > 0 && head <= writes ? regions*32768 + head-1 :
         head < 0 && -head <= regions ? (-1-head)*32768 + writes : -1) &&
         (result < 0 || result/32768 + result%32768 < regions+writes && (head > 0 ?
         result/32768 == regions && result%32768 == head-1 && head <= 32767 :
@@ -116,11 +116,11 @@ proc takeHistory implements TakeHistory {
 
 // Only a fresh traversal uses the published counts. A nested element
 // transform inherits the reduced window from the enclosing traversal.
-intent WalkStep(meter[1]: 0..1000000, prior: -1..268435455, counts[3]: 0..32767, head: -16383..131056) -> -1..268435455 {
+intent WalkStep(meter[1]: 0..10000000, prior: -1..268435455, counts[3]: 0..32767, head: -16383..131056) -> -1..268435455 {
     uses [TakeHistory];
     requires counts[0] <= 8191;
-    updates meter[0] = meter[0] < 1000000 ? meter[0]+1 : meter[0];
-    ensures result == (meter[0] == 1000000 ? -1 : prior == -1 ?
+    updates meter[0] = meter[0] < 10000000 ? meter[0]+1 : meter[0];
+    ensures result == (meter[0] == 10000000 ? -1 : prior == -1 ?
         (head > 0 && head <= counts[1] ? counts[0]*32768 + head-1 :
         head < 0 && -head <= counts[0] ? (-1-head)*32768 + counts[1] : -1) :
         head > 0 && head <= prior%32768 ? prior/32768*32768 + head-1 :

@@ -189,10 +189,10 @@ fn canReuse implements Reuse {
 }
 
 // Preserve the cold verifier's step limit across hits without overflowing.
-intent RemainingSteps(used: 0..1000000, cost: 0..1000000) -> 0..1 {
+intent RemainingSteps(used: 0..10000000, cost: 0..10000000) -> 0..1 {
     uses [];
-    ensures result == (used + cost <= 1000000 ? 1 : 0);
+    ensures result == (used + cost <= 10000000 ? 1 : 0);
 }
 fn withinBudget implements RemainingSteps {
-    return [used,cost] = cost <= 1000000 - used ? 1 : 0;
+    return [used,cost] = cost <= 10000000 - used ? 1 : 0;
 }
