@@ -20,7 +20,7 @@ SEED = ROOT / "bootstrap/seed.json"
 OUTPUT = ROOT / "build" / ("clc-native.exe" if os.name == "nt" else "clc-native")
 # This is a trust root, like bootstrap/seed.c. Never accept an external
 # graph, a user-supplied checksum or a machine code cache for this step.
-SEED_DIGEST = "f4cb662898318a7d3231cb8ec4d0aebb0cad5559e0f791c6e6215f08e4bdd768"
+SEED_DIGEST = "94737a1ac551e09ef6d1a8f8a57e8bc61922c8466c2f6ee246fc9f31258fce3a"
 
 
 def local_target():

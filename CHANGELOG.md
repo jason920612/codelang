@@ -2,6 +2,14 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.442
+
+解除 `1,045 -> 1,046` 合約上限的兩處遺漏邊界：於 `compiler/checked.cl` 將 `MergeAccess` 的 `owner` 上限由 `1..1024`（回傳 `-65599..64`）擴充至 `1..1408`（回傳 `-90175..64`），並將 `DeclareWidth` 的 `ownerId` 上限由 `0..1024` 擴充至 `0..1408`（補齊 `v1.429`／`v1.436`／`v1.437` 擴充函式表至 `1,408` 時遺漏的兩條核心契約；實際觸發點為 `compiler/machine/entry.cl` 內 `declareWidth` 在 `ns` 跨過 `1,024` 後收到 `ownerId > 1024` 拋出的 `runtime: argument-range`）。同步更新五份 `*_contracts.json`、`bootstrap/seed.c`（僅兩行 `1024LL -> 1408LL`）、`bootstrap/seed.json`（`SHA-256`: `94737a1ac551e09ef6d1a8f8a57e8bc61922c8466c2f6ee246fc9f31258fce3a`）、`tools/audit_native.py` 與 `tools/bootstrap_native.py`。
+
+- **已形式證明與原生驗收**：`python tools/bootstrap_native.py` 通過（新種子與 `compiler/compiler.cl` 一致，`569` 嚴格／`141` 豁免、`0` 變動）；`build\out442\two.exe check` 通過全部四個前端（`self`／`reference`／`arm64`／`macos`，皆 `RC=0`）。
+- **豁免與仍未實作**：全部五份豁免限制檔（`self` `172`／`reference` `141`／`arm64` `126` 零差異／`macos` `124`／`bootstrap/exemptions.json` `141`）與全部五份 `*_effects.json` 零變動。本版徹底解除 `1,045` 上限，`v1.443` 隨即以 `build\out442\two.exe` 繼續清空 `#44`（`mRip`、`mCString`、`mPE`、`mELF`、`mApi`、`mImports`、`mLink`）。
+- **跨平台驗收**：Windows AMD64 四向固定點（`one == two == three == pinned2` = `76F53B305672338F2FE7C55DC91AF6E2DA8E4E2B22BF5E9454F0F23E02F75446`）、Linux AMD64 交叉編譯（`ELF` `1,363,648` B、`61BCB63FF3C8DE4EE4D8FC5702A6E3ED7754ECDE419495AE645F5F5942EE28DC`），以及 Apple Silicon Mac ARM64 `macos.clproj` 固定點（`clself == clself2` = `345cf1511d64dbb97c5a2dce675cb0ac769424afeebcd56dcc7023fd83944483`）與 `codesign --verify --strict` 通過；遠端暫存目錄 `/tmp/cl442` 已清除。
+
 ## 1.441
 
 Stage B1e（效果化 `<i64>` 程序呼叫純 `$string` 邊界）：僅修改 `compiler/machine/{units,lowering,real}.cl`，在不觸及 `compiler/verify.cl`、`compiler/uniqueness.cl`、`compiler/macos*`、`bootstrap/*` 與 `tools/*`（保留信任根與既有 `seed.json` AST 雜湊零變動）的前提下，打通效果化 `<i64>` 程序對純 `$string` 輸入／輸出契約的跨邊界呼叫。

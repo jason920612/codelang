@@ -658,7 +658,7 @@ if(v3<0LL||v3>1LL) cl_stop("argument-range");
 if(v4<0LL||v4>63LL) cl_stop("argument-range");
 if(v5<0LL||v5>8LL) cl_stop("argument-range");
 if(v6<1LL||v6>64LL) cl_stop("argument-range");
-if(v7<1LL||v7>1024LL) cl_stop("argument-range");
+if(v7<1LL||v7>1408LL) cl_stop("argument-range");
 if(!(((v5 <= v4) && (v4 < v6)))) cl_stop("precondition");
 return f_mergeAccess(v0,v1,v2,v3,v4,v5,v6,v7);}
 static long long f_reserveCells(long long v0, long long v1) {
@@ -698,7 +698,7 @@ static V z_declareWidth(V v0[1],V v1[1],V v2,V v3,V v4){
 for(int j=0;j<1;++j) if(v0[j]<0LL||v0[j]>1024LL) cl_stop("argument-range");
 for(int j=0;j<1;++j) if(v1[j]<0LL||v1[j]>1024LL) cl_stop("argument-range");
 if(v2<0LL||v2>9223372036854775807LL) cl_stop("argument-range");
-if(v3<0LL||v3>1024LL) cl_stop("argument-range");
+if(v3<0LL||v3>1408LL) cl_stop("argument-range");
 if(v4<0LL||v4>1LL) cl_stop("argument-range");
 return f_declareWidth(v0,v1,v2,v3,v4);}
 static long long f_nextOperand(long long v0, long long v1, long long v2, long long v3, long long v4, long long v5) {

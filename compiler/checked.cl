@@ -330,7 +330,7 @@ proc saveAccess implements SaveAccess {
 // at the first conflict and encodes the exact local name index. The
 // function table starts at one, so no error address can be zero.
 intent MergeAccess(a: 0..3 @Access, b[1]: 0..3 @Access, exitsA: 0..1, exitsB: 0..1,
-                   j: 0..63, first: 0..8, limit: 1..64, owner: 1..1024) -> -65599..64 {
+                   j: 0..63, first: 0..8, limit: 1..64, owner: 1..1408) -> -90175..64 {
     uses [];
     requires first <= j && j < limit;
     updates b[0] = exitsB == 1 ? a : b[0];
@@ -384,7 +384,7 @@ proc publishLocal implements PublishLocal {
 // Graph locals encode a scalar as width zero. Explicit array widths are
 // nonzero. Only formal arrays contribute to an intent's input cell count.
 intent DeclareWidth<i64>(sizeCell[1]: 0..1024 @Cells, total[1]: 0..1024 @Cells,
-                         width: 0..9223372036854775807 @Cells, ownerId: 0..1024, json: 0..1) -> 0..1 {
+                         width: 0..9223372036854775807 @Cells, ownerId: 0..1408, json: 0..1) -> 0..1 {
     uses [ReserveCells];
     updates total[0] = ownerId > 0 && width > 0 && width <= 1024 - total[0] ? total[0] + width : total[0];
     updates sizeCell[0] = ownerId > 0 ?

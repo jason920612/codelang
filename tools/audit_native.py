@@ -3228,7 +3228,7 @@ def check_unit_contracts(functions):
                 ["?:", ["||", [">", "width", 1024], ["&&", zero, ["==", "json", 0]]], failure, success]]
 
     rule("declareWidth", [["sizeCell", cells, [1]], ["total", cells, [1]],
-                          ["width", [0, str((1 << 63) - 1), "Cells"]], ["ownerId", [0, 1024]], ["json", [0, 1]]],
+                          ["width", [0, str((1 << 63) - 1), "Cells"]], ["ownerId", [0, 1408]], ["json", [0, 1]]],
          [0, 1], admit(0, 1), writes=[["total", 0, ["?:", reserve, ["+", total, "width"], total]],
                                       ["sizeCell", 0, admit(n, "width")]], uses=["ReserveCells"], width="i64")
 
@@ -4227,7 +4227,7 @@ def check_binding_rules(functions):
     address = ["+", ["*", "owner", 64], "j"]
     decoded = both(["==", ["/", ["-", "result"], 64], "owner"], ["==", ["%", ["-", "result"], 64], "j"])
     rule("mergeAccess", [["a", state], ["b", state, [1]], ["exitsA", bit], ["exitsB", bit],
-                         *cursor, ["owner", [1, 1024]]], [-65599, 64],
+                         *cursor, ["owner", [1, 1408]]], [-90175, 64],
          both(["==", "result", ["?:", conflict, ["-", address], advance]], ["?:", ["<", "result", 0], decoded, bound]),
          pre=visible, full_post=True, writes=["b", 0, ["?:", ["==", "exitsB", 1], "a", at("b")]])
 
