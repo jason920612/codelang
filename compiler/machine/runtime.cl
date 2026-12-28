@@ -781,6 +781,21 @@ proc mStreamScan implements MachineStreamScan {
     [start,lowTest,mRel8,escapeAt,afterLow,digits,quoteTest,afterQuote,slash,afterSlash,step,scanAt] return start+lowTest+mRel8(escapeAt-afterLow,digits)+quoteTest+mRel8(escapeAt-afterQuote,digits)+slash+mRel8(escapeAt-afterSlash,digits)+step+mRel8(scanAt-escapeAt,digits)+"4839d6";
 }
 
+// Fixed argument setup for Windows conversion/file APIs and Linux close(2).
+intent MachineSystemCallPrep(kind:0..3) -> string {
+    uses [];
+    ensures result==(kind==0 ? "b9e9fd0000ba800000004d8b042449c7c1ffffffff4c897424204c897c242831c048894424304889442438" :
+        kind==1 ? "b9e9fd0000ba080000004d89e049c7c1ffffffff48895c2420c744242800800000" :
+        kind==2 ? "4889d9ba0000008041b8030000004531c9c744242003000000c74424288000000048c744243000000000" :
+        "4889dfb8030000000f054885c0");
+}
+fn mSystemCallPrep implements MachineSystemCallPrep {
+    return [kind] = kind==0 ? "b9e9fd0000ba800000004d8b042449c7c1ffffffff4c897424204c897c242831c048894424304889442438" :
+        kind==1 ? "b9e9fd0000ba080000004d89e049c7c1ffffffff48895c2420c744242800800000" :
+        kind==2 ? "4889d9ba0000008041b8030000004531c9c744242003000000c74424288000000048c744243000000000" :
+        "4889dfb8030000000f054885c0";
+}
+
 // One synchronous transfer. RBX = file, RSI = address, RDI = remaining.
 // Linux may interrupt a syscall before transferring a single byte.
 unverified proc mTransfer(mode) uses [mWindows,mRaw,mApi,mRip,mTransferCode,mTransferFault] {
@@ -795,7 +810,7 @@ unverified proc mTransfer(mode) uses [mWindows,mRaw,mApi,mRip,mTransferCode,mTra
 
 // sys_init is the first call on the process stack. Linux already provides
 // byte strings. Convert the Windows UTF-16 vector once, rejecting bad UTF-16.
-unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mApi,mRip,mBss,mImm,mTransfer,mBool,mLit,mOsExit,mIoReturn,mLinuxOpen,mFileErrorCode] {
+unverified proc mSystem() uses [mSystemCallPrep,mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mApi,mRip,mBss,mImm,mTransfer,mBool,mLit,mOsExit,mIoReturn,mLinuxOpen,mFileErrorCode] {
     [mMark] mMark("sys_init"); [mRaw] mRaw("fc");
     [mWindows] if (mWindows[0]) {
         [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
@@ -808,8 +823,7 @@ unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mA
         // Three bytes per UTF-16 command unit, including terminators.
         [mRip,mSymbols,mBss] mRip("lea r14",mSymbols["argvText"] ? "argvText" : mBss(98304)); [mImm] mImm(15,98304);
         [mMark] mMark("sys_arg"); [mRip] mRip("test r15 je","bad");
-        [mImm] mImm(1,65001); [mImm] mImm(2,128);
-        [mRaw] mRaw("4d8b0424 49c7c1ffffffff 4c89742420 4c897c2428 31c0 4889442430 4889442438");
+        [mRaw,mSystemCallPrep] mRaw(mSystemCallPrep(0));
         [mApi] mApi("WideCharToMultiByte");
         [mRaw] mRaw("89c0 85c0"); [mRip] mRip("je","bad");
         [mRaw] mRaw("4d893424 4983c408 4901c6 4929c7 49ffcd"); [mRip] mRip("jne","sys_arg");
@@ -838,12 +852,10 @@ unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mA
     [mMark] mMark("sys_baseline"); [mRip,mBss] mRip("lea r15",mBss(4096));
     [mMark] mMark("sys_file"); [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0)); [mRaw] mRaw("4989c4 4989cd 4989d6");
     [mWindows] if (mWindows[0]) {
-        [mRip,mBss] mRip("lea rbx",mBss(65536)); [mImm] mImm(1,65001); [mImm] mImm(2,8);
-        [mRaw] mRaw("4d89e0 49c7c1ffffffff 48895c2420 c744242800800000");
+        [mRip,mBss] mRip("lea rbx",mBss(65536)); [mRaw,mSystemCallPrep] mRaw(mSystemCallPrep(1));
         [mApi] mApi("MultiByteToWideChar"); [mRip] mRip("test eax je","sys_file_error");
         // GENERIC_READ, share read/write, OPEN_EXISTING.
-        [mRaw] mRaw("4889d9"); [mImm] mImm(2,2147483648); [mImm] mImm(8,3); [mImm] mImm(9,0);
-        [mRaw] mRaw("c744242003000000 c744242880000000 48c744243000000000");
+        [mRaw,mSystemCallPrep] mRaw(mSystemCallPrep(2));
         [mApi] mApi("CreateFileW"); [mRaw] mRaw("4883f8ff"); [mRip] mRip("je","sys_file_error");
     } else {
         [mRaw,mLinuxOpen] mRaw(mLinuxOpen());
@@ -873,7 +885,7 @@ unverified proc mSystem() uses [mEmit,mSymbols,mMark,mRaw,mWindows,mFrameCode,mA
     [mWindows] if (mWindows[0]) {
         [mRaw] mRaw("4889d9"); [mApi] mApi("CloseHandle"); [mRip] mRip("test eax je","sys_file_error");
     } else {
-        [mRaw] mRaw("4889df"); [mImm] mImm(0,3); [mRaw] mRaw("0f05 4885c0"); [mRip] mRip("js","sys_file_error");
+        [mRaw,mSystemCallPrep] mRaw(mSystemCallPrep(3)); [mRip] mRip("js","sys_file_error");
     }
     [mRaw,mIoReturn,mWindows] mRaw(mIoReturn(mWindows[0],1));
 

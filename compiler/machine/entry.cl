@@ -1004,6 +1004,72 @@ fn mReturn implements MachineReturn {
     return [] = (256+195)*256+201;
 }
 
+// File-open argument setup for Windows CreateFileW and Linux open(2)
+// with inline EINTR retry via short JE displacement.
+intent MachineSessionOpen(windows:0..1, creating:0..1) -> string {
+    uses [MachineRel8];
+    ensures result==(windows==1 ?
+        (creating==1 ? "498b4c2408ba000000404531c04531c9c744242001000000c74424288000000048c744243000000000" :
+         "498b0c24ba0000008041b8010000004531c9c744242003000000c74424288000000048c744243000000000") :
+        (creating==1 ? "498b7c2408bec1000000ba80010000b8020000000f054883f8fc74f3" :
+         "498b3c2431f631d2b8020000000f054883f8fc74f3"));
+}
+proc mSessionOpen implements MachineSessionOpen {
+    [windows] if (windows==1) {
+        [creating] return creating==1 ?
+            "498b4c2408ba000000404531c04531c9c744242001000000c74424288000000048c744243000000000" :
+            "498b0c24ba0000008041b8010000004531c9c744242003000000c74424288000000048c744243000000000";
+    }
+    [creating] var openPrefix: string=creating==1 ? "498b7c2408bec1000000ba80010000" : "498b3c2431f631d2";
+    [openPrefix] var retry=#openPrefix/2;
+    [] var openLoop: string="b8020000000f054883f8fc74";
+    [retry,openLoop] var afterOpen=retry+#openLoop/2+1;
+    [openPrefix,openLoop,mRel8,retry,afterOpen] return openPrefix+openLoop+mRel8(retry-afterOpen,"0123456789abcdef");
+}
+
+// Compact session helper sequences: pack/expand loops with short JNZ
+// and Linux fcntl/lseek/close syscalls.
+intent MachineSessionCode(kind:0..5) -> string {
+    uses [MachineRel8];
+    ensures result==(kind==0 ? "48adaa48ffc975f8" :
+        kind==1 ? "0fb60648ffc648ab48ffc975f3" :
+        kind==2 ? "bf01000000be03000000b8480000000f05" :
+        kind==3 ? "4889c74889ce31d2b8080000000f05" :
+        kind==4 ? "b8030000000f05" :
+        "4889c7b8030000000f05");
+}
+proc mSessionCode implements MachineSessionCode {
+    [kind] if (kind==0) {
+        [] var packLoop: string="48adaa48ffc975";
+        [packLoop,mRel8] return packLoop+mRel8(-(#packLoop/2+1),"0123456789abcdef");
+    }
+    [kind] if (kind==1) {
+        [] var expandLoop: string="0fb60648ffc648ab48ffc975";
+        [expandLoop,mRel8] return expandLoop+mRel8(-(#expandLoop/2+1),"0123456789abcdef");
+    }
+    [kind] if (kind==2) { [] return "bf01000000be03000000b8480000000f05"; }
+    [kind] if (kind==3) { [] return "4889c74889ce31d2b8080000000f05"; }
+    [kind] return kind==4 ? "b8030000000f05" : "4889c7b8030000000f05";
+}
+
+// Stdin read setup for Windows ReadFile and Linux read(2) in both
+// buffered event and single-request modes.
+intent MachineSessionReadArgs(windows:0..1, events:0..1) -> string {
+    uses [];
+    ensures result==(windows==1 ?
+        (events==1 ? "4889d94889fa41b8001000004c8d4c242848c744242000000000" :
+         "4889d94889f241b8010000004c8d4c242848c744242000000000") :
+        (events==1 ? "4989f04889fe31c031ffba001000000f054c89c64883f8fc" :
+         "31c031ffba010000000f054883f8fc"));
+}
+fn mSessionReadArgs implements MachineSessionReadArgs {
+    return [windows,events] = windows==1 ?
+        (events==1 ? "4889d94889fa41b8001000004c8d4c242848c744242000000000" :
+         "4889d94889f241b8010000004c8d4c242848c744242000000000") :
+        (events==1 ? "4989f04889fe31c031ffba001000000f054c89c64883f8fc" :
+         "31c031ffba010000000f054883f8fc");
+}
+
 // Arguments are pushed in source order. Negative displacements keep the
 // 64 writable local cells separate from the caller's evaluation stack.
 buffer mHost[1];
@@ -1730,7 +1796,7 @@ unverified proc mProofStore() uses [mEmit,mError,size,mNamed,mBss,mRip,mMark,mRa
 // The application and compiler share the same bounded LF/CRLF reader.
 // For an event, return the byte string in RAX without interning it.
 // Only the compiler protocol rotates proof banks or clears state.
-unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,mInputLabel,mInputProbe,mInputTarget,mRel,mPos,mRefCount,mRefs,mBss,mRip,mMark,mMessage,bufIndex,mRR,mRaw,mFrameCode,mWindows,mImm,mApi,mFault,mNamed] {
+unverified proc mSession() uses [mSessionOpen,mSessionCode,mSessionReadArgs,mTransfer,mArgument,mEmit,mFlags,mEventPolicy,mInputLabel,mInputProbe,mInputTarget,mRel,mPos,mRefCount,mRefs,mBss,mRip,mMark,mMessage,bufIndex,mRR,mRaw,mFrameCode,mWindows,mImm,mApi,mFault,mNamed] {
     [mEventPolicy] if (mEventPolicy[10]) {
         // The checked startup invariant ran before opening anything.
         // R12 points at the offset argument followed by the native path.
@@ -1759,8 +1825,7 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
                 [mRip] mRip("test rax je","bad");
                 [mRaw] mRaw("4883f8ff"); [mRip] mRip("je","bad");
             } else {
-                [mImm] mImm(7,1); [mImm] mImm(6,3);
-                [mImm] mImm(0,72); [mRaw] mRaw("0f05");
+                [mRaw,mSessionCode] mRaw(mSessionCode(2));
                 [mRip] mRip("test rax js","bad");
                 [mRaw] mRaw("a803"); [mRip] mRip("je","bad");
             }
@@ -1768,16 +1833,11 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
         [mWindows] if (mWindows[0]) {
             // The path is already UTF-16. Open for reading, sharing
             // reads. Never create, truncate or write the input.
-            [mRaw] mRaw("498b0c24");
-            [mImm] mImm(2,2147483648); [mImm] mImm(8,1); [mImm] mImm(9,0);
-            [mRaw] mRaw("c744242003000000 c744242880000000 48c744243000000000");
+            [mRaw,mSessionOpen] mRaw(mSessionOpen(1,0));
             [mApi] mApi("CreateFileW");
             [mRaw] mRaw("4883f8ff"); [mRip] mRip("je","file_open_failed");
         } else {
-            [mRaw] mRaw("498b3c24 31f6 31d2");
-            [mMark] mMark("file_open");
-            [mImm] mImm(0,2);
-            [mRaw] mRaw("0f05 4883f8fc"); [mRip] mRip("je","file_open");
+            [mRaw,mSessionOpen] mRaw(mSessionOpen(0,0));
             [mRip] mRip("test rax js","file_open_failed");
         }
         [mRip,handle] mRip("store rax",handle);
@@ -1789,26 +1849,18 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
             [mApi] mApi("SetFilePointerEx");
             [mRip] mRip("test eax je","file_seek_failed");
         } else {
-            [mRaw] mRaw("4889c7 4889ce 31d2");
-            [mImm] mImm(0,8);
-            [mRaw] mRaw("0f05");
+            [mRaw,mSessionCode] mRaw(mSessionCode(3));
             [mRip] mRip("test rax js","file_seek_failed");
         }
         [mMark] mMark("file_ready");
         [writer] if (writer) {
             // Create exclusively. Never truncate an existing destination.
             [mWindows] if (mWindows[0]) {
-                [mRaw] mRaw("498b4c2408");
-                [mImm] mImm(2,1073741824); [mImm] mImm(8,0); [mImm] mImm(9,0);
-                [mRaw] mRaw("c744242001000000 c744242880000000 48c744243000000000");
+                [mRaw,mSessionOpen] mRaw(mSessionOpen(1,1));
                 [mApi] mApi("CreateFileW");
                 [mRaw] mRaw("4883f8ff"); [mRip] mRip("je","file_create_failed");
             } else {
-                [mRaw] mRaw("498b7c2408");
-                [mImm] mImm(6,193); [mImm] mImm(2,384);
-                [mMark] mMark("file_create");
-                [mImm] mImm(0,2);
-                [mRaw] mRaw("0f05 4883f8fc"); [mRip] mRip("je","file_create");
+                [mRaw,mSessionOpen] mRaw(mSessionOpen(0,1));
                 [mRip] mRip("test rax js","file_create_failed");
             }
             [mRip,sink] mRip("store rax",sink);
@@ -1825,9 +1877,7 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
             [mEmit,mRR] mEmit(mRR(137,1,12));
             [mRip,cells] mRip("lea rsi",cells);
             [mRip,raw] mRip("lea rdi",raw);
-            [mMark] mMark("file_pack");
-            [mRaw] mRaw("48ad aa 48ffc9");
-            [mRip] mRip("jne","file_pack");
+            [mRaw,mSessionCode] mRaw(mSessionCode(0));
             [mRip,sink] mRip("load rbx",sink);
             [mRip,raw] mRip("lea rsi",raw);
             [mEmit,mRR] mEmit(mRR(137,7,12));
@@ -1885,9 +1935,7 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
         [mRaw] mRaw("4889c2 4889c1");
         [mRip,raw] mRip("lea rsi",raw);
         [mRip,cells] mRip("lea rdi",cells);
-        [mMark] mMark("file_expand");
-        [mRaw] mRaw("0fb606 48ffc6 48ab 48ffc9");
-        [mRip] mRip("jne","file_expand");
+        [mRaw,mSessionCode] mRaw(mSessionCode(1));
         [mImm,capacity] mImm(1,capacity);
         [mRaw] mRaw("4829d1");
         [mRip] mRip("jmp","file_zero");
@@ -1906,8 +1954,7 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
             [mRip] mRip("test eax jne","file_finish");
         } else {
             [mRip,handle] mRip("load rdi",handle);
-            [mImm] mImm(0,3);
-            [mRaw] mRaw("0f05");
+            [mRaw,mSessionCode] mRaw(mSessionCode(4));
             [mRip] mRip("test rax je","file_finish");
         }
         [mImm] mImm(12,-4);
@@ -1920,8 +1967,8 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
                 [mRaw] mRaw("4889c1"); [mApi] mApi("CloseHandle");
                 [mRip] mRip("test eax jne","file_terminal");
             } else {
-                [mRaw] mRaw("4889c7"); [mImm] mImm(0,3);
-                [mRaw] mRaw("0f05"); [mRip] mRip("test rax je","file_terminal");
+                [mRaw,mSessionCode] mRaw(mSessionCode(5));
+                [mRip] mRip("test rax je","file_terminal");
             }
             [mImm] mImm(12,-7);
         }
@@ -1982,8 +2029,7 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
         [mRip,block] mRip("lea rdi",block);
     }
     [mWindows] if (mWindows[0]) {
-        [mRaw,events] mRaw(events ? "4889d9 4889fa 41b800100000" : "4889d9 4889f2 41b801000000");
-        [mRaw] mRaw("4c8d4c2428 48c744242000000000");
+        [mRaw,mSessionReadArgs,events] mRaw(mSessionReadArgs(1,events));
         [mApi] mApi("ReadFile");
         [mRip] mRip("test eax jne","proof_bytes");
         // A closed anonymous pipe reports ERROR_BROKEN_PIPE. A regular
@@ -1998,8 +2044,7 @@ unverified proc mSession() uses [mTransfer,mArgument,mEmit,mFlags,mEventPolicy,m
         [mRaw] mRaw("8b442428");
     } else {
         // For block reads preserve the line cursor in R8 across read(2).
-        [mRaw,events] mRaw(events ? "4989f0 4889fe 31c0 31ff ba00100000 0f05 4c89c6 4883f8fc" :
-            "31c0 31ff ba01000000 0f05 4883f8fc");
+        [mRaw,mSessionReadArgs,events] mRaw(mSessionReadArgs(0,events));
         [mRip] mRip("je","proof_read");
         [mRip,mInputLabel,reported] mRip("test rax js",mInputLabel(5,reported));
     }

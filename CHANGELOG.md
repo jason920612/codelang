@@ -2,6 +2,10 @@
 
 [使用說明](README.md) · [編譯器審查](AUDIT.md) · [逐版驗證與豁免統計](AUDIT.md#豁免數量的變化)
 
+## 1.425
+
+抽出 AMD64 工作階段與系統呼叫準備的 4 個嚴格契約（`MachineSessionOpen`、`MachineSessionCode`、`MachineSessionReadArgs`、`MachineSystemCallPrep`），AMD64 嚴格實作由 980 增至 984，`mSession` 與 `mSystem` 共減少 41 條豁免敘述、94 個運算式與 62 個依賴欄位，並再縮減 `.text` 18 位元組。已完成 Windows AMD64 三代與 1.331 種子固定點及 Linux 交叉編譯。[驗收紀錄](AUDIT.md#1425-amd64-工作階段與系統呼叫準備契約)
+
 ## 1.424
 
 將 AMD64 執行期短跳轉迴圈與 SSE2 向量運算抽出 7 個嚴格契約（`MachineTransferFault`、`MachineTransferCode`、`MachineLinuxOpen`、`MachineFileErrorCode`、`MachineStreamDecimal`、`MachineStreamScan`、`MachineVectorOp`），AMD64 嚴格實作由 973 增至 980，`mStream`、`mSystem`、`mTransfer`、`mVector` 共減少 51 條豁免敘述、139 個運算式與 97 個依賴欄位，並縮減 `.text` 42 位元組。已完成 Windows AMD64 三代與 1.331 種子固定點及 Linux 交叉編譯。[驗收紀錄](AUDIT.md#1424-amd64-執行期短跳轉與向量運算契約)

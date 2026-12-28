@@ -152,7 +152,7 @@
 "mLink":{"statements":45,"expressions":172,"dependencySlots":165},
 "mError":{"statements":1,"expressions":4,"dependencySlots":5},
 "mTransfer":{"statements":6,"expressions":24,"dependencySlots":27},
-"mSystem":{"statements":139,"expressions":369,"dependencySlots":319},
+"mSystem":{"statements":129,"expressions":345,"dependencySlots":304},
 "mFault":{"statements":8,"expressions":26,"dependencySlots":31},
 "mPool":{"statements":112,"expressions":273,"dependencySlots":247},
 "mMessage":{"statements":2,"expressions":7,"dependencySlots":9},
@@ -176,7 +176,7 @@
 "mPublish":{"statements":86,"expressions":261,"dependencySlots":239},
 "mProgram":{"statements":38,"expressions":151,"dependencySlots":124},
 "mProofStore":{"statements":75,"expressions":229,"dependencySlots":196},
-"mSession":{"statements":304,"expressions":834,"dependencySlots":712},
+"mSession":{"statements":273,"expressions":764,"dependencySlots":665},
 "mCompile":{"statements":56,"expressions":302,"dependencySlots":258},
 "mExemptions":{"statements":21,"expressions":95,"dependencySlots":80},
 "machine":{"statements":465,"expressions":1715,"dependencySlots":1391}
