@@ -781,19 +781,22 @@ proc mStreamScan implements MachineStreamScan {
     [start,lowTest,mRel8,escapeAt,afterLow,digits,quoteTest,afterQuote,slash,afterSlash,step,scanAt] return start+lowTest+mRel8(escapeAt-afterLow,digits)+quoteTest+mRel8(escapeAt-afterQuote,digits)+slash+mRel8(escapeAt-afterSlash,digits)+step+mRel8(scanAt-escapeAt,digits)+"4839d6";
 }
 
-// Fixed argument setup for Windows conversion/file APIs and Linux close(2).
-intent MachineSystemCallPrep(kind:0..3) -> string {
+// Fixed argument setup for Windows conversion/file APIs, Linux close(2),
+// and the fixed-length stderr error message write.
+intent MachineSystemCallPrep(kind:0..4) -> string {
     uses [];
     ensures result==(kind==0 ? "b9e9fd0000ba800000004d8b042449c7c1ffffffff4c897424204c897c242831c048894424304889442438" :
         kind==1 ? "b9e9fd0000ba080000004d89e049c7c1ffffffff48895c2420c744242800800000" :
         kind==2 ? "4889d9ba0000008041b8030000004531c9c744242003000000c74424288000000048c744243000000000" :
-        "4889dfb8030000000f054885c0");
+        kind==3 ? "4889dfb8030000000f054885c0" :
+        "ba13000000b802000000");
 }
 fn mSystemCallPrep implements MachineSystemCallPrep {
     return [kind] = kind==0 ? "b9e9fd0000ba800000004d8b042449c7c1ffffffff4c897424204c897c242831c048894424304889442438" :
         kind==1 ? "b9e9fd0000ba080000004d89e049c7c1ffffffff48895c2420c744242800800000" :
         kind==2 ? "4889d9ba0000008041b8030000004531c9c744242003000000c74424288000000048c744243000000000" :
-        "4889dfb8030000000f054885c0";
+        kind==3 ? "4889dfb8030000000f054885c0" :
+        "ba13000000b802000000";
 }
 
 // One synchronous transfer. RBX = file, RSI = address, RDI = remaining.
@@ -893,7 +896,7 @@ unverified proc mSystem() uses [mSystemCallPrep,mEmit,mSymbols,mMark,mRaw,mWindo
     [mMark] mMark("sys_file_error"); [mRaw,mFileErrorCode] mRaw(mFileErrorCode());
     [mRip] mRip("call","sys_write");
     [mRip,mLit] mRip("lea rcx",mLit(": cannot read file\n"));
-    [mImm] mImm(2,19); [mImm] mImm(0,2); [mRip] mRip("call","sys_write");
+    [mRaw,mSystemCallPrep] mRaw(mSystemCallPrep(4)); [mRip] mRip("call","sys_write");
     [mRip] mRip("call","flush"); [mImm] mImm(0,2); [mRip] mRip("jmp","sys_exit");
     [mMark] mMark("sys_exit");
     [mRaw,mOsExit,mWindows] mRaw(mOsExit(mWindows[0],1));

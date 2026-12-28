@@ -1070,6 +1070,20 @@ fn mSessionReadArgs implements MachineSessionReadArgs {
          "31c031ffba010000000f054883f8fc");
 }
 
+// Windows output-file conversion (MultiByteToWideChar, saving path in R8)
+// and exclusive creation (CreateFileW, GENERIC_WRITE, CREATE_NEW).
+intent MachinePublishOpen(step:0..1) -> string {
+    uses [];
+    ensures result==(step==0 ?
+        "4989c0b9e9fd0000ba0800000049c7c1ffffffff48895c2420c744242800800000" :
+        "4889d9ba000000404531c04531c9c744242001000000c74424288000000048c744243000000000");
+}
+fn mPublishOpen implements MachinePublishOpen {
+    return [step] = step==0 ?
+        "4989c0b9e9fd0000ba0800000049c7c1ffffffff48895c2420c744242800800000" :
+        "4889d9ba000000404531c04531c9c744242001000000c74424288000000048c744243000000000";
+}
+
 // Arguments are pushed in source order. Negative displacements keep the
 // 64 writable local cells separate from the caller's evaluation stack.
 buffer mHost[1];
@@ -1545,7 +1559,7 @@ unverified proc mBoundary(f) uses [mSlotLoad,mViewEnd,heapResult,mEmit,spec,outU
 // ordinary process statuses. A larger result is an exact image length.
 // Pack in place. The first bank has 8 MiB of physical space. Only
 // compilers with the plane writer populate the high bytes of bank two.
-unverified proc mPublish() uses [fnIndex,mEmit,mFresh,mRaw,mRip,mInteractive,mNamed,mBss,mRR,bufIndex,mImm,mMark,mFrameCode,mWindows,mApi,mTransfer,mLit,mNext] {
+unverified proc mPublish() uses [mPublishOpen,fnIndex,mEmit,mFresh,mRaw,mRip,mInteractive,mNamed,mBss,mRR,bufIndex,mImm,mMark,mFrameCode,mWindows,mApi,mTransfer,mLit,mNext] {
     [mFresh,mNext] var done = mFresh(mNext);
     [mFresh,mNext] var small = mFresh(mNext);
     [mRaw] mRaw("4883f802");
@@ -1598,15 +1612,11 @@ unverified proc mPublish() uses [fnIndex,mEmit,mFresh,mRaw,mRip,mInteractive,mNa
     [mRaw,mFrameCode,mWindows] mRaw(mFrameCode(mWindows[0],0));
     [mWindows] if (mWindows[0]) {
         // UTF-8 to UTF-16, GENERIC_WRITE, no sharing, CREATE_NEW.
-        [mEmit,mRR] mEmit(mRR(137,8,0));
         [mRip,mBss] mRip("lea rbx",mBss(65536));
-        [mImm] mImm(1,65001);
-        [mImm] mImm(2,8);
-        [mRaw] mRaw("49c7c1ffffffff 48895c2420 c744242800800000");
+        [mRaw,mPublishOpen] mRaw(mPublishOpen(0));
         [mApi] mApi("MultiByteToWideChar");
         [mRip,failure] mRip("test eax je",failure);
-        [mRaw] mRaw("4889d9 ba00000040 4531c0 4531c9");
-        [mRaw] mRaw("c744242001000000 c744242880000000 48c744243000000000");
+        [mRaw,mPublishOpen] mRaw(mPublishOpen(1));
         [mApi] mApi("CreateFileW");
         [mRaw] mRaw("4883f8ff");
         [mRip,failure] mRip("je",failure);
